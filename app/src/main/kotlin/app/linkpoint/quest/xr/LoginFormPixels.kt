@@ -939,6 +939,31 @@ enum class LoginFormField {
      * never edits, editing never narrows.
      */
     ROLE_DESCRIPTION_FILTER,
+    /**
+     * The teleport-lure message filter (step 247 —
+     * docs/M6-TELEPORT-MESSAGE-FILTER.md): the lure
+     * detail's FILTER keyboard, narrowing the open
+     * lure's wrapped message lines. Same discipline
+     * as ROLE_DESCRIPTION_FILTER: no form rect,
+     * opened from the lure detail, never from a
+     * form tap. Distinct from TELEPORT_LURE_FILTER
+     * (the lure list, step 217) and LURE_MESSAGE
+     * (the offer message, step 79), so the drafts
+     * never share state.
+     */
+    TELEPORT_LURE_MESSAGE_FILTER,
+    /**
+     * The teleport-request message filter (step
+     * 247): the request detail's FILTER keyboard,
+     * narrowing the open request's wrapped message
+     * lines. Same discipline as
+     * TELEPORT_LURE_MESSAGE_FILTER. Distinct from
+     * TELEPORT_REQUEST_FILTER (the request list,
+     * step 218) and REQUEST_MESSAGE (the request
+     * compose, step 80), so the drafts never share
+     * state.
+     */
+    TELEPORT_REQUEST_MESSAGE_FILTER,
 }
 
 /** A hover in panel UV (u left → right, v top → bottom), or null when no hand hovers. */
@@ -1114,6 +1139,8 @@ object LoginFormLayout {
         LoginFormField.NOTICE_BODY_FILTER -> "FILTER"
         LoginFormField.PROFILE_ABOUT_FILTER -> "FILTER"
         LoginFormField.ROLE_DESCRIPTION_FILTER -> "FILTER"
+        LoginFormField.TELEPORT_LURE_MESSAGE_FILTER -> "FILTER"
+        LoginFormField.TELEPORT_REQUEST_MESSAGE_FILTER -> "FILTER"
     }
 
     /**
@@ -1191,6 +1218,8 @@ object LoginFormLayout {
                 it != LoginFormField.NOTICE_BODY_FILTER &&
                 it != LoginFormField.PROFILE_ABOUT_FILTER &&
                 it != LoginFormField.ROLE_DESCRIPTION_FILTER &&
+                it != LoginFormField.TELEPORT_LURE_MESSAGE_FILTER &&
+                it != LoginFormField.TELEPORT_REQUEST_MESSAGE_FILTER &&
                 it != LoginFormField.PAY_AMOUNT &&
                 it != LoginFormField.PAY_MEMO &&
                 it != LoginFormField.GROUP_PAY_AMOUNT &&
@@ -1557,6 +1586,12 @@ object LoginFormLayout {
         // keyboard opens on it from the role detail,
         // M6 step 246).
         LoginFormField.ROLE_DESCRIPTION_FILTER -> PanelRect(0f, 0f, 0f, 0f)
+        // TELEPORT LURE / REQUEST MESSAGE FILTER
+        // have no form rect either — same discipline
+        // as CHAT (the keyboard opens on them from
+        // the lure / request detail, M6 step 247).
+        LoginFormField.TELEPORT_LURE_MESSAGE_FILTER -> PanelRect(0f, 0f, 0f, 0f)
+        LoginFormField.TELEPORT_REQUEST_MESSAGE_FILTER -> PanelRect(0f, 0f, 0f, 0f)
     }
 
     /**

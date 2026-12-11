@@ -619,6 +619,15 @@ import app.linkpoint.quest.xr.lurePageCount
 import app.linkpoint.quest.xr.lurePageDown
 import app.linkpoint.quest.xr.lurePageRows
 import app.linkpoint.quest.xr.lurePageUp
+import app.linkpoint.quest.xr.TELEPORT_MESSAGE_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.TeleportMessageFilterTap
+import app.linkpoint.quest.xr.teleportMessageFilter
+import app.linkpoint.quest.xr.teleportMessageFilterApply
+import app.linkpoint.quest.xr.teleportMessageFilterStatus
+import app.linkpoint.quest.xr.teleportMessageFilterTap
+import app.linkpoint.quest.xr.teleportMessageLines
+import app.linkpoint.quest.xr.teleportMessageMaxChars
+import app.linkpoint.quest.xr.teleportMessagePageCount
 import app.linkpoint.quest.xr.REQUEST_MESSAGE_MAX_LENGTH
 import app.linkpoint.quest.xr.TELEPORT_REQUEST_FILTER_MAX_LENGTH
 import app.linkpoint.quest.xr.TeleportRequestFilterTap
@@ -5560,6 +5569,27 @@ class QuestVrActivity : Activity() {
     private var lureFilterPage: Int = 0
 
     /**
+     * The lure-message filter query standing (step
+     * 247 — docs/M6-TELEPORT-MESSAGE-FILTER.md) —
+     * blank is no filter. One query for ONE lure's
+     * message: STANDS across the keyboard
+     * round-trip, paging and answering; CLEARS on
+     * BACK to the list, a fresh lure open, the
+     * lure leaving the log, list BACK / fresh list
+     * open, chat-panel close (incl. Exit VR) and
+     * fresh login. Draft + cursor on
+     * TELEPORT_LURE_MESSAGE_FILTER — not
+     * TELEPORT_LURE_FILTER (the list, step 217,
+     * which stands across the detail) and not
+     * LURE_MESSAGE (the offer, step 79).
+     * [lureMessagePage] pages four lines at a time.
+     */
+    private var lureMessageFilterQuery: String = ""
+    private var lureMessageFilterDraft: String = ""
+    private var lureMessageFilterCursor: Int = 0
+    private var lureMessagePage: Int = 0
+
+    /**
      * The last lure pixels rendered for the panel + the state
      * they were rendered from (M6, step 47) — loop-thread
      * only, the lure half of the teleport's cache above.
@@ -5612,6 +5642,27 @@ class QuestVrActivity : Activity() {
     private var teleportRequestFilterDraft: String = ""
     private var teleportRequestFilterCursor: Int = 0
     private var teleportRequestFilterPage: Int = 0
+
+    /**
+     * The request-message filter query standing
+     * (step 247) — blank is no filter. One query
+     * for ONE request's message: STANDS across the
+     * keyboard round-trip, paging and answering;
+     * CLEARS on BACK to the list, a fresh request
+     * open, the request leaving the log, list
+     * BACK / fresh list open, chat-panel close
+     * (incl. Exit VR) and fresh login. Draft +
+     * cursor on TELEPORT_REQUEST_MESSAGE_FILTER —
+     * not TELEPORT_REQUEST_FILTER (the list, step
+     * 218, which stands across the detail) and not
+     * REQUEST_MESSAGE (the compose, step 80).
+     * [requestMessagePage] pages four lines at a
+     * time.
+     */
+    private var requestMessageFilterQuery: String = ""
+    private var requestMessageFilterDraft: String = ""
+    private var requestMessageFilterCursor: Int = 0
+    private var requestMessagePage: Int = 0
 
     /**
      * The last request pixels rendered for the panel + the
@@ -7649,6 +7700,8 @@ class QuestVrActivity : Activity() {
                     LoginFormField.TELEPORT_HISTORY_FILTER -> historyFilterDraft
                     LoginFormField.TELEPORT_LURE_FILTER -> lureFilterDraft
                     LoginFormField.TELEPORT_REQUEST_FILTER -> teleportRequestFilterDraft
+                    LoginFormField.TELEPORT_LURE_MESSAGE_FILTER -> lureMessageFilterDraft
+                    LoginFormField.TELEPORT_REQUEST_MESSAGE_FILTER -> requestMessageFilterDraft
                     LoginFormField.GROUP_NOTICES_FILTER -> groupNoticesFilterDraft
                     LoginFormField.GROUP_MEMBERS_FILTER -> groupMembersFilterDraft
                     LoginFormField.OBJECTS_FILTER -> objectsFilterDraft
@@ -7732,6 +7785,8 @@ class QuestVrActivity : Activity() {
                     LoginFormField.TELEPORT_HISTORY_FILTER -> historyFilterCursor
                     LoginFormField.TELEPORT_LURE_FILTER -> lureFilterCursor
                     LoginFormField.TELEPORT_REQUEST_FILTER -> teleportRequestFilterCursor
+                    LoginFormField.TELEPORT_LURE_MESSAGE_FILTER -> lureMessageFilterCursor
+                    LoginFormField.TELEPORT_REQUEST_MESSAGE_FILTER -> requestMessageFilterCursor
                     LoginFormField.GROUP_NOTICES_FILTER -> groupNoticesFilterCursor
                     LoginFormField.GROUP_MEMBERS_FILTER -> groupMembersFilterCursor
                     LoginFormField.OBJECTS_FILTER -> objectsFilterCursor
@@ -10338,14 +10393,37 @@ class QuestVrActivity : Activity() {
             val fromId = requestFromId
             val entry = fromId?.let { teleportRequestLog.entry(it) }
             val state = if (entry != null) {
+                // Message page clamped against the
+                // matched lines, written back (step
+                // 247), so PREV / NEXT dim honestly.
+                val messagePages = teleportMessagePageCount(
+                    teleportMessageFilter(
+                        teleportMessageLines(
+                            entry.text,
+                            teleportMessageMaxChars(
+                                panel.geometry.pixelWidth,
+                                panel.geometry.pixelHeight,
+                            ),
+                        ),
+                        requestMessageFilterQuery,
+                    ),
+                )
+                requestMessagePage = requestMessagePage.coerceIn(0, messagePages - 1)
                 TeleportRequestPanelState(
                     mode = TeleportRequestPanelMode.REQUEST,
                     request = entry,
                     hover = hover,
                     status = requestStatus,
                     statusError = requestStatusError,
+                    messageFilterQuery = requestMessageFilterQuery,
+                    messagePage = requestMessagePage,
                 )
             } else {
+                // The open request left the log under
+                // its message query (step 247): the
+                // query clears with it, never to
+                // narrow the next request opened.
+                if (fromId != null) clearRequestMessageFilter()
                 // Filter narrows before paging (step 218),
                 // page clamped against the live log.
                 val allRequests = teleportRequestLog.listedRequests()
@@ -10390,14 +10468,37 @@ class QuestVrActivity : Activity() {
             val sessionId = lureSessionId
             val entry = sessionId?.let { lureLog.entry(it) }
             val state = if (entry != null) {
+                // Message page clamped against the
+                // matched lines, written back (step
+                // 247), so PREV / NEXT dim honestly.
+                val messagePages = teleportMessagePageCount(
+                    teleportMessageFilter(
+                        teleportMessageLines(
+                            entry.text,
+                            teleportMessageMaxChars(
+                                panel.geometry.pixelWidth,
+                                panel.geometry.pixelHeight,
+                            ),
+                        ),
+                        lureMessageFilterQuery,
+                    ),
+                )
+                lureMessagePage = lureMessagePage.coerceIn(0, messagePages - 1)
                 LurePanelState(
                     mode = LurePanelMode.LURE,
                     lure = entry,
                     hover = hover,
                     status = lureStatus,
                     statusError = lureStatusError,
+                    messageFilterQuery = lureMessageFilterQuery,
+                    messagePage = lureMessagePage,
                 )
             } else {
+                // The open lure left the log under
+                // its message query (step 247): the
+                // query clears with it, never to
+                // narrow the next lure opened.
+                if (sessionId != null) clearLureMessageFilter()
                 // Filter narrows before paging (step 217),
                 // page clamped against the live log.
                 val allLures = lureLog.listedLures()
@@ -16380,17 +16481,63 @@ class QuestVrActivity : Activity() {
         if (requestOpen && keyboardField == null) {
             val fromId = requestFromId
             if (fromId != null) {
-                // One request: YES, NO, BACK.
-                when (TeleportRequestDetailLayout.hitAt(click.u, click.v)) {
+                // One request: YES, NO, BACK, and the
+                // message FILTER / PREV / NEXT (step
+                // 247), live while the request stands.
+                val openRequest = teleportRequestLog.entry(fromId)
+                when (
+                    TeleportRequestDetailLayout.hitAt(
+                        click.u, click.v,
+                        messageFilterVisible = openRequest != null,
+                    )
+                ) {
                     null -> return
                     TeleportRequestDetailHit.Back -> {
-                        // BACK to the request list — the status
-                        // clears with the view.
+                        // BACK to the request list — the
+                        // status and the message query
+                        // clear with the view (step 247).
                         requestFromId = null
                         requestStatus = ""
+                        clearRequestMessageFilter()
                     }
                     TeleportRequestDetailHit.Yes -> answerTeleportRequest(fromId, true)
                     TeleportRequestDetailHit.No -> answerTeleportRequest(fromId, false)
+                    TeleportRequestDetailHit.Filter -> {
+                        when (teleportMessageFilterTap(requestMessageFilterQuery)) {
+                            TeleportMessageFilterTap.OpenKeyboard -> {
+                                requestMessageFilterDraft = ""
+                                requestMessageFilterCursor = 0
+                                this.keyboardField =
+                                    LoginFormField.TELEPORT_REQUEST_MESSAGE_FILTER
+                                keyboard.reset()
+                                requestStatus = "TYPE TEXT"
+                                requestStatusError = false
+                            }
+                            TeleportMessageFilterTap.Clear -> {
+                                clearRequestMessageFilter()
+                                requestStatus = ""
+                                requestStatusError = false
+                            }
+                        }
+                    }
+                    TeleportRequestDetailHit.Prev -> {
+                        if (requestMessagePage > 0) requestMessagePage--
+                    }
+                    TeleportRequestDetailHit.Next -> {
+                        val pages = teleportMessagePageCount(
+                            teleportMessageFilter(
+                                teleportMessageLines(
+                                    openRequest?.text ?: "",
+                                    teleportMessageMaxChars(
+                                        (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelWidth,
+                                        (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelHeight,
+                                    ),
+                                ),
+                                requestMessageFilterQuery,
+                            ),
+                        )
+                        if (requestMessagePage < pages - 1) requestMessagePage++
+                    }
                 }
                 return
             }
@@ -16442,6 +16589,8 @@ class QuestVrActivity : Activity() {
                     teleportRequestFilterDraft = ""
                     teleportRequestFilterCursor = 0
                     teleportRequestFilterPage = 0
+                    // The message query too (step 247).
+                    clearRequestMessageFilter()
                 }
                 is TeleportRequestPanelHit.RequestRow -> {
                     // Resolve against the FILTERED page
@@ -16460,6 +16609,10 @@ class QuestVrActivity : Activity() {
                     // request by request.
                     requestFromId = request.fromId
                     requestStatus = ""
+                    // Fresh request: whole message,
+                    // first page (step 247) — the same
+                    // request reopened starts whole.
+                    clearRequestMessageFilter()
                 }
             }
             return
@@ -16479,17 +16632,64 @@ class QuestVrActivity : Activity() {
         if (lureOpen && keyboardField == null) {
             val sessionId = lureSessionId
             if (sessionId != null) {
-                // One lure: ACCEPT, DECLINE, BACK.
-                when (LureDetailLayout.hitAt(click.u, click.v)) {
+                // One lure: ACCEPT, DECLINE, BACK, and
+                // the message FILTER / PREV / NEXT
+                // (step 247), live while the lure
+                // stands.
+                val openLure = lureLog.entry(sessionId)
+                when (
+                    LureDetailLayout.hitAt(
+                        click.u, click.v,
+                        messageFilterVisible = openLure != null,
+                    )
+                ) {
                     null -> return
                     LureDetailHit.Back -> {
-                        // BACK to the lure list — the status
-                        // clears with the view.
+                        // BACK to the lure list — the
+                        // status and the message query
+                        // clear with the view (step 247).
                         lureSessionId = null
                         lureStatus = ""
+                        clearLureMessageFilter()
                     }
                     LureDetailHit.Accept -> answerLure(sessionId, true)
                     LureDetailHit.Decline -> answerLure(sessionId, false)
+                    LureDetailHit.Filter -> {
+                        when (teleportMessageFilterTap(lureMessageFilterQuery)) {
+                            TeleportMessageFilterTap.OpenKeyboard -> {
+                                lureMessageFilterDraft = ""
+                                lureMessageFilterCursor = 0
+                                this.keyboardField =
+                                    LoginFormField.TELEPORT_LURE_MESSAGE_FILTER
+                                keyboard.reset()
+                                lureStatus = "TYPE TEXT"
+                                lureStatusError = false
+                            }
+                            TeleportMessageFilterTap.Clear -> {
+                                clearLureMessageFilter()
+                                lureStatus = ""
+                                lureStatusError = false
+                            }
+                        }
+                    }
+                    LureDetailHit.Prev -> {
+                        if (lureMessagePage > 0) lureMessagePage--
+                    }
+                    LureDetailHit.Next -> {
+                        val pages = teleportMessagePageCount(
+                            teleportMessageFilter(
+                                teleportMessageLines(
+                                    openLure?.text ?: "",
+                                    teleportMessageMaxChars(
+                                        (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelWidth,
+                                        (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelHeight,
+                                    ),
+                                ),
+                                lureMessageFilterQuery,
+                            ),
+                        )
+                        if (lureMessagePage < pages - 1) lureMessagePage++
+                    }
                 }
                 return
             }
@@ -16539,6 +16739,8 @@ class QuestVrActivity : Activity() {
                     lureFilterDraft = ""
                     lureFilterCursor = 0
                     lureFilterPage = 0
+                    // The message query too (step 247).
+                    clearLureMessageFilter()
                 }
                 is LurePanelHit.LureRow -> {
                     // Resolve against the FILTERED page
@@ -16557,6 +16759,10 @@ class QuestVrActivity : Activity() {
                     // by lure.
                     lureSessionId = lure.sessionId
                     lureStatus = ""
+                    // Fresh lure: whole message, first
+                    // page (step 247) — the same lure
+                    // reopened starts whole.
+                    clearLureMessageFilter()
                 }
             }
             return
@@ -16847,6 +17053,8 @@ class QuestVrActivity : Activity() {
                     lureFilterDraft = ""
                     lureFilterCursor = 0
                     lureFilterPage = 0
+                    // The message query too (step 247).
+                    clearLureMessageFilter()
                 }
                 TeleportPanelItem.REQUESTS -> {
                     // The request view (M6, step 123) — the
@@ -16863,6 +17071,8 @@ class QuestVrActivity : Activity() {
                     teleportRequestFilterDraft = ""
                     teleportRequestFilterCursor = 0
                     teleportRequestFilterPage = 0
+                    // The message query too (step 247).
+                    clearRequestMessageFilter()
                 }
                 TeleportPanelItem.HISTORY -> {
                     // The history picker (M6, step 60) — the
@@ -18526,6 +18736,61 @@ class QuestVrActivity : Activity() {
                         )
                         rolesStatusError = false
                     }
+                    if (keyboardField == LoginFormField.TELEPORT_LURE_MESSAGE_FILTER) {
+                        // DONE applies query (step 247): trimmed,
+                        // blank clears, page 0, status counts
+                        // against the open lure's wrapped
+                        // message (0 OF 0 with no lure or a
+                        // blank message; the label counts
+                        // the same way).
+                        lureMessageFilterQuery =
+                            teleportMessageFilterApply(lureMessageFilterDraft)
+                        lureMessagePage = 0
+                        val wrapped = lureSessionId?.let { lureLog.entry(it) }
+                            ?.let { openLure ->
+                                teleportMessageLines(
+                                    openLure.text,
+                                    teleportMessageMaxChars(
+                                        (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelWidth,
+                                        (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelHeight,
+                                    ),
+                                )
+                            } ?: emptyList()
+                        lureStatus = teleportMessageFilterStatus(
+                            lureMessageFilterQuery,
+                            teleportMessageFilter(wrapped, lureMessageFilterQuery).size,
+                            wrapped.size,
+                        )
+                        lureStatusError = false
+                    }
+                    if (keyboardField == LoginFormField.TELEPORT_REQUEST_MESSAGE_FILTER) {
+                        // DONE applies query (step 247): trimmed,
+                        // blank clears, page 0, status counts
+                        // against the open request's wrapped
+                        // message (0 OF 0 with no request or
+                        // a blank message; the label counts
+                        // the same way).
+                        requestMessageFilterQuery =
+                            teleportMessageFilterApply(requestMessageFilterDraft)
+                        requestMessagePage = 0
+                        val wrapped = requestFromId?.let {
+                            teleportRequestLog.entry(it)
+                        }?.let { openRequest ->
+                            teleportMessageLines(
+                                openRequest.text,
+                                teleportMessageMaxChars(
+                                    (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelWidth,
+                                    (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelHeight,
+                                ),
+                            )
+                        } ?: emptyList()
+                        requestStatus = teleportMessageFilterStatus(
+                            requestMessageFilterQuery,
+                            teleportMessageFilter(wrapped, requestMessageFilterQuery).size,
+                            wrapped.size,
+                        )
+                        requestStatusError = false
+                    }
                     if (keyboardField == LoginFormField.GROUP_MEMBERS_FILTER) {
                         // DONE applies query (step 220): trimmed,
                         // blank clears, page 0, status counts.
@@ -19728,6 +19993,26 @@ class QuestVrActivity : Activity() {
                             result.cursor.coerceAtMost(roleDescriptionFilterDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.TELEPORT_LURE_MESSAGE_FILTER) {
+                        val result = applyKeyboardEdit(
+                            lureMessageFilterDraft, lureMessageFilterCursor, edit,
+                        ) ?: return
+                        lureMessageFilterDraft =
+                            result.text.take(TELEPORT_MESSAGE_FILTER_MAX_LENGTH)
+                        lureMessageFilterCursor =
+                            result.cursor.coerceAtMost(lureMessageFilterDraft.length)
+                        return
+                    }
+                    if (keyboardField == LoginFormField.TELEPORT_REQUEST_MESSAGE_FILTER) {
+                        val result = applyKeyboardEdit(
+                            requestMessageFilterDraft, requestMessageFilterCursor, edit,
+                        ) ?: return
+                        requestMessageFilterDraft =
+                            result.text.take(TELEPORT_MESSAGE_FILTER_MAX_LENGTH)
+                        requestMessageFilterCursor =
+                            result.cursor.coerceAtMost(requestMessageFilterDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.GROUP_MEMBERS_FILTER) {
                         val result = applyKeyboardEdit(
                             groupMembersFilterDraft, groupMembersFilterCursor, edit,
@@ -20427,6 +20712,12 @@ class QuestVrActivity : Activity() {
                 // too (M6 step 246): keyboard opens from
                 // the role detail, never a form tap.
                 LoginFormField.ROLE_DESCRIPTION_FILTER -> {}
+                // TELEPORT LURE / REQUEST MESSAGE
+                // FILTER unreachable here too (M6 step
+                // 247): keyboard opens from the lure /
+                // request detail, never a form tap.
+                LoginFormField.TELEPORT_LURE_MESSAGE_FILTER -> {}
+                LoginFormField.TELEPORT_REQUEST_MESSAGE_FILTER -> {}
                 // GROUP MEMBERS FILTER unreachable here
                 // too (M6 step 220): keyboard opens from
                 // the members-list view, never a form tap.
@@ -25036,6 +25327,22 @@ class QuestVrActivity : Activity() {
         roleDescriptionPage = 0
     }
 
+    /** Clears the lure-message filter (step 247) — query, draft, cursor and message page together, wherever the lure detail's rule says it goes. */
+    private fun clearLureMessageFilter() {
+        lureMessageFilterQuery = ""
+        lureMessageFilterDraft = ""
+        lureMessageFilterCursor = 0
+        lureMessagePage = 0
+    }
+
+    /** Clears the request-message filter (step 247) — query, draft, cursor and message page together, wherever the request detail's rule says it goes. */
+    private fun clearRequestMessageFilter() {
+        requestMessageFilterQuery = ""
+        requestMessageFilterDraft = ""
+        requestMessageFilterCursor = 0
+        requestMessagePage = 0
+    }
+
     /** Clears the dialog message filter (step 243) — query, draft and cursor together, wherever the view's rule says it goes. */
     private fun clearDialogFilter() {
         dialogFilterQuery = ""
@@ -29371,6 +29678,9 @@ class QuestVrActivity : Activity() {
         teleportRequestFilterDraft = ""
         teleportRequestFilterCursor = 0
         teleportRequestFilterPage = 0
+        // Teleport message filters too (step 247).
+        clearLureMessageFilter()
+        clearRequestMessageFilter()
         // The rights arm + editor go with it too (M6 step
         // 88) — a draft never stands while the panel is down.
         friendRightsArmed = false
@@ -29532,6 +29842,8 @@ class QuestVrActivity : Activity() {
         lureOpen = false
         lureSessionId = null
         lureStatus = ""
+        // The lure-message filter too (step 247).
+        clearLureMessageFilter()
         // The teleport-request view goes with it too (M6, step
         // 123) — it is a sub-view of the teleport view, so it
         // closes with the chat panel; the log stands, and the
@@ -29540,6 +29852,8 @@ class QuestVrActivity : Activity() {
         requestOpen = false
         requestFromId = null
         requestStatus = ""
+        // The request-message filter too (step 247).
+        clearRequestMessageFilter()
         // The group-invite view goes with it too (M6, step 51)
         // — it is a sub-view of the group view, so it closes
         // with the chat panel; the log stands, and the wearer
@@ -31942,6 +32256,8 @@ class QuestVrActivity : Activity() {
                         lureFilterDraft = ""
                         lureFilterCursor = 0
                         lureFilterPage = 0
+                        // The lure-message filter too (step 247).
+                        clearLureMessageFilter()
                         // The request log goes with it (M6, step
                         // 123): same fresh-conversation rule — a
                         // request from the old region is not
@@ -31957,6 +32273,8 @@ class QuestVrActivity : Activity() {
                         teleportRequestFilterDraft = ""
                         teleportRequestFilterCursor = 0
                         teleportRequestFilterPage = 0
+                        // The request-message filter too (step 247).
+                        clearRequestMessageFilter()
                         // The follow goes with it (M6, step 124):
                         // same fresh-conversation rule — a follow
                         // after a resident in the old region is not
@@ -32634,6 +32952,10 @@ class QuestVrActivity : Activity() {
                         teleportRequestFilterDraft = ""
                         teleportRequestFilterCursor = 0
                         teleportRequestFilterPage = 0
+                        // Teleport message filters too (step 247):
+                        // old account's queries never narrow new.
+                        clearLureMessageFilter()
+                        clearRequestMessageFilter()
                         // Group-notices filter too (step 219).
                         groupNoticesFilterQuery = ""
                         groupNoticesFilterDraft = ""

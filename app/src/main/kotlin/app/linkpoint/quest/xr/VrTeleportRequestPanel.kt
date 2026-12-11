@@ -52,6 +52,17 @@ import kotlin.math.max
  * same count, so the wearer sees it before opening the
  * panel.
  *
+ * MESSAGE FILTER (M6, step 247 — docs/M6-TELEPORT-
+ * MESSAGE-FILTER.md): the detail used to cap the
+ * request's message at four wrapped lines with no
+ * marker — the lure detail's defect. Now it wraps
+ * whole under its label, pages four lines at a
+ * time and filters by its displayed wrapped
+ * lines, sharing the lure panel's model
+ * ([teleportMessageLines] and friends). The list
+ * filter above is a separate query, and neither
+ * narrows the other's view.
+ *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
 
@@ -256,6 +267,20 @@ data class TeleportRequestPanelState(
     val listPage: Int = 0,
     /** How many pages the (filtered) list runs to (step 218) — at least one. */
     val listPageCount: Int = 1,
+    /**
+     * The message filter query standing (step 247
+     * — docs/M6-TELEPORT-MESSAGE-FILTER.md): blank
+     * is no filter. One query for the open
+     * request's message — the activity clears it
+     * when the detail closes or the request
+     * changes, so it never narrows another
+     * request's text. Detail-only: the list never
+     * passes it, and it is not the list's
+     * [filterQuery] (step 218).
+     */
+    val messageFilterQuery: String = "",
+    /** The message page standing (step 247) — clamped in the renderer and written back by the activity. */
+    val messagePage: Int = 0,
 )
 
 /** One hit of the request list — a request row (by visible index) or BACK. */
@@ -309,7 +334,7 @@ object TeleportRequestPanelLayout {
     }
 }
 
-/** One hit of the request detail — YES, NO, or BACK. */
+/** One hit of the request detail — YES, NO, BACK, FILTER, PREV or NEXT. */
 sealed interface TeleportRequestDetailHit {
     /** YES — answers the open request yes: offers them a teleport (inert once answered). */
     object Yes : TeleportRequestDetailHit
@@ -317,6 +342,23 @@ sealed interface TeleportRequestDetailHit {
     object No : TeleportRequestDetailHit
     /** BACK — returns to the request list. */
     object Back : TeleportRequestDetailHit
+
+    /**
+     * FILTER — opens the keyboard for a message
+     * query, or clears the standing one (step
+     * 247): the lure detail's FILTER on the
+     * MESSAGE label band, narrowing the open
+     * request's wrapped message lines. It draws
+     * only while a request stands, and the hit
+     * lands only then too.
+     */
+    object Filter : TeleportRequestDetailHit
+
+    /** PREV — one message page back (a no-op on the first page, step 247). */
+    object Prev : TeleportRequestDetailHit
+
+    /** NEXT — one message page forward (a no-op on the last page, step 247). */
+    object Next : TeleportRequestDetailHit
 }
 
 /**
@@ -341,6 +383,21 @@ object TeleportRequestDetailLayout {
     val noButton = OfferDetailLayout.declineButton
     /** BACK — centred under the answer row, the form's button rect. */
     val backButton = OfferDetailLayout.backButton
+    /**
+     * FILTER / PREV / NEXT — the message paging
+     * band (step 247): the lure detail's geometry
+     * ([LureDetailLayout.messageFilterButton] and
+     * friends) — y 76..104, the MESSAGE label
+     * band, FILTER x 404..524, PREV x 548..668,
+     * NEXT x 692..812. They draw only while a
+     * request stands; FILTER lit while a query
+     * stands, PREV / NEXT dimmed past either end.
+     */
+    val messageFilterButton = LureDetailLayout.messageFilterButton
+    /** PREV — one message page back (step 247), the label band's middle button. */
+    val messagePrevButton = LureDetailLayout.messagePrevButton
+    /** NEXT — one message page forward (step 247), the label band's right button. */
+    val messageNextButton = LureDetailLayout.messageNextButton
 
     /**
      * The detail hit at a click's UV, or null when the click
@@ -349,9 +406,16 @@ object TeleportRequestDetailLayout {
      * the order is only a guard. A non-finite UV is no hit,
      * never a crash.
      */
-    fun hitAt(u: Float, v: Float): TeleportRequestDetailHit? {
+    fun hitAt(u: Float, v: Float, messageFilterVisible: Boolean = false): TeleportRequestDetailHit? {
         if (!u.isFinite() || !v.isFinite()) return null
         if (backButton.contains(u, v)) return TeleportRequestDetailHit.Back
+        // FILTER / PREV / NEXT (step 247): the label
+        // band's buttons, live exactly while a
+        // request stands — the rects touch no other
+        // hit, so the order is only a guard.
+        if (messageFilterVisible && messageFilterButton.contains(u, v)) return TeleportRequestDetailHit.Filter
+        if (messageFilterVisible && messagePrevButton.contains(u, v)) return TeleportRequestDetailHit.Prev
+        if (messageFilterVisible && messageNextButton.contains(u, v)) return TeleportRequestDetailHit.Next
         if (yesButton.contains(u, v)) return TeleportRequestDetailHit.Yes
         if (noButton.contains(u, v)) return TeleportRequestDetailHit.No
         return null
@@ -375,7 +439,8 @@ object TeleportRequestDetailLayout {
  * finds the unanswered first; or the empty hint when no
  * request exists yet, so an empty log reads as empty, never
  * as a broken panel. REQUEST: the request's details — FROM,
- * MESSAGE (wrapped to the panel's width, four lines at most),
+ * MESSAGE (wrapped whole, paged four lines at a time and
+ * filtered, step 247),
  * and STATUS (PENDING / OFFERED / DECLINED) — with YES and NO
  * side by side and BACK under them; the answer buttons draw
  * teal while the request is unanswered and dimmed once it is
@@ -408,44 +473,112 @@ fun renderTeleportRequestPanelPixels(
             width / 2, (0.039f * height).toInt(), TITLE_TEXT,
         )
         if (request != null) {
-            // The details: FROM, the MESSAGE wrapped to the
-            // panel's width, STATUS — in the log's area. The
-            // message is the grid's own text; a blank message
-            // reads as the sender alone on the list, and here
-            // as "-" — never an invented invitation.
-            val (lx, ly, lw) = intArrayOf(
+            // The details: FROM, the MESSAGE label,
+            // four wrapped message lines, STATUS on
+            // its stable row — seven lines in the
+            // log's area. The message is the grid's
+            // own text, wrapped whole and paged
+            // four lines at a time under its label,
+            // filtered by the standing query (step
+            // 247 — docs/M6-TELEPORT-MESSAGE-
+            // FILTER.md; the view used to cap at
+            // four lines with no marker and the
+            // rest was unreachable). A blank
+            // message reads "-" on the label row
+            // unfiltered and draws no lines below
+            // it; under a query it reads NO
+            // MATCHES like any message with no
+            // matching line. The label carries the
+            // match counts "(m/t)" while a query
+            // stands and the page "(p/n)" while the
+            // text pages, capped to the label space
+            // left of FILTER so counts never run
+            // under the button.
+            val (lx, ly) = intArrayOf(
                 (TeleportRequestDetailLayout.detailArea.x * width).toInt(),
                 (TeleportRequestDetailLayout.detailArea.y * height).toInt(),
-                (TeleportRequestDetailLayout.detailArea.w * width).toInt(),
             )
             val linePitch = pxScale(14, height) * 2
-            val maxChars = max(1, lw / (6 * lineScale))
-            drawText(
-                pixels, width, height, "FROM: ${request.fromName}".take(maxChars),
-                lineScale, lx, ly + (linePitch - 7 * lineScale) / 2, VALUE_TEXT,
+            val maxChars = teleportMessageMaxChars(width, height)
+            val messageWrapped = teleportMessageLines(request.text, maxChars)
+            val messageMatched = teleportMessageFilter(
+                messageWrapped, state.messageFilterQuery,
             )
-            val messageLines = if (request.text.isBlank()) {
-                listOf("MESSAGE: -")
-            } else {
-                val wrapped = wrapDialogMessage(request.text, maxChars)
-                    .take(4)
-                    .mapIndexed { i, line ->
-                        if (i == 0) "MESSAGE: $line" else line
-                    }
-                if (wrapped.isEmpty()) listOf("MESSAGE: -") else wrapped
+            val messagePages = teleportMessagePageCount(messageMatched)
+            val messageLabel = teleportMessageLabel(
+                state.messageFilterQuery,
+                messageMatched.size, messageWrapped.size,
+                state.messagePage, messagePages,
+            )
+            val messageLabelMaxChars = max(
+                1,
+                ((TeleportRequestDetailLayout.messageFilterButton.x * width).toInt() - lx) /
+                    (6 * lineScale),
+            )
+            val messageLines = when {
+                request.text.isBlank() &&
+                    state.messageFilterQuery.isBlank() -> emptyList()
+                state.messageFilterQuery.isNotBlank() &&
+                    messageMatched.isEmpty() -> listOf("NO MATCHES")
+                else -> teleportMessagePageLines(messageMatched, state.messagePage)
             }
-            messageLines.forEachIndexed { i, line ->
-                val y = ly + (i + 1) * linePitch + (linePitch - 7 * lineScale) / 2
+            val lines = listOf(
+                "FROM: ${request.fromName}".take(maxChars),
+                (if (request.text.isBlank() &&
+                    state.messageFilterQuery.isBlank()
+                ) {
+                    "$messageLabel -"
+                } else {
+                    messageLabel
+                }).take(messageLabelMaxChars),
+            ) + messageLines.map { it.take(maxChars) } +
+                List(TELEPORT_MESSAGE_MAX_LINES - messageLines.size) { "" } +
+                listOf("STATUS: ${request.answer}".take(maxChars))
+            lines.forEachIndexed { i, line ->
+                if (line.isEmpty()) return@forEachIndexed
+                val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
                 drawText(
-                    pixels, width, height, line.take(maxChars),
+                    pixels, width, height, line,
                     lineScale, lx, y, VALUE_TEXT,
                 )
             }
-            val statusY = ly + (messageLines.size + 1) * linePitch +
-                (linePitch - 7 * lineScale) / 2
-            drawText(
-                pixels, width, height, "STATUS: ${request.answer}".take(maxChars),
-                lineScale, lx, statusY, VALUE_TEXT,
+            // FILTER / PREV / NEXT — the label
+            // band's buttons (step 247), drawn while
+            // a request stands: FILTER lit while a
+            // query stands, PREV / NEXT dimmed past
+            // either end of the matched pages, the
+            // list footer's idiom.
+            fun drawMessageButton(rect: PanelRect, label: String, lit: Boolean, dimmed: Boolean) {
+                val (gx, gy, gw, gh) = intArrayOf(
+                    (rect.x * width).toInt(), (rect.y * height).toInt(),
+                    (rect.w * width).toInt(), (rect.h * height).toInt(),
+                )
+                val hovered = !dimmed &&
+                    (state.hover?.let { rect.contains(it.u, it.v) } ?: false)
+                val fill = when {
+                    dimmed -> BUTTON_FILL_BUSY
+                    lit || hovered -> BUTTON_FILL_HOVER
+                    else -> BUTTON_FILL
+                }
+                fillRect(pixels, width, height, gx, gy, gw, gh, fill)
+                if (hovered) {
+                    drawRectOutline(pixels, width, height, gx, gy, gw, gh, pxScale(2, height), HOVER_OUTLINE)
+                }
+                val labelY = gy + (gh - 7 * valueScale) / 2
+                drawTextCentred(pixels, width, height, label, valueScale, gx + gw / 2, labelY, BUTTON_TEXT)
+            }
+            val clampedMessagePage = state.messagePage.coerceIn(0, messagePages - 1)
+            drawMessageButton(
+                TeleportRequestDetailLayout.messageFilterButton, "FILTER",
+                lit = state.messageFilterQuery.isNotBlank(), dimmed = false,
+            )
+            drawMessageButton(
+                TeleportRequestDetailLayout.messagePrevButton, "PREV",
+                lit = false, dimmed = clampedMessagePage <= 0,
+            )
+            drawMessageButton(
+                TeleportRequestDetailLayout.messageNextButton, "NEXT",
+                lit = false, dimmed = clampedMessagePage >= messagePages - 1,
             )
             // YES / NO: teal while the request waits for an
             // answer, dimmed once it is answered — an

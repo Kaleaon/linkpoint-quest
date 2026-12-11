@@ -47,6 +47,20 @@ import kotlin.math.max
  * and the teleport view's LURES badge is the same count, so
  * the wearer sees it before opening the panel.
  *
+ * MESSAGE FILTER (M6, step 247 — docs/M6-TELEPORT-
+ * MESSAGE-FILTER.md): the detail used to cap the
+ * lure's message at four wrapped lines with no
+ * marker — a message with more wrapped lines
+ * (explicit breaks, short lines) lost its tail
+ * unreachable. Now it wraps whole under its label,
+ * pages four lines at a time and filters by its
+ * displayed wrapped lines, the role description's
+ * shape (step 246); the request detail shares the
+ * model ([teleportMessageLines] and friends,
+ * defined here). The list filter above is a
+ * separate query, and neither narrows the other's
+ * view.
+ *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
 
@@ -197,6 +211,132 @@ fun lureTitle(
     return "TELEPORT LURES$count$paging"
 }
 
+
+/** How many wrapped message lines one detail page shows (step 247): the detail used to cap the message here with no marker and the rest was unreachable; now it pages whole, four lines a page, and filters. */
+const val TELEPORT_MESSAGE_MAX_LINES: Int = 4
+
+/**
+ * The message wrapped for a teleport detail, whole
+ * (step 247 — docs/M6-TELEPORT-MESSAGE-FILTER.md):
+ * word-wrapped ([wrapDialogMessage]), no cap — the
+ * panel pages it [TELEPORT_MESSAGE_MAX_LINES] lines
+ * at a time under its label, so a message with more
+ * than four wrapped lines (explicit breaks, short
+ * lines) is readable to its end. A blank message
+ * wraps to nothing — the panel draws "MESSAGE: -"
+ * for it, unfiltered. Shared by the lure detail
+ * and the request detail, whose messages are the
+ * same shape.
+ */
+fun teleportMessageLines(text: String, maxChars: Int): List<String> =
+    if (text.isBlank()) emptyList()
+    else wrapDialogMessage(text, maxChars)
+
+/**
+ * How many characters one message line holds at
+ * this panel size (step 247) — the one definition
+ * the renderers draw with and the activity clamps /
+ * counts with. The lure and request detail areas
+ * are the same rect, so one width serves both.
+ */
+fun teleportMessageMaxChars(width: Int, height: Int): Int {
+    val lineScale = pxScale(2, height)
+    val lw = (LureDetailLayout.detailArea.w * width).toInt()
+    return maxOf(1, lw / (6 * lineScale))
+}
+
+/** The longest teleport-message-filter query the keyboard takes (step 247): the readers' cap. */
+const val TELEPORT_MESSAGE_FILTER_MAX_LENGTH: Int = 63
+
+/**
+ * The wrapped message lines narrowed to [query]
+ * (step 247): the role-description filter (step
+ * 246) over a teleport message. A blank query is
+ * the identity — every wrapped line, order
+ * untouched. Otherwise the query is trimmed and
+ * matched case-insensitively as a substring of
+ * each displayed wrapped line alone, never
+ * concatenated, so a phrase split across a wrap
+ * boundary does not match. The FROM / STATUS rows
+ * are not message lines, never haystacks; the
+ * sender and session ids never are either; the
+ * wrap never changes under a query. Purely local:
+ * no wire, no re-fetch.
+ */
+fun teleportMessageFilter(lines: List<String>, query: String): List<String> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return lines
+    return lines.filter { it.contains(needle, ignoreCase = true) }
+}
+
+/** What a tap on a detail's message FILTER button means (step 247). */
+sealed interface TeleportMessageFilterTap {
+    /** No query stands — open the keyboard for one. */
+    object OpenKeyboard : TeleportMessageFilterTap
+    /** A query stands — the tap clears it, the readers' toggle shape. */
+    object Clear : TeleportMessageFilterTap
+}
+
+/** One FILTER tap, gated (step 247) — blank DONE clears the same way ([teleportMessageFilterApply]). */
+fun teleportMessageFilterTap(query: String): TeleportMessageFilterTap =
+    if (query.isBlank()) TeleportMessageFilterTap.OpenKeyboard
+    else TeleportMessageFilterTap.Clear
+
+/**
+ * The query a keyboard DONE applies (step 247):
+ * the draft trimmed, capped at
+ * [TELEPORT_MESSAGE_FILTER_MAX_LENGTH] — a blank
+ * draft applies blank, which is the clear.
+ */
+fun teleportMessageFilterApply(draft: String): String =
+    draft.trim().take(TELEPORT_MESSAGE_FILTER_MAX_LENGTH)
+
+/**
+ * The status line when a filter applies (step
+ * 247) — the query and the match count against
+ * the whole wrapped message; a blank query reads
+ * empty.
+ */
+fun teleportMessageFilterStatus(query: String, matched: Int, total: Int): String =
+    if (query.isBlank()) "" else "FILTER \"$query\": $matched OF $total"
+
+/**
+ * How many pages a wrapped message runs to, at
+ * [TELEPORT_MESSAGE_MAX_LINES] lines a page — at
+ * least one, so a short message is one page.
+ */
+fun teleportMessagePageCount(lines: List<String>): Int =
+    maxOf(1, (lines.size + TELEPORT_MESSAGE_MAX_LINES - 1) / TELEPORT_MESSAGE_MAX_LINES)
+
+/** The message lines one page shows — clamped to the first / last page. */
+fun teleportMessagePageLines(lines: List<String>, page: Int): List<String> {
+    val pages = teleportMessagePageCount(lines)
+    val p = page.coerceIn(0, pages - 1)
+    return lines.drop(p * TELEPORT_MESSAGE_MAX_LINES).take(TELEPORT_MESSAGE_MAX_LINES)
+}
+
+/**
+ * The MESSAGE label (step 247): "MESSAGE:" with
+ * the match counts "(m/t)" first while a query
+ * stands, then the message page "(p/n)" when the
+ * text pages — the readers' title shape, on the
+ * label row left of the FILTER button. A blank
+ * message unfiltered is the renderer's dash,
+ * never this label's.
+ */
+fun teleportMessageLabel(
+    query: String,
+    matched: Int,
+    total: Int,
+    page: Int,
+    pageCount: Int,
+): String {
+    val pages = maxOf(1, pageCount)
+    val counts = if (query.isNotBlank()) " ($matched/$total)" else ""
+    val paging = if (pages > 1) " (${page.coerceIn(0, pages - 1) + 1}/$pages)" else ""
+    return "MESSAGE:$counts$paging"
+}
+
 /** Which lure view the panel shows — the lure list, or one lure. */
 enum class LurePanelMode {
     LIST,
@@ -239,6 +379,20 @@ data class LurePanelState(
     val listPage: Int = 0,
     /** How many pages the (filtered) list runs to (step 217) — at least one. */
     val listPageCount: Int = 1,
+    /**
+     * The message filter query standing (step 247
+     * — docs/M6-TELEPORT-MESSAGE-FILTER.md): blank
+     * is no filter. One query for the open lure's
+     * message — the activity clears it when the
+     * detail closes or the lure changes, so it
+     * never narrows another lure's text.
+     * Detail-only: the list never passes it, and
+     * it is not the list's [filterQuery] (step
+     * 217).
+     */
+    val messageFilterQuery: String = "",
+    /** The message page standing (step 247) — clamped in the renderer and written back by the activity. */
+    val messagePage: Int = 0,
 )
 
 /** One hit of the lure list — a lure row (by visible index) or BACK. */
@@ -290,7 +444,7 @@ object LurePanelLayout {
     }
 }
 
-/** One hit of the lure detail — ACCEPT, DECLINE, or BACK. */
+/** One hit of the lure detail — ACCEPT, DECLINE, BACK, FILTER, PREV or NEXT. */
 sealed interface LureDetailHit {
     /** ACCEPT — answers the open lure yes (inert once answered). */
     object Accept : LureDetailHit
@@ -298,6 +452,23 @@ sealed interface LureDetailHit {
     object Decline : LureDetailHit
     /** BACK — returns to the lure list. */
     object Back : LureDetailHit
+
+    /**
+     * FILTER — opens the keyboard for a message
+     * query, or clears the standing one (step
+     * 247): the role detail's FILTER (step 246) on
+     * the MESSAGE label band, narrowing the open
+     * lure's wrapped message lines. It draws only
+     * while a lure stands, and the hit lands only
+     * then too.
+     */
+    object Filter : LureDetailHit
+
+    /** PREV — one message page back (a no-op on the first page, step 247). */
+    object Prev : LureDetailHit
+
+    /** NEXT — one message page forward (a no-op on the last page, step 247). */
+    object Next : LureDetailHit
 }
 
 /**
@@ -322,6 +493,29 @@ object LureDetailLayout {
     val declineButton = OfferDetailLayout.declineButton
     /** BACK — centred under the answer row, the form's button rect. */
     val backButton = OfferDetailLayout.backButton
+    /**
+     * FILTER / PREV / NEXT — the message paging
+     * band (step 247 — docs/M6-TELEPORT-MESSAGE-
+     * FILTER.md): every lower band is spoken for
+     * (ACCEPT / DECLINE, BACK, the status line),
+     * so the three ride the MESSAGE label band
+     * itself — y 76..104 at the default panel
+     * size, the label row between FROM (ending
+     * y 76) and the message lines (starting
+     * y 104), 28 px tall, the row's own pitch.
+     * FILTER x 404..524, PREV x 548..668, NEXT
+     * x 692..812 — the role label band's x
+     * geometry (step 246), and the label with its
+     * counts keeps x 48..380 left of FILTER. They
+     * draw only while a lure stands; FILTER lit
+     * while a query stands, PREV / NEXT dimmed
+     * past either end.
+     */
+    val messageFilterButton = PanelRect(0.3945f, 0.1484f, 0.1172f, 0.0547f)
+    /** PREV — one message page back (step 247), the label band's middle button. */
+    val messagePrevButton = PanelRect(0.5352f, 0.1484f, 0.1172f, 0.0547f)
+    /** NEXT — one message page forward (step 247), the label band's right button. */
+    val messageNextButton = PanelRect(0.6758f, 0.1484f, 0.1172f, 0.0547f)
 
     /**
      * The detail hit at a click's UV, or null when the click
@@ -330,9 +524,18 @@ object LureDetailLayout {
      * the order is only a guard. A non-finite UV is no hit,
      * never a crash.
      */
-    fun hitAt(u: Float, v: Float): LureDetailHit? {
+    fun hitAt(u: Float, v: Float, messageFilterVisible: Boolean = false): LureDetailHit? {
         if (!u.isFinite() || !v.isFinite()) return null
         if (backButton.contains(u, v)) return LureDetailHit.Back
+        // FILTER / PREV / NEXT (step 247): the label
+        // band's buttons, live exactly while a lure
+        // stands — the rects touch no other hit (the
+        // FROM row ends where they begin, the
+        // message lines start where they end), so
+        // the order is only a guard.
+        if (messageFilterVisible && messageFilterButton.contains(u, v)) return LureDetailHit.Filter
+        if (messageFilterVisible && messagePrevButton.contains(u, v)) return LureDetailHit.Prev
+        if (messageFilterVisible && messageNextButton.contains(u, v)) return LureDetailHit.Next
         if (acceptButton.contains(u, v)) return LureDetailHit.Accept
         if (declineButton.contains(u, v)) return LureDetailHit.Decline
         return null
@@ -355,7 +558,8 @@ object LureDetailLayout {
  * finds the unanswered first; or the empty hint when no
  * lure exists yet, so an empty log reads as empty, never as
  * a broken panel. LURE: the lure's details — FROM, MESSAGE
- * (wrapped to the panel's width, four lines at most), and
+ * (wrapped whole, paged four lines at a time and
+ * filtered, step 247), and
  * STATUS (PENDING / ACCEPTED / DECLINED) — with ACCEPT and
  * DECLINE side by side and BACK under them; the answer
  * buttons draw teal while the lure is unanswered and dimmed
@@ -388,44 +592,112 @@ fun renderTeleportLurePanelPixels(
             width / 2, (0.039f * height).toInt(), TITLE_TEXT,
         )
         if (lure != null) {
-            // The details: FROM, the MESSAGE wrapped to the
-            // panel's width, STATUS — in the log's area. The
-            // message is the grid's own text; a blank message
-            // reads as the sender alone on the list, and here
-            // as "-" — never an invented invitation.
-            val (lx, ly, lw) = intArrayOf(
+            // The details: FROM, the MESSAGE label,
+            // four wrapped message lines, STATUS on
+            // its stable row — seven lines in the
+            // log's area. The message is the grid's
+            // own text, wrapped whole and paged
+            // four lines at a time under its label,
+            // filtered by the standing query (step
+            // 247 — docs/M6-TELEPORT-MESSAGE-
+            // FILTER.md; the view used to cap at
+            // four lines with no marker and the
+            // rest was unreachable). A blank
+            // message reads "-" on the label row
+            // unfiltered and draws no lines below
+            // it; under a query it reads NO
+            // MATCHES like any message with no
+            // matching line. The label carries the
+            // match counts "(m/t)" while a query
+            // stands and the page "(p/n)" while the
+            // text pages, capped to the label space
+            // left of FILTER so counts never run
+            // under the button.
+            val (lx, ly) = intArrayOf(
                 (LureDetailLayout.detailArea.x * width).toInt(),
                 (LureDetailLayout.detailArea.y * height).toInt(),
-                (LureDetailLayout.detailArea.w * width).toInt(),
             )
             val linePitch = pxScale(14, height) * 2
-            val maxChars = max(1, lw / (6 * lineScale))
-            drawText(
-                pixels, width, height, "FROM: ${lure.fromName}".take(maxChars),
-                lineScale, lx, ly + (linePitch - 7 * lineScale) / 2, VALUE_TEXT,
+            val maxChars = teleportMessageMaxChars(width, height)
+            val messageWrapped = teleportMessageLines(lure.text, maxChars)
+            val messageMatched = teleportMessageFilter(
+                messageWrapped, state.messageFilterQuery,
             )
-            val messageLines = if (lure.text.isBlank()) {
-                listOf("MESSAGE: -")
-            } else {
-                val wrapped = wrapDialogMessage(lure.text, maxChars)
-                    .take(4)
-                    .mapIndexed { i, line ->
-                        if (i == 0) "MESSAGE: $line" else line
-                    }
-                if (wrapped.isEmpty()) listOf("MESSAGE: -") else wrapped
+            val messagePages = teleportMessagePageCount(messageMatched)
+            val messageLabel = teleportMessageLabel(
+                state.messageFilterQuery,
+                messageMatched.size, messageWrapped.size,
+                state.messagePage, messagePages,
+            )
+            val messageLabelMaxChars = max(
+                1,
+                ((LureDetailLayout.messageFilterButton.x * width).toInt() - lx) /
+                    (6 * lineScale),
+            )
+            val messageLines = when {
+                lure.text.isBlank() &&
+                    state.messageFilterQuery.isBlank() -> emptyList()
+                state.messageFilterQuery.isNotBlank() &&
+                    messageMatched.isEmpty() -> listOf("NO MATCHES")
+                else -> teleportMessagePageLines(messageMatched, state.messagePage)
             }
-            messageLines.forEachIndexed { i, line ->
-                val y = ly + (i + 1) * linePitch + (linePitch - 7 * lineScale) / 2
+            val lines = listOf(
+                "FROM: ${lure.fromName}".take(maxChars),
+                (if (lure.text.isBlank() &&
+                    state.messageFilterQuery.isBlank()
+                ) {
+                    "$messageLabel -"
+                } else {
+                    messageLabel
+                }).take(messageLabelMaxChars),
+            ) + messageLines.map { it.take(maxChars) } +
+                List(TELEPORT_MESSAGE_MAX_LINES - messageLines.size) { "" } +
+                listOf("STATUS: ${lure.answer}".take(maxChars))
+            lines.forEachIndexed { i, line ->
+                if (line.isEmpty()) return@forEachIndexed
+                val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
                 drawText(
-                    pixels, width, height, line.take(maxChars),
+                    pixels, width, height, line,
                     lineScale, lx, y, VALUE_TEXT,
                 )
             }
-            val statusY = ly + (messageLines.size + 1) * linePitch +
-                (linePitch - 7 * lineScale) / 2
-            drawText(
-                pixels, width, height, "STATUS: ${lure.answer}".take(maxChars),
-                lineScale, lx, statusY, VALUE_TEXT,
+            // FILTER / PREV / NEXT — the label
+            // band's buttons (step 247), drawn while
+            // a lure stands: FILTER lit while a
+            // query stands, PREV / NEXT dimmed past
+            // either end of the matched pages, the
+            // list footer's idiom.
+            fun drawMessageButton(rect: PanelRect, label: String, lit: Boolean, dimmed: Boolean) {
+                val (gx, gy, gw, gh) = intArrayOf(
+                    (rect.x * width).toInt(), (rect.y * height).toInt(),
+                    (rect.w * width).toInt(), (rect.h * height).toInt(),
+                )
+                val hovered = !dimmed &&
+                    (state.hover?.let { rect.contains(it.u, it.v) } ?: false)
+                val fill = when {
+                    dimmed -> BUTTON_FILL_BUSY
+                    lit || hovered -> BUTTON_FILL_HOVER
+                    else -> BUTTON_FILL
+                }
+                fillRect(pixels, width, height, gx, gy, gw, gh, fill)
+                if (hovered) {
+                    drawRectOutline(pixels, width, height, gx, gy, gw, gh, pxScale(2, height), HOVER_OUTLINE)
+                }
+                val labelY = gy + (gh - 7 * valueScale) / 2
+                drawTextCentred(pixels, width, height, label, valueScale, gx + gw / 2, labelY, BUTTON_TEXT)
+            }
+            val clampedMessagePage = state.messagePage.coerceIn(0, messagePages - 1)
+            drawMessageButton(
+                LureDetailLayout.messageFilterButton, "FILTER",
+                lit = state.messageFilterQuery.isNotBlank(), dimmed = false,
+            )
+            drawMessageButton(
+                LureDetailLayout.messagePrevButton, "PREV",
+                lit = false, dimmed = clampedMessagePage <= 0,
+            )
+            drawMessageButton(
+                LureDetailLayout.messageNextButton, "NEXT",
+                lit = false, dimmed = clampedMessagePage >= messagePages - 1,
             )
             // ACCEPT / DECLINE: teal while the lure waits for
             // an answer, dimmed once it is answered — an

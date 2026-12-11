@@ -1672,6 +1672,18 @@ import app.linkpoint.quest.xr.powerLinesPageCount
 import app.linkpoint.quest.xr.powerLinesPageRows
 import app.linkpoint.quest.xr.roleAssignLine
 import app.linkpoint.quest.xr.roleDescriptionLines
+import app.linkpoint.quest.xr.TELEPORT_MESSAGE_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.TELEPORT_MESSAGE_MAX_LINES
+import app.linkpoint.quest.xr.TeleportMessageFilterTap
+import app.linkpoint.quest.xr.teleportMessageFilter
+import app.linkpoint.quest.xr.teleportMessageFilterApply
+import app.linkpoint.quest.xr.teleportMessageFilterStatus
+import app.linkpoint.quest.xr.teleportMessageFilterTap
+import app.linkpoint.quest.xr.teleportMessageLabel
+import app.linkpoint.quest.xr.teleportMessageLines
+import app.linkpoint.quest.xr.teleportMessageMaxChars
+import app.linkpoint.quest.xr.teleportMessagePageCount
+import app.linkpoint.quest.xr.teleportMessagePageLines
 import app.linkpoint.quest.xr.GROUP_ROLE_DESCRIPTION_MAX_LINES
 import app.linkpoint.quest.xr.ROLE_DESCRIPTION_FILTER_MAX_LENGTH
 import app.linkpoint.quest.xr.RoleDescriptionFilterTap
@@ -51627,6 +51639,175 @@ fun main(args: Array<String>) {
         )
         val filterOffset = ((0.206f * 512).toInt() * 1024 + (0.405f * 1024).toInt()) * 4
         val prevOffset = ((0.206f * 512).toInt() * 1024 + (0.545f * 1024).toInt()) * 4
+        !lit.copyOfRange(filterOffset, filterOffset + 4)
+            .contentEquals(plain.copyOfRange(filterOffset, filterOffset + 4)) &&
+            !page2.copyOfRange(prevOffset, prevOffset + 4)
+                .contentEquals(plain.copyOfRange(prevOffset, prevOffset + 4)) &&
+            !page2.contentEquals(plain)
+    }
+
+    // --- 301. M6, page and filter a teleport
+    // message by its displayed wrapped lines,
+    // step 247 (docs/M6-TELEPORT-MESSAGE-
+    // FILTER.md). Survey: both teleport details
+    // (lure + request) capped the message at four
+    // wrapped lines with no marker — a message
+    // with more wrapped lines lost its tail
+    // unreachable, the role description's defect
+    // (246). Now both wrap whole under the label,
+    // FILTER / PREV / NEXT on the label band, one
+    // shared model; one query per open entry,
+    // distinct from the list filters (217/218).
+    check("teleport message filter matches wrapped lines, blank is identity, order kept") {
+        val lines = listOf("Meet at the red chair", "Blue table duty", "CHAIR rental terms", "Lamp")
+        teleportMessageFilter(lines, "") == lines &&
+            teleportMessageFilter(lines, "  ") == lines &&
+            teleportMessageFilter(lines, " chair ") == listOf(lines[0], lines[2]) &&
+            teleportMessageFilter(lines, "BLUE") == listOf(lines[1]) &&
+            teleportMessageFilter(lines, "nowhere").isEmpty()
+    }
+    check("teleport message filter never matches across a wrap boundary") {
+        val lines = listOf("the red", "chair waits")
+        teleportMessageFilter(lines, "redchair").isEmpty() &&
+            teleportMessageFilter(lines, "red chair").isEmpty() &&
+            teleportMessageFilter(lines, "chair") == listOf(lines[1])
+    }
+    check("teleport message filter tap toggles, DONE trims and caps, status words") {
+        teleportMessageFilterTap("") == TeleportMessageFilterTap.OpenKeyboard &&
+            teleportMessageFilterTap("chair") == TeleportMessageFilterTap.Clear &&
+            teleportMessageFilterApply("  chair  ") == "chair" &&
+            teleportMessageFilterApply("   ") == "" &&
+            teleportMessageFilterApply("x".repeat(80)).length == TELEPORT_MESSAGE_FILTER_MAX_LENGTH &&
+            TELEPORT_MESSAGE_FILTER_MAX_LENGTH == 63 &&
+            teleportMessageFilterStatus("chair", 2, 4) == "FILTER \"chair\": 2 OF 4" &&
+            teleportMessageFilterStatus("", 4, 4) == ""
+    }
+    check("teleport message labels count matches, then the page") {
+        teleportMessageLabel("", 2, 2, 0, 1) == "MESSAGE:" &&
+            teleportMessageLabel("", 5, 5, 1, 2) == "MESSAGE: (2/2)" &&
+            teleportMessageLabel("chair", 2, 4, 0, 1) == "MESSAGE: (2/4)" &&
+            teleportMessageLabel("chair", 3, 4, 1, 2) == "MESSAGE: (3/4) (2/2)" &&
+            teleportMessageLabel("nowhere", 0, 4, 0, 1) == "MESSAGE: (0/4)"
+    }
+    check("lure FILTER/PREV/NEXT label band, no hit collisions, gated on a lure") {
+        LureDetailLayout.messageFilterButton == PanelRect(0.3945f, 0.1484f, 0.1172f, 0.0547f) &&
+            LureDetailLayout.messagePrevButton == PanelRect(0.5352f, 0.1484f, 0.1172f, 0.0547f) &&
+            LureDetailLayout.messageNextButton == PanelRect(0.6758f, 0.1484f, 0.1172f, 0.0547f) &&
+            LureDetailLayout.hitAt(0.4531f, 0.1758f, messageFilterVisible = true) == LureDetailHit.Filter &&
+            LureDetailLayout.hitAt(0.5938f, 0.1758f, messageFilterVisible = true) == LureDetailHit.Prev &&
+            LureDetailLayout.hitAt(0.7344f, 0.1758f, messageFilterVisible = true) == LureDetailHit.Next &&
+            LureDetailLayout.hitAt(0.4531f, 0.1758f) == null &&
+            LureDetailLayout.hitAt(0.2618f, 0.6758f, messageFilterVisible = true) == LureDetailHit.Accept &&
+            LureDetailLayout.hitAt(0.5f, 0.8086f, messageFilterVisible = true) == LureDetailHit.Back &&
+            LureDetailLayout.hitAt(0.10f, 0.1758f, messageFilterVisible = true) == null
+    }
+    check("request FILTER/PREV/NEXT label band shares lure geometry, gated on a request") {
+        TeleportRequestDetailLayout.messageFilterButton == LureDetailLayout.messageFilterButton &&
+            TeleportRequestDetailLayout.messagePrevButton == LureDetailLayout.messagePrevButton &&
+            TeleportRequestDetailLayout.messageNextButton == LureDetailLayout.messageNextButton &&
+            TeleportRequestDetailLayout.hitAt(0.4531f, 0.1758f, messageFilterVisible = true) == TeleportRequestDetailHit.Filter &&
+            TeleportRequestDetailLayout.hitAt(0.5938f, 0.1758f, messageFilterVisible = true) == TeleportRequestDetailHit.Prev &&
+            TeleportRequestDetailLayout.hitAt(0.7344f, 0.1758f, messageFilterVisible = true) == TeleportRequestDetailHit.Next &&
+            TeleportRequestDetailLayout.hitAt(0.4531f, 0.1758f) == null &&
+            TeleportRequestDetailLayout.hitAt(0.2618f, 0.6758f, messageFilterVisible = true) == TeleportRequestDetailHit.Yes &&
+            TeleportRequestDetailLayout.hitAt(0.5f, 0.8086f, messageFilterVisible = true) == TeleportRequestDetailHit.Back
+    }
+    check("teleport message FILTER fields are zero-rect FILTER fields outside the form") {
+        LoginFormLayout.rect(LoginFormField.TELEPORT_LURE_MESSAGE_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormLayout.rect(LoginFormField.TELEPORT_REQUEST_MESSAGE_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.TELEPORT_LURE_MESSAGE_FILTER !in LoginFormLayout.formFields &&
+            LoginFormField.TELEPORT_REQUEST_MESSAGE_FILTER !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.TELEPORT_LURE_MESSAGE_FILTER) == "FILTER" &&
+            LoginFormLayout.label(LoginFormField.TELEPORT_REQUEST_MESSAGE_FILTER) == "FILTER" &&
+            LoginFormField.TELEPORT_LURE_MESSAGE_FILTER != LoginFormField.TELEPORT_LURE_FILTER &&
+            LoginFormField.TELEPORT_REQUEST_MESSAGE_FILTER != LoginFormField.TELEPORT_REQUEST_FILTER &&
+            LoginFormField.TELEPORT_LURE_MESSAGE_FILTER != LoginFormField.TELEPORT_REQUEST_MESSAGE_FILTER
+    }
+    check("teleport message pages whole past the old four-line cut, blank stays empty") {
+        val text = (1..9).joinToString("\n") { "line $it of the message" }
+        val wrapped = teleportMessageLines(text, 77)
+        wrapped.size == 9 &&
+            teleportMessagePageCount(wrapped) == 3 &&
+            teleportMessagePageLines(wrapped, 0).size == TELEPORT_MESSAGE_MAX_LINES &&
+            teleportMessagePageLines(wrapped, 2) == listOf("line 9 of the message") &&
+            teleportMessagePageLines(wrapped, 99) == teleportMessagePageLines(wrapped, 2) &&
+            teleportMessageLines("  ", 77).isEmpty() &&
+            teleportMessageMaxChars(1024, 512) > 0
+    }
+    check("filtered teleport message lines page the matches") {
+        val lines = (1..10).map { if (it % 2 == 0) "chair $it" else "table $it" }
+        val matched = teleportMessageFilter(lines, "chair")
+        matched.size == 5 &&
+            teleportMessagePageCount(matched) == 2 &&
+            teleportMessagePageLines(matched, 0).size == 4 &&
+            teleportMessagePageLines(matched, 1) == listOf("chair 10")
+    }
+    check("lure render NO MATCHES differs from unfiltered, match and blank") {
+        val lure = TeleportLureEntry(
+            UUID(0, 2471), UUID(0, 2472), "Pyn",
+            "Pick a chair or a table for the hall.",
+        )
+        val plain = renderTeleportLurePanelPixels(
+            LurePanelState(mode = LurePanelMode.LURE, lure = lure), 1024, 512,
+        )
+        val match = renderTeleportLurePanelPixels(
+            LurePanelState(
+                mode = LurePanelMode.LURE, lure = lure,
+                messageFilterQuery = "chair",
+            ),
+            1024, 512,
+        )
+        val noMatch = renderTeleportLurePanelPixels(
+            LurePanelState(
+                mode = LurePanelMode.LURE, lure = lure,
+                messageFilterQuery = "nowhere",
+            ),
+            1024, 512,
+        )
+        val blank = renderTeleportLurePanelPixels(
+            LurePanelState(
+                mode = LurePanelMode.LURE, lure = lure.copy(text = ""),
+                messageFilterQuery = "nowhere",
+            ),
+            1024, 512,
+        )
+        val blankPlain = renderTeleportLurePanelPixels(
+            LurePanelState(
+                mode = LurePanelMode.LURE, lure = lure.copy(text = ""),
+            ),
+            1024, 512,
+        )
+        !match.contentEquals(plain) &&
+            !noMatch.contentEquals(plain) &&
+            !noMatch.contentEquals(match) &&
+            !blank.contentEquals(noMatch) &&
+            !blankPlain.contentEquals(blank)
+    }
+    check("request FILTER draws lit under a query, PREV dimmed on the first message page") {
+        val text = (1..9).joinToString("\n") { "line $it of the message" }
+        val request = TeleportRequestEntry(UUID(0, 2473), "Pyn", text)
+        val plain = renderTeleportRequestPanelPixels(
+            TeleportRequestPanelState(
+                mode = TeleportRequestPanelMode.REQUEST, request = request,
+            ),
+            1024, 512,
+        )
+        val lit = renderTeleportRequestPanelPixels(
+            TeleportRequestPanelState(
+                mode = TeleportRequestPanelMode.REQUEST, request = request,
+                messageFilterQuery = "line",
+            ),
+            1024, 512,
+        )
+        val page2 = renderTeleportRequestPanelPixels(
+            TeleportRequestPanelState(
+                mode = TeleportRequestPanelMode.REQUEST, request = request,
+                messagePage = 1,
+            ),
+            1024, 512,
+        )
+        val filterOffset = ((0.152f * 512).toInt() * 1024 + (0.405f * 1024).toInt()) * 4
+        val prevOffset = ((0.152f * 512).toInt() * 1024 + (0.545f * 1024).toInt()) * 4
         !lit.copyOfRange(filterOffset, filterOffset + 4)
             .contentEquals(plain.copyOfRange(filterOffset, filterOffset + 4)) &&
             !page2.copyOfRange(prevOffset, prevOffset + 4)

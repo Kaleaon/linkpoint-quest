@@ -76,7 +76,9 @@ FILTER lit. verify.sh exit 0, "M2 verify OK"
 UNVERIFIED-ON-DEVICE until a real Quest runs it.
 
 Next: the script reader (step 177) is the same reader
-shape if it needs it; next M6 piece is the next run's
-call, survey first. Still owed: first run on a Quest;
+shape if it needs it — done at step 239
+(docs/M6-SCRIPT-FILTER.md), FILTER centred in its run
+band with the badge moved into the gap above it; next
+M6 piece is the next run's call, survey first. Still owed: first run on a Quest;
 the Asset Blacklist, per-account and persisted, only
 if Joe wants it.

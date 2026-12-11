@@ -76,8 +76,9 @@ import kotlin.math.max
  * can hold up to 255 roles and nine rows a page cannot
  * hold them all. The detail view is its own layout
  * ([GroupRolesDetailLayout]): the details in the log's
- * area — NAME, TITLE, DESCRIPTION (wrapped to two lines),
- * MEMBERS — with RENAME / DELETE halved in the free band
+ * area — NAME, TITLE, DESCRIPTION (wrapped whole,
+ * paged two lines at a time and filtered — step
+ * 246), MEMBERS — with RENAME / DELETE halved in the free band
  * below them (M6, step 73: rename over GroupRoleUpdate's
  * RC_UPDATE_ALL, delete over RC_DELETE — both dimmed for
  * the Everyone role, the zero UUID) and DESCRIPTION /
@@ -256,6 +257,20 @@ data class GroupRolesPanelState(
     val filterQuery: String = "",
     /** The matches' count (step 222) — [roles] is one page of them; the whole listed list unfiltered. */
     val matchedCount: Int = listedCount,
+    /**
+     * The role-description filter query standing
+     * (step 246 — docs/M6-ROLE-DESCRIPTION-
+     * FILTER.md): blank is no filter. One query for
+     * the open role's description — the activity
+     * clears it when the detail closes or the role
+     * changes, so it never narrows another role's
+     * text. Detail-only: the list, powers, composer,
+     * picker and powers editor never pass it, and it
+     * is not the list's [filterQuery] (step 222).
+     */
+    val descriptionFilterQuery: String = "",
+    /** The description page standing (step 246) — clamped in the renderer and written back by the activity. */
+    val descriptionPage: Int = 0,
 )
 
 /** One hit of the roles list — a role row (by visible index), a footer button, or CREATE ROLE. */
@@ -345,7 +360,7 @@ object GroupRolesPanelLayout {
     }
 }
 
-/** One hit of the role detail — RENAME, DELETE, DESCRIPTION, TITLE, POWERS or BACK. */
+/** One hit of the role detail — RENAME, DELETE, DESCRIPTION, TITLE, POWERS, BACK, FILTER, PREV or NEXT. */
 sealed interface GroupRolesDetailHit {
     /** RENAME — opens the VR keyboard for the role's new name, or applies the standing draft. */
     object Rename : GroupRolesDetailHit
@@ -359,6 +374,24 @@ sealed interface GroupRolesDetailHit {
     object Powers : GroupRolesDetailHit
     /** BACK — returns to the role list. */
     object Back : GroupRolesDetailHit
+
+    /**
+     * FILTER — opens the keyboard for a description
+     * query, or clears the standing one (step 246):
+     * the profile view's FILTER (step 245) on the
+     * DESCRIPTION label band, narrowing the open
+     * role's wrapped description lines. It draws
+     * only while a role stands, and the hit lands
+     * only then too. Not the DESCRIPTION edit button
+     * below it — filtering never edits.
+     */
+    object Filter : GroupRolesDetailHit
+
+    /** PREV — one description page back (a no-op on the first page, step 246). */
+    object Prev : GroupRolesDetailHit
+
+    /** NEXT — one description page forward (a no-op on the last page, step 246). */
+    object Next : GroupRolesDetailHit
 }
 
 /**
@@ -366,8 +399,10 @@ sealed interface GroupRolesDetailHit {
  * definition the rasterizer draws and [hitAt] hit-tests. The
  * panel is 1024×512 by default (VrPanelGeometry.DEFAULT); the
  * fractions are the 1024×512 pixel layout (the details at y
- * 48..300 — the chat log's area, five lines at 28 px pitch:
- * NAME, TITLE, DESCRIPTION (two wrapped lines), MEMBERS —
+ * 48..300 — the chat log's area, six lines at 28 px pitch:
+ * NAME, TITLE, the DESCRIPTION label (with FILTER /
+ * PREV / NEXT on its band, step 246), two wrapped
+ * description lines, MEMBERS —
  * RENAME / DELETE halved at y 240..284, DESCRIPTION / TITLE
  * halved at y 292..336, POWERS at y 340..384, full width in
  * the free band between the details and BACK, the teleport
@@ -376,13 +411,13 @@ sealed interface GroupRolesDetailHit {
  * survives any panel size.
  */
 object GroupRolesDetailLayout {
-    /** The role details' area — five lines at 28 px pitch, 14 px type. */
+    /** The role details' area — six lines at 28 px pitch, 14 px type. */
     val detailArea = PanelRect(0.0469f, 0.0938f, 0.9062f, 0.4922f)
     /**
      * RENAME — the left half of the halved row in the free
      * band between the details and POWERS (M6, step 73),
      * the friend view's ACCEPT / DECLINE halves — the
-     * details end at five lines (y 188 px) and POWERS sits
+     * details end at six lines (y 216 px) and POWERS sits
      * at y 340 px, so the row at y 240..284 px sits in the
      * gap with room either side.
      */
@@ -402,6 +437,30 @@ object GroupRolesDetailLayout {
     val titleButton = PanelRect(0.5234f, 0.5703f, 0.4297f, 0.0859f)
     /** POWERS — full width, in the free band between the details and BACK. */
     val powersButton = PanelRect(0.0469f, 0.6641f, 0.9062f, 0.0859f)
+    /**
+     * FILTER / PREV / NEXT — the description paging
+     * band (step 246 — docs/M6-ROLE-DESCRIPTION-
+     * FILTER.md): every lower band is spoken for
+     * (RENAME / DELETE, DESCRIPTION / TITLE, POWERS,
+     * BACK, the status line), so the three ride the
+     * DESCRIPTION label band itself — y 104..132 at
+     * the default panel size, the label row between
+     * TITLE (ending y 104) and the description lines
+     * (starting y 132), 28 px tall, the row's own
+     * pitch. FILTER x 404..524, PREV x 548..668,
+     * NEXT x 692..812 — the profile label band's
+     * x geometry (step 245), the composer's 24 px
+     * gap between them, and the label with its
+     * counts keeps x 48..380 left of FILTER. They
+     * draw only while a role stands; FILTER lit
+     * while a query stands, PREV / NEXT dimmed past
+     * either end.
+     */
+    val descriptionFilterButton = PanelRect(0.3945f, 0.2031f, 0.1172f, 0.0547f)
+    /** PREV — one description page back (step 246), the label band's middle button. */
+    val descriptionPrevButton = PanelRect(0.5352f, 0.2031f, 0.1172f, 0.0547f)
+    /** NEXT — one description page forward (step 246), the label band's right button. */
+    val descriptionNextButton = PanelRect(0.6758f, 0.2031f, 0.1172f, 0.0547f)
     /** BACK — centred under the details, the form's button rect. */
     val backButton = PanelRect(0.3828f, 0.7656f, 0.2344f, 0.0859f)
 
@@ -410,9 +469,18 @@ object GroupRolesDetailLayout {
      * lands on no hit (title, details, gaps, status line).
      * A non-finite UV is no hit, never a crash.
      */
-    fun hitAt(u: Float, v: Float): GroupRolesDetailHit? {
+    fun hitAt(u: Float, v: Float, descriptionFilterVisible: Boolean = false): GroupRolesDetailHit? {
         if (!u.isFinite() || !v.isFinite()) return null
         if (backButton.contains(u, v)) return GroupRolesDetailHit.Back
+        // FILTER / PREV / NEXT (step 246): the label
+        // band's buttons, live exactly while a role
+        // stands — the rects touch no other hit (the
+        // TITLE row ends where they begin, the
+        // description lines start where they end), so
+        // the order is only a guard.
+        if (descriptionFilterVisible && descriptionFilterButton.contains(u, v)) return GroupRolesDetailHit.Filter
+        if (descriptionFilterVisible && descriptionPrevButton.contains(u, v)) return GroupRolesDetailHit.Prev
+        if (descriptionFilterVisible && descriptionNextButton.contains(u, v)) return GroupRolesDetailHit.Next
         if (powersButton.contains(u, v)) return GroupRolesDetailHit.Powers
         if (renameButton.contains(u, v)) return GroupRolesDetailHit.Rename
         if (deleteButton.contains(u, v)) return GroupRolesDetailHit.Delete
@@ -534,8 +602,9 @@ fun rolesTitle(
  * the footer (M6, step 74: teal while a role can be
  * created, dimmed while the list is still loading or the
  * group already holds ten roles). ROLE: the role's
- * details — NAME, TITLE, DESCRIPTION (wrapped to two
- * lines, "..." on the cut), MEMBERS — plus RENAME /
+ * details — NAME, TITLE, DESCRIPTION (wrapped whole,
+ * paged two lines at a time and filtered, step
+ * 246), MEMBERS — plus RENAME /
  * DELETE halved below them (M6, step 73: RENAME lit while
  * a draft stands, DELETE "DELETE?" lit while its arm is
  * live, both dimmed for the Everyone role), DESCRIPTION /
@@ -599,37 +668,115 @@ fun renderGroupRolesPanelPixels(
             width / 2, (0.039f * height).toInt(), TITLE_TEXT,
         )
         if (role != null) {
-            // The details: NAME, TITLE, DESCRIPTION, MEMBERS
-            // — one line each in the log's area, the
-            // description wrapped to two. The name is the
-            // grid's own text; the title is the grid's own
-            // text, "-" when it gave none; the description is
-            // the grid's own text, "-" when it gave none, cut
-            // with "..." when it runs past two lines; the
-            // member count is the grid's number.
-            val (lx, ly, lw) = intArrayOf(
+            // The details: NAME, TITLE, the DESCRIPTION
+            // label, two wrapped description lines,
+            // MEMBERS — six lines in the log's area.
+            // The name is the grid's own text; the title
+            // is the grid's own text, "-" when it gave
+            // none; the description is the grid's own
+            // text, wrapped whole and paged two lines
+            // at a time under its label, filtered by
+            // the standing query (step 246 — docs/M6-
+            // ROLE-DESCRIPTION-FILTER.md; the view used
+            // to cut at two lines with "...", inline
+            // after the label, and the rest was
+            // unreachable). A blank description reads
+            // "-" on the label row unfiltered and draws
+            // no lines below it; under a query it reads
+            // NO MATCHES like any description with no
+            // matching line. The label carries the
+            // match counts "(m/t)" while a query stands
+            // and the page "(p/n)" while the text
+            // pages, capped to the label space left of
+            // FILTER so counts never run under the
+            // button. The member count is the grid's
+            // number, on its own stable row.
+            val (lx, ly) = intArrayOf(
                 (GroupRolesDetailLayout.detailArea.x * width).toInt(),
                 (GroupRolesDetailLayout.detailArea.y * height).toInt(),
-                (GroupRolesDetailLayout.detailArea.w * width).toInt(),
             )
             val linePitch = pxScale(14, height) * 2
-            val maxChars = max(1, lw / (6 * lineScale))
-            val description = roleDescriptionLines(role.description, maxChars)
+            val maxChars = roleDescriptionMaxChars(width, height)
+            val descriptionWrapped = roleDescriptionLines(role.description, maxChars)
+            val descriptionMatched = roleDescriptionFilter(
+                descriptionWrapped, state.descriptionFilterQuery,
+            )
+            val descriptionPages = roleDescriptionPageCount(descriptionMatched)
+            val descriptionLabel = roleDescriptionLabel(
+                state.descriptionFilterQuery,
+                descriptionMatched.size, descriptionWrapped.size,
+                state.descriptionPage, descriptionPages,
+            )
+            val descriptionLabelMaxChars = max(
+                1,
+                ((GroupRolesDetailLayout.descriptionFilterButton.x * width).toInt() - lx) /
+                    (6 * lineScale),
+            )
+            val descriptionLines = when {
+                role.description.isBlank() &&
+                    state.descriptionFilterQuery.isBlank() -> emptyList()
+                state.descriptionFilterQuery.isNotBlank() &&
+                    descriptionMatched.isEmpty() -> listOf("NO MATCHES")
+                else -> roleDescriptionPageLines(descriptionMatched, state.descriptionPage)
+            }
             val lines = listOf(
-                "NAME: ${role.name}",
-                "TITLE: ${role.title.ifBlank { "-" }}",
-            ) + when {
-                description.isEmpty() -> listOf("DESCRIPTION: -")
-                description.size == 1 -> listOf("DESCRIPTION: ${description[0]}")
-                else -> listOf("DESCRIPTION: ${description[0]}", description[1])
-            } + listOf("MEMBERS: ${role.memberCount}")
+                "NAME: ${role.name}".take(maxChars),
+                "TITLE: ${role.title.ifBlank { "-" }}".take(maxChars),
+                (if (role.description.isBlank() &&
+                    state.descriptionFilterQuery.isBlank()
+                ) {
+                    "$descriptionLabel -"
+                } else {
+                    descriptionLabel
+                }).take(descriptionLabelMaxChars),
+            ) + descriptionLines.map { it.take(maxChars) } +
+                List(GROUP_ROLE_DESCRIPTION_MAX_LINES - descriptionLines.size) { "" } +
+                listOf("MEMBERS: ${role.memberCount}".take(maxChars))
             lines.forEachIndexed { i, line ->
+                if (line.isEmpty()) return@forEachIndexed
                 val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
                 drawText(
-                    pixels, width, height, line.take(maxChars),
+                    pixels, width, height, line,
                     lineScale, lx, y, VALUE_TEXT,
                 )
             }
+            // FILTER / PREV / NEXT — the label band's
+            // buttons (step 246), drawn while a role
+            // stands: FILTER lit while a query stands,
+            // PREV / NEXT dimmed past either end of the
+            // matched pages, the list footer's idiom.
+            fun drawDescriptionButton(rect: PanelRect, label: String, lit: Boolean, dimmed: Boolean) {
+                val (gx, gy, gw, gh) = intArrayOf(
+                    (rect.x * width).toInt(), (rect.y * height).toInt(),
+                    (rect.w * width).toInt(), (rect.h * height).toInt(),
+                )
+                val hovered = !dimmed &&
+                    (state.hover?.let { rect.contains(it.u, it.v) } ?: false)
+                val fill = when {
+                    dimmed -> BUTTON_FILL_BUSY
+                    lit || hovered -> BUTTON_FILL_HOVER
+                    else -> BUTTON_FILL
+                }
+                fillRect(pixels, width, height, gx, gy, gw, gh, fill)
+                if (hovered) {
+                    drawRectOutline(pixels, width, height, gx, gy, gw, gh, pxScale(2, height), HOVER_OUTLINE)
+                }
+                val labelY = gy + (gh - 7 * valueScale) / 2
+                drawTextCentred(pixels, width, height, label, valueScale, gx + gw / 2, labelY, BUTTON_TEXT)
+            }
+            val clampedDescriptionPage = state.descriptionPage.coerceIn(0, descriptionPages - 1)
+            drawDescriptionButton(
+                GroupRolesDetailLayout.descriptionFilterButton, "FILTER",
+                lit = state.descriptionFilterQuery.isNotBlank(), dimmed = false,
+            )
+            drawDescriptionButton(
+                GroupRolesDetailLayout.descriptionPrevButton, "PREV",
+                lit = false, dimmed = clampedDescriptionPage <= 0,
+            )
+            drawDescriptionButton(
+                GroupRolesDetailLayout.descriptionNextButton, "NEXT",
+                lit = false, dimmed = clampedDescriptionPage >= descriptionPages - 1,
+            )
             // RENAME / DELETE (M6, step 73): the halved row
             // in the free band between the details and POWERS
             // — the friend view's ACCEPT / DECLINE halves.

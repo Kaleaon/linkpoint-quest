@@ -1099,6 +1099,15 @@ import app.linkpoint.quest.xr.groupRolesFilter
 import app.linkpoint.quest.xr.groupRolesFilterApply
 import app.linkpoint.quest.xr.groupRolesFilterStatus
 import app.linkpoint.quest.xr.groupRolesFilterTap
+import app.linkpoint.quest.xr.ROLE_DESCRIPTION_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.RoleDescriptionFilterTap
+import app.linkpoint.quest.xr.roleDescriptionFilter
+import app.linkpoint.quest.xr.roleDescriptionFilterApply
+import app.linkpoint.quest.xr.roleDescriptionFilterStatus
+import app.linkpoint.quest.xr.roleDescriptionFilterTap
+import app.linkpoint.quest.xr.roleDescriptionLines
+import app.linkpoint.quest.xr.roleDescriptionMaxChars
+import app.linkpoint.quest.xr.roleDescriptionPageCount
 import app.linkpoint.quest.xr.validateRoleCreate
 import app.linkpoint.quest.xr.validateRoleCreateList
 import app.linkpoint.quest.xr.validateRoleDelete
@@ -6173,6 +6182,31 @@ class QuestVrActivity : Activity() {
     private var groupRolesFilterCursor: Int = 0
 
     /**
+     * The role-description filter query standing
+     * (step 246) — blank is no filter. It belongs to
+     * ONE role's description: STANDS across the
+     * keyboard round-trip, description paging, a
+     * powers / powers-editor visit, the edit
+     * keyboards and an applied edit, and a reply
+     * landing; CLEARS on BACK to the list, a fresh
+     * role open (the same role reopened starts
+     * whole), the role leaving the store or being
+     * deleted, list BACK / a fresh list open, the
+     * group leaving, chat-panel close (incl. Exit
+     * VR) and fresh login. [roleDescriptionPage]
+     * pages the wrapped description (the matches
+     * while a query stands). Draft + cursor on
+     * ROLE_DESCRIPTION_FILTER — not ROLE_DESCRIPTION
+     * (the edit, step 75) or GROUP_ROLES_FILTER
+     * (the list, step 222); the list query above
+     * stands across the detail visit untouched.
+     */
+    private var roleDescriptionFilterQuery: String = ""
+    private var roleDescriptionFilterDraft: String = ""
+    private var roleDescriptionFilterCursor: Int = 0
+    private var roleDescriptionPage: Int = 0
+
+    /**
      * The titles view (M6, step 134): open while the wearer
      * reads one group's titles (the loop thread, a panel
      * click) and closed by the fresh-login clear (the UI
@@ -7643,6 +7677,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.DIALOG_FILTER -> dialogFilterDraft
                     LoginFormField.NOTICE_BODY_FILTER -> noticeBodyFilterDraft
                     LoginFormField.PROFILE_ABOUT_FILTER -> profileAboutFilterDraft
+                    LoginFormField.ROLE_DESCRIPTION_FILTER -> roleDescriptionFilterDraft
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteDraft
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameDraft
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerDraft
@@ -7725,6 +7760,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.DIALOG_FILTER -> dialogFilterCursor
                     LoginFormField.NOTICE_BODY_FILTER -> noticeBodyFilterCursor
                     LoginFormField.PROFILE_ABOUT_FILTER -> profileAboutFilterCursor
+                    LoginFormField.ROLE_DESCRIPTION_FILTER -> roleDescriptionFilterCursor
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteCursor
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameCursor
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerCursor
@@ -8895,6 +8931,8 @@ class QuestVrActivity : Activity() {
                 groupRolesFilterQuery = ""
                 groupRolesFilterDraft = ""
                 groupRolesFilterCursor = 0
+                // The description filter too (step 246).
+                clearRoleDescriptionFilter()
             } else {
                 val listed = groupRoles.listedRoles(groupId)
                 // Filter narrows before paging (step 222),
@@ -8921,6 +8959,9 @@ class QuestVrActivity : Activity() {
                     rolesPowersEditPage = 0
                     rolePowersDraft = RolePowersDraft.EMPTY
                     rolePowersDraftRoleId = null
+                    // The description filter too (step 246):
+                    // its role left the store.
+                    clearRoleDescriptionFilter()
                 }
                 val state = if (roleCreatePickOpen) {
                     // The powers picker (M6, step 74): all 47
@@ -9023,6 +9064,21 @@ class QuestVrActivity : Activity() {
                         statusError = rolesStatusError,
                     )
                 } else if (openRole != null) {
+                    // Description page clamped against the
+                    // live matches and written back (step
+                    // 246) — the renderer's own wrap width.
+                    val descriptionPages = roleDescriptionPageCount(
+                        roleDescriptionFilter(
+                            roleDescriptionLines(
+                                openRole.description,
+                                roleDescriptionMaxChars(
+                                    panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+                                ),
+                            ),
+                            roleDescriptionFilterQuery,
+                        ),
+                    )
+                    roleDescriptionPage = roleDescriptionPage.coerceIn(0, descriptionPages - 1)
                     GroupRolesPanelState(
                         mode = GroupRolesPanelMode.ROLE,
                         role = openRole,
@@ -9051,6 +9107,8 @@ class QuestVrActivity : Activity() {
                             validateRoleDescription(openRole, roleDescriptionDraft) == null,
                         titleLit = roleTitleRoleId == openRole.id &&
                             validateRoleTitle(openRole, roleTitleDraft) == null,
+                        descriptionFilterQuery = roleDescriptionFilterQuery,
+                        descriptionPage = roleDescriptionPage,
                     )
                 } else {
                     if (rolesRoleId != null) {
@@ -9075,6 +9133,9 @@ class QuestVrActivity : Activity() {
                         rolesPowersEditPage = 0
                         rolePowersDraft = RolePowersDraft.EMPTY
                         rolePowersDraftRoleId = null
+                        // The description filter too (step
+                        // 246): its role left the store.
+                        clearRoleDescriptionFilter()
                     }
                     GroupRolesPanelState(
                         mode = GroupRolesPanelMode.LIST,
@@ -14329,6 +14390,7 @@ class QuestVrActivity : Activity() {
                 groupRolesFilterQuery = ""
                 groupRolesFilterDraft = ""
                 groupRolesFilterCursor = 0
+                clearRoleDescriptionFilter()
             } else if (roleCreatePickOpen) {
                 // The powers picker (M6, step 74): PREV / NEXT
                 // walk the pick lines, BACK returns to the
@@ -14457,6 +14519,7 @@ class QuestVrActivity : Activity() {
                             rolePowersDraft = RolePowersDraft.EMPTY
                             rolePowersDraftRoleId = null
                             rolesStatus = ""
+                            clearRoleDescriptionFilter()
                         } else {
                             val draftMask = if (rolePowersDraftRoleId == openRole.id) rolePowersDraft.mask else openRole.powers
                             editGroupRolePowers(groupId, openRole, draftMask)
@@ -14471,6 +14534,7 @@ class QuestVrActivity : Activity() {
                             rolePowersDraft = RolePowersDraft.EMPTY
                             rolePowersDraftRoleId = null
                             rolesStatus = ""
+                            clearRoleDescriptionFilter()
                             return
                         }
                         val lines = groupPowerPickLines()
@@ -14531,6 +14595,7 @@ class QuestVrActivity : Activity() {
                             rolesPowersOpen = false
                             rolesPowersPage = 0
                             rolesStatus = ""
+                            clearRoleDescriptionFilter()
                         } else {
                             rolesPowersEditOpen = true
                             rolesPowersEditPage = 0
@@ -14545,7 +14610,11 @@ class QuestVrActivity : Activity() {
                     }
                 }
             } else if (rolesRoleId != null) {
-                when (GroupRolesDetailLayout.hitAt(click.u, click.v)) {
+                when (GroupRolesDetailLayout.hitAt(
+                    click.u, click.v,
+                    descriptionFilterVisible = groupRoles.listedRoles(groupId)
+                        .any { it.id == rolesRoleId },
+                )) {
                     null -> return
                     GroupRolesDetailHit.Back -> {
                         // BACK to the role list — the open role
@@ -14571,6 +14640,57 @@ class QuestVrActivity : Activity() {
                         rolePowersDraft = RolePowersDraft.EMPTY
                         rolePowersDraftRoleId = null
                         rolesStatus = ""
+                        // The description filter goes with
+                        // the detail too (step 246): the
+                        // query belonged to this role.
+                        clearRoleDescriptionFilter()
+                    }
+                    GroupRolesDetailHit.Filter -> {
+                        // FILTER (step 246): keyboard for a
+                        // description query, or clear the
+                        // standing one (page back to the
+                        // top). The list filter stands.
+                        when (roleDescriptionFilterTap(roleDescriptionFilterQuery)) {
+                            RoleDescriptionFilterTap.OpenKeyboard -> {
+                                roleDescriptionFilterDraft = ""
+                                roleDescriptionFilterCursor = 0
+                                this.keyboardField = LoginFormField.ROLE_DESCRIPTION_FILTER
+                                keyboard.reset()
+                                rolesStatus = "TYPE TEXT"
+                                rolesStatusError = false
+                            }
+                            RoleDescriptionFilterTap.Clear -> {
+                                clearRoleDescriptionFilter()
+                                rolesStatus = ""
+                                rolesStatusError = false
+                            }
+                        }
+                    }
+                    GroupRolesDetailHit.Prev -> {
+                        if (roleDescriptionPage > 0) roleDescriptionPage--
+                    }
+                    GroupRolesDetailHit.Next -> {
+                        // NEXT walks the FILTERED
+                        // description pages (step 246); no
+                        // role is one page, so NEXT is a
+                        // no-op.
+                        val pages = groupRoles.listedRoles(groupId)
+                            .firstOrNull { it.id == rolesRoleId }
+                            ?.let { openRole ->
+                                roleDescriptionPageCount(
+                                    roleDescriptionFilter(
+                                        roleDescriptionLines(
+                                            openRole.description,
+                                            roleDescriptionMaxChars(
+                                                (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelWidth,
+                                                (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelHeight,
+                                            ),
+                                        ),
+                                        roleDescriptionFilterQuery,
+                                    ),
+                                )
+                            } ?: 1
+                        if (roleDescriptionPage < pages - 1) roleDescriptionPage++
                     }
                     GroupRolesDetailHit.Rename -> {
                         // RENAME (M6, step 73): with a sendable
@@ -14588,6 +14708,7 @@ class QuestVrActivity : Activity() {
                         if (openRole == null) {
                             rolesRoleId = null
                             rolesStatus = ""
+                            clearRoleDescriptionFilter()
                         } else if (isEveryoneRole(openRole.id)) {
                             rolesStatus = "CANNOT RENAME EVERYONE"
                             rolesStatusError = true
@@ -14623,6 +14744,7 @@ class QuestVrActivity : Activity() {
                         if (openRole == null) {
                             rolesRoleId = null
                             rolesStatus = ""
+                            clearRoleDescriptionFilter()
                         } else if (isEveryoneRole(openRole.id)) {
                             rolesStatus = "CANNOT EDIT EVERYONE"
                             rolesStatusError = true
@@ -14651,6 +14773,7 @@ class QuestVrActivity : Activity() {
                         if (openRole == null) {
                             rolesRoleId = null
                             rolesStatus = ""
+                            clearRoleDescriptionFilter()
                         } else if (isEveryoneRole(openRole.id)) {
                             rolesStatus = "CANNOT EDIT EVERYONE"
                             rolesStatusError = true
@@ -14681,6 +14804,7 @@ class QuestVrActivity : Activity() {
                         if (openRole == null) {
                             rolesRoleId = null
                             rolesStatus = ""
+                            clearRoleDescriptionFilter()
                         } else if (isEveryoneRole(openRole.id)) {
                             rolesStatus = "CANNOT DELETE EVERYONE"
                             rolesStatusError = true
@@ -14711,6 +14835,7 @@ class QuestVrActivity : Activity() {
                         if (openRole == null) {
                             rolesRoleId = null
                             rolesStatus = ""
+                            clearRoleDescriptionFilter()
                         } else {
                             rolesPowersOpen = true
                             rolesPowersPage = 0
@@ -14754,6 +14879,8 @@ class QuestVrActivity : Activity() {
                         groupRolesFilterQuery = ""
                         groupRolesFilterDraft = ""
                         groupRolesFilterCursor = 0
+                        // The description filter too (step 246).
+                        clearRoleDescriptionFilter()
                     }
                     GroupRolesPanelHit.Prev -> {
                         if (rolesPage > 0) rolesPage--
@@ -14782,6 +14909,10 @@ class QuestVrActivity : Activity() {
                         // holds, so no request goes out here.
                         rolesRoleId = row.id
                         rolesStatus = ""
+                        // A fresh role starts whole (step
+                        // 246): the description filter
+                        // belonged to the role before it.
+                        clearRoleDescriptionFilter()
                     }
                     GroupRolesPanelHit.Create -> {
                         // CREATE ROLE (M6, step 74): opens the
@@ -18366,6 +18497,35 @@ class QuestVrActivity : Activity() {
                         )
                         profileStatusError = false
                     }
+                    if (keyboardField == LoginFormField.ROLE_DESCRIPTION_FILTER) {
+                        // DONE applies query (step 246): trimmed,
+                        // blank clears, page 0, status counts
+                        // against the open role's wrapped
+                        // description (0 OF 0 with no role or
+                        // a blank description; the label
+                        // counts the same way).
+                        roleDescriptionFilterQuery =
+                            roleDescriptionFilterApply(roleDescriptionFilterDraft)
+                        roleDescriptionPage = 0
+                        val wrapped = rolesGroupId?.let { groupId ->
+                            groupRoles.listedRoles(groupId)
+                                .firstOrNull { it.id == rolesRoleId }
+                        }?.let { openRole ->
+                            roleDescriptionLines(
+                                openRole.description,
+                                roleDescriptionMaxChars(
+                                    (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelWidth,
+                                    (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelHeight,
+                                ),
+                            )
+                        } ?: emptyList()
+                        rolesStatus = roleDescriptionFilterStatus(
+                            roleDescriptionFilterQuery,
+                            roleDescriptionFilter(wrapped, roleDescriptionFilterQuery).size,
+                            wrapped.size,
+                        )
+                        rolesStatusError = false
+                    }
                     if (keyboardField == LoginFormField.GROUP_MEMBERS_FILTER) {
                         // DONE applies query (step 220): trimmed,
                         // blank clears, page 0, status counts.
@@ -19558,6 +19718,16 @@ class QuestVrActivity : Activity() {
                             result.cursor.coerceAtMost(profileAboutFilterDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.ROLE_DESCRIPTION_FILTER) {
+                        val result = applyKeyboardEdit(
+                            roleDescriptionFilterDraft, roleDescriptionFilterCursor, edit,
+                        ) ?: return
+                        roleDescriptionFilterDraft =
+                            result.text.take(ROLE_DESCRIPTION_FILTER_MAX_LENGTH)
+                        roleDescriptionFilterCursor =
+                            result.cursor.coerceAtMost(roleDescriptionFilterDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.GROUP_MEMBERS_FILTER) {
                         val result = applyKeyboardEdit(
                             groupMembersFilterDraft, groupMembersFilterCursor, edit,
@@ -20253,6 +20423,10 @@ class QuestVrActivity : Activity() {
                 // too (M6 step 245): keyboard opens from
                 // the profile view, never a form tap.
                 LoginFormField.PROFILE_ABOUT_FILTER -> {}
+                // ROLE DESCRIPTION FILTER unreachable here
+                // too (M6 step 246): keyboard opens from
+                // the role detail, never a form tap.
+                LoginFormField.ROLE_DESCRIPTION_FILTER -> {}
                 // GROUP MEMBERS FILTER unreachable here
                 // too (M6 step 220): keyboard opens from
                 // the members-list view, never a form tap.
@@ -24019,6 +24193,8 @@ class QuestVrActivity : Activity() {
         groupRolesFilterQuery = ""
         groupRolesFilterDraft = ""
         groupRolesFilterCursor = 0
+        // The description filter too (step 246).
+        clearRoleDescriptionFilter()
         rolesStatus = ""
         rolesStatusError = false
         groupRolesOpen = true
@@ -24850,6 +25026,14 @@ class QuestVrActivity : Activity() {
         profileAboutFilterDraft = ""
         profileAboutFilterCursor = 0
         profileAboutPage = 0
+    }
+
+    /** Clears the role-description filter (step 246) — query, draft, cursor and description page together, wherever the role detail's rule says it goes. */
+    private fun clearRoleDescriptionFilter() {
+        roleDescriptionFilterQuery = ""
+        roleDescriptionFilterDraft = ""
+        roleDescriptionFilterCursor = 0
+        roleDescriptionPage = 0
     }
 
     /** Clears the dialog message filter (step 243) — query, draft and cursor together, wherever the view's rule says it goes. */
@@ -28302,6 +28486,7 @@ class QuestVrActivity : Activity() {
         rolePowersDraft = RolePowersDraft.EMPTY
         rolePowersDraftRoleId = null
         rolesRoleId = null
+        clearRoleDescriptionFilter()
         rolesStatus = "DELETED ${role.name}"
         rolesStatusError = false
     }
@@ -29573,6 +29758,8 @@ class QuestVrActivity : Activity() {
         groupRolesFilterQuery = ""
         groupRolesFilterDraft = ""
         groupRolesFilterCursor = 0
+        // The description filter too (step 246).
+        clearRoleDescriptionFilter()
         // The group-titles view goes with it too (M6, step
         // 134) — it is a sub-view of the membership detail, so
         // it closes with the chat panel; the titles store
@@ -31926,6 +32113,7 @@ class QuestVrActivity : Activity() {
                         groupRolesFilterQuery = ""
                         groupRolesFilterDraft = ""
                         groupRolesFilterCursor = 0
+                        clearRoleDescriptionFilter()
                         rolesStatus = ""
                         rolesStatusError = false
                         rolesListsRequested = emptySet()
@@ -33747,6 +33935,7 @@ class QuestVrActivity : Activity() {
                                                 groupRolesFilterQuery = ""
                                                 groupRolesFilterDraft = ""
                                                 groupRolesFilterCursor = 0
+                                                clearRoleDescriptionFilter()
                                             }
                                             // The titles view goes
                                             // with it too (M6 step

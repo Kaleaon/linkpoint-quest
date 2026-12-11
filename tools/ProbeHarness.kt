@@ -1672,6 +1672,17 @@ import app.linkpoint.quest.xr.powerLinesPageCount
 import app.linkpoint.quest.xr.powerLinesPageRows
 import app.linkpoint.quest.xr.roleAssignLine
 import app.linkpoint.quest.xr.roleDescriptionLines
+import app.linkpoint.quest.xr.GROUP_ROLE_DESCRIPTION_MAX_LINES
+import app.linkpoint.quest.xr.ROLE_DESCRIPTION_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.RoleDescriptionFilterTap
+import app.linkpoint.quest.xr.roleDescriptionFilter
+import app.linkpoint.quest.xr.roleDescriptionFilterApply
+import app.linkpoint.quest.xr.roleDescriptionFilterStatus
+import app.linkpoint.quest.xr.roleDescriptionFilterTap
+import app.linkpoint.quest.xr.roleDescriptionLabel
+import app.linkpoint.quest.xr.roleDescriptionMaxChars
+import app.linkpoint.quest.xr.roleDescriptionPageCount
+import app.linkpoint.quest.xr.roleDescriptionPageLines
 import app.linkpoint.quest.xr.rolesForTitle
 import app.linkpoint.quest.xr.rolesPageCount
 import app.linkpoint.quest.xr.rolesPageRows
@@ -26851,14 +26862,18 @@ fun main(args: Array<String>) {
             GroupRoleRow.fromRole(GroupRole(roleA, "Officers", "Officer", "Runs things.", 0xFFL, 5)).rowLine() ==
                 "Officers - Officer (5)"
     }
-    check("roleDescriptionLines wraps to two lines and cuts with ..., blank wraps to nothing") {
+    check("roleDescriptionLines wraps whole past the old two-line cut, blank wraps to nothing") {
+        // Step 246 re-pin: the detail pages the whole
+        // wrap two lines at a time now, so the old
+        // two-line cap with "..." is gone deliberately.
         roleDescriptionLines("", 20).isEmpty() &&
             roleDescriptionLines("Runs things.", 20) == listOf("Runs things.") &&
             roleDescriptionLines("Runs things for the group every day", 20) ==
                 listOf("Runs things for the", "group every day") &&
             roleDescriptionLines("Runs things for the group every single day", 20).let { lines ->
-                lines.size == 2 && lines[0] == "Runs things for the" &&
-                    lines[1].endsWith("...") && lines.all { it.length <= 20 }
+                lines.size > GROUP_ROLE_DESCRIPTION_MAX_LINES &&
+                    lines[0] == "Runs things for the" &&
+                    lines.none { it.endsWith("...") } && lines.all { it.length <= 20 }
             }
     }
     check("rolesTitle carries the grid's total and the page, never inventing the rest") {
@@ -51464,6 +51479,159 @@ fun main(args: Array<String>) {
                 .contentEquals(plain.copyOfRange(prevOffset, prevOffset + 4)) &&
             !page2.contentEquals(plain) &&
             !firstLife.contentEquals(plain)
+    }
+
+    // --- 300. M6, page and filter a role's
+    // description by its displayed wrapped lines,
+    // step 246 (docs/M6-ROLE-DESCRIPTION-
+    // FILTER.md). Survey: the role detail cut the
+    // description (up to 254 characters) at two
+    // wrapped lines with "...", inline after the
+    // label, and the rest was unreachable — the
+    // profile ABOUT's defect (245). The object
+    // inspect description keeps its cut: 127
+    // characters fits its two lines at panel width.
+    // Now the description wraps whole under its
+    // label, FILTER / PREV / NEXT on the label band;
+    // one query for one role, distinct from the
+    // list filter (222) and the edit (75).
+    check("role description filter matches wrapped lines, blank is identity, order kept") {
+        val lines = listOf("Runs the red chair rota", "Blue table duty", "CHAIR rental terms", "Lamp")
+        roleDescriptionFilter(lines, "") == lines &&
+            roleDescriptionFilter(lines, "  ") == lines &&
+            roleDescriptionFilter(lines, " chair ") == listOf(lines[0], lines[2]) &&
+            roleDescriptionFilter(lines, "BLUE") == listOf(lines[1]) &&
+            roleDescriptionFilter(lines, "nowhere").isEmpty()
+    }
+    check("role description filter never matches across a wrap boundary") {
+        val lines = listOf("the red", "chair waits")
+        roleDescriptionFilter(lines, "redchair").isEmpty() &&
+            roleDescriptionFilter(lines, "red chair").isEmpty() &&
+            roleDescriptionFilter(lines, "chair") == listOf(lines[1])
+    }
+    check("role description filter tap toggles, DONE trims and caps, status words") {
+        roleDescriptionFilterTap("") == RoleDescriptionFilterTap.OpenKeyboard &&
+            roleDescriptionFilterTap("chair") == RoleDescriptionFilterTap.Clear &&
+            roleDescriptionFilterApply("  chair  ") == "chair" &&
+            roleDescriptionFilterApply("   ") == "" &&
+            roleDescriptionFilterApply("x".repeat(80)).length == ROLE_DESCRIPTION_FILTER_MAX_LENGTH &&
+            ROLE_DESCRIPTION_FILTER_MAX_LENGTH == 63 &&
+            roleDescriptionFilterStatus("chair", 2, 4) == "FILTER \"chair\": 2 OF 4" &&
+            roleDescriptionFilterStatus("", 4, 4) == ""
+    }
+    check("role description labels count matches, then the page") {
+        roleDescriptionLabel("", 2, 2, 0, 1) == "DESCRIPTION:" &&
+            roleDescriptionLabel("", 5, 5, 1, 3) == "DESCRIPTION: (2/3)" &&
+            roleDescriptionLabel("chair", 2, 4, 0, 1) == "DESCRIPTION: (2/4)" &&
+            roleDescriptionLabel("chair", 3, 4, 1, 2) == "DESCRIPTION: (3/4) (2/2)" &&
+            roleDescriptionLabel("nowhere", 0, 4, 0, 1) == "DESCRIPTION: (0/4)"
+    }
+    check("role FILTER/PREV/NEXT label band, no hit collisions, gated on a role") {
+        GroupRolesDetailLayout.descriptionFilterButton == PanelRect(0.3945f, 0.2031f, 0.1172f, 0.0547f) &&
+            GroupRolesDetailLayout.descriptionPrevButton == PanelRect(0.5352f, 0.2031f, 0.1172f, 0.0547f) &&
+            GroupRolesDetailLayout.descriptionNextButton == PanelRect(0.6758f, 0.2031f, 0.1172f, 0.0547f) &&
+            GroupRolesDetailLayout.hitAt(0.4531f, 0.2305f, descriptionFilterVisible = true) == GroupRolesDetailHit.Filter &&
+            GroupRolesDetailLayout.hitAt(0.5938f, 0.2305f, descriptionFilterVisible = true) == GroupRolesDetailHit.Prev &&
+            GroupRolesDetailLayout.hitAt(0.7344f, 0.2305f, descriptionFilterVisible = true) == GroupRolesDetailHit.Next &&
+            GroupRolesDetailLayout.hitAt(0.4531f, 0.2305f) == null &&
+            GroupRolesDetailLayout.hitAt(0.2618f, 0.5118f, descriptionFilterVisible = true) == GroupRolesDetailHit.Rename &&
+            GroupRolesDetailLayout.hitAt(0.2618f, 0.6133f, descriptionFilterVisible = true) == GroupRolesDetailHit.Description &&
+            GroupRolesDetailLayout.hitAt(0.5f, 0.8086f, descriptionFilterVisible = true) == GroupRolesDetailHit.Back &&
+            GroupRolesDetailLayout.hitAt(0.10f, 0.2305f, descriptionFilterVisible = true) == null
+    }
+    check("ROLE_DESCRIPTION_FILTER is a zero-rect FILTER field outside the form") {
+        LoginFormLayout.rect(LoginFormField.ROLE_DESCRIPTION_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.ROLE_DESCRIPTION_FILTER !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.ROLE_DESCRIPTION_FILTER) == "FILTER" &&
+            LoginFormField.ROLE_DESCRIPTION_FILTER != LoginFormField.ROLE_DESCRIPTION &&
+            LoginFormField.ROLE_DESCRIPTION_FILTER != LoginFormField.GROUP_ROLES_FILTER
+    }
+    check("role description pages whole past the old two-line cut, blank stays empty") {
+        val description = (1..5).joinToString("\n") { "line $it of the role" }
+        val wrapped = roleDescriptionLines(description, 77)
+        wrapped.size == 5 &&
+            roleDescriptionPageCount(wrapped) == 3 &&
+            roleDescriptionPageLines(wrapped, 0).size == GROUP_ROLE_DESCRIPTION_MAX_LINES &&
+            roleDescriptionPageLines(wrapped, 2) == listOf("line 5 of the role") &&
+            roleDescriptionPageLines(wrapped, 99) == roleDescriptionPageLines(wrapped, 2) &&
+            roleDescriptionLines("  ", 77).isEmpty() &&
+            roleDescriptionMaxChars(1024, 512) > 0
+    }
+    check("filtered role description lines page the matches") {
+        val lines = (1..6).map { if (it % 2 == 0) "chair $it" else "table $it" }
+        val matched = roleDescriptionFilter(lines, "chair")
+        matched.size == 3 &&
+            roleDescriptionPageCount(matched) == 2 &&
+            roleDescriptionPageLines(matched, 0).size == 2 &&
+            roleDescriptionPageLines(matched, 1) == listOf("chair 6")
+    }
+    check("role render NO MATCHES differs from unfiltered, match and blank") {
+        val role = GroupRoleRow(
+            UUID(0, 2461), "Officers", "Officer",
+            "Pick a chair or a table for the hall.", 5,
+        )
+        val plain = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(mode = GroupRolesPanelMode.ROLE, role = role), 1024, 512,
+        )
+        val match = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(
+                mode = GroupRolesPanelMode.ROLE, role = role,
+                descriptionFilterQuery = "chair",
+            ),
+            1024, 512,
+        )
+        val noMatch = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(
+                mode = GroupRolesPanelMode.ROLE, role = role,
+                descriptionFilterQuery = "nowhere",
+            ),
+            1024, 512,
+        )
+        val blank = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(
+                mode = GroupRolesPanelMode.ROLE, role = role.copy(description = ""),
+                descriptionFilterQuery = "nowhere",
+            ),
+            1024, 512,
+        )
+        val blankPlain = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(
+                mode = GroupRolesPanelMode.ROLE, role = role.copy(description = ""),
+            ),
+            1024, 512,
+        )
+        !match.contentEquals(plain) &&
+            !noMatch.contentEquals(plain) &&
+            !noMatch.contentEquals(match) &&
+            !blank.contentEquals(noMatch) &&
+            !blankPlain.contentEquals(blank)
+    }
+    check("role FILTER draws lit under a query, PREV dimmed on the first description page") {
+        val description = (1..5).joinToString("\n") { "line $it of the role" }
+        val role = GroupRoleRow(UUID(0, 2462), "Officers", "Officer", description, 5)
+        val plain = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(mode = GroupRolesPanelMode.ROLE, role = role), 1024, 512,
+        )
+        val lit = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(
+                mode = GroupRolesPanelMode.ROLE, role = role,
+                descriptionFilterQuery = "line",
+            ),
+            1024, 512,
+        )
+        val page2 = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(
+                mode = GroupRolesPanelMode.ROLE, role = role, descriptionPage = 1,
+            ),
+            1024, 512,
+        )
+        val filterOffset = ((0.206f * 512).toInt() * 1024 + (0.405f * 1024).toInt()) * 4
+        val prevOffset = ((0.206f * 512).toInt() * 1024 + (0.545f * 1024).toInt()) * 4
+        !lit.copyOfRange(filterOffset, filterOffset + 4)
+            .contentEquals(plain.copyOfRange(filterOffset, filterOffset + 4)) &&
+            !page2.copyOfRange(prevOffset, prevOffset + 4)
+                .contentEquals(plain.copyOfRange(prevOffset, prevOffset + 4)) &&
+            !page2.contentEquals(plain)
     }
 
     println()

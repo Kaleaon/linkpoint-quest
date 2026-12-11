@@ -282,8 +282,11 @@ fun inspectSaleLine(entry: ObjectInspectEntry): String {
 /**
  * The DESCRIPTION wrapped to [OBJECT_INSPECT_DESCRIPTION_MAX_LINES]
  * lines, "..." on the cut — the profile's old ABOUT
- * discipline (step 245 pages it whole now), at two
- * lines: the
+ * discipline (step 245 pages it whole now; step 246
+ * pages the role description whole too — this one
+ * keeps its cut, an object description caps at 127
+ * characters and fits its two lines at panel width),
+ * at two lines: the
  * inspect view has seven rows to show, and the description is
  * one of them. A blank description reads no lines; the panel
  * draws "DESCRIPTION: -" for it.

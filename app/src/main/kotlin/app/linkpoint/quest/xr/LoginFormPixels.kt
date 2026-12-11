@@ -925,6 +925,20 @@ enum class LoginFormField {
      * never edits, editing never narrows.
      */
     PROFILE_ABOUT_FILTER,
+    /**
+     * The role-description filter (step 246 —
+     * docs/M6-ROLE-DESCRIPTION-FILTER.md): the role
+     * detail's FILTER keyboard, narrowing the open
+     * role's wrapped description lines. Same
+     * discipline as PROFILE_ABOUT_FILTER: no form
+     * rect, opened from the role detail, never from
+     * a form tap. Distinct from ROLE_DESCRIPTION
+     * (the description edit, step 75) and
+     * GROUP_ROLES_FILTER (the role list, step 222),
+     * so the drafts never share state — filtering
+     * never edits, editing never narrows.
+     */
+    ROLE_DESCRIPTION_FILTER,
 }
 
 /** A hover in panel UV (u left → right, v top → bottom), or null when no hand hovers. */
@@ -1099,6 +1113,7 @@ object LoginFormLayout {
         LoginFormField.DIALOG_FILTER -> "FILTER"
         LoginFormField.NOTICE_BODY_FILTER -> "FILTER"
         LoginFormField.PROFILE_ABOUT_FILTER -> "FILTER"
+        LoginFormField.ROLE_DESCRIPTION_FILTER -> "FILTER"
     }
 
     /**
@@ -1175,6 +1190,7 @@ object LoginFormLayout {
                 it != LoginFormField.DIALOG_FILTER &&
                 it != LoginFormField.NOTICE_BODY_FILTER &&
                 it != LoginFormField.PROFILE_ABOUT_FILTER &&
+                it != LoginFormField.ROLE_DESCRIPTION_FILTER &&
                 it != LoginFormField.PAY_AMOUNT &&
                 it != LoginFormField.PAY_MEMO &&
                 it != LoginFormField.GROUP_PAY_AMOUNT &&
@@ -1536,6 +1552,11 @@ object LoginFormLayout {
         // opens on it from the profile view, M6
         // step 245).
         LoginFormField.PROFILE_ABOUT_FILTER -> PanelRect(0f, 0f, 0f, 0f)
+        // ROLE DESCRIPTION FILTER has no form rect
+        // either — same discipline as CHAT (the
+        // keyboard opens on it from the role detail,
+        // M6 step 246).
+        LoginFormField.ROLE_DESCRIPTION_FILTER -> PanelRect(0f, 0f, 0f, 0f)
     }
 
     /**

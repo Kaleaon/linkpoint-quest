@@ -61,13 +61,23 @@ import kotlin.math.max
  * visit, so a filtered list is worked role by
  * role.
  *
+ * DESCRIPTION FILTER (M6, step 246 — docs/M6-ROLE-
+ * DESCRIPTION-FILTER.md): the detail used to cap
+ * the role's description (up to 254 characters)
+ * at two wrapped lines with "..." — the rest
+ * unreachable, the profile ABOUT's defect (step
+ * 245). Now it wraps whole, pages two lines at a
+ * time and filters by its displayed wrapped
+ * lines; the list filter above is a separate
+ * query, and neither narrows the other's view.
+ *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
 
 /** How many roles one page of the list shows — the list layout's nine rows. */
 const val GROUP_ROLES_PANEL_VISIBLE_ROWS: Int = 9
 
-/** How many lines of a role's description the detail shows — the rest reads as a cut. */
+/** How many wrapped description lines one detail page shows (step 246): the view used to cap the text here with "..." and the rest was unreachable; now it pages whole, two lines a page, and filters. */
 const val GROUP_ROLE_DESCRIPTION_MAX_LINES: Int = 2
 
 /**
@@ -111,30 +121,130 @@ data class GroupRoleRow(
 }
 
 /**
- * The description wrapped for the role detail: word-wrapped
- * ([wrapDialogMessage] — the dialog view's wrapper, so the
- * views wrap alike) and capped at
- * [GROUP_ROLE_DESCRIPTION_MAX_LINES] lines. A blank
- * description wraps to nothing — the panel draws
- * "DESCRIPTION: -" for it instead. When the text runs
- * longer than the cap, the last shown line ends with
- * "..." so the cut reads as a cut, never as the whole
- * text — three dots, ASCII, so the panel font carries
- * them. The profile view's old capped-about idiom
- * (step 245 pages it whole now), at two lines.
+ * The description wrapped for the role detail, whole
+ * (step 246 — docs/M6-ROLE-DESCRIPTION-FILTER.md):
+ * word-wrapped ([wrapDialogMessage] — the dialog
+ * view's wrapper, so the views wrap alike), no cap
+ * and no "..." — the panel pages it
+ * [GROUP_ROLE_DESCRIPTION_MAX_LINES] lines at a time
+ * under its label, so a long description (the wire
+ * carries up to 254 characters) is readable to its
+ * end. A blank description wraps to nothing — the
+ * panel draws "DESCRIPTION: -" for it, unfiltered.
  */
-fun roleDescriptionLines(description: String, maxChars: Int): List<String> {
-    if (description.isBlank()) return emptyList()
-    val wrapped = wrapDialogMessage(description, maxChars)
-    if (wrapped.size <= GROUP_ROLE_DESCRIPTION_MAX_LINES) return wrapped
-    val shown = wrapped.take(GROUP_ROLE_DESCRIPTION_MAX_LINES).toMutableList()
-    val last = shown.last()
-    shown[shown.lastIndex] = when {
-        last.length + 3 <= maxChars -> "$last..."
-        maxChars > 3 -> last.dropLast(3) + "..."
-        else -> last
-    }
-    return shown
+fun roleDescriptionLines(description: String, maxChars: Int): List<String> =
+    if (description.isBlank()) emptyList()
+    else wrapDialogMessage(description, maxChars)
+
+/**
+ * How many characters one description line holds at
+ * this panel size (step 246) — the one definition
+ * the renderer draws with and the activity clamps /
+ * counts with, so the counted lines are the drawn
+ * lines. The lines keep the detail area's full
+ * width, under their label.
+ */
+fun roleDescriptionMaxChars(width: Int, height: Int): Int {
+    val lineScale = pxScale(2, height)
+    val lw = (GroupRolesDetailLayout.detailArea.w * width).toInt()
+    return maxOf(1, lw / (6 * lineScale))
+}
+
+/**
+ * The longest role-description-filter query the
+ * keyboard takes (step 246 — docs/M6-ROLE-
+ * DESCRIPTION-FILTER.md): the readers' cap.
+ */
+const val ROLE_DESCRIPTION_FILTER_MAX_LENGTH: Int = 63
+
+/**
+ * The wrapped description lines narrowed to [query]
+ * (step 246): the profile-about filter (step 245)
+ * over a role description. A blank query is the
+ * identity — every wrapped line, order untouched.
+ * Otherwise the query is trimmed and matched
+ * case-insensitively as a substring of each
+ * displayed wrapped line alone, never concatenated,
+ * so a phrase split across a wrap boundary does
+ * not match. The NAME / TITLE / MEMBERS rows are
+ * not description lines, never haystacks; the role
+ * and group ids never are either; the wrap never
+ * changes under a query. Purely local: no wire, no
+ * re-fetch.
+ */
+fun roleDescriptionFilter(lines: List<String>, query: String): List<String> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return lines
+    return lines.filter { it.contains(needle, ignoreCase = true) }
+}
+
+/** What a tap on the role detail's FILTER button means (step 246). */
+sealed interface RoleDescriptionFilterTap {
+    /** No query stands — open the keyboard for one. */
+    object OpenKeyboard : RoleDescriptionFilterTap
+    /** A query stands — the tap clears it, the readers' toggle shape. */
+    object Clear : RoleDescriptionFilterTap
+}
+
+/** One FILTER tap, gated (step 246) — blank DONE clears the same way ([roleDescriptionFilterApply]). */
+fun roleDescriptionFilterTap(query: String): RoleDescriptionFilterTap =
+    if (query.isBlank()) RoleDescriptionFilterTap.OpenKeyboard
+    else RoleDescriptionFilterTap.Clear
+
+/**
+ * The query a keyboard DONE applies (step 246): the
+ * draft trimmed, capped at
+ * [ROLE_DESCRIPTION_FILTER_MAX_LENGTH] — a blank
+ * draft applies blank, which is the clear.
+ */
+fun roleDescriptionFilterApply(draft: String): String =
+    draft.trim().take(ROLE_DESCRIPTION_FILTER_MAX_LENGTH)
+
+/**
+ * The status line when a filter applies (step 246)
+ * — the query and the match count against the
+ * whole wrapped description; a blank query reads
+ * empty.
+ */
+fun roleDescriptionFilterStatus(query: String, matched: Int, total: Int): String =
+    if (query.isBlank()) "" else "FILTER \"$query\": $matched OF $total"
+
+/**
+ * How many pages a wrapped description runs to, at
+ * [GROUP_ROLE_DESCRIPTION_MAX_LINES] lines a page —
+ * at least one, so a short description is one page.
+ */
+fun roleDescriptionPageCount(lines: List<String>): Int =
+    maxOf(1, (lines.size + GROUP_ROLE_DESCRIPTION_MAX_LINES - 1) / GROUP_ROLE_DESCRIPTION_MAX_LINES)
+
+/** The description lines one page shows — clamped to the first / last page. */
+fun roleDescriptionPageLines(lines: List<String>, page: Int): List<String> {
+    val pages = roleDescriptionPageCount(lines)
+    val p = page.coerceIn(0, pages - 1)
+    return lines.drop(p * GROUP_ROLE_DESCRIPTION_MAX_LINES).take(GROUP_ROLE_DESCRIPTION_MAX_LINES)
+}
+
+/**
+ * The DESCRIPTION label (step 246): "DESCRIPTION:"
+ * with the match counts "(m/t)" first while a query
+ * stands, then the description page "(p/n)" when
+ * the text pages — the readers' title shape, on
+ * the label row, the space the label band leaves
+ * left of the FILTER button. A blank description
+ * unfiltered is the renderer's dash, never this
+ * label's.
+ */
+fun roleDescriptionLabel(
+    query: String,
+    matched: Int,
+    total: Int,
+    page: Int,
+    pageCount: Int,
+): String {
+    val pages = maxOf(1, pageCount)
+    val counts = if (query.isNotBlank()) " ($matched/$total)" else ""
+    val paging = if (pages > 1) " (${page.coerceIn(0, pages - 1) + 1}/$pages)" else ""
+    return "DESCRIPTION:$counts$paging"
 }
 
 /**

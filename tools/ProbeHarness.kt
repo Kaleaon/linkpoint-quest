@@ -548,10 +548,16 @@ import app.linkpoint.quest.xr.moveFolderFilterTap
 import app.linkpoint.quest.xr.moveFolderTitle
 import app.linkpoint.quest.xr.NOTECARD_ASSET_TYPE
 import app.linkpoint.quest.xr.NOTECARD_PAGE_LINES
+import app.linkpoint.quest.xr.NOTECARD_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.NotecardFilterTap
 import app.linkpoint.quest.xr.NotecardPanelHit
 import app.linkpoint.quest.xr.NotecardPanelLayout
 import app.linkpoint.quest.xr.NotecardPanelState
 import app.linkpoint.quest.xr.isNotecardItem
+import app.linkpoint.quest.xr.notecardFilter
+import app.linkpoint.quest.xr.notecardFilterApply
+import app.linkpoint.quest.xr.notecardFilterStatus
+import app.linkpoint.quest.xr.notecardFilterTap
 import app.linkpoint.quest.xr.notecardLines
 import app.linkpoint.quest.xr.notecardMaxChars
 import app.linkpoint.quest.xr.notecardPageCount
@@ -50233,6 +50239,104 @@ fun main(args: Array<String>) {
             matched.map { it.agentId } == listOf(ids[0], ids[2]) &&
             peopleSearchPageRows(matched, 0)[1].agentId == ids[2] &&
             results.firstOrNull { it.agentId == ids[1] }?.fullName == "Sen Moon"
+    }
+
+
+    // --- 292. M6, filter the notecard reader by its
+    // displayed wrapped lines, step 238
+    // (docs/M6-NOTECARD-FILTER.md): a long card pages
+    // nine lines at a time, so finding a line meant
+    // paging through all of it. FILTER takes the free
+    // band between the lines and the footer, narrows
+    // the wrapped lines locally by their displayed
+    // text, stands while the fetch is out, and clears
+    // wherever the reader closes and on every open.
+    check("notecard filter matches the displayed wrapped line, blank is identity, order kept") {
+        val lines = listOf(
+            "Welcome to the club",
+            "No griefing, no spam",
+            "Club nights are Fridays",
+            "Ask Pyn for a tour",
+            "",
+        )
+        notecardFilter(lines, "") == lines &&
+            notecardFilter(lines, "  ") == lines &&
+            notecardFilter(lines, "club") == listOf(lines[0], lines[2]) &&
+            notecardFilter(lines, " CLUB ") == listOf(lines[0], lines[2]) &&
+            notecardFilter(lines, "pyn") == listOf(lines[3]) &&
+            notecardFilter(lines, "nowhere").isEmpty()
+    }
+    check("a phrase split across a wrap does not match, the displayed line is the haystack") {
+        val wrapped = notecardLines("alpha beta gamma delta", 11)
+        wrapped == listOf("alpha beta", "gamma delta") &&
+            notecardFilter(wrapped, "beta gamma").isEmpty() &&
+            notecardFilter(wrapped, "beta") == listOf("alpha beta")
+    }
+    check("notecard filter tap toggles, DONE trims and caps, status words") {
+        notecardFilterTap("") == NotecardFilterTap.OpenKeyboard &&
+            notecardFilterTap("club") == NotecardFilterTap.Clear &&
+            notecardFilterApply("  club  ") == "club" &&
+            notecardFilterApply("   ") == "" &&
+            notecardFilterApply("x".repeat(80)).length == NOTECARD_FILTER_MAX_LENGTH &&
+            NOTECARD_FILTER_MAX_LENGTH == 63 &&
+            notecardFilterStatus("club", 2, 40) == "FILTER \"club\": 2 OF 40" &&
+            notecardFilterStatus("", 40, 40) == ""
+    }
+    check("FILTER takes the free band, nothing else moves") {
+        val filter = NotecardPanelLayout.filterButton
+        filter == PanelRect(0.0469f, 0.6641f, 0.9062f, 0.0859f) &&
+            NotecardPanelLayout.hitAt(0.5f, 0.71f) == NotecardPanelHit.Filter &&
+            NotecardPanelLayout.hitAt(0.5f, 0.3f) == null &&
+            NotecardPanelLayout.hitAt(0.16f, 0.81f) == NotecardPanelHit.Prev &&
+            NotecardPanelLayout.hitAt(0.5f, 0.81f) == NotecardPanelHit.Back &&
+            NotecardPanelLayout.hitAt(0.84f, 0.81f) == NotecardPanelHit.Next &&
+            NotecardPanelLayout.hitAt(0.5f, 0.03f) == null &&
+            NotecardPanelLayout.hitAt(0.5f, 0.95f) == null
+    }
+    check("the notecard filter keyboard field is zero-rect and labelled FILTER") {
+        LoginFormLayout.rect(LoginFormField.NOTECARD_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.NOTECARD_FILTER !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.NOTECARD_FILTER) == "FILTER"
+    }
+    check("filtered lines page the matches, NEXT stops at the last match page") {
+        val lines = (1..20).map { if (it % 2 == 1) "club line $it" else "other line $it" }
+        val matched = notecardFilter(lines, "club")
+        matched.size == 10 &&
+            notecardPageCount(matched.size) == 2 &&
+            notecardPageRows(matched, 0).size == 9 &&
+            notecardPageRows(matched, 0)[0] == "club line 1" &&
+            notecardPageRows(matched, 0)[8] == "club line 17" &&
+            notecardPageRows(matched, 1) == listOf("club line 19") &&
+            notecardPageDown(0, matched.size) == 1 &&
+            notecardPageDown(1, matched.size) == 1 &&
+            notecardPageRows(matched, 99) == listOf("club line 19")
+    }
+    check("the filtered notecard title counts matches, unfiltered shape stands") {
+        notecardTitle("Rules", 0, 1) == "Rules" &&
+            notecardTitle("Rules", 1, 3) == "Rules (2/3)" &&
+            notecardTitle("Rules", 0, 1, "club", 2, 40) == "Rules (2/40)" &&
+            notecardTitle("Rules", 1, 2, "club", 10, 40) == "Rules (10/40) (2/2)" &&
+            notecardTitle("Rules", 0, 1, "nowhere", 0, 40) == "Rules (0/40)" &&
+            NotecardPanelState().filterQuery == ""
+    }
+    check("NO MATCHES draws in the lines, FILTER lit, EMPTY NOTECARD stands unfiltered") {
+        val noMatch = renderNotecardPanelPixels(
+            NotecardPanelState(title = "Rules", text = "club rules", filterQuery = "nowhere"),
+            1024, 512,
+        )
+        val unfilteredEmpty = renderNotecardPanelPixels(
+            NotecardPanelState(title = "Rules", text = ""), 1024, 512,
+        )
+        val match = renderNotecardPanelPixels(
+            NotecardPanelState(title = "Rules", text = "club rules", filterQuery = "club"),
+            1024, 512,
+        )
+        val unfiltered = renderNotecardPanelPixels(
+            NotecardPanelState(title = "Rules", text = "club rules"), 1024, 512,
+        )
+        !noMatch.contentEquals(unfilteredEmpty) &&
+            !match.contentEquals(unfiltered) &&
+            !match.contentEquals(noMatch)
     }
 
 

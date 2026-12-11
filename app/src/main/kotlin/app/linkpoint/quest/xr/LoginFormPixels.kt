@@ -811,6 +811,17 @@ enum class LoginFormField {
      * never from a form tap.
      */
     PEOPLE_SEARCH_FILTER,
+
+    /**
+     * The notecard filter (M6, step 238 —
+     * docs/M6-NOTECARD-FILTER.md) — the VR keyboard's
+     * field when it types the line-text query
+     * narrowing the notecard reader's wrapped lines.
+     * Same discipline as PEOPLE_SEARCH_FILTER: no form
+     * rect, opened from the notecard reader, never
+     * from a form tap.
+     */
+    NOTECARD_FILTER,
 }
 
 /** A hover in panel UV (u left → right, v top → bottom), or null when no hand hovers. */
@@ -976,6 +987,7 @@ object LoginFormLayout {
         LoginFormField.EVENT_SEARCH_FILTER -> "FILTER"
         LoginFormField.GROUP_SEARCH_FILTER -> "FILTER"
         LoginFormField.PEOPLE_SEARCH_FILTER -> "FILTER"
+        LoginFormField.NOTECARD_FILTER -> "FILTER"
     }
 
     /**
@@ -1043,6 +1055,7 @@ object LoginFormLayout {
                 it != LoginFormField.EVENT_SEARCH_FILTER &&
                 it != LoginFormField.GROUP_SEARCH_FILTER &&
                 it != LoginFormField.PEOPLE_SEARCH_FILTER &&
+                it != LoginFormField.NOTECARD_FILTER &&
                 it != LoginFormField.PAY_AMOUNT &&
                 it != LoginFormField.PAY_MEMO &&
                 it != LoginFormField.GROUP_PAY_AMOUNT &&
@@ -1360,6 +1373,11 @@ object LoginFormLayout {
         // keyboard opens on it from the
         // people-search view, M6 step 237).
         LoginFormField.PEOPLE_SEARCH_FILTER -> PanelRect(0f, 0f, 0f, 0f)
+        // NOTECARD FILTER has no form rect
+        // either — same discipline as CHAT (the
+        // keyboard opens on it from the
+        // notecard reader, M6 step 238).
+        LoginFormField.NOTECARD_FILTER -> PanelRect(0f, 0f, 0f, 0f)
     }
 
     /**

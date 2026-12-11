@@ -111,8 +111,79 @@ fun notecardPageLabel(page: Int, pageCount: Int): String {
  * idiom. A page past either end reads as the nearest real
  * page, and a page count below one reads as one.
  */
-fun notecardTitle(name: String, page: Int, pageCount: Int): String {
+fun notecardTitle(
+    name: String,
+    page: Int,
+    pageCount: Int,
+    filterQuery: String = "",
+    matchedCount: Int = 0,
+    listedCount: Int = 0,
+): String {
     val count = maxOf(1, pageCount)
     val clamped = page.coerceIn(0, count - 1)
-    return if (count > 1) "$name (${clamped + 1}/$count)" else name
+    // Filtered (step 238), the match count against the
+    // card's wrapped lines — "(3/40)", even at zero
+    // matches — stands before the page, so a filtered
+    // card never reads as the whole card.
+    val matches = if (filterQuery.isNotBlank()) " ($matchedCount/$listedCount)" else ""
+    val pagePart = if (count > 1) " (${clamped + 1}/$count)" else ""
+    return "$name$matches$pagePart"
 }
+
+/** The longest notecard-filter query the keyboard takes (step 238 — docs/M6-NOTECARD-FILTER.md): the people filter's cap. */
+const val NOTECARD_FILTER_MAX_LENGTH: Int = 63
+
+/**
+ * The wrapped lines narrowed to [query] (step 238): a
+ * blank query is the identity — the whole card, order
+ * untouched. Otherwise the query is trimmed and matched
+ * case-insensitively as a substring of each displayed
+ * wrapped line, so a word narrows to the lines carrying
+ * it. The haystack is the wrapped line the panel draws,
+ * not the card's logical line: a phrase split across a
+ * wrap boundary does not match, the displayed-row rule
+ * the other filters keep. Order preserved. Purely
+ * local: no wire, no re-fetch of the card — a long card
+ * pages nine lines at a time, and this is how the
+ * wearer finds a line without paging through all of it.
+ */
+fun notecardFilter(lines: List<String>, query: String): List<String> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return lines
+    return lines.filter { it.contains(needle, ignoreCase = true) }
+}
+
+/** What a tap on the FILTER button means (step 238). */
+sealed interface NotecardFilterTap {
+    /** No query stands — open the keyboard for one. */
+    object OpenKeyboard : NotecardFilterTap
+    /** A query stands — the tap clears it, the arms' toggle shape: a lit FILTER tapped again stands down. */
+    object Clear : NotecardFilterTap
+}
+
+/**
+ * One FILTER tap, gated (step 238): with no query
+ * standing the keyboard opens (draft blank); with one
+ * standing the tap clears it and the whole card
+ * returns. DONE on the keyboard with a blank draft
+ * clears the same way ([notecardFilterApply]).
+ */
+fun notecardFilterTap(query: String): NotecardFilterTap =
+    if (query.isBlank()) NotecardFilterTap.OpenKeyboard
+    else NotecardFilterTap.Clear
+
+/**
+ * The query a keyboard DONE applies (step 238): the
+ * draft trimmed, capped at [NOTECARD_FILTER_MAX_LENGTH]
+ * — a blank draft applies blank, which is the clear.
+ */
+fun notecardFilterApply(draft: String): String =
+    draft.trim().take(NOTECARD_FILTER_MAX_LENGTH)
+
+/**
+ * The status line when a filter applies (step 238) —
+ * the query and the match count against the card's
+ * wrapped lines; a blank query (the clear) reads empty.
+ */
+fun notecardFilterStatus(query: String, matched: Int, total: Int): String =
+    if (query.isBlank()) "" else "FILTER \"$query\": $matched OF $total"

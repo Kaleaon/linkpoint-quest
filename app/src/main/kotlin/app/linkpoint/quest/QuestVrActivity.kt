@@ -352,10 +352,16 @@ import app.linkpoint.quest.xr.muteListPageUp
 import app.linkpoint.quest.xr.VrMute
 import app.linkpoint.quest.xr.listedMuteRows
 import app.linkpoint.quest.xr.renderMuteListPanelPixels
+import app.linkpoint.quest.xr.NOTECARD_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.NotecardFilterTap
 import app.linkpoint.quest.xr.NotecardPanelHit
 import app.linkpoint.quest.xr.NotecardPanelLayout
 import app.linkpoint.quest.xr.NotecardPanelState
 import app.linkpoint.quest.xr.isNotecardItem
+import app.linkpoint.quest.xr.notecardFilter
+import app.linkpoint.quest.xr.notecardFilterApply
+import app.linkpoint.quest.xr.notecardFilterStatus
+import app.linkpoint.quest.xr.notecardFilterTap
 import app.linkpoint.quest.xr.notecardLines
 import app.linkpoint.quest.xr.notecardMaxChars
 import app.linkpoint.quest.xr.notecardPageCount
@@ -4524,6 +4530,20 @@ class QuestVrActivity : Activity() {
     private var notecardStatusError: Boolean = false
 
     /**
+     * The notecard filter query standing (step 238) —
+     * own query + draft + cursor on NOTECARD_FILTER,
+     * narrows the card's wrapped lines by their
+     * displayed text, STANDS while the fetch is still
+     * out (a filter typed during LOADING applies to
+     * the card when it lands), cleared wherever the
+     * reader closes and on every fresh open.
+     * [notecardPage] pages the matches.
+     */
+    private var notecardFilterQuery: String = ""
+    private var notecardFilterDraft: String = ""
+    private var notecardFilterCursor: Int = 0
+
+    /**
      * The last notecard pixels rendered for the panel + the
      * state they were rendered from (M6 step 176) —
      * loop-thread only, the notecard half of the
@@ -7424,6 +7444,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.EVENT_SEARCH_FILTER -> eventSearchFilterDraft
                     LoginFormField.GROUP_SEARCH_FILTER -> groupSearchFilterDraft
                     LoginFormField.PEOPLE_SEARCH_FILTER -> peopleSearchFilterDraft
+                    LoginFormField.NOTECARD_FILTER -> notecardFilterDraft
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteDraft
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameDraft
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerDraft
@@ -7497,6 +7518,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.EVENT_SEARCH_FILTER -> eventSearchFilterCursor
                     LoginFormField.GROUP_SEARCH_FILTER -> groupSearchFilterCursor
                     LoginFormField.PEOPLE_SEARCH_FILTER -> peopleSearchFilterCursor
+                    LoginFormField.NOTECARD_FILTER -> notecardFilterCursor
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteCursor
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameCursor
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerCursor
@@ -9542,6 +9564,21 @@ class QuestVrActivity : Activity() {
             // view is open reads "COULD NOT LOAD" at once.
             // A blank name reads "NOTECARD", never a blank
             // title.
+            // Filtered (step 238), the page clamps
+            // against the live matches and the clamp
+            // writes back, so PREV / NEXT step from
+            // the page drawn — a filter typed while
+            // the fetch was out meets the card here.
+            val matchedLines = notecardText?.let {
+                notecardFilter(
+                    notecardLines(
+                        it,
+                        notecardMaxChars(panel.geometry.pixelWidth, panel.geometry.pixelHeight),
+                    ),
+                    notecardFilterQuery,
+                ).size
+            } ?: 0
+            notecardPage = notecardPage.coerceIn(0, notecardPageCount(matchedLines) - 1)
             val state = NotecardPanelState(
                 title = notecardItem?.name?.ifBlank { "Notecard" } ?: "NOTECARD",
                 text = notecardText,
@@ -9551,6 +9588,7 @@ class QuestVrActivity : Activity() {
                 hover = hover,
                 status = notecardStatus,
                 statusError = notecardStatusError,
+                filterQuery = notecardFilterQuery,
             )
             val cached = lastNotecardPixels
             if (cached != null && lastNotecardState == state) return cached
@@ -11838,12 +11876,35 @@ class QuestVrActivity : Activity() {
                 NotecardPanelHit.Next -> {
                     val geometry = panelController?.geometry ?: VrPanelGeometry.DEFAULT
                     val total = notecardText?.let {
-                        notecardLines(
-                            it,
-                            notecardMaxChars(geometry.pixelWidth, geometry.pixelHeight),
+                        notecardFilter(
+                            notecardLines(
+                                it,
+                                notecardMaxChars(geometry.pixelWidth, geometry.pixelHeight),
+                            ),
+                            notecardFilterQuery,
                         ).size
                     } ?: 0
                     notecardPage = notecardPageDown(notecardPage, total)
+                }
+                NotecardPanelHit.Filter -> {
+                    // FILTER (step 238): keyboard for a
+                    // query, or clear the standing one.
+                    when (notecardFilterTap(notecardFilterQuery)) {
+                        NotecardFilterTap.OpenKeyboard -> {
+                            notecardFilterDraft = ""
+                            notecardFilterCursor = 0
+                            this.keyboardField = LoginFormField.NOTECARD_FILTER
+                            keyboard.reset()
+                            notecardStatus = "TYPE TEXT"
+                            notecardStatusError = false
+                        }
+                        NotecardFilterTap.Clear -> {
+                            notecardFilterQuery = ""
+                            notecardPage = 0
+                            notecardStatus = ""
+                            notecardStatusError = false
+                        }
+                    }
                 }
                 NotecardPanelHit.Back -> {
                     notecardOpen = false
@@ -11854,6 +11915,10 @@ class QuestVrActivity : Activity() {
                     notecardPage = 0
                     notecardStatus = ""
                     notecardStatusError = false
+                    // M6 step 238 — the filter goes with the reader.
+                    notecardFilterQuery = ""
+                    notecardFilterDraft = ""
+                    notecardFilterCursor = 0
                 }
             }
             return
@@ -17928,6 +17993,28 @@ class QuestVrActivity : Activity() {
                         )
                         peopleSearchStatusError = false
                     }
+                    if (keyboardField == LoginFormField.NOTECARD_FILTER) {
+                        // DONE applies query (step 238):
+                        // trimmed, blank clears, page 0,
+                        // status counts against the
+                        // card's wrapped lines.
+                        notecardFilterQuery =
+                            notecardFilterApply(notecardFilterDraft)
+                        notecardPage = 0
+                        val geometry = panelController?.geometry ?: VrPanelGeometry.DEFAULT
+                        val wrapped = notecardText?.let {
+                            notecardLines(
+                                it,
+                                notecardMaxChars(geometry.pixelWidth, geometry.pixelHeight),
+                            )
+                        } ?: emptyList()
+                        notecardStatus = notecardFilterStatus(
+                            notecardFilterQuery,
+                            notecardFilter(wrapped, notecardFilterQuery).size,
+                            wrapped.size,
+                        )
+                        notecardStatusError = false
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME ||
                         keyboardField == LoginFormField.AREA_SEARCH_OWNER ||
                         keyboardField == LoginFormField.AREA_SEARCH_DESCRIPTION
@@ -18836,6 +18923,16 @@ class QuestVrActivity : Activity() {
                             result.cursor.coerceAtMost(peopleSearchFilterDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.NOTECARD_FILTER) {
+                        val result = applyKeyboardEdit(
+                            notecardFilterDraft, notecardFilterCursor, edit,
+                        ) ?: return
+                        notecardFilterDraft =
+                            result.text.take(NOTECARD_FILTER_MAX_LENGTH)
+                        notecardFilterCursor =
+                            result.cursor.coerceAtMost(notecardFilterDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME) {
                         // The area-search-name draft is the same, on the
                         // AREA_SEARCH_NAME field (M6 step 143): the edit
@@ -19350,6 +19447,11 @@ class QuestVrActivity : Activity() {
                 // from the people-search view, never a
                 // form tap.
                 LoginFormField.PEOPLE_SEARCH_FILTER -> {}
+                // NOTECARD FILTER unreachable here
+                // too (M6 step 238): keyboard opens
+                // from the notecard reader, never a
+                // form tap.
+                LoginFormField.NOTECARD_FILTER -> {}
                 // AREA SEARCH NAME is unreachable here too — the same
                 // zero-rect discipline as CHAT (M6 step 143):
                 // the keyboard opens on it from the area search
@@ -25090,6 +25192,10 @@ class QuestVrActivity : Activity() {
         notecardPage = 0
         notecardStatus = ""
         notecardStatusError = false
+        // M6 step 238 — the filter goes with the reader.
+        notecardFilterQuery = ""
+        notecardFilterDraft = ""
+        notecardFilterCursor = 0
         val assetId = item.assetId
         if (assetId == null) {
             notecardLoading = false
@@ -25177,6 +25283,10 @@ class QuestVrActivity : Activity() {
         notecardPage = 0
         notecardStatus = ""
         notecardStatusError = false
+        // M6 step 238 — the filter goes with the reader.
+        notecardFilterQuery = ""
+        notecardFilterDraft = ""
+        notecardFilterCursor = 0
         scriptItem = item
         scriptObjectId = objectId
         scriptRunStatus = null
@@ -25364,6 +25474,10 @@ class QuestVrActivity : Activity() {
         notecardPage = 0
         notecardStatus = ""
         notecardStatusError = false
+        // M6 step 238 — the filter goes with the reader.
+        notecardFilterQuery = ""
+        notecardFilterDraft = ""
+        notecardFilterCursor = 0
         // The script reader closes with it too (M6, step
         // 180): the same shape, the same reason.
         scriptOpen = false
@@ -25449,6 +25563,10 @@ class QuestVrActivity : Activity() {
         notecardPage = 0
         notecardStatus = ""
         notecardStatusError = false
+        // M6 step 238 — the filter goes with the reader.
+        notecardFilterQuery = ""
+        notecardFilterDraft = ""
+        notecardFilterCursor = 0
         // The script reader closes with it too (M6, step
         // 187): the same shape, the same reason.
         scriptOpen = false
@@ -28267,6 +28385,10 @@ class QuestVrActivity : Activity() {
         notecardPage = 0
         notecardStatus = ""
         notecardStatusError = false
+        // M6 step 238 — the filter goes with the reader.
+        notecardFilterQuery = ""
+        notecardFilterDraft = ""
+        notecardFilterCursor = 0
         // The script reader goes with it too (M6, step
         // 177) — the notecard reader's rule, the same
         // shape: a sub-view of the inventory view, closing
@@ -30904,6 +31026,10 @@ class QuestVrActivity : Activity() {
                         notecardPage = 0
                         notecardStatus = ""
                         notecardStatusError = false
+                        // M6 step 238 — the filter goes with the reader.
+                        notecardFilterQuery = ""
+                        notecardFilterDraft = ""
+                        notecardFilterCursor = 0
                         // The script reader goes with it (M6,
                         // step 177): the script belongs to the old
                         // login's inventory too — a fresh login

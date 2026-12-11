@@ -32,7 +32,11 @@ import kotlin.math.max
  * failed fetch retries on reopen — a tap on the row
  * re-opens the view and re-asks, the profile's
  * retry-on-reopen rule — so no RETRY button rides this
- * view.
+ * view. The lines filter locally (step 238 —
+ * docs/M6-NOTECARD-FILTER.md): FILTER takes the free
+ * band between the lines and the footer, narrows the
+ * wrapped lines by their displayed text, and never
+ * re-fetches the card.
  *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
@@ -59,6 +63,8 @@ data class NotecardPanelState(
     val hover: LoginFormHover? = null,
     val status: String = "",
     val statusError: Boolean = false,
+    /** The standing filter query (step 238) — blank is no filter; lit FILTER while it stands. The renderer derives the match counts from the wrap it owns. */
+    val filterQuery: String = "",
 )
 
 /** One hit of the notecard reader — PREV, NEXT, or BACK. The text itself is never a hit. */
@@ -69,6 +75,8 @@ sealed interface NotecardPanelHit {
     object Next : NotecardPanelHit
     /** BACK — closes the reader back to the inventory view. */
     object Back : NotecardPanelHit
+    /** FILTER — keyboard for a line-text query, or clear the standing one (step 238). */
+    object Filter : NotecardPanelHit
 }
 
 /**
@@ -87,6 +95,13 @@ object NotecardPanelLayout {
     val backButton = ImPanelLayout.backButton
     /** NEXT — right of BACK in the footer band, the form's button rect. */
     val nextButton = PanelRect(0.7188f, 0.7656f, 0.2344f, 0.0859f)
+    /**
+     * FILTER — the reader's filter (step 238), full width
+     * in the free band between the lines (ending y 300)
+     * and the footer (starting y 392): nothing else
+     * draws there while the reader shows.
+     */
+    val filterButton = PanelRect(0.0469f, 0.6641f, 0.9062f, 0.0859f)
 
     /**
      * The reader hit at a click's UV, or null when the click
@@ -97,6 +112,7 @@ object NotecardPanelLayout {
      */
     fun hitAt(u: Float, v: Float): NotecardPanelHit? {
         if (!u.isFinite() || !v.isFinite()) return null
+        if (filterButton.contains(u, v)) return NotecardPanelHit.Filter
         if (backButton.contains(u, v)) return NotecardPanelHit.Back
         if (prevButton.contains(u, v)) return NotecardPanelHit.Prev
         if (nextButton.contains(u, v)) return NotecardPanelHit.Next
@@ -151,14 +167,22 @@ fun renderNotecardPanelPixels(
     val linePitch = pxScale(14, height) * 2
     val maxChars = notecardMaxChars(width, height)
     val wrapped = state.text?.let { notecardLines(it, maxChars) } ?: emptyList()
-    val pageCount = notecardPageCount(wrapped.size)
-    val rows = notecardPageRows(wrapped, state.page)
+    // Filtered (step 238), the page count, the rows and
+    // the title counts slice the matches; the wrap the
+    // renderer owns is the haystack, so the counts can
+    // never drift from the lines drawn.
+    val matched = notecardFilter(wrapped, state.filterQuery)
+    val pageCount = notecardPageCount(matched.size)
+    val rows = notecardPageRows(matched, state.page)
 
     // Title, centred — the card's name, with the page
     // when there is more than one, clipped to the panel
     // like the status line, so a long name never draws
     // off the panel's edge.
-    val title = notecardTitle(state.title, state.page, pageCount)
+    val title = notecardTitle(
+        state.title, state.page, pageCount,
+        state.filterQuery, matched.size, wrapped.size,
+    )
     val maxTitleChars = max(1, width / (6 * titleScale))
     drawTextCentred(
         pixels, width, height, title.take(maxTitleChars), titleScale,
@@ -184,8 +208,17 @@ fun renderNotecardPanelPixels(
             )
         }
         rows.isEmpty() -> {
+            // An empty match reads NO MATCHES (step
+            // 238), never the card's EMPTY NOTECARD:
+            // the card has lines, the filter narrowed
+            // them to nothing.
+            val empty = if (state.filterQuery.isNotBlank() && wrapped.isNotEmpty()) {
+                "NO MATCHES"
+            } else {
+                "EMPTY NOTECARD"
+            }
             drawText(
-                pixels, width, height, "EMPTY NOTECARD", lineScale,
+                pixels, width, height, empty, lineScale,
                 lx, ly + (linePitch - 7 * lineScale) / 2, LABEL_TEXT,
             )
         }
@@ -204,7 +237,7 @@ fun renderNotecardPanelPixels(
     // draws dimmed ([BUTTON_FILL_BUSY], the offer view's
     // dimmed-button idiom); a hovered live button wears the
     // hover fill + outline.
-    fun drawFooterButton(rect: PanelRect, label: String, dimmed: Boolean) {
+    fun drawFooterButton(rect: PanelRect, label: String, dimmed: Boolean, lit: Boolean = false) {
         val (bx, by, bw, bh) = intArrayOf(
             (rect.x * width).toInt(),
             (rect.y * height).toInt(),
@@ -214,7 +247,7 @@ fun renderNotecardPanelPixels(
         val hovered = !dimmed && state.hover?.let { rect.contains(it.u, it.v) } ?: false
         val fill = when {
             dimmed -> BUTTON_FILL_BUSY
-            hovered -> BUTTON_FILL_HOVER
+            hovered || lit -> BUTTON_FILL_HOVER
             else -> BUTTON_FILL
         }
         fillRect(pixels, width, height, bx, by, bw, bh, fill)
@@ -224,6 +257,13 @@ fun renderNotecardPanelPixels(
         val labelY = by + (bh - 7 * valueScale) / 2
         drawTextCentred(pixels, width, height, label, valueScale, bx + bw / 2, labelY, BUTTON_TEXT)
     }
+    // FILTER in the free band (step 238), lit
+    // while a query stands — the hover fill held
+    // on, the other filters' idiom.
+    drawFooterButton(
+        NotecardPanelLayout.filterButton, "FILTER", false,
+        lit = state.filterQuery.isNotBlank(),
+    )
     drawFooterButton(NotecardPanelLayout.prevButton, "PREV", state.page <= 0)
     drawFooterButton(NotecardPanelLayout.backButton, "BACK", false)
     drawFooterButton(NotecardPanelLayout.nextButton, "NEXT", state.page >= pageCount - 1)

@@ -54,6 +54,70 @@ const val SCRIPT_DIALOG_BUTTON_MESSAGE_LINES: Int = 5
 /** How many message lines a textbox dialog shows — its composer is one row, not a grid. */
 const val SCRIPT_DIALOG_TEXT_MESSAGE_LINES: Int = 8
 
+/** The longest dialog-message-filter query the keyboard takes (step 243 — docs/M6-DIALOG-FILTER.md): the readers' cap. */
+const val DIALOG_FILTER_MAX_LENGTH: Int = 63
+
+/**
+ * The wrapped message lines narrowed to [query] (step
+ * 243): a button dialog's message pages five wrapped
+ * lines at a time (step 137), and finding a line in a
+ * 512-byte prompt meant paging through all of it. This
+ * is the notecard/script readers' filter (steps
+ * 238/239) over the lines this panel draws. A blank
+ * query is the identity — every wrapped line, order
+ * untouched. Otherwise the query is trimmed and
+ * matched case-insensitively as a substring of each
+ * displayed wrapped line alone, never concatenated, so
+ * a phrase split across a wrap boundary does not match
+ * — the displayed-row rule the other filters keep. The
+ * object/owner FROM line, the button labels, the
+ * channel and the object id are not message lines,
+ * never haystacks. A textbox dialog never filters: its
+ * eight lines already show the whole cap. Purely
+ * local: no wire, the answer buttons untouched.
+ */
+fun dialogMessageFilter(lines: List<String>, query: String): List<String> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return lines
+    return lines.filter { it.contains(needle, ignoreCase = true) }
+}
+
+/** What a tap on the FILTER button means (step 243). */
+sealed interface DialogFilterTap {
+    /** No query stands — open the keyboard for one. */
+    object OpenKeyboard : DialogFilterTap
+    /** A query stands — the tap clears it, the readers' toggle shape: a lit FILTER tapped again stands down. */
+    object Clear : DialogFilterTap
+}
+
+/**
+ * One FILTER tap, gated (step 243): with no query
+ * standing the keyboard opens (draft blank); with one
+ * standing the tap clears it and the whole message
+ * returns. DONE on the keyboard with a blank draft
+ * clears the same way ([dialogFilterApply]).
+ */
+fun dialogFilterTap(query: String): DialogFilterTap =
+    if (query.isBlank()) DialogFilterTap.OpenKeyboard
+    else DialogFilterTap.Clear
+
+/**
+ * The query a keyboard DONE applies (step 243): the
+ * draft trimmed, capped at [DIALOG_FILTER_MAX_LENGTH]
+ * — a blank draft applies blank, which is the clear.
+ */
+fun dialogFilterApply(draft: String): String =
+    draft.trim().take(DIALOG_FILTER_MAX_LENGTH)
+
+/**
+ * The status line when a filter applies (step 243) —
+ * the query and the match count against the whole
+ * wrapped message; a blank query (the clear) reads
+ * empty.
+ */
+fun dialogFilterStatus(query: String, matched: Int, total: Int): String =
+    if (query.isBlank()) "" else "FILTER \"$query\": $matched OF $total"
+
 /**
  * How many pages a button dialog's wrapped message runs
  * to, at five lines a page — at least one, so a short
@@ -89,6 +153,19 @@ fun dialogMessagePageDown(page: Int, pageCount: Int): Int = minOf(max(1, pageCou
 fun dialogMessageTitle(page: Int, pageCount: Int): String {
     val pages = max(1, pageCount)
     return if (pages > 1) "SCRIPT DIALOG (${page.coerceIn(0, pages - 1) + 1}/$pages)" else "SCRIPT DIALOG"
+}
+
+/**
+ * The dialog's title while a filter stands (step 243):
+ * the match counts "(m/t)" first, then the page
+ * "(p/n)" when the matches run past one page — the
+ * readers' title shape. Unfiltered callers keep
+ * [dialogMessageTitle] above, unchanged.
+ */
+fun dialogFilterTitle(matched: Int, total: Int, page: Int, pageCount: Int): String {
+    val pages = max(1, pageCount)
+    val base = "SCRIPT DIALOG ($matched/$total)"
+    return if (pages > 1) "$base (${page.coerceIn(0, pages - 1) + 1}/$pages)" else base
 }
 
 /**
@@ -151,6 +228,12 @@ data class ScriptDialogPanelState(
     val draft: String = "",
     val cursor: Int = 0,
     val messagePage: Int = 0,
+    /**
+     * The message filter query standing (step 243 —
+     * docs/M6-DIALOG-FILTER.md): blank is no filter.
+     * Button dialogs only; a textbox dialog ignores it.
+     */
+    val filterQuery: String = "",
     val hover: LoginFormHover? = null,
     val status: String = "",
     val statusError: Boolean = false,
@@ -184,6 +267,13 @@ sealed interface ScriptDialogPanelHit {
      * dialogs from it never enqueue.
      */
     object Mute : ScriptDialogPanelHit
+    /**
+     * FILTER — narrows a button dialog's message to
+     * the wrapped lines matching a typed query (step
+     * 243), or clears the standing query. Sends
+     * nothing; the buttons answer exactly as before.
+     */
+    object Filter : ScriptDialogPanelHit
 }
 
 /**
@@ -206,6 +296,14 @@ object ScriptDialogPanelLayout {
     val messageArea = PanelRect(0.0469f, 0.1484f, 0.9062f, 0.4375f)
     /** IGNORE — top-right, clear of the centred title; dismisses the dialog, sends nothing. */
     val ignoreButton = PanelRect(0.8594f, 0.0234f, 0.1172f, 0.0625f)
+    /**
+     * FILTER — top-left, IGNORE's mirror rect (step
+     * 243): the top row's left end is free (the title
+     * centres, MUTE/IGNORE hold the right), so the
+     * button sits clear of the title, the FROM line
+     * below it and the message. Button dialogs only.
+     */
+    val filterButton = PanelRect(0.0469f, 0.0234f, 0.1172f, 0.0625f)
     /**
      * MUTE — top row, left of IGNORE, the same size; mutes
      * the dialog's object (M6 step 35, docs/M6-MUTE.md).
@@ -257,6 +355,7 @@ object ScriptDialogPanelLayout {
         if (!u.isFinite() || !v.isFinite()) return null
         if (muteButton.contains(u, v)) return ScriptDialogPanelHit.Mute
         if (ignoreButton.contains(u, v)) return ScriptDialogPanelHit.Ignore
+        if (!entry.isTextBox && filterButton.contains(u, v)) return ScriptDialogPanelHit.Filter
         if (!entry.isTextBox && messagePages > 1) {
             if (scrollUpButton.contains(u, v)) return ScriptDialogPanelHit.ScrollUp
             if (scrollDownButton.contains(u, v)) return ScriptDialogPanelHit.ScrollDown
@@ -323,10 +422,18 @@ fun renderScriptDialogPanelPixels(
     // message runs past one page (M6 step 137), so a long
     // message never reads as one page.
     val titleEntry = state.entry
+    val titleWrapped = if (titleEntry == null || titleEntry.isTextBox) emptyList()
+        else dialogMessageWrapped(titleEntry, width, height)
+    val titleMatched = dialogMessageFilter(titleWrapped, state.filterQuery)
     val titlePages = if (titleEntry == null || titleEntry.isTextBox) 1
-        else dialogMessagePageCount(dialogMessageWrapped(titleEntry, width, height))
-    val title = if (titleEntry == null) "SCRIPT DIALOG"
-        else dialogMessageTitle(state.messagePage, titlePages)
+        else dialogMessagePageCount(titleMatched)
+    val title = when {
+        titleEntry == null || titleEntry.isTextBox -> "SCRIPT DIALOG"
+        state.filterQuery.isNotBlank() -> dialogFilterTitle(
+            titleMatched.size, titleWrapped.size, state.messagePage, titlePages,
+        )
+        else -> dialogMessageTitle(state.messagePage, titlePages)
+    }
     drawTextCentred(
         pixels, width, height, title, titleScale,
         width / 2, (0.039f * height).toInt(), TITLE_TEXT,
@@ -362,6 +469,30 @@ fun renderScriptDialogPanelPixels(
     }
     val muteY = my0 + (mh0 - 7 * lineScale) / 2
     drawTextCentred(pixels, width, height, "MUTE", lineScale, mx0 + mw0 / 2, muteY, BUTTON_TEXT)
+
+    // FILTER: teal, top-left — narrows a button
+    // dialog's message (step 243), lit while a query
+    // stands. A textbox dialog draws none: its eight
+    // lines already show the whole message.
+    if (state.entry != null && !state.entry.isTextBox) {
+        val (gx, gy, gw, gh) = intArrayOf(
+            (ScriptDialogPanelLayout.filterButton.x * width).toInt(),
+            (ScriptDialogPanelLayout.filterButton.y * height).toInt(),
+            (ScriptDialogPanelLayout.filterButton.w * width).toInt(),
+            (ScriptDialogPanelLayout.filterButton.h * height).toInt(),
+        )
+        val filterHovered = state.hover?.let { ScriptDialogPanelLayout.filterButton.contains(it.u, it.v) } ?: false
+        val filterLit = state.filterQuery.isNotBlank()
+        fillRect(
+            pixels, width, height, gx, gy, gw, gh,
+            if (filterLit || filterHovered) BUTTON_FILL_HOVER else BUTTON_FILL,
+        )
+        if (filterHovered) {
+            drawRectOutline(pixels, width, height, gx, gy, gw, gh, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val filterY = gy + (gh - 7 * lineScale) / 2
+        drawTextCentred(pixels, width, height, "FILTER", lineScale, gx + gw / 2, filterY, BUTTON_TEXT)
+    }
 
     val entry = state.entry
     if (entry == null) {
@@ -399,11 +530,25 @@ fun renderScriptDialogPanelPixels(
             (ScriptDialogPanelLayout.messageArea.y * height).toInt(),
         )
         val wrapped = dialogMessageWrapped(entry, width, height)
-        val pages = if (entry.isTextBox) 1 else dialogMessagePageCount(wrapped)
+        // The filter narrows the wrapped lines (step
+        // 243); the wrap itself never changes under a
+        // query, so a line reads exactly as drawn
+        // unfiltered. Pages count the matches.
+        val matched = if (entry.isTextBox) wrapped
+            else dialogMessageFilter(wrapped, state.filterQuery)
+        val pages = if (entry.isTextBox) 1 else dialogMessagePageCount(matched)
         val shown = if (entry.isTextBox) wrapped.take(SCRIPT_DIALOG_TEXT_MESSAGE_LINES)
-            else dialogMessagePageLines(wrapped, state.messagePage)
+            else dialogMessagePageLines(matched, state.messagePage)
         val linePitch = pxScale(14, height) * 2
-        val shownOrDash = if (shown.isEmpty() || shown.all { it.isEmpty() }) listOf("—") else shown
+        val shownOrDash = when {
+            // NO MATCHES only while a query stands over
+            // a message with lines to match; a blank
+            // message keeps its dash.
+            !entry.isTextBox && state.filterQuery.isNotBlank() &&
+                matched.isEmpty() && wrapped.any { it.isNotEmpty() } -> listOf("NO MATCHES")
+            shown.isEmpty() || shown.all { it.isEmpty() } -> listOf("—")
+            else -> shown
+        }
         shownOrDash.forEachIndexed { i, line ->
             val y = my + i * linePitch + (linePitch - 7 * lineScale) / 2
             drawText(pixels, width, height, line, lineScale, mx, y, VALUE_TEXT)

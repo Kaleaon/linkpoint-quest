@@ -332,9 +332,16 @@ import app.linkpoint.quest.xr.FriendPanelState
 import app.linkpoint.quest.xr.ScriptDialogEntry
 import app.linkpoint.quest.xr.ScriptDialogPanelHit
 import app.linkpoint.quest.xr.ScriptDialogPanelLayout
+import app.linkpoint.quest.xr.DIALOG_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.DialogFilterTap
+import app.linkpoint.quest.xr.dialogFilterApply
+import app.linkpoint.quest.xr.dialogFilterStatus
+import app.linkpoint.quest.xr.dialogFilterTap
+import app.linkpoint.quest.xr.dialogMessageFilter
+import app.linkpoint.quest.xr.dialogMessagePageCount
 import app.linkpoint.quest.xr.dialogMessagePageDown
 import app.linkpoint.quest.xr.dialogMessagePageUp
-import app.linkpoint.quest.xr.dialogMessagePages
+import app.linkpoint.quest.xr.dialogMessageWrapped
 import app.linkpoint.quest.xr.ScriptDialogPanelState
 import app.linkpoint.quest.xr.ScriptQuestionEntry
 import app.linkpoint.quest.xr.ScriptQuestionPanelHit
@@ -4347,6 +4354,22 @@ class QuestVrActivity : Activity() {
     private var dialogMessagePage: Int = 0
     private var dialogMessagePageSeq: Long = -1
 
+    /**
+     * The button dialog's message filter query standing
+     * (step 243) — blank is no filter. It belongs to
+     * ONE dialog: STANDS across the keyboard round-trip
+     * and message paging; CLEARS when the dialog
+     * changes (answered / ignored / muted / sent, the
+     * next queued prompt starts whole), at chat-panel
+     * close (incl. Exit VR), and on fresh login. Never
+     * leaks across prompts or logins. Draft + cursor on
+     * DIALOG_FILTER. [dialogMessagePage] pages the
+     * matches.
+     */
+    private var dialogFilterQuery: String = ""
+    private var dialogFilterDraft: String = ""
+    private var dialogFilterCursor: Int = 0
+
     /** The dialog view's status line (M6 step 29) — loop-thread only, like the view flag above. */
     private var dialogStatus: String = ""
     private var dialogStatusError: Boolean = false
@@ -7560,6 +7583,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.IM_LOG_FILTER -> imLogFilterDraft
                     LoginFormField.GROUP_LOG_FILTER -> groupLogFilterDraft
                     LoginFormField.AREA_SEARCH_FILTER -> areaSearchFilterDraft
+                    LoginFormField.DIALOG_FILTER -> dialogFilterDraft
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteDraft
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameDraft
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerDraft
@@ -7639,6 +7663,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.IM_LOG_FILTER -> imLogFilterCursor
                     LoginFormField.GROUP_LOG_FILTER -> groupLogFilterCursor
                     LoginFormField.AREA_SEARCH_FILTER -> areaSearchFilterCursor
+                    LoginFormField.DIALOG_FILTER -> dialogFilterCursor
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteCursor
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameCursor
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerCursor
@@ -7691,9 +7716,18 @@ class QuestVrActivity : Activity() {
                 if (dialogMessagePageSeq != entry.seq) {
                     dialogMessagePage = 0
                     dialogMessagePageSeq = entry.seq
+                    // A new prompt starts whole (step
+                    // 243): the filter belonged to the
+                    // dialog before it.
+                    clearDialogFilter()
                 }
-                val pages = dialogMessagePages(
-                    entry, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+                val pages = if (entry.isTextBox) 1 else dialogMessagePageCount(
+                    dialogMessageFilter(
+                        dialogMessageWrapped(
+                            entry, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+                        ),
+                        dialogFilterQuery,
+                    ),
                 )
                 dialogMessagePage = dialogMessagePage.coerceIn(0, pages - 1)
                 val state = ScriptDialogPanelState(
@@ -7701,6 +7735,7 @@ class QuestVrActivity : Activity() {
                     draft = dialogDraft,
                     cursor = dialogCursor,
                     messagePage = dialogMessagePage,
+                    filterQuery = dialogFilterQuery,
                     hover = hover,
                     status = dialogStatus,
                     statusError = dialogStatusError,
@@ -10862,9 +10897,37 @@ class QuestVrActivity : Activity() {
                 dialogOpenedPanel = false
             } else {
                 val geometry = panelController?.geometry ?: VrPanelGeometry.DEFAULT
-                val pages = dialogMessagePages(entry, geometry.pixelWidth, geometry.pixelHeight)
+                // UP / DOWN page the FILTERED lines
+                // (step 243); a textbox never pages.
+                val pages = if (entry.isTextBox) 1 else dialogMessagePageCount(
+                    dialogMessageFilter(
+                        dialogMessageWrapped(entry, geometry.pixelWidth, geometry.pixelHeight),
+                        dialogFilterQuery,
+                    ),
+                )
                 when (val hit = ScriptDialogPanelLayout.hitAt(click.u, click.v, entry, pages)) {
                     null -> return
+                    ScriptDialogPanelHit.Filter -> {
+                        // FILTER (step 243): keyboard for
+                        // a query, or clear the standing
+                        // one.
+                        when (dialogFilterTap(dialogFilterQuery)) {
+                            DialogFilterTap.OpenKeyboard -> {
+                                dialogFilterDraft = ""
+                                dialogFilterCursor = 0
+                                this.keyboardField = LoginFormField.DIALOG_FILTER
+                                keyboard.reset()
+                                dialogStatus = "TYPE TEXT"
+                                dialogStatusError = false
+                            }
+                            DialogFilterTap.Clear -> {
+                                clearDialogFilter()
+                                dialogMessagePage = 0
+                                dialogStatus = ""
+                                dialogStatusError = false
+                            }
+                        }
+                    }
                     ScriptDialogPanelHit.Ignore -> dismissDialog(entry)
                     ScriptDialogPanelHit.Mute -> muteDialog(entry)
                     ScriptDialogPanelHit.ScrollUp -> dialogMessagePage = dialogMessagePageUp(dialogMessagePage)
@@ -18460,6 +18523,27 @@ class QuestVrActivity : Activity() {
                         )
                         areaSearchStatusError = false
                     }
+                    if (keyboardField == LoginFormField.DIALOG_FILTER) {
+                        // DONE applies query (step 243):
+                        // trimmed, blank clears, page 0,
+                        // status counts against the live
+                        // dialog's wrapped message.
+                        dialogFilterQuery =
+                            dialogFilterApply(dialogFilterDraft)
+                        dialogMessagePage = 0
+                        val entry = scriptDialogs.current
+                        val geometry =
+                            panelController?.geometry ?: VrPanelGeometry.DEFAULT
+                        val wrapped = entry?.let {
+                            dialogMessageWrapped(it, geometry.pixelWidth, geometry.pixelHeight)
+                        } ?: emptyList()
+                        dialogStatus = dialogFilterStatus(
+                            dialogFilterQuery,
+                            dialogMessageFilter(wrapped, dialogFilterQuery).size,
+                            wrapped.size,
+                        )
+                        dialogStatusError = false
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME ||
                         keyboardField == LoginFormField.AREA_SEARCH_OWNER ||
                         keyboardField == LoginFormField.AREA_SEARCH_DESCRIPTION
@@ -19428,6 +19512,16 @@ class QuestVrActivity : Activity() {
                             result.cursor.coerceAtMost(areaSearchFilterDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.DIALOG_FILTER) {
+                        val result = applyKeyboardEdit(
+                            dialogFilterDraft, dialogFilterCursor, edit,
+                        ) ?: return
+                        dialogFilterDraft =
+                            result.text.take(DIALOG_FILTER_MAX_LENGTH)
+                        dialogFilterCursor =
+                            result.cursor.coerceAtMost(dialogFilterDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME) {
                         // The area-search-name draft is the same, on the
                         // AREA_SEARCH_NAME field (M6 step 143): the edit
@@ -19968,6 +20062,11 @@ class QuestVrActivity : Activity() {
                 // from the Area Search results view,
                 // never a form tap.
                 LoginFormField.AREA_SEARCH_FILTER -> {}
+                // DIALOG FILTER unreachable here too
+                // (M6 step 243): keyboard opens from
+                // the script dialog view, never a
+                // form tap.
+                LoginFormField.DIALOG_FILTER -> {}
                 // AREA SEARCH NAME is unreachable here too — the same
                 // zero-rect discipline as CHAT (M6 step 143):
                 // the keyboard opens on it from the area search
@@ -20563,6 +20662,7 @@ class QuestVrActivity : Activity() {
         }
         scriptDialogs = scriptDialogs.dismiss(entry)
         dialogDraft = ""
+        clearDialogFilter()
         dialogCursor = 0
         dialogStatus = "ANSWERED ${answer.label.uppercase()}"
         dialogStatusError = false
@@ -20581,6 +20681,7 @@ class QuestVrActivity : Activity() {
     private fun dismissDialog(entry: ScriptDialogEntry) {
         scriptDialogs = scriptDialogs.dismiss(entry)
         dialogDraft = ""
+        clearDialogFilter()
         dialogCursor = 0
         dialogStatus = ""
         dialogStatusError = false
@@ -20614,6 +20715,7 @@ class QuestVrActivity : Activity() {
         unsyncedMuteIds = if (synced) unsyncedMuteIds - entry.objectId else unsyncedMuteIds + entry.objectId
         muteStatus = entry.describe()
         dialogDraft = ""
+        clearDialogFilter()
         dialogCursor = 0
         dialogStatus = if (synced) "MUTED ${entry.describe().uppercase()}"
             else "MUTED ${entry.describe().uppercase()} (NOT SYNCED)"
@@ -20644,6 +20746,7 @@ class QuestVrActivity : Activity() {
         }
         scriptDialogs = scriptDialogs.dismiss(entry)
         dialogDraft = ""
+        clearDialogFilter()
         dialogCursor = 0
         dialogStatus = "SENT"
         dialogStatusError = false
@@ -24434,6 +24537,13 @@ class QuestVrActivity : Activity() {
      * while it is down, and the panel closes clear it
      * themselves.
      */
+    /** Clears the dialog message filter (step 243) — query, draft and cursor together, wherever the view's rule says it goes. */
+    private fun clearDialogFilter() {
+        dialogFilterQuery = ""
+        dialogFilterDraft = ""
+        dialogFilterCursor = 0
+    }
+
     /** Clears the results filter (step 242) — query, draft and cursor together, wherever the view's rule says it goes. */
     private fun clearAreaSearchFilter() {
         areaSearchFilterQuery = ""
@@ -28894,6 +29004,9 @@ class QuestVrActivity : Activity() {
         ownFirstLifeCursor = 0
         dialogOpen = false
         dialogOpenedPanel = false
+        // The dialog filter goes with the panel close
+        // (step 243), Exit VR included.
+        clearDialogFilter()
         questionOpen = false
         questionOpenedPanel = false
         questionPickOpen = false
@@ -30623,6 +30736,7 @@ class QuestVrActivity : Activity() {
                     // pending — a new arrival re-opens the view),
                     // and a sent answer is untouched.
                     dialogDraft = ""
+                    clearDialogFilter()
                     dialogCursor = 0
                     dialogStatus = ""
                     dialogStatusError = false
@@ -31585,6 +31699,7 @@ class QuestVrActivity : Activity() {
                         dialogOpen = false
                         dialogOpenedPanel = false
                         dialogDraft = ""
+                        clearDialogFilter()
                         dialogCursor = 0
                         dialogStatus = ""
                         // The script-question queue goes with it

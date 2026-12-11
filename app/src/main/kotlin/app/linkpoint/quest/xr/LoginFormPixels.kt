@@ -886,6 +886,20 @@ enum class LoginFormField {
      * searching never narrows.
      */
     AREA_SEARCH_FILTER,
+
+    /**
+     * The script-dialog message filter (M6, step 243
+     * — docs/M6-DIALOG-FILTER.md) — the VR keyboard's
+     * field when it types the line-text query
+     * narrowing a button dialog's wrapped message.
+     * Same discipline as NOTECARD_FILTER: no form
+     * rect, opened from the dialog view, never from a
+     * form tap. Distinct from DIALOG, the textbox
+     * composer's field, so the drafts never share
+     * state — filtering never answers, answering
+     * never narrows.
+     */
+    DIALOG_FILTER,
 }
 
 /** A hover in panel UV (u left → right, v top → bottom), or null when no hand hovers. */
@@ -1057,6 +1071,7 @@ object LoginFormLayout {
         LoginFormField.IM_LOG_FILTER -> "FILTER"
         LoginFormField.GROUP_LOG_FILTER -> "FILTER"
         LoginFormField.AREA_SEARCH_FILTER -> "FILTER"
+        LoginFormField.DIALOG_FILTER -> "FILTER"
     }
 
     /**
@@ -1130,6 +1145,7 @@ object LoginFormLayout {
                 it != LoginFormField.IM_LOG_FILTER &&
                 it != LoginFormField.GROUP_LOG_FILTER &&
                 it != LoginFormField.AREA_SEARCH_FILTER &&
+                it != LoginFormField.DIALOG_FILTER &&
                 it != LoginFormField.PAY_AMOUNT &&
                 it != LoginFormField.PAY_MEMO &&
                 it != LoginFormField.GROUP_PAY_AMOUNT &&
@@ -1477,6 +1493,10 @@ object LoginFormLayout {
         // opens on it from the Area Search results
         // view, M6 step 242).
         LoginFormField.AREA_SEARCH_FILTER -> PanelRect(0f, 0f, 0f, 0f)
+        // DIALOG FILTER has no form rect either — same
+        // discipline as CHAT (the keyboard opens on it
+        // from the script dialog view, M6 step 243).
+        LoginFormField.DIALOG_FILTER -> PanelRect(0f, 0f, 0f, 0f)
     }
 
     /**

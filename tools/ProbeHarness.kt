@@ -1743,6 +1743,13 @@ import app.linkpoint.quest.xr.dialogMessagePageLines
 import app.linkpoint.quest.xr.dialogMessagePageUp
 import app.linkpoint.quest.xr.dialogMessagePages
 import app.linkpoint.quest.xr.dialogMessageTitle
+import app.linkpoint.quest.xr.DIALOG_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.DialogFilterTap
+import app.linkpoint.quest.xr.dialogFilterApply
+import app.linkpoint.quest.xr.dialogFilterStatus
+import app.linkpoint.quest.xr.dialogFilterTap
+import app.linkpoint.quest.xr.dialogFilterTitle
+import app.linkpoint.quest.xr.dialogMessageFilter
 import app.linkpoint.quest.xr.dialogMessageWrapped
 import app.linkpoint.quest.xr.dialogTextToSend
 import app.linkpoint.quest.xr.questionPermissionWrapped
@@ -51030,6 +51037,122 @@ fun main(args: Array<String>) {
             AreaSearchPanelHit.ResultRow(0) &&
             slice[0].name == "Chair 20" &&
             slice[0].fullId == UUID(0, 20)
+    }
+
+
+    // --- 297. M6, filter the script dialog message by
+    // its displayed wrapped lines, step 243
+    // (docs/M6-DIALOG-FILTER.md): the readers' filter
+    // (steps 238/239) over a button dialog's prompt.
+    // FILTER mirrors IGNORE at the top-left, lit while
+    // a query stands; a textbox dialog never filters
+    // (its eight lines show the whole cap); the query
+    // belongs to one dialog and clears when it changes,
+    // at panel close and on fresh login.
+    check("dialog filter matches wrapped lines, blank is identity, order kept") {
+        val lines = listOf("Red chair for sale", "Blue table", "CHAIR rental terms", "Lamp")
+        dialogMessageFilter(lines, "") == lines &&
+            dialogMessageFilter(lines, "  ") == lines &&
+            dialogMessageFilter(lines, " chair ") == listOf(lines[0], lines[2]) &&
+            dialogMessageFilter(lines, "BLUE") == listOf(lines[1]) &&
+            dialogMessageFilter(lines, "nowhere").isEmpty()
+    }
+    check("dialog filter never matches across a wrap boundary") {
+        val lines = listOf("the red", "chair waits")
+        dialogMessageFilter(lines, "redchair").isEmpty() &&
+            dialogMessageFilter(lines, "red chair").isEmpty() &&
+            dialogMessageFilter(lines, "chair") == listOf(lines[1])
+    }
+    check("dialog filter tap toggles, DONE trims and caps, status words") {
+        dialogFilterTap("") == DialogFilterTap.OpenKeyboard &&
+            dialogFilterTap("chair") == DialogFilterTap.Clear &&
+            dialogFilterApply("  chair  ") == "chair" &&
+            dialogFilterApply("   ") == "" &&
+            dialogFilterApply("x".repeat(80)).length == DIALOG_FILTER_MAX_LENGTH &&
+            DIALOG_FILTER_MAX_LENGTH == 63 &&
+            dialogFilterStatus("chair", 2, 8) == "FILTER \"chair\": 2 OF 8" &&
+            dialogFilterStatus("", 8, 8) == ""
+    }
+    check("dialog filter title counts matches, then the page") {
+        dialogFilterTitle(2, 8, 0, 1) == "SCRIPT DIALOG (2/8)" &&
+            dialogFilterTitle(7, 8, 1, 2) == "SCRIPT DIALOG (7/8) (2/2)" &&
+            dialogFilterTitle(0, 8, 0, 1) == "SCRIPT DIALOG (0/8)" &&
+            dialogMessageTitle(0, 1) == "SCRIPT DIALOG"
+    }
+    check("FILTER mirrors IGNORE top-left and hits only on a button dialog") {
+        val button = VrScriptDialogs.EMPTY
+            .add(dialogIncoming(1, listOf("Yes", "No")), 1).current!!
+        val textbox = VrScriptDialogs.EMPTY
+            .add(dialogIncoming(1, emptyList()), 1).current!!
+        ScriptDialogPanelLayout.filterButton == PanelRect(0.0469f, 0.0234f, 0.1172f, 0.0625f) &&
+            ScriptDialogPanelLayout.filterButton.y == ScriptDialogPanelLayout.ignoreButton.y &&
+            ScriptDialogPanelLayout.filterButton.w == ScriptDialogPanelLayout.ignoreButton.w &&
+            ScriptDialogPanelLayout.hitAt(0.1055f, 0.0547f, button) == ScriptDialogPanelHit.Filter &&
+            ScriptDialogPanelLayout.hitAt(0.1055f, 0.0547f, textbox) == null &&
+            ScriptDialogPanelLayout.hitAt(0.918f, 0.0547f, button) == ScriptDialogPanelHit.Ignore
+    }
+    check("DIALOG_FILTER is a zero-rect FILTER field outside the form") {
+        LoginFormLayout.rect(LoginFormField.DIALOG_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.DIALOG_FILTER !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.DIALOG_FILTER) == "FILTER"
+    }
+    check("filtered dialog lines page the matches, DOWN stops at the last match page") {
+        val lines = (1..12).map { if (it % 2 == 0) "chair $it" else "table $it" }
+        val matched = dialogMessageFilter(lines, "chair")
+        matched.size == 6 &&
+            dialogMessagePageCount(matched) == 2 &&
+            dialogMessagePageLines(matched, 0).size == 5 &&
+            dialogMessagePageLines(matched, 1) == listOf("chair 12") &&
+            dialogMessagePageDown(0, dialogMessagePageCount(matched)) == 1 &&
+            dialogMessagePageDown(1, dialogMessagePageCount(matched)) == 1
+    }
+    check("dialog render NO MATCHES differs from unfiltered and from a match") {
+        val entry = VrScriptDialogs.EMPTY
+            .add(dialogIncoming(1, listOf("Yes", "No"), message = "Pick a chair or a table."), 1).current!!
+        val plain = renderScriptDialogPanelPixels(
+            ScriptDialogPanelState(entry = entry), 1024, 512,
+        )
+        val match = renderScriptDialogPanelPixels(
+            ScriptDialogPanelState(entry = entry, filterQuery = "chair"), 1024, 512,
+        )
+        val noMatch = renderScriptDialogPanelPixels(
+            ScriptDialogPanelState(entry = entry, filterQuery = "nowhere"), 1024, 512,
+        )
+        !match.contentEquals(plain) &&
+            !noMatch.contentEquals(plain) &&
+            !noMatch.contentEquals(match)
+    }
+    check("FILTER draws lit while a query stands, plain while none does, absent on textbox") {
+        val button = VrScriptDialogs.EMPTY
+            .add(dialogIncoming(1, listOf("Yes", "No")), 1).current!!
+        val textbox = VrScriptDialogs.EMPTY
+            .add(dialogIncoming(1, emptyList()), 1).current!!
+        val lit = renderScriptDialogPanelPixels(
+            ScriptDialogPanelState(entry = button, filterQuery = "pick"), 1024, 512,
+        )
+        val plain = renderScriptDialogPanelPixels(
+            ScriptDialogPanelState(entry = button), 1024, 512,
+        )
+        val text = renderScriptDialogPanelPixels(
+            ScriptDialogPanelState(entry = textbox, filterQuery = "pick"), 1024, 512,
+        )
+        // A pixel inside FILTER's top-left, clear of
+        // its centred label: lit vs plain vs no button.
+        val offset = ((0.03f * 512).toInt() * 1024 + (0.055f * 1024).toInt()) * 4
+        !lit.copyOfRange(offset, offset + 4)
+            .contentEquals(plain.copyOfRange(offset, offset + 4)) &&
+            !text.copyOfRange(offset, offset + 4)
+                .contentEquals(plain.copyOfRange(offset, offset + 4))
+    }
+    check("a blank dialog message keeps its dash under a query, never NO MATCHES") {
+        val entry = VrScriptDialogs.EMPTY
+            .add(dialogIncoming(1, listOf("Yes"), message = ""), 1).current!!
+        val wrapped = dialogMessageWrapped(entry, 1024, 512)
+        wrapped.all { it.isEmpty() } &&
+            dialogMessageFilter(wrapped, "chair").isEmpty() &&
+            renderScriptDialogPanelPixels(
+                ScriptDialogPanelState(entry = entry, filterQuery = "chair"), 1024, 512,
+            ).size == 1024 * 512 * 4
     }
 
 

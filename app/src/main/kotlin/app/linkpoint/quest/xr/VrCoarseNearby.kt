@@ -125,7 +125,8 @@ enum class RadarRangeMode {
  * The radar plot for one coarse nearby list: one dot per
  * resident, nearest first, at most [RADAR_MAX_DOTS] of
  * them — the same cap as the nearby plot, so a crowd never
- * floods the panel. The dots carry their offset from our
+ * floods the panel; the plot still carries every resident
+ * uncapped for the paging list (M6 step 232). The dots carry their offset from our
  * coarse slot (the renderer adds our slot back to place
  * them at absolute region coords); the plot carries our
  * slot so the renderer can place the wearer's dot too.
@@ -150,5 +151,8 @@ fun coarseRadarPlotFor(nearby: CoarseNearby, nameOf: (UUID) -> String?): RadarPl
         )
     }
     dots.sortBy { it.distanceM }
-    return RadarPlot(dots.take(RADAR_MAX_DOTS), nearby.entries.size, RadarRangeMode.REGION, you.xM, you.yM)
+    return RadarPlot(
+        dots.take(RADAR_MAX_DOTS), nearby.entries.size, RadarRangeMode.REGION, you.xM, you.yM,
+        residents = dots,
+    )
 }

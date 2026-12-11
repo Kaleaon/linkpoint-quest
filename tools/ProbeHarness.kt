@@ -200,6 +200,7 @@ import app.linkpoint.quest.xr.NAMEPLATE_HEIGHT_ABOVE_M
 import app.linkpoint.quest.xr.NAMEPLATE_HEIGHT_M
 import app.linkpoint.quest.xr.NAMEPLATE_MAX_COUNT
 import app.linkpoint.quest.xr.NAMEPLATE_MAX_TEXT_CHARS
+import app.linkpoint.quest.xr.Resident
 import app.linkpoint.quest.xr.ResidentPresence
 import app.linkpoint.quest.xr.nameplateFace
 import app.linkpoint.quest.xr.nameplatePixelSize
@@ -1688,6 +1689,7 @@ import app.linkpoint.quest.xr.RADAR_LIST_ROWS
 import app.linkpoint.quest.xr.RADAR_MAX_DOTS
 import app.linkpoint.quest.xr.RADAR_RANGE_M
 import app.linkpoint.quest.xr.RadarOfferAction
+import app.linkpoint.quest.xr.RadarDot
 import app.linkpoint.quest.xr.RadarPanelHit
 import app.linkpoint.quest.xr.RadarPanelLayout
 import app.linkpoint.quest.xr.RadarPanelState
@@ -1698,6 +1700,10 @@ import app.linkpoint.quest.xr.RadarRequestAction
 import app.linkpoint.quest.xr.coarseRadarPlotFor
 import app.linkpoint.quest.xr.coarseNearbyFor
 import app.linkpoint.quest.xr.radarOfferAction
+import app.linkpoint.quest.xr.radarPageCount
+import app.linkpoint.quest.xr.radarPageDown
+import app.linkpoint.quest.xr.radarPageUp
+import app.linkpoint.quest.xr.radarTitle
 import app.linkpoint.quest.xr.radarPlotFor
 import app.linkpoint.quest.xr.radarRequestAction
 import app.linkpoint.quest.xr.radarRowsFor
@@ -49434,6 +49440,148 @@ fun main(args: Array<String>) {
         row == refused && row.failed &&
             transactionsFilter(all, "gift") == listOf(gift, refused) &&
             !list.contentEquals(whole)
+    }
+
+    // --- 286. M6, page the radar list beyond the
+    // nearest nine, step 232
+    // (docs/M6-RADAR-PAGING.md): the list showed only
+    // the nearest nine of the sixteen capped dots.
+    // It now pages nine at a time over EVERY resident
+    // the plot carries (RadarPlot.residents, uncapped,
+    // both modes) while the dots stay capped; PREV /
+    // NEXT flank BACK, dimmed past their ends; the
+    // title carries the page past one page; the page
+    // clamps as residents come and go and resets on
+    // open / RANGE / close / fresh login.
+    check("radar list pages over every nearby resident, dots stay capped") {
+        val ids = (1..20).map {
+            UUID.fromString("44444444-4444-4444-4444-4444444444%02d".format(it))
+        }
+        val presence = ResidentPresence(
+            ids.mapIndexed { i, id ->
+                Resident(id, Vec3((i + 1).toFloat(), 1.66f, 0f), (i + 1).toFloat(), null, false)
+            },
+            emptyList(),
+        )
+        val plot = radarPlotFor(presence, Vec3(0f, 1.66f, 0f))
+        plot.dots.size == RADAR_MAX_DOTS &&
+            plot.residents.size == 20 &&
+            plot.totalInRange == 20 &&
+            radarPageCount(plot.residents.size) == 3 &&
+            radarRowsFor(plot, 0).map { it.agentId } == ids.subList(0, 9) &&
+            radarRowsFor(plot, 1).map { it.agentId } == ids.subList(9, 18) &&
+            radarRowsFor(plot, 2).map { it.agentId } == ids.subList(18, 20) &&
+            radarRowsFor(plot).map { it.agentId } == ids.subList(0, 9)
+    }
+    check("radar list pages over every region resident, dots stay capped") {
+        val ids = (2..21).map {
+            UUID.fromString("55555555-5555-5555-5555-5555555555%02d".format(it))
+        }
+        val own = UUID.fromString("55555555-5555-5555-5555-555555555501")
+        val coarse = Incoming.CoarseLocations(
+            listOf(intArrayOf(128, 128, 5)) +
+                ids.mapIndexed { i, _ -> intArrayOf(128 + (i + 1) * 2, 128, 5) },
+            0, listOf(own) + ids,
+        )
+        val plot = coarseRadarPlotFor(coarseNearbyFor(coarse, own)) { null }
+        plot.mode == RadarRangeMode.REGION &&
+            plot.dots.size == RADAR_MAX_DOTS &&
+            plot.residents.size == 20 &&
+            plot.totalInRange == 20 &&
+            radarRowsFor(plot, 1).map { it.agentId } == ids.subList(9, 18) &&
+            radarRowsFor(plot, 2).map { it.agentId } == ids.subList(18, 20)
+    }
+    check("a radar page past either end clamps, never reads past the list") {
+        val ids = (1..20).map {
+            UUID.fromString("44444444-4444-4444-4444-4444444444%02d".format(it))
+        }
+        val plot = RadarPlot(
+            dots = emptyList(), totalInRange = 20,
+            residents = ids.mapIndexed { i, id ->
+                RadarDot(id, (i + 1).toFloat(), 0f, (i + 1).toFloat(), null, false)
+            },
+        )
+        radarRowsFor(plot, 99).map { it.agentId } == ids.subList(18, 20) &&
+            radarRowsFor(plot, -1).map { it.agentId } == ids.subList(0, 9) &&
+            radarRowsFor(RadarPlot.EMPTY, 3).isEmpty() &&
+            RadarPlot.EMPTY.residents.isEmpty()
+    }
+    check("radar paging walks nine at a time and stops at both ends") {
+        radarPageCount(0) == 1 &&
+            radarPageCount(9) == 1 &&
+            radarPageCount(10) == 2 &&
+            radarPageCount(18) == 2 &&
+            radarPageCount(19) == 3 &&
+            radarPageUp(0) == 0 &&
+            radarPageUp(2) == 1 &&
+            radarPageDown(0, 20) == 1 &&
+            radarPageDown(2, 20) == 2 &&
+            radarPageDown(0, 9) == 0 &&
+            radarPageDown(0, 0) == 0
+    }
+    check("the radar title carries the page only past one page") {
+        radarTitle(0, 1) == "RADAR" &&
+            radarTitle(0, 3) == "RADAR (1/3)" &&
+            radarTitle(2, 3) == "RADAR (3/3)" &&
+            RadarPanelState().page == 0 &&
+            RadarPanelState().pageCount == 1
+    }
+    check("PREV and NEXT flank BACK in the free slots, nothing else moves") {
+        val prev = RadarPanelLayout.prevButton
+        val next = RadarPanelLayout.nextButton
+        val back = RadarPanelLayout.backButton
+        prev == PanelRect(0.4766f, 0.7656f, 0.1250f, 0.0859f) &&
+            next == PanelRect(0.8516f, 0.7656f, 0.1016f, 0.0859f) &&
+            prev.x == RadarPanelLayout.listArea.x &&
+            kotlin.math.abs(next.x + next.w -
+                (RadarPanelLayout.listArea.x + RadarPanelLayout.listArea.w)) < 0.0001f &&
+            prev.x + prev.w < back.x &&
+            back.x + back.w < next.x &&
+            prev.y == back.y && next.y == back.y &&
+            prev.y >= RadarPanelLayout.rangeButton.y + RadarPanelLayout.rangeButton.h &&
+            prev.y + prev.h <= RadarPanelLayout.objectsButton.y &&
+            RadarPanelLayout.itemAt(0.5391f, 0.8086f, 9) == RadarPanelHit.Prev &&
+            RadarPanelLayout.itemAt(0.9024f, 0.8086f, 9) == RadarPanelHit.Next &&
+            RadarPanelLayout.itemAt(0.7266f, 0.8086f, 9) == RadarPanelHit.Back &&
+            RadarPanelLayout.itemAt(0.6055f, 0.8086f, 9) == null &&
+            RadarPanelLayout.itemAt(0.7149f, 0.7072f, 9) == RadarPanelHit.Range &&
+            RadarPanelLayout.rect(RadarPanelHit.Prev) == prev &&
+            RadarPanelLayout.rect(RadarPanelHit.Next) == next
+    }
+    check("a paged row tap lands on the resident the page shows") {
+        val ids = (1..20).map {
+            UUID.fromString("44444444-4444-4444-4444-4444444444%02d".format(it))
+        }
+        val plot = RadarPlot(
+            dots = emptyList(), totalInRange = 20,
+            residents = ids.mapIndexed { i, id ->
+                RadarDot(id, (i + 1).toFloat(), 0f, (i + 1).toFloat(), "R${i + 1}", true)
+            },
+        )
+        val rows = radarRowsFor(plot, 1)
+        val rowHit = RadarPanelLayout.itemAt(0.55f, 0.1992f, rows.size)
+        val offerHit = RadarPanelLayout.itemAt(0.7695f, 0.1992f, rows.size)
+        val requestHit = RadarPanelLayout.itemAt(0.8896f, 0.1992f, rows.size)
+        rowHit == RadarPanelHit.Row(0) &&
+            offerHit == RadarPanelHit.Offer(0) &&
+            requestHit == RadarPanelHit.Request(0) &&
+            rows[0].agentId == ids[9] &&
+            rows[0].name == "R10" &&
+            kotlin.math.abs(rows[0].distanceM - 10f) < 0.001f &&
+            rows[8].agentId == ids[17]
+    }
+    check("PREV and NEXT draw dimmed past their ends, the title page draws") {
+        fun pixels(page: Int, pageCount: Int) = renderRadarPanelPixels(
+            RadarPanelState(page = page, pageCount = pageCount), 1024, 512,
+        )
+        val first = pixels(0, 3)
+        val middle = pixels(1, 3)
+        val last = pixels(2, 3)
+        val single = pixels(0, 1)
+        !first.contentEquals(middle) &&
+            !middle.contentEquals(last) &&
+            !first.contentEquals(last) &&
+            !single.contentEquals(first)
     }
 
 

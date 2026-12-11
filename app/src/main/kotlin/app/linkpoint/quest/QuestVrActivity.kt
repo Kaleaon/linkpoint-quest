@@ -80,6 +80,9 @@ import app.linkpoint.quest.xr.ResidentPresence
 import app.linkpoint.quest.xr.coarseRadarPlotFor
 import app.linkpoint.quest.xr.coarseNearbyFor
 import app.linkpoint.quest.xr.radarOfferAction
+import app.linkpoint.quest.xr.radarPageCount
+import app.linkpoint.quest.xr.radarPageDown
+import app.linkpoint.quest.xr.radarPageUp
 import app.linkpoint.quest.xr.radarPlotFor
 import app.linkpoint.quest.xr.radarRequestAction
 import app.linkpoint.quest.xr.radarRowsFor
@@ -3119,6 +3122,14 @@ class QuestVrActivity : Activity() {
     /** The radar view's status line (M6 step 27) — loop-thread only, like the view flag above. */
     private var radarStatus: String = ""
     private var radarStatusError: Boolean = false
+
+    /**
+     * The radar list's page (M6 step 232) — loop-thread
+     * only, like the status above. Resets on open, on a
+     * RANGE flip, and wherever the view closes; clamps
+     * (written back) as residents come and go.
+     */
+    private var radarPage: Int = 0
 
     /**
      * Whether the panel shows the objects list instead of the
@@ -10257,9 +10268,18 @@ class QuestVrActivity : Activity() {
                 RadarRangeMode.NEARBY -> head != null
                 RadarRangeMode.REGION -> lastCoarseNearby.you != null
             }
+            // The list pages over every resident the plot
+            // carries (M6 step 232); the page clamps here,
+            // written back, so residents leaving under a
+            // standing page never strand it past the end.
+            val radarPageCount = radarPageCount(plot.residents.size)
+            if (radarPage >= radarPageCount) radarPage = radarPageCount - 1
+            if (radarPage < 0) radarPage = 0
             val state = RadarPanelState(
                 plot = plot,
-                rows = radarRowsFor(plot),
+                rows = radarRowsFor(plot, radarPage),
+                page = radarPage,
+                pageCount = radarPageCount,
                 headKnown = known,
                 mode = radarRange,
                 hover = hover,
@@ -16125,10 +16145,19 @@ class QuestVrActivity : Activity() {
                     regionConnect?.displayNames?.names?.get(id)
                 }
             }
-            val rows = radarRowsFor(plot)
+            // The page slice the panel drew (M6 step 232),
+            // clamped the pixels provider's way — a row
+            // tap lands on the resident the page shows,
+            // never the same slot on the first page.
+            val radarPageCount = radarPageCount(plot.residents.size)
+            if (radarPage >= radarPageCount) radarPage = radarPageCount - 1
+            if (radarPage < 0) radarPage = 0
+            val rows = radarRowsFor(plot, radarPage)
             when (val hit = RadarPanelLayout.itemAt(click.u, click.v, rows.size)) {
                 null -> return
                 RadarPanelHit.Back -> closeRadarPanel()
+                RadarPanelHit.Prev -> radarPage = radarPageUp(radarPage)
+                RadarPanelHit.Next -> radarPage = radarPageDown(radarPage, plot.residents.size)
                 RadarPanelHit.Range -> {
                     radarRange = if (radarRange == RadarRangeMode.NEARBY) {
                         RadarRangeMode.REGION
@@ -16136,6 +16165,9 @@ class QuestVrActivity : Activity() {
                         RadarRangeMode.NEARBY
                     }
                     radarStatus = ""
+                    // A different list stands now — first
+                    // page (M6 step 232).
+                    radarPage = 0
                 }
                 RadarPanelHit.Objects -> {
                     // The objects list (M6 step 141) — a sub-view
@@ -16196,6 +16228,7 @@ class QuestVrActivity : Activity() {
                     imPeer = row.agentId
                     imLog = imLog.markRead(row.agentId)
                     radarOpen = false
+                    radarPage = 0
                     // The IM-list filter closes with the
                     // thread open too (step 210): BACK
                     // from the thread returns to the
@@ -27389,6 +27422,7 @@ class QuestVrActivity : Activity() {
         chatOpen = false
         radarOpen = false
         radarStatus = ""
+        radarPage = 0
         // The objects list goes with it too (M6, step 141) —
         // it is a sub-view of the radar view, so it closes
         // with the chat panel; the list is live from the
@@ -28025,6 +28059,7 @@ class QuestVrActivity : Activity() {
             requestDraft = ""
             requestCursor = 0
             radarOpen = false
+            radarPage = 0
             // The sound view goes with the radar view (M6 step
             // 184) — it is the radar's sub-view, so switching
             // to chat closes it; otherwise its pixels would
@@ -28064,6 +28099,7 @@ class QuestVrActivity : Activity() {
         } else {
             closeChatPanel()
             radarOpen = true
+            radarPage = 0
             keyboardField = null
             keyboard.reset()
             panelController?.show()
@@ -28075,6 +28111,7 @@ class QuestVrActivity : Activity() {
     private fun closeRadarPanel() {
         radarOpen = false
         radarStatus = ""
+        radarPage = 0
         // The objects list goes with the radar view too (M6
         // step 141) — it is a sub-view of the radar view, so
         // it closes with it; the page resets, so a reopened
@@ -29283,6 +29320,7 @@ class QuestVrActivity : Activity() {
                     // resets to the nearby view.
                     lastCoarseNearby = CoarseNearby.EMPTY
                     radarRange = RadarRangeMode.NEARBY
+                    radarPage = 0
                     // The drafts are unsent text from the old VR
                     // session, so they clear (M6 steps 2/4/6) —
                     // the logs stand, and clear on the next login.
@@ -30595,6 +30633,7 @@ class QuestVrActivity : Activity() {
                         chatOpen = false
                         radarOpen = false
                         radarStatus = ""
+                        radarPage = 0
                         // The scrollback page goes with the chat
                         // view (M6 step 156) — the draft clears
                         // with the log, and the page clears with
@@ -30626,6 +30665,7 @@ class QuestVrActivity : Activity() {
                         clearAreaSearch()
                         lastCoarseNearby = CoarseNearby.EMPTY
                         radarRange = RadarRangeMode.NEARBY
+                        radarPage = 0
                         chatDraft = ""
                         chatCursor = 0
                         chatStatus = ""

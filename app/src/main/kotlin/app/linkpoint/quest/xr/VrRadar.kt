@@ -44,6 +44,16 @@ import kotlin.math.sqrt
  * profile). The plot itself is read, not pressed: dots
  * are small targets, rows are the tap surface.
  *
+ * M6 step 232 (docs/M6-RADAR-PAGING.md): the list pages
+ * nine at a time over EVERY resident the plot carries
+ * ([RadarPlot.residents], nearest first, uncapped) in
+ * both modes — the plot's dots stay capped at
+ * [RADAR_MAX_DOTS], so a crowd past the dot cap is
+ * reachable in the list (tap-to-IM / OFFER / REQUEST)
+ * without flooding the plot. PREV / NEXT flank BACK;
+ * the title carries the page when there is more than
+ * one.
+ *
  * Distances are horizontal: the plot is top-down, so a
  * resident on a sky platform above reads by their ground
  * distance, not their 3D distance — the row's metres are the
@@ -100,6 +110,14 @@ data class RadarPlot(
      */
     val youXM: Int = 0,
     val youYM: Int = 0,
+    /**
+     * Every resident the plot carries, nearest first,
+     * uncapped (M6 step 232) — the list pages over this,
+     * while [dots] stays capped at [RADAR_MAX_DOTS] so a
+     * crowd never floods the plot. Defaults to [dots]
+     * for a plot built without the wider list.
+     */
+    val residents: List<RadarDot> = dots,
 ) {
     companion object {
         val EMPTY = RadarPlot(emptyList(), 0)
@@ -185,12 +203,42 @@ fun radarPlotFor(presence: ResidentPresence, headPosition: Vec3): RadarPlot {
         dots += RadarDot(r.agentId, dx, dy, horizontal, r.displayName, r.nameResolved)
     }
     dots.sortBy { it.distanceM }
-    return RadarPlot(dots.take(RADAR_MAX_DOTS), dots.size)
+    return RadarPlot(dots.take(RADAR_MAX_DOTS), dots.size, residents = dots)
 }
 
-/** The list rows for a plot: the nearest [RADAR_LIST_ROWS] dots, name or the "Resident" fallback. */
-fun radarRowsFor(plot: RadarPlot): List<RadarRow> =
-    plot.dots.take(RADAR_LIST_ROWS).map { dot ->
+/** How many pages [rowCount] residents fill at [RADAR_LIST_ROWS] a page — one, never zero. */
+fun radarPageCount(rowCount: Int): Int =
+    max(1, (rowCount + RADAR_LIST_ROWS - 1) / RADAR_LIST_ROWS)
+
+/** One page back — a no-op on the first page. */
+fun radarPageUp(page: Int): Int = (page - 1).coerceAtLeast(0)
+
+/** One page forward — a no-op on the last page. */
+fun radarPageDown(page: Int, rowCount: Int): Int =
+    (page + 1).coerceAtMost(radarPageCount(rowCount) - 1)
+
+/**
+ * The radar title (M6 step 232): "RADAR", with the page
+ * when there is more than one — the other panels' idiom.
+ */
+fun radarTitle(page: Int, pageCount: Int): String =
+    if (pageCount > 1) "RADAR (${page + 1}/$pageCount)" else "RADAR"
+
+/**
+ * One page of the list rows for a plot (M6 step 232):
+ * [RADAR_LIST_ROWS] of [RadarPlot.residents] — every
+ * resident the plot carries, not only the capped dots —
+ * nearest first, name or the "Resident" fallback. A page
+ * past either end clamps, never reads past the list, so
+ * residents coming and going under a standing page can
+ * never strand the wearer past the end.
+ */
+fun radarRowsFor(plot: RadarPlot, page: Int = 0): List<RadarRow> {
+    val clamped = page.coerceIn(0, radarPageCount(plot.residents.size) - 1)
+    val from = clamped * RADAR_LIST_ROWS
+    val to = min(plot.residents.size, from + RADAR_LIST_ROWS)
+    val slice = if (from >= to) emptyList() else plot.residents.subList(from, to)
+    return slice.map { dot ->
         RadarRow(
             dot.agentId,
             (dot.displayName ?: NAMEPLATE_FALLBACK_TEXT).take(NAMEPLATE_MAX_TEXT_CHARS),
@@ -198,6 +246,7 @@ fun radarRowsFor(plot: RadarPlot): List<RadarRow> =
             dot.nameResolved,
         )
     }
+}
 
 /**
  * The radar-panel toggle: the X button (left primary,
@@ -233,10 +282,16 @@ class RadarPanelToggle {
     }
 }
 
-/** One hit on the radar view — BACK, RANGE, OBJECTS, one list row (tap-to-IM), or one row's OFFER / REQUEST button. The plot itself is read, not pressed. */
+/** One hit on the radar view — PREV / BACK / NEXT, RANGE, OBJECTS, SOUND, one list row (tap-to-IM), or one row's OFFER / REQUEST button. The plot itself is read, not pressed. */
 sealed interface RadarPanelHit {
     /** BACK — closes the radar view (the panel hides with it, like the chat view's DONE). */
     data object Back : RadarPanelHit
+
+    /** PREV — one list page back (M6 step 232); a no-op on the first page, drawn dimmed there. */
+    data object Prev : RadarPanelHit
+
+    /** NEXT — one list page forward (M6 step 232); a no-op on the last page, drawn dimmed there. */
+    data object Next : RadarPanelHit
 
     /**
      * RANGE — flips the plot between NEARBY (the snapshot's
@@ -312,6 +367,18 @@ object RadarPanelLayout {
 
     /** BACK — under the list, clear of the plot (the chat view's DONE slot would cover the plot's corner). */
     val backButton = PanelRect(0.6094f, 0.7656f, 0.2344f, 0.0859f)
+
+    /**
+     * PREV / NEXT — flanking BACK in its row (M6 step
+     * 232): the free slots left and right of BACK under
+     * the list, an 8 px gap each side, BACK's height.
+     * PREV starts at the list's left edge and NEXT ends
+     * at its right edge, so the footer spans the list
+     * exactly and neither button touches the plot (which
+     * ends at x 0.4375) or RANGE above / OBJECTS below.
+     */
+    val prevButton = PanelRect(0.4766f, 0.7656f, 0.1250f, 0.0859f)
+    val nextButton = PanelRect(0.8516f, 0.7656f, 0.1016f, 0.0859f)
 
     /**
      * RANGE — under the list, between the rows and BACK (M6
@@ -392,6 +459,8 @@ object RadarPanelLayout {
 
     fun rect(hit: RadarPanelHit): PanelRect = when (hit) {
         RadarPanelHit.Back -> backButton
+        RadarPanelHit.Prev -> prevButton
+        RadarPanelHit.Next -> nextButton
         RadarPanelHit.Range -> rangeButton
         RadarPanelHit.Objects -> objectsButton
         RadarPanelHit.Sound -> soundButton
@@ -414,6 +483,8 @@ object RadarPanelLayout {
     fun itemAt(u: Float, v: Float, rowCount: Int): RadarPanelHit? {
         if (!u.isFinite() || !v.isFinite()) return null
         if (backButton.contains(u, v)) return RadarPanelHit.Back
+        if (prevButton.contains(u, v)) return RadarPanelHit.Prev
+        if (nextButton.contains(u, v)) return RadarPanelHit.Next
         if (rangeButton.contains(u, v)) return RadarPanelHit.Range
         if (objectsButton.contains(u, v)) return RadarPanelHit.Objects
         if (soundButton.contains(u, v)) return RadarPanelHit.Sound
@@ -477,6 +548,14 @@ data class RadarPanelState(
      * the state so the pixels cache re-renders on a toggle.
      */
     val soundOn: Boolean = true,
+    /**
+     * The list page standing (M6 step 232) + how many
+     * pages the residents fill — the title's page and
+     * the PREV / NEXT dim ends read from these. Part of
+     * the state so the pixels cache re-renders on a flip.
+     */
+    val page: Int = 0,
+    val pageCount: Int = 1,
 )
 
 /** The unresolved dot's colour — dim slate, against the resolved dot's teal. */
@@ -519,7 +598,7 @@ fun renderRadarPanelPixels(
 
     // Title, centred.
     drawTextCentred(
-        pixels, width, height, "RADAR", titleScale,
+        pixels, width, height, radarTitle(state.page, state.pageCount), titleScale,
         width / 2, (0.039f * height).toInt(), TITLE_TEXT,
     )
 
@@ -733,6 +812,33 @@ fun renderRadarPanelPixels(
     }
     val backY = by + (bh - 7 * valueScale) / 2
     drawTextCentred(pixels, width, height, "BACK", valueScale, bx + bw / 2, backY, BUTTON_TEXT)
+
+    // PREV / NEXT: flanking BACK (M6 step 232). A button
+    // past its end draws dimmed (the other panels'
+    // dimmed-button idiom); a hovered live button wears
+    // the hover fill + outline.
+    fun drawPageButton(rect: PanelRect, label: String, dimmed: Boolean) {
+        val (qx, qy, qw, qh) = intArrayOf(
+            (rect.x * width).toInt(),
+            (rect.y * height).toInt(),
+            (rect.w * width).toInt(),
+            (rect.h * height).toInt(),
+        )
+        val hovered = !dimmed && (state.hover?.let { rect.contains(it.u, it.v) } ?: false)
+        val fill = when {
+            dimmed -> BUTTON_FILL_BUSY
+            hovered -> BUTTON_FILL_HOVER
+            else -> BUTTON_FILL
+        }
+        fillRect(pixels, width, height, qx, qy, qw, qh, fill)
+        if (hovered) {
+            drawRectOutline(pixels, width, height, qx, qy, qw, qh, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val labelY = qy + (qh - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, label, valueScale, qx + qw / 2, labelY, BUTTON_TEXT)
+    }
+    drawPageButton(RadarPanelLayout.prevButton, "PREV", state.page <= 0)
+    drawPageButton(RadarPanelLayout.nextButton, "NEXT", state.page >= state.pageCount - 1)
 
     // RANGE: the mode switch (M6 step 28), teal, under the
     // list between the rows and BACK — it reads the range

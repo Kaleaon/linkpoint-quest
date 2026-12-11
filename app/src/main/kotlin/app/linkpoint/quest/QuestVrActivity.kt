@@ -657,6 +657,14 @@ import app.linkpoint.quest.xr.AttachmentPickerPanelState
 import app.linkpoint.quest.xr.AttachmentTap
 import app.linkpoint.quest.xr.NOTICE_ATTACH_PICKER_EMPTY_TEXT
 import app.linkpoint.quest.xr.NOTICE_ATTACH_PICKER_TITLE
+import app.linkpoint.quest.xr.NOTICE_ATTACH_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.NoticeAttachFilterHit
+import app.linkpoint.quest.xr.NoticeAttachFilterPanelLayout
+import app.linkpoint.quest.xr.NoticeAttachFilterTap
+import app.linkpoint.quest.xr.noticeAttachFilter
+import app.linkpoint.quest.xr.noticeAttachFilterApply
+import app.linkpoint.quest.xr.noticeAttachFilterStatus
+import app.linkpoint.quest.xr.noticeAttachFilterTap
 import app.linkpoint.quest.xr.FIRST_LIFE_PICTURE_PICKER_EMPTY_TEXT
 import app.linkpoint.quest.xr.FIRST_LIFE_PICTURE_PICKER_TITLE
 import app.linkpoint.quest.xr.FirstLifePicturePick
@@ -5514,6 +5522,23 @@ class QuestVrActivity : Activity() {
     private var noticeAttachStatus: String = ""
     private var noticeAttachStatusError: Boolean = false
 
+    /**
+     * The notice-attach filter query standing
+     * (step 229) — blank is no filter. It narrows
+     * the CURRENT folder only: cleared on
+     * descending into a folder (in
+     * [openNoticeAttachFolder], which also covers
+     * the root open), on BACK out of the picker,
+     * on the item pick, panel close, fresh login
+     * and every path that closes the picker, all
+     * through [clearNoticeAttachFilter]. Draft +
+     * cursor on NOTICE_ATTACH_FILTER.
+     * [noticeAttachPage] pages the matches.
+     */
+    private var noticeAttachFilterQuery: String = ""
+    private var noticeAttachFilterDraft: String = ""
+    private var noticeAttachFilterCursor: Int = 0
+
     /** The folder a picker fetch is in flight for (M6, step 62) — the inventory view's `inventoryLoadingFolder` shape. */
     private var noticeAttachLoadingFolder: UUID? = null
 
@@ -7202,6 +7227,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.MOVE_FOLDER_FILTER -> moveFolderFilterDraft
                     LoginFormField.COPY_FOLDER_FILTER -> copyFolderFilterDraft
                     LoginFormField.TASK_DESTINATION_FILTER -> taskDestinationFilterDraft
+                    LoginFormField.NOTICE_ATTACH_FILTER -> noticeAttachFilterDraft
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteDraft
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameDraft
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerDraft
@@ -7266,6 +7292,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.MOVE_FOLDER_FILTER -> moveFolderFilterCursor
                     LoginFormField.COPY_FOLDER_FILTER -> copyFolderFilterCursor
                     LoginFormField.TASK_DESTINATION_FILTER -> taskDestinationFilterCursor
+                    LoginFormField.NOTICE_ATTACH_FILTER -> noticeAttachFilterCursor
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteCursor
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameCursor
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerCursor
@@ -7743,6 +7770,7 @@ class QuestVrActivity : Activity() {
                 // and the picker with it.
                 noticeAttachment = null
                 noticeAttachOpen = false
+                clearNoticeAttachFilter()
                 noticeAttachFolderId = null
                 noticeAttachPage = 0
                 noticeAttachStatus = ""
@@ -7770,8 +7798,21 @@ class QuestVrActivity : Activity() {
                     } else {
                         emptyList()
                     }
-                    val pageCount = moveFolderPageCount(allRows)
+                    // Filter narrows the current folder
+                    // before paging (step 229), page
+                    // clamped against the live list and
+                    // written back. showFilter is set
+                    // here and in the move/copy/task
+                    // destination pickers alone — the
+                    // picture modes sharing this state
+                    // never set it, so their pixels stay
+                    // exact. An empty match reads "NO
+                    // MATCHES"; "EMPTY FOLDER" stays the
+                    // listed-nothing state.
+                    val filtered = noticeAttachFilter(allRows, noticeAttachFilterQuery)
+                    val pageCount = moveFolderPageCount(filtered)
                     val page = noticeAttachPage.coerceIn(0, pageCount - 1)
+                    noticeAttachPage = page
                     val loading = noticeAttachLoadingFolder != null &&
                         noticeAttachLoadingFolder == folderId
                     val status = when {
@@ -7781,13 +7822,17 @@ class QuestVrActivity : Activity() {
                     }
                     val state = MoveFolderPanelState(
                         title = NOTICE_ATTACH_PICKER_TITLE,
-                        rows = moveFolderPageRows(allRows, page),
+                        rows = moveFolderPageRows(filtered, page),
                         page = page,
                         pageCount = pageCount,
                         hover = hover,
                         status = status,
                         statusError = noticeAttachStatusError,
                         emptyText = NOTICE_ATTACH_PICKER_EMPTY_TEXT,
+                        showFilter = true,
+                        filterQuery = noticeAttachFilterQuery,
+                        listedCount = allRows.size,
+                        matchedCount = filtered.size,
                     )
                     val cached = lastNoticeAttachPixels
                     if (cached != null && lastNoticeAttachState == state) return cached
@@ -9169,9 +9214,9 @@ class QuestVrActivity : Activity() {
             // Filter narrows before paging (step 227),
             // page clamped against the live list and
             // written back. showFilter is set here and
-            // in the move and task destination pickers
-            // alone — the notice / picture modes
-            // sharing this state
+            // in the move, task destination and
+            // notice-attach (step 229) pickers alone —
+            // the picture modes sharing this state
             // never set it, so their pixels stay exact.
             // The item's own folder stays listed
             // whenever its label matches.
@@ -9215,11 +9260,11 @@ class QuestVrActivity : Activity() {
             // Filter narrows before paging (step 226),
             // page clamped against the live list and
             // written back. showFilter is set here and
-            // in the copy (step 227) and task
-            // destination (step 228) pickers alone —
-            // the notice / picture modes sharing this
-            // state never set it, so their pixels stay
-            // exact.
+            // in the copy (step 227), task destination
+            // (step 228) and notice-attach (step 229)
+            // pickers alone — the picture modes
+            // sharing this state never set it, so
+            // their pixels stay exact.
             val filtered = moveFolderFilter(all, moveFolderFilterQuery)
             val count = moveFolderPageCount(filtered)
             val page = moveFolderPage.coerceIn(0, count - 1)
@@ -9423,9 +9468,10 @@ class QuestVrActivity : Activity() {
             // Filter narrows before paging (step 228),
             // page clamped against the live list and
             // written back. showFilter is set here and
-            // in the move/copy pickers alone — the
-            // notice / picture modes sharing this state
-            // never set it, so their pixels stay exact.
+            // in the move/copy/notice-attach (step 229)
+            // pickers alone — the picture modes
+            // sharing this state never set it, so
+            // their pixels stay exact.
             val filtered = taskDestinationFilter(all, taskDestinationFilterQuery)
             val count = moveFolderPageCount(filtered)
             val page = taskCopyFolderPage.coerceIn(0, count - 1)
@@ -11056,8 +11102,8 @@ class QuestVrActivity : Activity() {
         // (`CopyFolderFilterPanelLayout.hitAt`, step 227):
         // FILTER is its own rect, everything else maps
         // from the shared test untouched, so the task /
-        // notice-attachment / picture pickers keep their
-        // exact hits.
+        // notice-attachment (own wrapper, step 229) /
+        // picture pickers keep their exact hits.
         if (copyFolderOpen && keyboardField == null) {
             val pendingId = inventoryCopy.pendingId
             when (val hit = CopyFolderFilterPanelLayout.hitAt(click.u, click.v)) {
@@ -11133,7 +11179,7 @@ class QuestVrActivity : Activity() {
         // from the shared test untouched, so the task /
         // notice-attachment / picture pickers keep
         // their exact hits (the copy picker has its own
-        // wrapper, step 227).
+        // wrapper, step 227; notice-attach step 229).
         if (moveFolderOpen && keyboardField == null) {
             val pendingId = inventoryMove.pendingId
             when (val hit = MoveFolderFilterPanelLayout.hitAt(click.u, click.v)) {
@@ -11633,7 +11679,8 @@ class QuestVrActivity : Activity() {
             // step 228): FILTER is its own rect,
             // everything else maps from the shared
             // test untouched, so the notice-attachment
-            // / picture pickers keep their exact hits.
+            // (own wrapper, step 229) / picture pickers
+            // keep their exact hits.
             when (val hit = TaskDestinationFilterPanelLayout.hitAt(click.u, click.v)) {
                 null -> return
                 TaskDestinationFilterHit.Filter -> {
@@ -12575,6 +12622,7 @@ class QuestVrActivity : Activity() {
                 // and the picker with it.
                 noticeAttachment = null
                 noticeAttachOpen = false
+                clearNoticeAttachFilter()
                 noticeAttachFolderId = null
                 noticeAttachPage = 0
                 noticeAttachStatus = ""
@@ -12591,33 +12639,75 @@ class QuestVrActivity : Activity() {
                     // an item row attaches that item and closes
                     // the picker back to the composer; PREV /
                     // NEXT walk the pages; BACK closes it with
-                    // the attachment standing.
-                    when (val hit = MoveFolderPanelLayout.hitAt(click.u, click.v)) {
+                    // the attachment standing. The hit test is
+                    // the picker's own wrapper
+                    // (`NoticeAttachFilterPanelLayout.hitAt`,
+                    // step 229): FILTER is its own rect,
+                    // everything else maps from the shared
+                    // test untouched, so the picture pickers
+                    // keep their exact hits.
+                    when (val hit = NoticeAttachFilterPanelLayout.hitAt(click.u, click.v)) {
                         null -> return
-                        MoveFolderHit.Back -> {
+                        NoticeAttachFilterHit.Filter -> {
+                            // FILTER (step 229): keyboard for a
+                            // query, or clear the standing one.
+                            when (noticeAttachFilterTap(noticeAttachFilterQuery)) {
+                                NoticeAttachFilterTap.OpenKeyboard -> {
+                                    noticeAttachFilterDraft = ""
+                                    noticeAttachFilterCursor = 0
+                                    this.keyboardField = LoginFormField.NOTICE_ATTACH_FILTER
+                                    keyboard.reset()
+                                    noticeAttachStatus = "TYPE ITEM NAME"
+                                    noticeAttachStatusError = false
+                                }
+                                NoticeAttachFilterTap.Clear -> {
+                                    noticeAttachFilterQuery = ""
+                                    noticeAttachPage = 0
+                                    noticeAttachStatus = ""
+                                    noticeAttachStatusError = false
+                                }
+                            }
+                        }
+                        NoticeAttachFilterHit.Back -> {
                             noticeAttachOpen = false
+                            clearNoticeAttachFilter()
                             noticeAttachStatus = ""
                             noticeAttachStatusError = false
                         }
-                        MoveFolderHit.Prev -> {
+                        NoticeAttachFilterHit.Prev -> {
                             noticeAttachPage = (noticeAttachPage - 1).coerceAtLeast(0)
                         }
-                        MoveFolderHit.Next -> {
+                        NoticeAttachFilterHit.Next -> {
+                            // NEXT walks the FILTERED pages
+                            // (step 229), page clamped and
+                            // written back.
                             val folderId = noticeAttachFolderId ?: inventory.rootId
-                            val rows = if (folderId != null) {
-                                noticeAttachmentRows(inventory, folderId)
-                            } else {
-                                emptyList()
-                            }
+                            val rows = noticeAttachFilter(
+                                if (folderId != null) {
+                                    noticeAttachmentRows(inventory, folderId)
+                                } else {
+                                    emptyList()
+                                },
+                                noticeAttachFilterQuery,
+                            )
                             noticeAttachPage = (noticeAttachPage + 1)
                                 .coerceAtMost(moveFolderPageCount(rows) - 1)
                         }
-                        is MoveFolderHit.FolderRow -> {
+                        is NoticeAttachFilterHit.FolderRow -> {
+                            // Resolve against the FILTERED page
+                            // of the current folder (step 229);
+                            // a folder row descends (clearing
+                            // the query in openNoticeAttachFolder),
+                            // an item row attaches and closes.
                             val folderId = noticeAttachFolderId ?: inventory.rootId ?: return
-                            val rows = noticeAttachmentRows(inventory, folderId)
+                            val rows = noticeAttachFilter(
+                                noticeAttachmentRows(inventory, folderId),
+                                noticeAttachFilterQuery,
+                            )
                             val page = noticeAttachPage.coerceIn(
                                 0, moveFolderPageCount(rows) - 1,
                             )
+                            noticeAttachPage = page
                             val row = moveFolderPageRows(rows, page)
                                 .getOrNull(hit.index) ?: return
                             when (val tap = attachmentTap(inventory, folderId, row.folderId)) {
@@ -12625,6 +12715,7 @@ class QuestVrActivity : Activity() {
                                 is AttachmentTap.Item -> {
                                     noticeAttachment = NoticeAttachment(tap.itemId, tap.itemName)
                                     noticeAttachOpen = false
+                                    clearNoticeAttachFilter()
                                     noticeAttachStatus = ""
                                     noticeAttachStatusError = false
                                     noticeComposeStatus = ""
@@ -17120,6 +17211,26 @@ class QuestVrActivity : Activity() {
                         )
                         taskCopyFolderStatusError = false
                     }
+                    if (keyboardField == LoginFormField.NOTICE_ATTACH_FILTER) {
+                        // DONE applies query (step 229): trimmed,
+                        // blank clears, page 0, status counts
+                        // against the current folder's list.
+                        noticeAttachFilterQuery =
+                            noticeAttachFilterApply(noticeAttachFilterDraft)
+                        noticeAttachPage = 0
+                        val folderId = noticeAttachFolderId ?: inventory.rootId
+                        val all = if (folderId != null) {
+                            noticeAttachmentRows(inventory, folderId)
+                        } else {
+                            emptyList()
+                        }
+                        noticeAttachStatus = noticeAttachFilterStatus(
+                            noticeAttachFilterQuery,
+                            noticeAttachFilter(all, noticeAttachFilterQuery).size,
+                            all.size,
+                        )
+                        noticeAttachStatusError = false
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME ||
                         keyboardField == LoginFormField.AREA_SEARCH_OWNER ||
                         keyboardField == LoginFormField.AREA_SEARCH_DESCRIPTION
@@ -17938,6 +18049,16 @@ class QuestVrActivity : Activity() {
                             result.cursor.coerceAtMost(taskDestinationFilterDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.NOTICE_ATTACH_FILTER) {
+                        val result = applyKeyboardEdit(
+                            noticeAttachFilterDraft, noticeAttachFilterCursor, edit,
+                        ) ?: return
+                        noticeAttachFilterDraft =
+                            result.text.take(NOTICE_ATTACH_FILTER_MAX_LENGTH)
+                        noticeAttachFilterCursor =
+                            result.cursor.coerceAtMost(noticeAttachFilterDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME) {
                         // The area-search-name draft is the same, on the
                         // AREA_SEARCH_NAME field (M6 step 143): the edit
@@ -18412,6 +18533,11 @@ class QuestVrActivity : Activity() {
                 // from the task destination-picker view,
                 // never a form tap.
                 LoginFormField.TASK_DESTINATION_FILTER -> {}
+                // NOTICE ATTACH FILTER unreachable here
+                // too (M6 step 229): keyboard opens from
+                // the notice-attachment-picker view,
+                // never a form tap.
+                LoginFormField.NOTICE_ATTACH_FILTER -> {}
                 // AREA SEARCH NAME is unreachable here too — the same
                 // zero-rect discipline as CHAT (M6 step 143):
                 // the keyboard opens on it from the area search
@@ -24671,6 +24797,12 @@ class QuestVrActivity : Activity() {
      * keeps its own.
      */
     private fun openNoticeAttachFolder(folderId: UUID?) {
+        // The filter narrows one folder only (step
+        // 229): descending clears it, and the root
+        // open comes through here too, so a query
+        // never stands over a folder it was not
+        // typed against.
+        clearNoticeAttachFilter()
         noticeAttachFolderId = folderId
         noticeAttachPage = 0
         noticeAttachStatus = ""
@@ -25183,6 +25315,7 @@ class QuestVrActivity : Activity() {
         // it rode this notice's bucket, and the picker with it.
         noticeAttachment = null
         noticeAttachOpen = false
+        clearNoticeAttachFilter()
         noticeAttachFolderId = null
         noticeAttachPage = 0
         noticeAttachStatus = ""
@@ -26392,6 +26525,22 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * Clears the notice-attach filter (step 229):
+     * query, draft and cursor together, so a query
+     * never stands while the picker is closed or
+     * over a folder it was not typed against, and
+     * a stale draft never reopens. Called on
+     * descending / root open, BACK, the item pick,
+     * panel close, fresh login and every path that
+     * closes the picker.
+     */
+    private fun clearNoticeAttachFilter() {
+        noticeAttachFilterQuery = ""
+        noticeAttachFilterDraft = ""
+        noticeAttachFilterCursor = 0
+    }
+
+    /**
      * Clears the task destination filter (step
      * 228): query, draft and cursor together, so
      * a query never stands while the picker is
@@ -27309,6 +27458,7 @@ class QuestVrActivity : Activity() {
         // composed), and only the picker's navigation closes
         // here.
         noticeAttachOpen = false
+        clearNoticeAttachFilter()
         noticeAttachFolderId = null
         noticeAttachPage = 0
         noticeAttachStatus = ""
@@ -29696,6 +29846,8 @@ class QuestVrActivity : Activity() {
                         clearCopyFolderFilter()
                         // Task destination filter too (step 228).
                         clearTaskDestinationFilter()
+                        // Notice-attach filter too (step 229).
+                        clearNoticeAttachFilter()
                         titlesStatus = ""
                         titlesStatusError = false
                         titlesListsRequested = emptySet()
@@ -29714,6 +29866,7 @@ class QuestVrActivity : Activity() {
                         // login's notice, and the picker with it.
                         noticeAttachment = null
                         noticeAttachOpen = false
+                        clearNoticeAttachFilter()
                         noticeAttachFolderId = null
                         noticeAttachPage = 0
                         noticeAttachStatus = ""
@@ -30184,6 +30337,8 @@ class QuestVrActivity : Activity() {
                         clearCopyFolderFilter()
                         // Task destination filter too (step 228).
                         clearTaskDestinationFilter()
+                        // Notice-attach filter too (step 229).
+                        clearNoticeAttachFilter()
                         // The resident profile goes with it (M6
                         // step 46): it is a sub-view of the IM
                         // thread view, so it closes with the
@@ -31347,6 +31502,7 @@ class QuestVrActivity : Activity() {
                                                 // the picker with it.
                                                 noticeAttachment = null
                                                 noticeAttachOpen = false
+                                                clearNoticeAttachFilter()
                                                 noticeAttachFolderId = null
                                                 noticeAttachPage = 0
                                                 noticeAttachStatus = ""

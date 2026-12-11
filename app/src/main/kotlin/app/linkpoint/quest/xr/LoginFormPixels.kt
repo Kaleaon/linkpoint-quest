@@ -708,6 +708,19 @@ enum class LoginFormField {
      * view, never from a form tap.
      */
     TASK_DESTINATION_FILTER,
+
+    /**
+     * The notice-attach filter (M6, step 229 —
+     * docs/M6-GROUP-NOTICE-ATTACH-FILTER.md) — the
+     * VR keyboard's field when it types the
+     * entry-label query narrowing the
+     * notice-attachment picker's current folder.
+     * Same discipline as TASK_DESTINATION_FILTER:
+     * no form rect, opened from the
+     * attachment-picker view, never from a form
+     * tap.
+     */
+    NOTICE_ATTACH_FILTER,
 }
 
 /** A hover in panel UV (u left → right, v top → bottom), or null when no hand hovers. */
@@ -864,6 +877,7 @@ object LoginFormLayout {
         LoginFormField.MOVE_FOLDER_FILTER -> "FILTER"
         LoginFormField.COPY_FOLDER_FILTER -> "FILTER"
         LoginFormField.TASK_DESTINATION_FILTER -> "FILTER"
+        LoginFormField.NOTICE_ATTACH_FILTER -> "FILTER"
     }
 
     /**
@@ -922,6 +936,7 @@ object LoginFormLayout {
                 it != LoginFormField.MOVE_FOLDER_FILTER &&
                 it != LoginFormField.COPY_FOLDER_FILTER &&
                 it != LoginFormField.TASK_DESTINATION_FILTER &&
+                it != LoginFormField.NOTICE_ATTACH_FILTER &&
                 it != LoginFormField.PAY_AMOUNT &&
                 it != LoginFormField.PAY_MEMO &&
                 it != LoginFormField.GROUP_PAY_AMOUNT &&
@@ -1196,6 +1211,11 @@ object LoginFormLayout {
         // keyboard opens on it from the task
         // destination-picker view, M6 step 228).
         LoginFormField.TASK_DESTINATION_FILTER -> PanelRect(0f, 0f, 0f, 0f)
+        // NOTICE ATTACH FILTER has no form rect
+        // either — same discipline as CHAT (the
+        // keyboard opens on it from the
+        // notice-attachment-picker view, M6 step 229).
+        LoginFormField.NOTICE_ATTACH_FILTER -> PanelRect(0f, 0f, 0f, 0f)
     }
 
     /**

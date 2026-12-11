@@ -1469,6 +1469,15 @@ import app.linkpoint.quest.xr.GroupNoticeSendPanelState
 import app.linkpoint.quest.xr.AttachmentTap
 import app.linkpoint.quest.xr.NOTICE_ATTACH_PICKER_EMPTY_TEXT
 import app.linkpoint.quest.xr.NOTICE_ATTACH_PICKER_TITLE
+import app.linkpoint.quest.xr.NOTICE_ATTACH_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.NoticeAttachFilterHit
+import app.linkpoint.quest.xr.NoticeAttachFilterPanelLayout
+import app.linkpoint.quest.xr.NoticeAttachFilterTap
+import app.linkpoint.quest.xr.noticeAttachFilter
+import app.linkpoint.quest.xr.noticeAttachFilterApply
+import app.linkpoint.quest.xr.noticeAttachFilterStatus
+import app.linkpoint.quest.xr.noticeAttachFilterTap
+import app.linkpoint.quest.xr.noticeAttachTitle
 import app.linkpoint.quest.xr.CLEAR_PICTURE_ROW_ID
 import app.linkpoint.quest.xr.CLEAR_PICTURE_ROW_LABEL
 import app.linkpoint.quest.xr.FIRST_LIFE_PICTURE_PICKER_EMPTY_TEXT
@@ -48886,6 +48895,236 @@ fun main(args: Array<String>) {
         row.folderId == objects.folderId &&
             row.folderId != clothing.folderId &&
             rootRow.folderId == root.folderId &&
+            !list.contentEquals(whole)
+    }
+
+    // --- 283. M6, filter the notice-attachment
+    // picker by its displayed label, step 229
+    // (docs/M6-GROUP-NOTICE-ATTACH-FILTER.md): the
+    // picker already paged nine a page (step 62)
+    // over the open folder but had no filter. The
+    // row shows the entry label — a folder's
+    // "NAME /", an item's "NAME (TYPE)"; the row
+    // id never is a haystack. Its state + renderer
+    // + hit test are shared with the move, copy,
+    // task destination and picture pickers, so
+    // FILTER rides the showFilter gate (default
+    // off, move + copy + task + notice-attach set
+    // it) behind the notice picker's own wrapper
+    // and the shared layout is untouched. Unlike
+    // the destination pickers it has a sub-visit:
+    // the query narrows the current folder only
+    // and clears on descending.
+    check("the notice-attach filter matches the displayed label, order kept") {
+        val clothing = MoveFolderRow(dialogId(1), "Clothing /")
+        val shirt = MoveFolderRow(
+            UUID.fromString("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"), "Red Shirt (CLOTHING)",
+        )
+        val pants = MoveFolderRow(dialogId(3), "Blue Pants (CLOTHING)")
+        val outfits = MoveFolderRow(dialogId(4), "Outfits /")
+        val hat = MoveFolderRow(dialogId(5), "Party Hat (OBJECT)")
+        val rows = listOf(clothing, shirt, pants, outfits, hat)
+        noticeAttachFilter(rows, "") == rows &&
+            noticeAttachFilter(rows, "   ") == rows &&
+            noticeAttachFilter(rows, "cloth") == listOf(clothing, shirt, pants) &&
+            noticeAttachFilter(rows, " SHIRT ") == listOf(shirt) &&
+            noticeAttachFilter(rows, "(clothing)") == listOf(shirt, pants) &&
+            noticeAttachFilter(rows, "/") == listOf(clothing, outfits) &&
+            noticeAttachFilter(rows, "party hat (object)") == listOf(hat) &&
+            noticeAttachFilter(rows, "aaaaaaaa").isEmpty() &&
+            noticeAttachFilter(rows, "zzz").isEmpty()
+    }
+    check("the notice-attach FILTER tap toggles clear, and DONE applies trimmed or blank-clears") {
+        noticeAttachFilterTap("") == NoticeAttachFilterTap.OpenKeyboard &&
+            noticeAttachFilterTap("shirt") == NoticeAttachFilterTap.Clear &&
+            noticeAttachFilterApply("  shirt ") == "shirt" &&
+            noticeAttachFilterApply("   ") == "" &&
+            noticeAttachFilterApply("x".repeat(80)).length ==
+                NOTICE_ATTACH_FILTER_MAX_LENGTH &&
+            noticeAttachFilterStatus("shirt", 1, 40) == "FILTER \"shirt\": 1 OF 40" &&
+            noticeAttachFilterStatus("", 40, 40) == ""
+    }
+    check("the notice-attach FILTER holds the free band full width and the shared hit test is untouched") {
+        val filter = NoticeAttachFilterPanelLayout.filterButton
+        filter == PanelRect(0.0469f, 0.6641f, 0.9062f, 0.0859f) &&
+            filter.y >= 0.586f && filter.y + filter.h <= 0.7656f &&
+            NoticeAttachFilterPanelLayout.hitAt(filter.x + filter.w / 2, filter.y + filter.h / 2) ==
+                NoticeAttachFilterHit.Filter &&
+            NoticeAttachFilterPanelLayout.hitAt(0.1641f, 0.7071f) == NoticeAttachFilterHit.Filter &&
+            NoticeAttachFilterPanelLayout.hitAt(0.836f, 0.7071f) == NoticeAttachFilterHit.Filter &&
+            NoticeAttachFilterPanelLayout.hitAt(0.5f, 0.61f) == null &&
+            NoticeAttachFilterPanelLayout.hitAt(0.1641f, 0.8086f) == NoticeAttachFilterHit.Prev &&
+            NoticeAttachFilterPanelLayout.hitAt(0.5f, 0.8086f) == NoticeAttachFilterHit.Back &&
+            NoticeAttachFilterPanelLayout.hitAt(0.836f, 0.8086f) == NoticeAttachFilterHit.Next &&
+            NoticeAttachFilterPanelLayout.hitAt(0.5f, 0.1211f) == NoticeAttachFilterHit.FolderRow(0) &&
+            NoticeAttachFilterPanelLayout.hitAt(Float.NaN, 0.5f) == null &&
+            // The shared-renderer trap, pinned: the
+            // shared picture hit test still reads
+            // the band as no hit, footer and rows
+            // unchanged.
+            MoveFolderPanelLayout.hitAt(0.5f, 0.7071f) == null &&
+            MoveFolderPanelLayout.hitAt(0.1641f, 0.7071f) == null &&
+            MoveFolderPanelLayout.hitAt(0.836f, 0.7071f) == null &&
+            MoveFolderPanelLayout.hitAt(0.5f, 0.8086f) == MoveFolderHit.Back &&
+            MoveFolderPanelLayout.hitAt(0.5f, 0.1211f) == MoveFolderHit.FolderRow(0) &&
+            LoginFormLayout.rect(LoginFormField.NOTICE_ATTACH_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.NOTICE_ATTACH_FILTER !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.NOTICE_ATTACH_FILTER) == "FILTER"
+    }
+    check("filtered notice-attach titles carry matches of listed, and NO MATCHES is not EMPTY FOLDER") {
+        // An empty match over a listed folder reads
+        // NO MATCHES whatever emptyText holds; a
+        // query over a folder listing nothing still
+        // reads the mode's emptyText.
+        val noMatches = renderMoveFolderPanelPixels(
+            MoveFolderPanelState(
+                title = NOTICE_ATTACH_PICKER_TITLE, rows = emptyList(), pageCount = 1,
+                emptyText = NOTICE_ATTACH_PICKER_EMPTY_TEXT, showFilter = true,
+                filterQuery = "zzz", listedCount = 40, matchedCount = 0,
+            ), 1024, 512,
+        )
+        val noMatchesOtherText = renderMoveFolderPanelPixels(
+            MoveFolderPanelState(
+                title = NOTICE_ATTACH_PICKER_TITLE, rows = emptyList(), pageCount = 1,
+                emptyText = "ZZZ OTHER", showFilter = true,
+                filterQuery = "zzz", listedCount = 40, matchedCount = 0,
+            ), 1024, 512,
+        )
+        val emptyListed = renderMoveFolderPanelPixels(
+            MoveFolderPanelState(
+                title = NOTICE_ATTACH_PICKER_TITLE, rows = emptyList(), pageCount = 1,
+                emptyText = NOTICE_ATTACH_PICKER_EMPTY_TEXT, showFilter = true,
+                filterQuery = "zzz", listedCount = 0, matchedCount = 0,
+            ), 1024, 512,
+        )
+        val emptyListedOtherText = renderMoveFolderPanelPixels(
+            MoveFolderPanelState(
+                title = NOTICE_ATTACH_PICKER_TITLE, rows = emptyList(), pageCount = 1,
+                emptyText = "ZZZ OTHER", showFilter = true,
+                filterQuery = "zzz", listedCount = 0, matchedCount = 0,
+            ), 1024, 512,
+        )
+        val one = listOf(MoveFolderRow(dialogId(1), "Red Shirt (CLOTHING)"))
+        val lit = renderMoveFolderPanelPixels(
+            MoveFolderPanelState(
+                title = NOTICE_ATTACH_PICKER_TITLE, rows = one, pageCount = 1,
+                emptyText = NOTICE_ATTACH_PICKER_EMPTY_TEXT, showFilter = true,
+                filterQuery = "shirt", listedCount = 40, matchedCount = 1,
+            ), 1024, 512,
+        )
+        val unlit = renderMoveFolderPanelPixels(
+            MoveFolderPanelState(
+                title = NOTICE_ATTACH_PICKER_TITLE, rows = one, pageCount = 1,
+                emptyText = NOTICE_ATTACH_PICKER_EMPTY_TEXT, showFilter = true,
+                listedCount = 40, matchedCount = 40,
+            ), 1024, 512,
+        )
+        noticeAttachTitle(0, 1, "shirt", 3, 40) == "ATTACH ITEM (3/40)" &&
+            noticeAttachTitle(0, 1, "zzz", 0, 40) == "ATTACH ITEM (0/40)" &&
+            noticeAttachTitle(28, 29, "a", 255, 255) == "ATTACH ITEM (255/255) (29/29)" &&
+            noticeAttachTitle(28, 29, "a", 255, 255).length <= 42 &&
+            noticeAttachTitle(1, 3) == "ATTACH ITEM (2/3)" &&
+            noticeAttachTitle(0, 1) == "ATTACH ITEM" &&
+            noMatches.contentEquals(noMatchesOtherText) &&
+            !emptyListed.contentEquals(emptyListedOtherText) &&
+            !lit.contentEquals(unlit)
+    }
+    check("the picture modes draw exact pixels with the filter gated off") {
+        val one = listOf(MoveFolderRow(dialogId(1), "Texture (TEXTURE)"))
+        // Picture-picker shape: a standing query in
+        // the state changes nothing while
+        // showFilter is off — no FILTER, no title
+        // counts, the band no-hit (pinned above).
+        val profilePlain = renderMoveFolderPanelPixels(
+            MoveFolderPanelState(
+                title = PROFILE_PICTURE_PICKER_TITLE, rows = one, pageCount = 1,
+                emptyText = PROFILE_PICTURE_PICKER_EMPTY_TEXT,
+                listedCount = 40, matchedCount = 40,
+            ), 1024, 512,
+        )
+        val profileGated = renderMoveFolderPanelPixels(
+            MoveFolderPanelState(
+                title = PROFILE_PICTURE_PICKER_TITLE, rows = one, pageCount = 1,
+                emptyText = PROFILE_PICTURE_PICKER_EMPTY_TEXT,
+                filterQuery = "zzz", listedCount = 40, matchedCount = 0,
+            ), 1024, 512,
+        )
+        val firstLifePlain = renderMoveFolderPanelPixels(
+            MoveFolderPanelState(
+                title = FIRST_LIFE_PICTURE_PICKER_TITLE, rows = one, pageCount = 1,
+                emptyText = FIRST_LIFE_PICTURE_PICKER_EMPTY_TEXT,
+                listedCount = 40, matchedCount = 40,
+            ), 1024, 512,
+        )
+        val firstLifeGated = renderMoveFolderPanelPixels(
+            MoveFolderPanelState(
+                title = FIRST_LIFE_PICTURE_PICKER_TITLE, rows = one, pageCount = 1,
+                emptyText = FIRST_LIFE_PICTURE_PICKER_EMPTY_TEXT,
+                filterQuery = "zzz", listedCount = 40, matchedCount = 0,
+            ), 1024, 512,
+        )
+        // And the gate is what draws it: the same
+        // state with showFilter on differs.
+        val noticeShown = renderMoveFolderPanelPixels(
+            MoveFolderPanelState(
+                title = PROFILE_PICTURE_PICKER_TITLE, rows = one, pageCount = 1,
+                emptyText = PROFILE_PICTURE_PICKER_EMPTY_TEXT,
+                showFilter = true,
+                filterQuery = "zzz", listedCount = 40, matchedCount = 0,
+            ), 1024, 512,
+        )
+        profilePlain.contentEquals(profileGated) &&
+            firstLifePlain.contentEquals(firstLifeGated) &&
+            !profilePlain.contentEquals(noticeShown) &&
+            noticeAttachTitle(1, 3) == "ATTACH ITEM (2/3)"
+    }
+    check("filtered notice-attach paging and row resolution walk the matches, not the whole folder") {
+        val rows = (1..20).map { n ->
+            MoveFolderRow(dialogId(n), if (n <= 14) "Item $n (OBJECT)" else "Archive $n /")
+        }
+        val filtered = noticeAttachFilter(rows, "item")
+        filtered.size == 14 &&
+            moveFolderPageCount(filtered) == 2 &&
+            moveFolderPageCount(rows) == 3 &&
+            moveFolderPageCount(emptyList()) == 1 &&
+            moveFolderPageRows(filtered, 0).first().label == "Item 1 (OBJECT)" &&
+            moveFolderPageRows(filtered, 1).map { it.label } ==
+                (10..14).map { "Item $it (OBJECT)" } &&
+            moveFolderPageRows(filtered, 0).getOrNull(1)?.label == "Item 2 (OBJECT)" &&
+            moveFolderPageRows(filtered, 99).map { it.label } ==
+                (10..14).map { "Item $it (OBJECT)" } &&
+            moveFolderPageRows(emptyList(), 0).isEmpty()
+    }
+    check("a filtered notice-attach row keeps its own id, folder and item alike") {
+        val clothing = MoveFolderRow(dialogId(1), "Clothing /")
+        val shirt = MoveFolderRow(dialogId(2), "Red Shirt (CLOTHING)")
+        val pants = MoveFolderRow(dialogId(3), "Blue Pants (CLOTHING)")
+        val rows = moveFolderPageRows(
+            noticeAttachFilter(listOf(clothing, shirt, pants), "shirt"), 0,
+        )
+        val row = rows.single()
+        // A folder row is a match like any other:
+        // filtering never removes the descent, and
+        // the tap still resolves the kind live.
+        val folderRow = noticeAttachFilter(listOf(clothing, shirt), "/").single()
+        val list = renderMoveFolderPanelPixels(
+            MoveFolderPanelState(
+                title = NOTICE_ATTACH_PICKER_TITLE, rows = rows, pageCount = 1,
+                emptyText = NOTICE_ATTACH_PICKER_EMPTY_TEXT, showFilter = true,
+                filterQuery = "shirt", listedCount = 3, matchedCount = 1,
+            ), 1024, 512,
+        )
+        val whole = renderMoveFolderPanelPixels(
+            MoveFolderPanelState(
+                title = NOTICE_ATTACH_PICKER_TITLE,
+                rows = listOf(clothing, shirt, pants), pageCount = 1,
+                emptyText = NOTICE_ATTACH_PICKER_EMPTY_TEXT, showFilter = true,
+                listedCount = 3, matchedCount = 3,
+            ), 1024, 512,
+        )
+        row.folderId == shirt.folderId &&
+            row.folderId != pants.folderId &&
+            folderRow.folderId == clothing.folderId &&
             !list.contentEquals(whole)
     }
 

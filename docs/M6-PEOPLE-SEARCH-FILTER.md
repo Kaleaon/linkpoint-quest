@@ -73,7 +73,8 @@ killed by a service restart with no result and was
 rerun). Warnings pre-existing.
 UNVERIFIED-ON-DEVICE until a real Quest runs it.
 
-Next: all four directory searches filter now; next M6
-piece is the next run's call, survey first. Still owed:
+Next: the notecard reader took the same filter as
+step 238 (docs/M6-NOTECARD-FILTER.md); next M6 piece
+is the next run's call, survey first. Still owed:
 first run on a Quest; the Asset Blacklist, per-account
 and persisted, only if Joe wants it.

@@ -104,6 +104,8 @@ import app.linkpoint.quest.xr.TransactionTab
 import app.linkpoint.quest.xr.TransactionsPanelHit
 import app.linkpoint.quest.xr.TransactionsPanelLayout
 import app.linkpoint.quest.xr.TransactionsPanelState
+import app.linkpoint.quest.xr.TRANSACTIONS_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.TransactionsFilterTap
 import app.linkpoint.quest.xr.ledgerEntryFor
 import app.linkpoint.quest.xr.ledgerPageCount
 import app.linkpoint.quest.xr.ledgerPageDown
@@ -113,6 +115,10 @@ import app.linkpoint.quest.xr.ledgerRowText
 import app.linkpoint.quest.xr.ledgerSummaryLine
 import app.linkpoint.quest.xr.parseLedgerEntries
 import app.linkpoint.quest.xr.renderTransactionsPanelPixels
+import app.linkpoint.quest.xr.transactionsFilter
+import app.linkpoint.quest.xr.transactionsFilterApply
+import app.linkpoint.quest.xr.transactionsFilterStatus
+import app.linkpoint.quest.xr.transactionsFilterTap
 import app.linkpoint.quest.xr.serializeLedgerEntries
 import app.linkpoint.quest.xr.AREA_SEARCH_DESCRIPTION_MAX_LENGTH
 import app.linkpoint.quest.xr.AREA_SEARCH_NAME_MAX_LENGTH
@@ -3177,6 +3183,27 @@ class QuestVrActivity : Activity() {
 
     /** The ledger view's page (M6 step 147) — loop-thread only, like the view flag above. */
     private var transactionsPage: Int = 0
+
+    /** The ledger view's status line (M6 step 231) — the filter's prompt / apply line; the view had no status before. */
+    private var transactionsStatus: String = ""
+    private var transactionsStatusError: Boolean = false
+
+    /**
+     * The transactions filter query standing
+     * (step 231) — own query + draft + cursor on
+     * TRANSACTIONS_FILTER, narrows the current
+     * tab's rows by the displayed row text,
+     * STANDS across a TAB cycle (the tabs are
+     * slices of the same ledger; the page resets
+     * on the cycle as it always has), cleared on
+     * open, BACK, panel close and fresh login
+     * through [clearTransactionsFilter]. No send
+     * to refuse — the rows are read, not pressed.
+     * [transactionsPage] pages the matches.
+     */
+    private var transactionsFilterQuery: String = ""
+    private var transactionsFilterDraft: String = ""
+    private var transactionsFilterCursor: Int = 0
 
     /**
      * The Area Search form + results (M6 step 143 —
@@ -7276,6 +7303,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.NOTICE_ATTACH_FILTER -> noticeAttachFilterDraft
                     LoginFormField.PROFILE_PICTURE_FILTER -> profilePictureFilterDraft
                     LoginFormField.FIRST_LIFE_PICTURE_FILTER -> firstLifePictureFilterDraft
+                    LoginFormField.TRANSACTIONS_FILTER -> transactionsFilterDraft
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteDraft
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameDraft
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerDraft
@@ -7343,6 +7371,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.NOTICE_ATTACH_FILTER -> noticeAttachFilterCursor
                     LoginFormField.PROFILE_PICTURE_FILTER -> profilePictureFilterCursor
                     LoginFormField.FIRST_LIFE_PICTURE_FILTER -> firstLifePictureFilterCursor
+                    LoginFormField.TRANSACTIONS_FILTER -> transactionsFilterCursor
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteCursor
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameCursor
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerCursor
@@ -10278,15 +10307,27 @@ class QuestVrActivity : Activity() {
             val allRows = slice.map { entry ->
                 LedgerRow(ledgerRowText(entry, ledgerCounterpartName(entry)), !entry.success)
             }
-            val pageCount = ledgerPageCount(allRows.size)
+            // FILTER (step 231): the query narrows
+            // the current tab's rows by the
+            // displayed row text; the page clamps
+            // against the matches and the clamp is
+            // written back. The summary still reads
+            // the tab's totals, unfiltered.
+            val filteredRows = transactionsFilter(allRows, transactionsFilterQuery)
+            val pageCount = ledgerPageCount(filteredRows.size)
             if (transactionsPage >= pageCount) transactionsPage = pageCount - 1
             val state = TransactionsPanelState(
-                rows = ledgerPageRows(allRows, transactionsPage),
+                rows = ledgerPageRows(filteredRows, transactionsPage),
                 page = transactionsPage,
                 pageCount = pageCount,
                 tab = transactionsTab,
                 summary = ledgerSummaryLine(transactions.totals(transactionsTab.incoming)),
                 hover = hover,
+                status = transactionsStatus,
+                statusError = transactionsStatusError,
+                filterQuery = transactionsFilterQuery,
+                listedCount = allRows.size,
+                matchedCount = filteredRows.size,
             )
             val cached = lastTransactionsPixels
             if (cached != null && lastTransactionsState == state) return cached
@@ -16183,20 +16224,54 @@ class QuestVrActivity : Activity() {
             when (val hit = TransactionsPanelLayout.hitAt(click.u, click.v)) {
                 null -> return
                 TransactionsPanelHit.Tab -> {
+                    // The filter query STANDS across
+                    // the cycle (step 231): the tabs
+                    // are slices of the same ledger.
                     transactionsTab = transactionsTab.next()
                     transactionsPage = 0
+                }
+                TransactionsPanelHit.Filter -> {
+                    // FILTER (step 231): keyboard for a
+                    // query, or clear the standing one.
+                    when (transactionsFilterTap(transactionsFilterQuery)) {
+                        TransactionsFilterTap.OpenKeyboard -> {
+                            transactionsFilterDraft = ""
+                            transactionsFilterCursor = 0
+                            this.keyboardField = LoginFormField.TRANSACTIONS_FILTER
+                            keyboard.reset()
+                            transactionsStatus = "TYPE NAME OR KIND"
+                            transactionsStatusError = false
+                        }
+                        TransactionsFilterTap.Clear -> {
+                            transactionsFilterQuery = ""
+                            transactionsPage = 0
+                            transactionsStatus = ""
+                            transactionsStatusError = false
+                        }
+                    }
                 }
                 TransactionsPanelHit.Prev -> {
                     transactionsPage = ledgerPageUp(transactionsPage)
                 }
                 TransactionsPanelHit.Next -> {
-                    val rowCount = transactions.query(transactionsTab.incoming).size
+                    // NEXT walks the FILTERED pages
+                    // (step 231) — the current tab's
+                    // rows narrowed by the query.
+                    val rowCount = transactionsFilter(
+                        transactions.query(transactionsTab.incoming).map { entry ->
+                            LedgerRow(ledgerRowText(entry, ledgerCounterpartName(entry)), !entry.success)
+                        },
+                        transactionsFilterQuery,
+                    ).size
                     transactionsPage = ledgerPageDown(transactionsPage, rowCount)
                 }
                 TransactionsPanelHit.Back -> {
                     transactionsOpen = false
                     transactionsPage = 0
                     transactionsTab = TransactionTab.ALL
+                    clearTransactionsFilter()
+                    transactionsStatus = ""
+                    transactionsStatusError = false
                 }
             }
             return
@@ -16350,6 +16425,9 @@ class QuestVrActivity : Activity() {
                     transactionsOpen = true
                     transactionsTab = TransactionTab.ALL
                     transactionsPage = 0
+                    clearTransactionsFilter()
+                    transactionsStatus = ""
+                    transactionsStatusError = false
                 }
                 ChatPanelItem.SAVE -> exportChatLog()
             }
@@ -17417,6 +17495,24 @@ class QuestVrActivity : Activity() {
                         )
                         firstLifePictureStatusError = false
                     }
+                    if (keyboardField == LoginFormField.TRANSACTIONS_FILTER) {
+                        // DONE applies query (step 231):
+                        // trimmed, blank clears, page 0,
+                        // status counts against the
+                        // current tab's listed rows.
+                        transactionsFilterQuery =
+                            transactionsFilterApply(transactionsFilterDraft)
+                        transactionsPage = 0
+                        val all = transactions.query(transactionsTab.incoming).map { entry ->
+                            LedgerRow(ledgerRowText(entry, ledgerCounterpartName(entry)), !entry.success)
+                        }
+                        transactionsStatus = transactionsFilterStatus(
+                            transactionsFilterQuery,
+                            transactionsFilter(all, transactionsFilterQuery).size,
+                            all.size,
+                        )
+                        transactionsStatusError = false
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME ||
                         keyboardField == LoginFormField.AREA_SEARCH_OWNER ||
                         keyboardField == LoginFormField.AREA_SEARCH_DESCRIPTION
@@ -18265,6 +18361,16 @@ class QuestVrActivity : Activity() {
                             result.cursor.coerceAtMost(firstLifePictureFilterDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.TRANSACTIONS_FILTER) {
+                        val result = applyKeyboardEdit(
+                            transactionsFilterDraft, transactionsFilterCursor, edit,
+                        ) ?: return
+                        transactionsFilterDraft =
+                            result.text.take(TRANSACTIONS_FILTER_MAX_LENGTH)
+                        transactionsFilterCursor =
+                            result.cursor.coerceAtMost(transactionsFilterDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME) {
                         // The area-search-name draft is the same, on the
                         // AREA_SEARCH_NAME field (M6 step 143): the edit
@@ -18750,6 +18856,11 @@ class QuestVrActivity : Activity() {
                 // views, never a form tap.
                 LoginFormField.PROFILE_PICTURE_FILTER -> {}
                 LoginFormField.FIRST_LIFE_PICTURE_FILTER -> {}
+                // TRANSACTIONS FILTER unreachable here
+                // too (M6 step 231): keyboard opens
+                // from the ledger view, never a form
+                // tap.
+                LoginFormField.TRANSACTIONS_FILTER -> {}
                 // AREA SEARCH NAME is unreachable here too — the same
                 // zero-rect discipline as CHAT (M6 step 143):
                 // the keyboard opens on it from the area search
@@ -26790,6 +26901,21 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * Clears the transactions filter (step 231):
+     * query, draft and cursor together, so a
+     * query never stands while the ledger view
+     * is closed and a stale draft never reopens.
+     * Called on open, BACK, panel close and
+     * fresh login; a TAB cycle does not call it
+     * (the query stands across the tab slices).
+     */
+    private fun clearTransactionsFilter() {
+        transactionsFilterQuery = ""
+        transactionsFilterDraft = ""
+        transactionsFilterCursor = 0
+    }
+
+    /**
      * Clears the task destination filter (step
      * 228): query, draft and cursor together, so
      * a query never stands while the picker is
@@ -27294,6 +27420,10 @@ class QuestVrActivity : Activity() {
         transactionsOpen = false
         transactionsPage = 0
         transactionsTab = TransactionTab.ALL
+        // The transactions filter too (step 231).
+        clearTransactionsFilter()
+        transactionsStatus = ""
+        transactionsStatusError = false
         // The Area Search goes with it too (M6 step 143) —
         // it is a sub-view of the objects list, so it closes
         // with the chat panel; the drafts, the query and the
@@ -30102,6 +30232,10 @@ class QuestVrActivity : Activity() {
                         // Picture filters too (step 230), both.
                         clearProfilePictureFilter()
                         clearFirstLifePictureFilter()
+                        // Transactions filter too (step 231).
+                        clearTransactionsFilter()
+                        transactionsStatus = ""
+                        transactionsStatusError = false
                         titlesStatus = ""
                         titlesStatusError = false
                         titlesListsRequested = emptySet()
@@ -30598,6 +30732,10 @@ class QuestVrActivity : Activity() {
                         // Picture filters too (step 230), both.
                         clearProfilePictureFilter()
                         clearFirstLifePictureFilter()
+                        // Transactions filter too (step 231).
+                        clearTransactionsFilter()
+                        transactionsStatus = ""
+                        transactionsStatusError = false
                         // The resident profile goes with it (M6
                         // step 46): it is a sub-view of the IM
                         // thread view, so it closes with the

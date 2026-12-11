@@ -437,3 +437,131 @@ fun ledgerPageUp(page: Int): Int = (page - 1).coerceAtLeast(0)
 /** One page forward — a no-op on the last page. */
 fun ledgerPageDown(page: Int, rowCount: Int): Int =
     (page + 1).coerceAtMost(ledgerPageCount(rowCount) - 1)
+
+/**
+ * M6 parity, step 231 — filter the Transactions
+ * ledger by its displayed row
+ * (docs/M6-TRANSACTIONS-FILTER.md).
+ *
+ * The ledger already paged nine rows a page over
+ * the ALL / PAYMENTS / RECEIPTS tabs (step 147)
+ * and, since step 148, a returning account's
+ * persisted entries merge in — so the list can
+ * run long — but it had no filter, and finding
+ * one payment meant paging through all of it.
+ * The band between the rows and the footer was
+ * NOT free (the summary strip held it full
+ * width, TAB holds the title row's right and
+ * PREV / BACK / NEXT hold the footer), so the
+ * band splits the objects list's way (step 221):
+ * FILTER the left third, the summary narrowed
+ * into the right two-thirds, lit while a query
+ * stands. The summary still reads the tab's
+ * totals — the strip and the tab can never
+ * disagree; the title counts carry the filter.
+ *
+ * The query narrows the current tab's rows and
+ * STANDS across a TAB cycle (the tabs are
+ * slices of the same ledger, so the same query
+ * reads against payments, then receipts; the
+ * page resets on the cycle as it always has).
+ * It clears on open, BACK, panel close and
+ * fresh login. There is no send to refuse —
+ * the rows are read, not pressed — so no
+ * refused-send standing rule arises; a payment
+ * landing while a query stands simply joins
+ * (or not) the matches the frame it records.
+ *
+ * Everything here is UNVERIFIED-ON-DEVICE until
+ * a real Quest runs it.
+ */
+
+/** The longest transactions-filter query the keyboard takes (step 231 — docs/M6-TRANSACTIONS-FILTER.md): the picture filter's cap. */
+const val TRANSACTIONS_FILTER_MAX_LENGTH: Int = 63
+
+/**
+ * The current tab's rows narrowed to [query]
+ * (step 231): a blank query is the identity —
+ * the whole list, newest-first order untouched.
+ * Otherwise the query is trimmed and matched
+ * case-insensitively as a substring of exactly
+ * what the row displays ([LedgerRow.text] — the
+ * signed amount, the kind word, the
+ * counterpart's name, the description, the
+ * FAILED mark), so "gift", a name, a memo word
+ * and "failed" narrow too. No id is ever a
+ * haystack — a row carries none. Order
+ * preserved. Purely local: no wire, no re-read
+ * of the grid.
+ */
+fun transactionsFilter(
+    rows: List<LedgerRow>,
+    query: String,
+): List<LedgerRow> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return rows
+    return rows.filter { row -> row.text.contains(needle, ignoreCase = true) }
+}
+
+/** What a tap on the FILTER button means (step 231). */
+sealed interface TransactionsFilterTap {
+    /** No query stands — open the keyboard for one. */
+    object OpenKeyboard : TransactionsFilterTap
+    /** A query stands — the tap clears it, the arms' toggle shape: a lit FILTER tapped again stands down. */
+    object Clear : TransactionsFilterTap
+}
+
+/**
+ * One FILTER tap, gated (step 231): with no
+ * query standing the keyboard opens (draft
+ * blank); with one standing the tap clears it
+ * and the whole tab list returns. DONE on the
+ * keyboard with a blank draft clears the same
+ * way ([transactionsFilterApply]).
+ */
+fun transactionsFilterTap(query: String): TransactionsFilterTap =
+    if (query.isBlank()) TransactionsFilterTap.OpenKeyboard
+    else TransactionsFilterTap.Clear
+
+/**
+ * The query a keyboard DONE applies (step 231):
+ * the draft trimmed, capped at
+ * [TRANSACTIONS_FILTER_MAX_LENGTH] — a blank
+ * draft applies blank, which is the clear.
+ */
+fun transactionsFilterApply(draft: String): String =
+    draft.trim().take(TRANSACTIONS_FILTER_MAX_LENGTH)
+
+/**
+ * The status line when a filter applies (step
+ * 231) — the query and the match count against
+ * the current tab's whole listed list; a blank
+ * query (the clear) reads empty.
+ */
+fun transactionsFilterStatus(query: String, matched: Int, total: Int): String =
+    if (query.isBlank()) "" else "FILTER \"$query\": $matched OF $total"
+
+/**
+ * The ledger view's title (step 231):
+ * "TRANSACTIONS", with its page when there is
+ * more than one — the step-147 shape
+ * unfiltered. Filtered, the count is matches
+ * against the current tab's listed list —
+ * "(3/40)", even at zero matches — before the
+ * page, so a filtered list never reads as the
+ * whole tab. The counts' longest realistic
+ * form, "(255/255) (29/29)", is 18 chars after
+ * the 12-char base — 30 in all, inside the
+ * title's 42-character clip at 1024 wide.
+ */
+fun transactionsTitle(
+    page: Int,
+    pageCount: Int,
+    filterQuery: String = "",
+    matchedCount: Int = 0,
+    listedCount: Int = 0,
+): String {
+    val count = if (filterQuery.isNotBlank()) " ($matchedCount/$listedCount)" else ""
+    val pagePart = if (pageCount > 1) " (${page + 1}/$pageCount)" else ""
+    return "TRANSACTIONS$count$pagePart"
+}

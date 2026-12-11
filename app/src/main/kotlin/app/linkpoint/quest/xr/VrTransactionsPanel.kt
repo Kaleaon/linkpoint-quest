@@ -27,7 +27,20 @@ import kotlin.math.max
  * disagree about what moved. The rows are read, not
  * pressed — there is nothing to do with a past
  * transaction — so a row tap is no hit, the chat log's
- * idiom. The tab rides the TAB button in the title row
+ * idiom.
+ *
+ * FILTER (M6, step 231 —
+ * docs/M6-TRANSACTIONS-FILTER.md): the band was not
+ * free (the summary strip held it full width, TAB
+ * holds the title row's right and PREV / BACK / NEXT
+ * hold the footer), so the band splits the objects
+ * list's way (step 221) — FILTER the left third, the
+ * summary narrowed into the right two-thirds —
+ * narrowing the current tab's rows by the displayed
+ * row text, lit while a query stands; the query
+ * stands across a TAB cycle and clears on open,
+ * BACK, panel close and fresh login. The tab rides
+ * the TAB button in the title row
  * (the Area Search SCOPE button's idiom): one button,
  * labelled with the tab it stands on, cycling ALL →
  * PAYMENTS → RECEIPTS.
@@ -50,6 +63,24 @@ data class TransactionsPanelState(
     val tab: TransactionTab = TransactionTab.ALL,
     val summary: String = "",
     val hover: LoginFormHover? = null,
+    /** The one-line confirmation shown at the bottom (step 231 — the filter's apply line; the view had no status before). */
+    val status: String = "",
+    val statusError: Boolean = false,
+    /**
+     * The transactions filter query standing (step
+     * 231): blank is no filter. Non-blank, [rows]
+     * is one page of the [matchedCount] matches
+     * against the [listedCount]-row current-tab
+     * list, FILTER draws lit, the title carries
+     * matches against the listed count, and an
+     * empty match reads "NO MATCHES", never "NO
+     * TRANSACTIONS YET".
+     */
+    val filterQuery: String = "",
+    /** The current tab's listed rows' count (step 231) — the whole list the filter narrows; [rows] is one page of the matches. */
+    val listedCount: Int = rows.size,
+    /** The matches' count (step 231) — [rows] is one page of them; the whole listed list unfiltered. */
+    val matchedCount: Int = listedCount,
 )
 
 /** One hit of the Transactions view — the tab cycler or a footer button. */
@@ -62,6 +93,8 @@ sealed interface TransactionsPanelHit {
     object Next : TransactionsPanelHit
     /** BACK — closes the list back to the chat view. */
     object Back : TransactionsPanelHit
+    /** FILTER — opens the keyboard for a query, or clears the standing one (M6, step 231). */
+    object Filter : TransactionsPanelHit
 }
 
 /**
@@ -93,8 +126,24 @@ object TransactionsPanelLayout {
     /** NEXT — right of BACK in the footer band, the form's button rect. */
     val nextButton = PanelRect(0.7188f, 0.7656f, 0.2344f, 0.0859f)
 
-    /** The summary strip's band — the objects list's counts-line band, between the rows and the footer. */
-    val summaryBand = PanelRect(0.0469f, 0.6641f, 0.9062f, 0.0859f)
+    /** The summary strip's band — the objects list's counts-line band, between the rows and the footer, narrowed beside FILTER (step 231) into the right two-thirds, centred text clipped to this width. */
+    val summaryBand = PanelRect(0.3438f, 0.6641f, 0.6093f, 0.0859f)
+
+    /**
+     * FILTER — left third of the band between the
+     * rows and the footer (M6, step 231): the band
+     * was not free (the summary strip held it full
+     * width since step 147, TAB holds the title
+     * row's right and PREV / BACK / NEXT hold the
+     * footer), so the band splits at its own y
+     * 340..384 the objects list's way (step 221) —
+     * FILTER the left third (the friend list's
+     * FILTER width), the summary narrowed into the
+     * right two-thirds ([summaryBand]), neither
+     * broken: the summary is long text and keeps
+     * the wider share.
+     */
+    val filterButton = PanelRect(0.0469f, 0.6641f, 0.2812f, 0.0859f)
 
     fun hitAt(u: Float, v: Float): TransactionsPanelHit? {
         if (!u.isFinite() || !v.isFinite()) return null
@@ -102,6 +151,7 @@ object TransactionsPanelLayout {
         if (backButton.contains(u, v)) return TransactionsPanelHit.Back
         if (prevButton.contains(u, v)) return TransactionsPanelHit.Prev
         if (nextButton.contains(u, v)) return TransactionsPanelHit.Next
+        if (filterButton.contains(u, v)) return TransactionsPanelHit.Filter
         return null
     }
 }
@@ -147,11 +197,10 @@ fun renderTransactionsPanelPixels(
     // Title, centred — "TRANSACTIONS", with the page when there
     // is more than one, clipped to the panel like the status
     // line, so a long title never draws off the panel's edge.
-    val title = if (state.pageCount > 1) {
-        "TRANSACTIONS (${state.page + 1}/${state.pageCount})"
-    } else {
-        "TRANSACTIONS"
-    }
+    val title = transactionsTitle(
+        state.page, state.pageCount,
+        state.filterQuery, state.matchedCount, state.listedCount,
+    )
     val maxTitleChars = max(1, width / (6 * titleScale))
     drawTextCentred(
         pixels, width, height, title.take(maxTitleChars), titleScale,
@@ -176,7 +225,10 @@ fun renderTransactionsPanelPixels(
     val maxChars = max(1, lw / (6 * lineScale))
     if (state.rows.isEmpty()) {
         drawText(
-            pixels, width, height, "NO TRANSACTIONS YET", lineScale,
+            pixels, width, height,
+            if (state.filterQuery.isNotBlank() && state.listedCount > 0) "NO MATCHES"
+            else "NO TRANSACTIONS YET",
+            lineScale,
             lx, ly + (linePitch - 7 * lineScale) / 2, LABEL_TEXT,
         )
     } else {
@@ -211,7 +263,7 @@ fun renderTransactionsPanelPixels(
     // the list shows, so the numbers and the rows can never
     // disagree about what they cover.
     if (state.summary.isNotEmpty()) {
-        val maxSummaryChars = max(1, width / (6 * lineScale))
+        val maxSummaryChars = max(1, (TransactionsPanelLayout.summaryBand.w * width).toInt() / (6 * lineScale))
         val (hx, hy, hw, hh) = intArrayOf(
             (TransactionsPanelLayout.summaryBand.x * width).toInt(),
             (TransactionsPanelLayout.summaryBand.y * height).toInt(),
@@ -228,7 +280,7 @@ fun renderTransactionsPanelPixels(
     // draws dimmed ([BUTTON_FILL_BUSY], the offer view's
     // dimmed-button idiom); a hovered live button wears the
     // hover fill + outline.
-    fun drawFooterButton(rect: PanelRect, label: String, dimmed: Boolean) {
+    fun drawFooterButton(rect: PanelRect, label: String, dimmed: Boolean, lit: Boolean = false) {
         val (bx, by, bw, bh) = intArrayOf(
             (rect.x * width).toInt(),
             (rect.y * height).toInt(),
@@ -238,7 +290,7 @@ fun renderTransactionsPanelPixels(
         val hovered = !dimmed && state.hover?.let { rect.contains(it.u, it.v) } ?: false
         val fill = when {
             dimmed -> BUTTON_FILL_BUSY
-            hovered -> BUTTON_FILL_HOVER
+            lit || hovered -> BUTTON_FILL_HOVER
             else -> BUTTON_FILL
         }
         fillRect(pixels, width, height, bx, by, bw, bh, fill)
@@ -278,5 +330,27 @@ fun renderTransactionsPanelPixels(
     }
     val tabLabelY = tabY + (tabH - 7 * lineScale) / 2
     drawTextCentred(pixels, width, height, tabLabel, lineScale, tabX + tabW / 2, tabLabelY, BUTTON_TEXT)
+    // FILTER (M6, step 231): left third of the band
+    // beside the narrowed summary strip, lit while
+    // a query stands, so the wearer sees the narrow
+    // without reading the status line.
+    drawFooterButton(
+        TransactionsPanelLayout.filterButton, "FILTER", false,
+        lit = state.filterQuery.isNotBlank(),
+    )
+
+    // The status line, centred at the bottom — red
+    // when it is an error (step 231: the filter's
+    // apply line; the view had no status before).
+    if (state.status.isNotEmpty()) {
+        val statusScale = pxScale(2, height)
+        val maxStatusChars = max(1, width / (6 * statusScale))
+        val shown = state.status.uppercase().take(maxStatusChars)
+        drawTextCentred(
+            pixels, width, height, shown, statusScale,
+            width / 2, (0.935f * height).toInt(),
+            if (state.statusError) STATUS_ERROR else STATUS_TEXT,
+        )
+    }
     return pixels
 }

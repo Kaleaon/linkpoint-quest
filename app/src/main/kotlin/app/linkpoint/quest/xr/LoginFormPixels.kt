@@ -745,6 +745,18 @@ enum class LoginFormField {
      * form tap, own draft + cursor.
      */
     FIRST_LIFE_PICTURE_FILTER,
+
+    /**
+     * The transactions filter (M6, step 231 —
+     * docs/M6-TRANSACTIONS-FILTER.md) — the VR
+     * keyboard's field when it types the row-text
+     * query narrowing the Transactions ledger's
+     * current tab. Same discipline as
+     * FIRST_LIFE_PICTURE_FILTER: no form rect,
+     * opened from the ledger view, never from a
+     * form tap.
+     */
+    TRANSACTIONS_FILTER,
 }
 
 /** A hover in panel UV (u left → right, v top → bottom), or null when no hand hovers. */
@@ -904,6 +916,7 @@ object LoginFormLayout {
         LoginFormField.NOTICE_ATTACH_FILTER -> "FILTER"
         LoginFormField.PROFILE_PICTURE_FILTER -> "FILTER"
         LoginFormField.FIRST_LIFE_PICTURE_FILTER -> "FILTER"
+        LoginFormField.TRANSACTIONS_FILTER -> "FILTER"
     }
 
     /**
@@ -965,6 +978,7 @@ object LoginFormLayout {
                 it != LoginFormField.NOTICE_ATTACH_FILTER &&
                 it != LoginFormField.PROFILE_PICTURE_FILTER &&
                 it != LoginFormField.FIRST_LIFE_PICTURE_FILTER &&
+                it != LoginFormField.TRANSACTIONS_FILTER &&
                 it != LoginFormField.PAY_AMOUNT &&
                 it != LoginFormField.PAY_MEMO &&
                 it != LoginFormField.GROUP_PAY_AMOUNT &&
@@ -1253,6 +1267,11 @@ object LoginFormLayout {
         // keyboard opens on it from the
         // first-life-picture-picker view, step 230).
         LoginFormField.FIRST_LIFE_PICTURE_FILTER -> PanelRect(0f, 0f, 0f, 0f)
+        // TRANSACTIONS FILTER has no form rect
+        // either — same discipline as CHAT (the
+        // keyboard opens on it from the ledger
+        // view, M6 step 231).
+        LoginFormField.TRANSACTIONS_FILTER -> PanelRect(0f, 0f, 0f, 0f)
     }
 
     /**

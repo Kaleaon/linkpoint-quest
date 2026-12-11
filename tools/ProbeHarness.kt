@@ -1505,6 +1505,13 @@ import app.linkpoint.quest.xr.pictureFilter
 import app.linkpoint.quest.xr.pictureFilterApply
 import app.linkpoint.quest.xr.pictureFilterStatus
 import app.linkpoint.quest.xr.pictureFilterTap
+import app.linkpoint.quest.xr.TRANSACTIONS_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.TransactionsFilterTap
+import app.linkpoint.quest.xr.transactionsFilter
+import app.linkpoint.quest.xr.transactionsFilterApply
+import app.linkpoint.quest.xr.transactionsFilterStatus
+import app.linkpoint.quest.xr.transactionsFilterTap
+import app.linkpoint.quest.xr.transactionsTitle
 import app.linkpoint.quest.xr.profilePictureTitle
 import app.linkpoint.quest.xr.firstLifePictureTitle
 import app.linkpoint.quest.xr.validateClearProfilePicture
@@ -49299,6 +49306,133 @@ fun main(args: Array<String>) {
             row.folderId != portrait.folderId &&
             folderRow.folderId == folder.folderId &&
             clearRow.folderId == CLEAR_PICTURE_ROW_ID &&
+            !list.contentEquals(whole)
+    }
+
+    // --- 285. M6, filter the Transactions ledger
+    // by its displayed row, step 231
+    // (docs/M6-TRANSACTIONS-FILTER.md): it already
+    // paged nine a page over the tabs (step 147,
+    // persisted entries since 148) but had no
+    // filter. The band was not free (summary strip
+    // full width), so it splits the objects way
+    // (step 221): FILTER left third, summary
+    // narrowed right. Query narrows the current
+    // tab, stands across TAB, clears on
+    // open/BACK/panel close/fresh login.
+    check("the transactions filter matches the displayed row text, order kept") {
+        val gift = LedgerRow("+L$ 50 GIFT Sen - thanks", false)
+        val stipend = LedgerRow("+L$ 300 STIPEND THE GRID", false)
+        val rent = LedgerRow("-L$ 100 GROUP TAX Land Group", false)
+        val refused = LedgerRow("-L$ 25 GIFT Pyn FAILED", true)
+        val rows = listOf(gift, stipend, rent, refused)
+        transactionsFilter(rows, "") == rows &&
+            transactionsFilter(rows, "   ") == rows &&
+            transactionsFilter(rows, "gift") == listOf(gift, refused) &&
+            transactionsFilter(rows, " SEN ") == listOf(gift) &&
+            transactionsFilter(rows, "thanks") == listOf(gift) &&
+            transactionsFilter(rows, "failed") == listOf(refused) &&
+            transactionsFilter(rows, "+l$") == listOf(gift, stipend) &&
+            transactionsFilter(rows, "group tax") == listOf(rent) &&
+            transactionsFilter(rows, "zzz").isEmpty()
+    }
+    check("the transactions FILTER tap toggles clear, and DONE applies trimmed or blank-clears") {
+        transactionsFilterTap("") == TransactionsFilterTap.OpenKeyboard &&
+            transactionsFilterTap("gift") == TransactionsFilterTap.Clear &&
+            transactionsFilterApply("  gift ") == "gift" &&
+            transactionsFilterApply("   ") == "" &&
+            transactionsFilterApply("x".repeat(80)).length ==
+                TRANSACTIONS_FILTER_MAX_LENGTH &&
+            TRANSACTIONS_FILTER_MAX_LENGTH == 63 &&
+            transactionsFilterStatus("gift", 2, 40) == "FILTER \"gift\": 2 OF 40" &&
+            transactionsFilterStatus("", 40, 40) == ""
+    }
+    check("the transactions FILTER splits the summary band, summary narrowed beside it") {
+        val filter = TransactionsPanelLayout.filterButton
+        val summary = TransactionsPanelLayout.summaryBand
+        filter == PanelRect(0.0469f, 0.6641f, 0.2812f, 0.0859f) &&
+            summary == PanelRect(0.3438f, 0.6641f, 0.6093f, 0.0859f) &&
+            filter.y >= 0.586f && filter.y + filter.h <= 0.7656f &&
+            filter.x + filter.w <= summary.x &&
+            TransactionsPanelLayout.hitAt(filter.x + filter.w / 2, filter.y + filter.h / 2) ==
+                TransactionsPanelHit.Filter &&
+            TransactionsPanelLayout.hitAt(0.5f, 0.7071f) == null &&
+            TransactionsPanelLayout.hitAt(0.1641f, 0.8086f) == TransactionsPanelHit.Prev &&
+            TransactionsPanelLayout.hitAt(0.5f, 0.8086f) == TransactionsPanelHit.Back &&
+            TransactionsPanelLayout.hitAt(0.836f, 0.8086f) == TransactionsPanelHit.Next &&
+            TransactionsPanelLayout.hitAt(0.8594f, 0.0625f) == TransactionsPanelHit.Tab &&
+            TransactionsPanelLayout.hitAt(0.5f, 0.3f) == null &&
+            TransactionsPanelLayout.hitAt(Float.NaN, 0.5f) == null
+    }
+    check("the transactions FILTER has its own zero-rect keyboard field") {
+        LoginFormLayout.rect(LoginFormField.TRANSACTIONS_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.TRANSACTIONS_FILTER !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.TRANSACTIONS_FILTER) == "FILTER"
+    }
+    check("filtered transactions titles carry matches of listed") {
+        transactionsTitle(0, 1, "gift", 3, 40) == "TRANSACTIONS (3/40)" &&
+            transactionsTitle(0, 1, "zzz", 0, 40) == "TRANSACTIONS (0/40)" &&
+            transactionsTitle(28, 29, "a", 255, 255) == "TRANSACTIONS (255/255) (29/29)" &&
+            transactionsTitle(28, 29, "a", 255, 255).length <= 42 &&
+            transactionsTitle(1, 3) == "TRANSACTIONS (2/3)" &&
+            transactionsTitle(0, 1) == "TRANSACTIONS"
+    }
+    check("NO MATCHES is not NO TRANSACTIONS YET, and FILTER draws lit") {
+        fun pixels(query: String, listed: Int, matched: Int, rows: List<LedgerRow>) =
+            renderTransactionsPanelPixels(
+                TransactionsPanelState(
+                    rows = rows, pageCount = 1,
+                    summary = "EARNED L$ 50 - SPENT L$ 0 - 1 TRANSACTIONS",
+                    filterQuery = query, listedCount = listed, matchedCount = matched,
+                ), 1024, 512,
+            )
+        val one = listOf(LedgerRow("+L$ 50 GIFT Sen", false))
+        val noMatches = pixels("zzz", 40, 0, emptyList())
+        val emptyListed = pixels("zzz", 0, 0, emptyList())
+        val lit = pixels("gift", 40, 1, one)
+        val unlit = pixels("", 40, 40, one)
+        !noMatches.contentEquals(emptyListed) &&
+            !lit.contentEquals(unlit)
+    }
+    check("filtered transactions paging walks the matches, not the whole tab") {
+        val rows = (1..20).map { n ->
+            LedgerRow(if (n <= 14) "+L$ $n GIFT Sen" else "+L$ $n STIPEND THE GRID", false)
+        }
+        val filtered = transactionsFilter(rows, "gift")
+        filtered.size == 14 &&
+            ledgerPageCount(filtered.size) == 2 &&
+            ledgerPageCount(rows.size) == 3 &&
+            ledgerPageCount(0) == 1 &&
+            ledgerPageRows(filtered, 0).first().text == "+L$ 1 GIFT Sen" &&
+            ledgerPageRows(filtered, 1).map { it.text } ==
+                (10..14).map { "+L$ $it GIFT Sen" } &&
+            ledgerPageRows(filtered, 99).map { it.text } ==
+                (10..14).map { "+L$ $it GIFT Sen" } &&
+            ledgerPageRows(emptyList(), 0).isEmpty() &&
+            ledgerPageDown(0, filtered.size) == 1 &&
+            ledgerPageDown(1, filtered.size) == 1
+    }
+    check("a filtered transactions row keeps its own text and failed mark") {
+        val gift = LedgerRow("+L$ 50 GIFT Sen - thanks", false)
+        val refused = LedgerRow("-L$ 25 GIFT Pyn FAILED", true)
+        val stipend = LedgerRow("+L$ 300 STIPEND THE GRID", false)
+        val all = listOf(gift, refused, stipend)
+        val row = ledgerPageRows(transactionsFilter(all, "failed"), 0).single()
+        val list = renderTransactionsPanelPixels(
+            TransactionsPanelState(
+                rows = listOf(row), pageCount = 1,
+                filterQuery = "failed", listedCount = 3, matchedCount = 1,
+                status = transactionsFilterStatus("failed", 1, 3),
+            ), 1024, 512,
+        )
+        val whole = renderTransactionsPanelPixels(
+            TransactionsPanelState(
+                rows = all, pageCount = 1,
+                listedCount = 3, matchedCount = 3,
+            ), 1024, 512,
+        )
+        row == refused && row.failed &&
+            transactionsFilter(all, "gift") == listOf(gift, refused) &&
             !list.contentEquals(whole)
     }
 

@@ -1665,6 +1665,19 @@ import app.linkpoint.quest.xr.MemberEject
 import app.linkpoint.quest.xr.MemberEjectTap
 import app.linkpoint.quest.xr.VrGroupMembers
 import app.linkpoint.quest.xr.GROUP_MEMBERS_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.MEMBER_DETAIL_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.MEMBER_DETAIL_MAX_LINES
+import app.linkpoint.quest.xr.MemberDetailFilterTap
+import app.linkpoint.quest.xr.memberDetailFilter
+import app.linkpoint.quest.xr.memberDetailFilterApply
+import app.linkpoint.quest.xr.memberDetailFilterStatus
+import app.linkpoint.quest.xr.memberDetailFilterTap
+import app.linkpoint.quest.xr.memberDetailLabel
+import app.linkpoint.quest.xr.memberDetailLines
+import app.linkpoint.quest.xr.memberDetailMaxChars
+import app.linkpoint.quest.xr.memberDetailPageCount
+import app.linkpoint.quest.xr.memberDetailPageLines
+import app.linkpoint.quest.xr.memberDetailTextLines
 import app.linkpoint.quest.xr.GroupMembersFilterTap
 import app.linkpoint.quest.xr.groupMembersFilter
 import app.linkpoint.quest.xr.groupMembersFilterApply
@@ -26348,7 +26361,10 @@ fun main(args: Array<String>) {
             GroupMembersDetailLayout.hitAt(0.3438f, 0.6758f) == null &&
             GroupMembersDetailLayout.hitAt(0.6563f, 0.6758f) == null &&
             GroupMembersDetailLayout.hitAt(0.5f, 0.8085f) == GroupMembersDetailHit.Back &&
-            GroupMembersDetailLayout.hitAt(0.5f, 0.6055f) == null &&
+            // Step 254 re-pin: (0.5, 0.6055) was a
+            // gap probe; the detail FILTER band
+            // (y 280..312) now stands there.
+            GroupMembersDetailLayout.hitAt(0.5f, 0.6055f) == GroupMembersDetailHit.DetailFilter &&
             GroupMembersDetailLayout.hitAt(0.5f, 0.7461f) == null &&
             GroupMembersDetailLayout.hitAt(0.5f, 0.5f) == null &&
             GroupMembersDetailLayout.hitAt(0.5f, 0.02f) == null &&
@@ -52689,6 +52705,134 @@ fun main(args: Array<String>) {
             renderPlaceSearchPanelPixels(
                 PlaceSearchPanelState(
                     detail = PlaceSearchDetail(name, true, false, 12.5f),
+                    detailFilterQuery = query,
+                    detailPage = page,
+                ),
+                1024, 512,
+            )
+        val plain = rendered("", 0)
+        val lit = rendered("line", 0)
+        val page2 = rendered("", 1)
+        val filterOffset = ((0.55f * 512).toInt() * 1024 + (0.405f * 1024).toInt()) * 4
+        val prevOffset = ((0.55f * 512).toInt() * 1024 + (0.545f * 1024).toInt()) * 4
+        !lit.copyOfRange(filterOffset, filterOffset + 4)
+            .contentEquals(plain.copyOfRange(filterOffset, filterOffset + 4)) &&
+            !page2.copyOfRange(prevOffset, prevOffset + 4)
+                .contentEquals(plain.copyOfRange(prevOffset, prevOffset + 4)) &&
+            !page2.contentEquals(plain)
+    }
+
+    // --- 308. M6, page and filter a member
+    // detail by its displayed wrapped lines,
+    // step 254 (docs/M6-MEMBER-DETAIL-FILTER.md).
+    // Survey: the detail's five lines clipped to
+    // the detail area's width, so a long name or
+    // title lost its tail; group powers /
+    // script-question pick stay passed over. Now
+    // the lines wrap whole, page eight at a time
+    // over the FILTER / PREV / NEXT band; one
+    // query for one open member, distinct from
+    // GROUP_MEMBERS_FILTER and GROUP_INVITE_NAME.
+    check("member detail filter matches wrapped lines, blank is identity, order kept") {
+        val lines = listOf("NAME: Sunny Park", "chair rental terms", "CHAIR setup at 7", "OWNER: NO")
+        memberDetailFilter(lines, "") == lines &&
+            memberDetailFilter(lines, "  ") == lines &&
+            memberDetailFilter(lines, " chair ") == listOf(lines[1], lines[2]) &&
+            memberDetailFilter(lines, "SUNNY") == listOf(lines[0]) &&
+            memberDetailFilter(lines, "nowhere").isEmpty()
+    }
+    check("member detail filter never matches across a wrap boundary") {
+        val lines = listOf("TITLE: the red", "chair waits")
+        memberDetailFilter(lines, "redchair").isEmpty() &&
+            memberDetailFilter(lines, "red chair").isEmpty() &&
+            memberDetailFilter(lines, "chair") == listOf(lines[1])
+    }
+    check("member detail filter tap toggles, DONE trims and caps, status words") {
+        memberDetailFilterTap("") == MemberDetailFilterTap.OpenKeyboard &&
+            memberDetailFilterTap("chair") == MemberDetailFilterTap.Clear &&
+            memberDetailFilterApply("  chair  ") == "chair" &&
+            memberDetailFilterApply("   ") == "" &&
+            memberDetailFilterApply("x".repeat(80)).length == MEMBER_DETAIL_FILTER_MAX_LENGTH &&
+            MEMBER_DETAIL_FILTER_MAX_LENGTH == 63 &&
+            memberDetailFilterStatus("chair", 2, 5) == "FILTER \"chair\": 2 OF 5" &&
+            memberDetailFilterStatus("", 5, 5) == ""
+    }
+    check("member detail labels count matches, then the page") {
+        memberDetailLabel("", 5, 5, 0, 1) == "DETAIL:" &&
+            memberDetailLabel("", 9, 9, 1, 2) == "DETAIL: (2/2)" &&
+            memberDetailLabel("chair", 2, 5, 0, 1) == "DETAIL: (2/5)" &&
+            memberDetailLabel("chair", 9, 12, 1, 2) == "DETAIL: (9/12) (2/2)" &&
+            memberDetailLabel("nowhere", 0, 5, 0, 1) == "DETAIL: (0/5)"
+    }
+    check("member detail FILTER/PREV/NEXT band, no hit collisions") {
+        GroupMembersDetailLayout.detailFilterButton == PanelRect(0.3945f, 0.5469f, 0.1172f, 0.0625f) &&
+            GroupMembersDetailLayout.detailPrevButton == PanelRect(0.5352f, 0.5469f, 0.1172f, 0.0625f) &&
+            GroupMembersDetailLayout.detailNextButton == PanelRect(0.6758f, 0.5469f, 0.1172f, 0.0625f) &&
+            GroupMembersDetailLayout.hitAt(0.4531f, 0.5781f) == GroupMembersDetailHit.DetailFilter &&
+            GroupMembersDetailLayout.hitAt(0.5938f, 0.5781f) == GroupMembersDetailHit.DetailPrev &&
+            GroupMembersDetailLayout.hitAt(0.7344f, 0.5781f) == GroupMembersDetailHit.DetailNext &&
+            GroupMembersDetailLayout.hitAt(0.1875f, 0.6758f) == GroupMembersDetailHit.Profile &&
+            GroupMembersDetailLayout.hitAt(0.5f, 0.6758f) == GroupMembersDetailHit.Roles &&
+            GroupMembersDetailLayout.hitAt(0.8125f, 0.6758f) == GroupMembersDetailHit.Eject &&
+            GroupMembersDetailLayout.hitAt(0.5f, 0.8085f) == GroupMembersDetailHit.Back &&
+            GroupMembersDetailLayout.hitAt(0.10f, 0.5781f) == null
+    }
+    check("MEMBER_DETAIL_FILTER is a zero-rect FILTER field outside the form") {
+        LoginFormLayout.rect(LoginFormField.MEMBER_DETAIL_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.MEMBER_DETAIL_FILTER !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.MEMBER_DETAIL_FILTER) == "FILTER" &&
+            LoginFormField.MEMBER_DETAIL_FILTER != LoginFormField.GROUP_MEMBERS_FILTER &&
+            LoginFormField.MEMBER_DETAIL_FILTER != LoginFormField.GROUP_INVITE_NAME
+    }
+    check("member detail pages whole past the old width clip, explicit breaks included") {
+        val title = (1..4).joinToString("\n") { "line $it of the title" }
+        val member = GroupMemberRow(UUID(0L, 254L), "Pyn", true, title, false, 100)
+        val wrapped = memberDetailLines(member, 77)
+        memberDetailTextLines(member).size == 5 &&
+            wrapped.size == 8 &&
+            wrapped[0] == "NAME: Pyn" &&
+            wrapped[1] == "TITLE: line 1 of the title" &&
+            wrapped[5] == "CONTRIBUTION: 100" &&
+            wrapped[7] == "STATUS: ONLINE" &&
+            memberDetailPageCount(wrapped) == 1 &&
+            memberDetailPageLines(wrapped, 0).size == MEMBER_DETAIL_MAX_LINES &&
+            memberDetailPageLines(wrapped + "extra", 1) == listOf("extra") &&
+            memberDetailPageLines(wrapped + "extra", 99) == listOf("extra") &&
+            memberDetailMaxChars(1024, 512) > 0
+    }
+    check("filtered member detail lines page the matches, wrap unchanged") {
+        val lines = (1..12).map { if (it % 2 == 0) "chair $it" else "table $it" }
+        val matched = memberDetailFilter(lines, "chair")
+        matched.size == 6 &&
+            memberDetailPageCount(matched) == 1 &&
+            memberDetailPageLines(matched, 0).size == 6 &&
+            memberDetailFilter(lines, "") == lines &&
+            memberDetailPageCount(lines) == 2
+    }
+    check("member detail render NO MATCHES differs from unfiltered and match") {
+        fun rendered(query: String) =
+            renderGroupMembersPanelPixels(
+                GroupMembersPanelState(
+                    mode = GroupMembersPanelMode.MEMBER,
+                    member = GroupMemberRow(UUID(0L, 254L), "Sunny Park", true, "Officer", false, 100),
+                    detailFilterQuery = query,
+                ),
+                1024, 512,
+            )
+        val plain = rendered("")
+        val match = rendered("sunny")
+        val noMatch = rendered("nowhere")
+        !match.contentEquals(plain) &&
+            !noMatch.contentEquals(plain) &&
+            !noMatch.contentEquals(match)
+    }
+    check("member detail FILTER draws lit under a query, PREV dimmed on the first detail page") {
+        val title = (1..8).joinToString("\n") { "line $it of the title" }
+        fun rendered(query: String, page: Int) =
+            renderGroupMembersPanelPixels(
+                GroupMembersPanelState(
+                    mode = GroupMembersPanelMode.MEMBER,
+                    member = GroupMemberRow(UUID(0L, 254L), "Pyn", true, title, false, 100),
                     detailFilterQuery = query,
                     detailPage = page,
                 ),

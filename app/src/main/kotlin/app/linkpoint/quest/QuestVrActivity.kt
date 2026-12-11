@@ -1100,6 +1100,15 @@ import app.linkpoint.quest.xr.groupMembersFilter
 import app.linkpoint.quest.xr.groupMembersFilterApply
 import app.linkpoint.quest.xr.groupMembersFilterStatus
 import app.linkpoint.quest.xr.groupMembersFilterTap
+import app.linkpoint.quest.xr.MEMBER_DETAIL_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.MemberDetailFilterTap
+import app.linkpoint.quest.xr.memberDetailFilter
+import app.linkpoint.quest.xr.memberDetailFilterApply
+import app.linkpoint.quest.xr.memberDetailFilterStatus
+import app.linkpoint.quest.xr.memberDetailFilterTap
+import app.linkpoint.quest.xr.memberDetailLines
+import app.linkpoint.quest.xr.memberDetailMaxChars
+import app.linkpoint.quest.xr.memberDetailPageCount
 import app.linkpoint.quest.xr.membersPageCount
 import app.linkpoint.quest.xr.membersPageRows
 import app.linkpoint.quest.xr.renderGroupMembersPanelPixels
@@ -6330,6 +6339,29 @@ class QuestVrActivity : Activity() {
     private var groupMembersFilterCursor: Int = 0
 
     /**
+     * The member-detail filter query standing (step
+     * 254) — own query + draft + cursor on
+     * MEMBER_DETAIL_FILTER, narrows the open
+     * member's wrapped detail lines. One query for
+     * one open member: STANDS across the keyboard
+     * round-trip, detail paging, a reply landing /
+     * name resolving, a PROFILE visit and a ROLES
+     * picker visit; CLEARS on BACK to the list, a
+     * fresh member open (the same member starts
+     * whole), the member leaving the store (incl.
+     * a successful eject), the list's BACK, a
+     * fresh list open, the group leaving, chat-
+     * panel close incl. Exit VR and fresh login —
+     * so a query typed on one member never narrows
+     * another's detail. [memberDetailPage] pages
+     * the matches.
+     */
+    private var memberDetailFilterQuery: String = ""
+    private var memberDetailFilterDraft: String = ""
+    private var memberDetailFilterCursor: Int = 0
+    private var memberDetailPage: Int = 0
+
+    /**
      * The groups with a member-list request out (M6, step
      * 66) — the dedup, so opening the view twice never
      * re-asks for the same group's list: the list is asked
@@ -7905,6 +7937,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.RADAR_FILTER -> radarFilterDraft
                     LoginFormField.PLACE_SEARCH_FILTER -> placeSearchFilterDraft
                     LoginFormField.PLACE_DETAIL_FILTER -> placeDetailFilterDraft
+                    LoginFormField.MEMBER_DETAIL_FILTER -> memberDetailFilterDraft
                     LoginFormField.EVENT_SEARCH_FILTER -> eventSearchFilterDraft
                     LoginFormField.EVENT_DETAIL_FILTER -> eventDetailFilterDraft
                     LoginFormField.GROUP_SEARCH_FILTER -> groupSearchFilterDraft
@@ -7996,6 +8029,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.RADAR_FILTER -> radarFilterCursor
                     LoginFormField.PLACE_SEARCH_FILTER -> placeSearchFilterCursor
                     LoginFormField.PLACE_DETAIL_FILTER -> placeDetailFilterCursor
+                    LoginFormField.MEMBER_DETAIL_FILTER -> memberDetailFilterCursor
                     LoginFormField.EVENT_SEARCH_FILTER -> eventSearchFilterCursor
                     LoginFormField.EVENT_DETAIL_FILTER -> eventDetailFilterCursor
                     LoginFormField.GROUP_SEARCH_FILTER -> groupSearchFilterCursor
@@ -9039,6 +9073,8 @@ class QuestVrActivity : Activity() {
                 groupMembersFilterQuery = ""
                 groupMembersFilterDraft = ""
                 groupMembersFilterCursor = 0
+                // The detail filter too (step 254).
+                clearMemberDetailFilter()
             } else {
                 val names = regionConnect?.displayNames?.names ?: emptyMap()
                 val listed = groupMembers.listedMembers(groupId, names)
@@ -9053,6 +9089,27 @@ class QuestVrActivity : Activity() {
                 // not the store alone: a name resolving while
                 // its detail is open renames it the same frame.
                 val openMember = membersMemberId?.let { id -> listed.firstOrNull { it.id == id } }
+                // Detail page clamp against the live
+                // matches writes back (step 254); a
+                // detail whose member left the store
+                // clears its query with it, so the next
+                // detail starts whole.
+                if (openMember != null) {
+                    val detailPages = memberDetailPageCount(
+                        memberDetailFilter(
+                            memberDetailLines(
+                                openMember,
+                                memberDetailMaxChars(
+                                    panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+                                ),
+                            ),
+                            memberDetailFilterQuery,
+                        ),
+                    )
+                    memberDetailPage = memberDetailPage.coerceIn(0, detailPages - 1)
+                } else if (membersMemberId != null) {
+                    clearMemberDetailFilter()
+                }
                 val state = if (openMember != null && rolesAssignOpen) {
                     // The role picker (M6, step 72): the
                     // group's roles for the open member, nine
@@ -9099,6 +9156,8 @@ class QuestVrActivity : Activity() {
                             else if (memberEject.armed && memberEject.pendingGroupId == groupId && memberEject.pendingMemberId == openMember.id) "EJECT?"
                             else "EJECT",
                         ejectLit = memberEject.armed && memberEject.pendingGroupId == groupId && memberEject.pendingMemberId == openMember.id,
+                        detailFilterQuery = memberDetailFilterQuery,
+                        detailPage = memberDetailPage,
                     )
                 } else if (groupInviteRolePending != null && groupInviteRolePending?.groupId == groupId) {
                     // The invite's role picker (M6, step 152): the
@@ -14600,6 +14659,8 @@ class QuestVrActivity : Activity() {
                 groupMembersFilterQuery = ""
                 groupMembersFilterDraft = ""
                 groupMembersFilterCursor = 0
+                // The detail filter too (step 254).
+                clearMemberDetailFilter()
             } else if (membersMemberId != null) {
                 if (rolesAssignOpen) {
                     // The role picker (M6, step 72): rows
@@ -14617,6 +14678,9 @@ class QuestVrActivity : Activity() {
                         membersMemberId = null
                         rolesAssignOpen = false
                         rolesAssignPage = 0
+                        // The detail query goes with the
+                        // member (step 254).
+                        clearMemberDetailFilter()
                         membersStatus = ""
                     } else {
                         when (val hit = GroupMembersPanelLayout.hitAt(click.u, click.v)) {
@@ -14663,6 +14727,56 @@ class QuestVrActivity : Activity() {
                     }
                 } else when (GroupMembersDetailLayout.hitAt(click.u, click.v)) {
                     null -> return
+                    GroupMembersDetailHit.DetailFilter -> {
+                        // Detail FILTER (step 254): keyboard
+                        // for a detail-line query, or clear
+                        // the standing one (page back to
+                        // the top).
+                        when (memberDetailFilterTap(memberDetailFilterQuery)) {
+                            MemberDetailFilterTap.OpenKeyboard -> {
+                                memberDetailFilterDraft = ""
+                                memberDetailFilterCursor = 0
+                                this.keyboardField = LoginFormField.MEMBER_DETAIL_FILTER
+                                keyboard.reset()
+                                membersStatus = "TYPE TEXT"
+                                membersStatusError = false
+                            }
+                            MemberDetailFilterTap.Clear -> {
+                                memberDetailFilterQuery = ""
+                                memberDetailPage = 0
+                                membersStatus = ""
+                                membersStatusError = false
+                            }
+                        }
+                    }
+                    GroupMembersDetailHit.DetailPrev -> {
+                        if (memberDetailPage > 0) memberDetailPage--
+                    }
+                    GroupMembersDetailHit.DetailNext -> {
+                        // NEXT walks the FILTERED detail
+                        // pages (step 254); no member is
+                        // one page, so NEXT is a no-op.
+                        val names = regionConnect?.displayNames?.names ?: emptyMap()
+                        val openMember = groupMembers.listedMembers(groupId, names)
+                            .firstOrNull { it.id == membersMemberId }
+                        val pages = if (openMember == null) {
+                            1
+                        } else {
+                            memberDetailPageCount(
+                                memberDetailFilter(
+                                    memberDetailLines(
+                                        openMember,
+                                        memberDetailMaxChars(
+                                            (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelWidth,
+                                            (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelHeight,
+                                        ),
+                                    ),
+                                    memberDetailFilterQuery,
+                                ),
+                            )
+                        }
+                        if (memberDetailPage < pages - 1) memberDetailPage++
+                    }
                     GroupMembersDetailHit.Back -> {
                         // BACK to the member list — the open
                         // member goes with it, and the eject
@@ -14671,6 +14785,9 @@ class QuestVrActivity : Activity() {
                         // fire later by surprise.
                         membersMemberId = null
                         memberEject = memberEject.clearPending()
+                        // The detail query goes with the
+                        // detail (step 254).
+                        clearMemberDetailFilter()
                         membersStatus = ""
                     }
                     GroupMembersDetailHit.Profile -> {
@@ -14688,6 +14805,7 @@ class QuestVrActivity : Activity() {
                         val openMember = listed.firstOrNull { it.id == membersMemberId }
                         if (openMember == null) {
                             membersMemberId = null
+                            clearMemberDetailFilter()
                             membersStatus = ""
                         } else {
                             openProfile(openMember.id)
@@ -14705,6 +14823,7 @@ class QuestVrActivity : Activity() {
                         val openMember = listed.firstOrNull { it.id == membersMemberId }
                         if (openMember == null) {
                             membersMemberId = null
+                            clearMemberDetailFilter()
                             membersStatus = ""
                         } else {
                             openRoleAssign(groupId, openMember)
@@ -14727,6 +14846,7 @@ class QuestVrActivity : Activity() {
                         val openMember = listed.firstOrNull { it.id == membersMemberId }
                         if (openMember == null) {
                             membersMemberId = null
+                            clearMemberDetailFilter()
                             membersStatus = ""
                         } else if (ejectingMember?.first == groupId && ejectingMember?.second == openMember.id) {
                             return
@@ -14865,6 +14985,8 @@ class QuestVrActivity : Activity() {
                         groupMembersFilterQuery = ""
                         groupMembersFilterDraft = ""
                         groupMembersFilterCursor = 0
+                        // The detail filter too (step 254).
+                        clearMemberDetailFilter()
                         // The invite flow goes with the view (M6
                         // step 151) — a standing name can never
                         // fire later by surprise.
@@ -14898,6 +15020,8 @@ class QuestVrActivity : Activity() {
                         // detail reads the row the list already
                         // holds, so no request goes out here.
                         membersMemberId = row.id
+                        // Fresh detail, whole lines (step 254).
+                        clearMemberDetailFilter()
                         membersStatus = ""
                     }
                 }
@@ -19573,6 +19697,37 @@ class QuestVrActivity : Activity() {
                         )
                         membersStatusError = false
                     }
+                    if (keyboardField == LoginFormField.MEMBER_DETAIL_FILTER) {
+                        // DONE applies query (step 254):
+                        // trimmed, blank clears, page 0,
+                        // status counts against the open
+                        // member's wrapped lines (0 OF 0
+                        // with no member standing).
+                        memberDetailFilterQuery =
+                            memberDetailFilterApply(memberDetailFilterDraft)
+                        memberDetailPage = 0
+                        val names = regionConnect?.displayNames?.names ?: emptyMap()
+                        val openMember = membersGroupId?.let {
+                            groupMembers.listedMembers(it, names)
+                        }?.firstOrNull { it.id == membersMemberId }
+                        val wrapped = if (openMember == null) {
+                            emptyList()
+                        } else {
+                            memberDetailLines(
+                                openMember,
+                                memberDetailMaxChars(
+                                    (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelWidth,
+                                    (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelHeight,
+                                ),
+                            )
+                        }
+                        membersStatus = memberDetailFilterStatus(
+                            memberDetailFilterQuery,
+                            memberDetailFilter(wrapped, memberDetailFilterQuery).size,
+                            wrapped.size,
+                        )
+                        membersStatusError = false
+                    }
                     if (keyboardField == LoginFormField.OBJECTS_FILTER) {
                         // DONE applies query (step 221): trimmed,
                         // blank clears, page 0, status counts.
@@ -20905,6 +21060,16 @@ class QuestVrActivity : Activity() {
                             result.cursor.coerceAtMost(groupMembersFilterDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.MEMBER_DETAIL_FILTER) {
+                        val result = applyKeyboardEdit(
+                            memberDetailFilterDraft, memberDetailFilterCursor, edit,
+                        ) ?: return
+                        memberDetailFilterDraft =
+                            result.text.take(MEMBER_DETAIL_FILTER_MAX_LENGTH)
+                        memberDetailFilterCursor =
+                            result.cursor.coerceAtMost(memberDetailFilterDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.OBJECTS_FILTER) {
                         val result = applyKeyboardEdit(
                             objectsFilterDraft, objectsFilterCursor, edit,
@@ -21694,6 +21859,10 @@ class QuestVrActivity : Activity() {
                 // too (M6 step 253): keyboard opens from
                 // the place detail, never a form tap.
                 LoginFormField.PLACE_DETAIL_FILTER -> {}
+                // MEMBER DETAIL FILTER unreachable here
+                // too (M6 step 254): keyboard opens from
+                // the member detail, never a form tap.
+                LoginFormField.MEMBER_DETAIL_FILTER -> {}
                 // EVENT SEARCH FILTER unreachable here
                 // too (M6 step 235): keyboard opens
                 // from the event-search view, never a
@@ -25320,6 +25489,8 @@ class QuestVrActivity : Activity() {
         groupMembersFilterQuery = ""
         groupMembersFilterDraft = ""
         groupMembersFilterCursor = 0
+        // The detail filter too (step 254).
+        clearMemberDetailFilter()
         membersStatus = ""
         membersStatusError = false
         groupMembersOpen = true
@@ -26275,6 +26446,14 @@ class QuestVrActivity : Activity() {
         roleDescriptionFilterDraft = ""
         roleDescriptionFilterCursor = 0
         roleDescriptionPage = 0
+    }
+
+    /** Clears the member-detail filter (step 254) — query, draft, cursor and detail page together, wherever the member detail's rule says it goes. */
+    private fun clearMemberDetailFilter() {
+        memberDetailFilterQuery = ""
+        memberDetailFilterDraft = ""
+        memberDetailFilterCursor = 0
+        memberDetailPage = 0
     }
 
     /** Clears the lure-message filter (step 247) — query, draft, cursor and message page together, wherever the lure detail's rule says it goes. */
@@ -31052,6 +31231,8 @@ class QuestVrActivity : Activity() {
         groupMembersFilterQuery = ""
         groupMembersFilterDraft = ""
         groupMembersFilterCursor = 0
+        // The detail filter too (step 254).
+        clearMemberDetailFilter()
         // The invite flow goes with it too (M6 step 151) — a
         // standing name can never fire later by surprise.
         clearGroupInvite()
@@ -33383,6 +33564,7 @@ class QuestVrActivity : Activity() {
                         groupMembersFilterQuery = ""
                         groupMembersFilterDraft = ""
                         groupMembersFilterCursor = 0
+                        clearMemberDetailFilter()
                         membersStatus = ""
                         membersStatusError = false
                         membersListsRequested = emptySet()
@@ -35225,6 +35407,7 @@ class QuestVrActivity : Activity() {
                                                 groupMembersFilterQuery = ""
                                                 groupMembersFilterDraft = ""
                                                 groupMembersFilterCursor = 0
+                                                clearMemberDetailFilter()
                                                 // The invite flow goes with the view
                                                 // (M6 step 151): it named a resident
                                                 // for the left group.
@@ -35369,7 +35552,12 @@ class QuestVrActivity : Activity() {
                                             ?: CHAT_FALLBACK_SENDER
                                         if (reply.success) {
                                             groupMembers = groupMembers.withoutMember(reply.groupId, ejecting.second)
-                                            if (membersMemberId == ejecting.second) membersMemberId = null
+                                            if (membersMemberId == ejecting.second) {
+                                                membersMemberId = null
+                                                // The detail query goes
+                                                // with the member (step 254).
+                                                clearMemberDetailFilter()
+                                            }
                                             memberEject = MemberEject.EMPTY
                                             memberEjectedNotice = "Ejected $name"
                                             membersStatus = "EJECTED $name"

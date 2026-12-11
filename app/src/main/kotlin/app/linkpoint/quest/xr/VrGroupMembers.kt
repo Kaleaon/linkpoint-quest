@@ -61,6 +61,14 @@ import kotlin.math.max
  *   list all the same (the grid only answers a request, so
  *   an unasked reply cannot arrive) — the notices
  *   listener's rule.
+ * - DETAIL FILTER (M6, step 254 — docs/M6-MEMBER-
+ *   DETAIL-FILTER.md): the member detail's five lines
+ *   each clipped to the detail area's width, so a long
+ *   display name or group title (the grid's own text,
+ *   unbounded here) lost its tail with no way to read
+ *   it. Now the lines wrap whole, page eight at a time
+ *   in the detail area's free height and filter by
+ *   their displayed wrapped lines.
  *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
@@ -157,6 +165,154 @@ data class GroupMemberRow(
             )
         }
     }
+}
+
+/**
+ * The member detail's five lines, unwrapped (step
+ * 254): NAME, TITLE ("-" when the grid gave none),
+ * CONTRIBUTION, OWNER, STATUS — the lines the
+ * detail used to clip one by one. The member id is
+ * not a line, never a haystack.
+ */
+fun memberDetailTextLines(member: GroupMemberRow): List<String> = listOf(
+    "NAME: ${member.displayName}",
+    "TITLE: ${member.title.ifBlank { "-" }}",
+    "CONTRIBUTION: ${member.contribution}",
+    "OWNER: ${if (member.isOwner) "YES" else "NO"}",
+    "STATUS: ${member.statusLine()}",
+)
+
+/**
+ * How many wrapped detail lines one detail page
+ * shows (step 254 — docs/M6-MEMBER-DETAIL-
+ * FILTER.md): eight lines at the detail area's
+ * 28 px pitch fill y 48..272 at the default
+ * panel size, clear of the FILTER / PREV / NEXT
+ * band below them and the PROFILE / ROLES /
+ * EJECT band under that — the free height the
+ * five clipped lines never used.
+ */
+const val MEMBER_DETAIL_MAX_LINES: Int = 8
+
+/**
+ * The member detail's lines wrapped whole (step
+ * 254): each of [memberDetailTextLines]' five
+ * lines word-wrapped ([wrapDialogMessage] — the
+ * dialog view's wrapper, so the views wrap
+ * alike), no clip — the panel pages them
+ * [MEMBER_DETAIL_MAX_LINES] at a time, so a long
+ * name or title is readable to its end. Explicit
+ * breaks in a field wrap as breaks.
+ */
+fun memberDetailLines(member: GroupMemberRow, maxChars: Int): List<String> =
+    memberDetailTextLines(member).flatMap { wrapDialogMessage(it, maxChars) }
+
+/**
+ * How many characters one detail line holds at
+ * this panel size (step 254) — the one definition
+ * the renderer draws with and the activity clamps
+ * / counts with, so the counted lines are the
+ * drawn lines. The lines keep the detail area's
+ * full width.
+ */
+fun memberDetailMaxChars(width: Int, height: Int): Int {
+    val lineScale = pxScale(2, height)
+    val lw = (GroupMembersDetailLayout.detailArea.w * width).toInt()
+    return maxOf(1, lw / (6 * lineScale))
+}
+
+/**
+ * The longest member-detail-filter query the
+ * keyboard takes (step 254 — docs/M6-MEMBER-
+ * DETAIL-FILTER.md): the readers' cap.
+ */
+const val MEMBER_DETAIL_FILTER_MAX_LENGTH: Int = 63
+
+/**
+ * The wrapped detail lines narrowed to [query]
+ * (step 254): the place-detail filter (step
+ * 253) over the member detail. A blank query is
+ * the identity — every wrapped line, order
+ * untouched. Otherwise the query is trimmed and
+ * matched case-insensitively as a substring of
+ * each displayed wrapped line alone, never
+ * concatenated, so a phrase split across a wrap
+ * boundary does not match. The member id is not
+ * a detail line, never a haystack; the wrap
+ * never changes under a query. Purely local: no
+ * wire, no re-ask of the grid.
+ */
+fun memberDetailFilter(lines: List<String>, query: String): List<String> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return lines
+    return lines.filter { it.contains(needle, ignoreCase = true) }
+}
+
+/** What a tap on the detail's FILTER button means (step 254). */
+sealed interface MemberDetailFilterTap {
+    /** No query stands — open the keyboard for one. */
+    object OpenKeyboard : MemberDetailFilterTap
+    /** A query stands — the tap clears it, the readers' toggle shape. */
+    object Clear : MemberDetailFilterTap
+}
+
+/** One FILTER tap, gated (step 254) — blank DONE clears the same way ([memberDetailFilterApply]). */
+fun memberDetailFilterTap(query: String): MemberDetailFilterTap =
+    if (query.isBlank()) MemberDetailFilterTap.OpenKeyboard
+    else MemberDetailFilterTap.Clear
+
+/**
+ * The query a keyboard DONE applies (step 254):
+ * the draft trimmed, capped at
+ * [MEMBER_DETAIL_FILTER_MAX_LENGTH] — a blank
+ * draft applies blank, which is the clear.
+ */
+fun memberDetailFilterApply(draft: String): String =
+    draft.trim().take(MEMBER_DETAIL_FILTER_MAX_LENGTH)
+
+/**
+ * The status line when a filter applies (step
+ * 254) — the query and the match count against
+ * the whole wrapped detail; a blank query reads
+ * empty.
+ */
+fun memberDetailFilterStatus(query: String, matched: Int, total: Int): String =
+    if (query.isBlank()) "" else "FILTER \"$query\": $matched OF $total"
+
+/**
+ * How many pages a wrapped detail runs to, at
+ * [MEMBER_DETAIL_MAX_LINES] lines a page — at
+ * least one, so a short detail is one page.
+ */
+fun memberDetailPageCount(lines: List<String>): Int =
+    maxOf(1, (lines.size + MEMBER_DETAIL_MAX_LINES - 1) / MEMBER_DETAIL_MAX_LINES)
+
+/** The detail lines one page shows — clamped to the first / last page. */
+fun memberDetailPageLines(lines: List<String>, page: Int): List<String> {
+    val pages = memberDetailPageCount(lines)
+    val p = page.coerceIn(0, pages - 1)
+    return lines.drop(p * MEMBER_DETAIL_MAX_LINES).take(MEMBER_DETAIL_MAX_LINES)
+}
+
+/**
+ * The DETAIL label (step 254): "DETAIL:" with
+ * the match counts "(m/t)" first while a query
+ * stands, then the detail page "(p/n)" when the
+ * text pages — the readers' title shape, on the
+ * button band, the space the band leaves left
+ * of the FILTER button.
+ */
+fun memberDetailLabel(
+    query: String,
+    matched: Int,
+    total: Int,
+    page: Int,
+    pageCount: Int,
+): String {
+    val pages = maxOf(1, pageCount)
+    val counts = if (query.isNotBlank()) " ($matched/$total)" else ""
+    val paging = if (pages > 1) " (${page.coerceIn(0, pages - 1) + 1}/$pages)" else ""
+    return "DETAIL:$counts$paging"
 }
 
 /**

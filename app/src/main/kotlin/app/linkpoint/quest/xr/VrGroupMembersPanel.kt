@@ -76,7 +76,11 @@ import kotlin.math.max
  * — narrowing the list by name, title or status mark,
  * lit while a query stands; the query stands across a
  * member-detail, role-picker and invite visit, so a
- * filtered list is worked member by member.
+ * filtered list is worked member by member. The
+ * member detail's lines wrap whole, page and filter
+ * (step 254 — docs/M6-MEMBER-DETAIL-FILTER.md): they
+ * used to clip to the detail area's width, so a long
+ * name or title lost its tail.
  *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
@@ -250,6 +254,10 @@ data class GroupMembersPanelState(
     val rolesPage: Int = 0,
     val rolesPageCount: Int = 1,
     val rolesHasList: Boolean = false,
+    /** The standing detail-filter query (step 254) — blank is no filter; lit FILTER while it stands. */
+    val detailFilterQuery: String = "",
+    /** The detail page showing (step 254) — clamped against the matched lines when drawn. */
+    val detailPage: Int = 0,
 )
 
 /** One hit of the members list — a member row (by visible index), INVITE, or a footer button. */
@@ -329,7 +337,7 @@ object GroupMembersPanelLayout {
     }
 }
 
-/** One hit of the member detail — PROFILE, ROLES, EJECT, or BACK. */
+/** One hit of the member detail — PROFILE, ROLES, EJECT, BACK, or the detail FILTER / PREV / NEXT band (step 254). */
 sealed interface GroupMembersDetailHit {
     /**
      * PROFILE — opens the member's profile (M6, step 67):
@@ -351,6 +359,12 @@ sealed interface GroupMembersDetailHit {
      * per member instead of per group.
      */
     object Eject : GroupMembersDetailHit
+    /** Detail FILTER — keyboard for a detail-line query, or clear the standing one (step 254). */
+    object DetailFilter : GroupMembersDetailHit
+    /** Detail PREV — one detail page back (a no-op on the first page, step 254). */
+    object DetailPrev : GroupMembersDetailHit
+    /** Detail NEXT — one detail page forward (a no-op on the last page, step 254). */
+    object DetailNext : GroupMembersDetailHit
     /** BACK — returns to the member list. */
     object Back : GroupMembersDetailHit
 }
@@ -368,8 +382,29 @@ sealed interface GroupMembersDetailHit {
  * so the layout survives any panel size.
  */
 object GroupMembersDetailLayout {
-    /** The member details' area — five lines at 28 px pitch, 14 px type. */
+    /** The member details' area — eight wrapped lines at 28 px pitch page in its free height (step 254). */
     val detailArea = PanelRect(0.0469f, 0.0938f, 0.9062f, 0.4922f)
+    /**
+     * FILTER / PREV / NEXT — the detail paging
+     * band (step 254 — docs/M6-MEMBER-DETAIL-
+     * FILTER.md): y 280..312 at the default panel
+     * size, between the eight detail lines' end
+     * (y 272) and the PROFILE / ROLES / EJECT
+     * band's start (y 320), so no button covers a
+     * line, the composer row or BACK. FILTER x
+     * 404..524, PREV x 548..668, NEXT x 692..812
+     * — the label bands' x geometry (step 245);
+     * the DETAIL label with its counts keeps x
+     * 48..380 left of FILTER. They draw only
+     * while a member stands; FILTER lit while a
+     * query stands, PREV / NEXT dimmed past
+     * either end.
+     */
+    val detailFilterButton = PanelRect(0.3945f, 0.5469f, 0.1172f, 0.0625f)
+    /** PREV — one detail page back (step 254), the band's middle button. */
+    val detailPrevButton = PanelRect(0.5352f, 0.5469f, 0.1172f, 0.0625f)
+    /** NEXT — one detail page forward (step 254), the band's right button. */
+    val detailNextButton = PanelRect(0.6758f, 0.5469f, 0.1172f, 0.0625f)
     /**
      * PROFILE — the left third of the composer band between
      * the details and BACK (M6, step 67, thirded by step
@@ -402,6 +437,9 @@ object GroupMembersDetailLayout {
      */
     fun hitAt(u: Float, v: Float): GroupMembersDetailHit? {
         if (!u.isFinite() || !v.isFinite()) return null
+        if (detailFilterButton.contains(u, v)) return GroupMembersDetailHit.DetailFilter
+        if (detailPrevButton.contains(u, v)) return GroupMembersDetailHit.DetailPrev
+        if (detailNextButton.contains(u, v)) return GroupMembersDetailHit.DetailNext
         if (profileButton.contains(u, v)) return GroupMembersDetailHit.Profile
         if (rolesButton.contains(u, v)) return GroupMembersDetailHit.Roles
         if (ejectButton.contains(u, v)) return GroupMembersDetailHit.Eject
@@ -492,7 +530,10 @@ fun rolesForTitle(memberName: String, listedCount: Int, totalCount: Int?, page: 
  * 220) halving the band between the rows and the footer,
  * FILTER lit while a query stands, INVITE lit while the
  * invite flow is live. MEMBER: the member's details — NAME, TITLE,
- * CONTRIBUTION, OWNER, STATUS — plus the PROFILE, ROLES and
+ * CONTRIBUTION, OWNER, STATUS — wrapped whole, paged
+ * eight lines at a time and filtered by the standing
+ * detail query (step 254), with FILTER / PREV / NEXT
+ * on the band under the lines, plus the PROFILE, ROLES and
  * EJECT buttons, teal and in thirds in the composer band,
  * when a member stands (never without one — a button for
  * nobody opens nothing) — or nothing when the store cleared
@@ -614,30 +655,61 @@ fun renderGroupMembersPanelPixels(
             pixels, width, height, "MEMBER", titleScale,
             width / 2, (0.039f * height).toInt(), TITLE_TEXT,
         )
+        // One button drawer for the detail band and
+        // the composer row alike: lit or hovered
+        // wears the hover fill + outline, dimmed
+        // the busy fill.
+        fun drawComposerButton(rect: PanelRect, label: String, lit: Boolean, dimmed: Boolean) {
+            val (bx, by, bw, bh) = intArrayOf(
+                (rect.x * width).toInt(),
+                (rect.y * height).toInt(),
+                (rect.w * width).toInt(),
+                (rect.h * height).toInt(),
+            )
+            val hovered = !dimmed && state.hover?.let { rect.contains(it.u, it.v) } ?: false
+            val fill = when {
+                dimmed -> BUTTON_FILL_BUSY
+                lit || hovered -> BUTTON_FILL_HOVER
+                else -> BUTTON_FILL
+            }
+            fillRect(pixels, width, height, bx, by, bw, bh, fill)
+            if (hovered) {
+                drawRectOutline(pixels, width, height, bx, by, bw, bh, pxScale(2, height), HOVER_OUTLINE)
+            }
+            val labelY = by + (bh - 7 * valueScale) / 2
+            drawTextCentred(pixels, width, height, label, valueScale, bx + bw / 2, labelY, BUTTON_TEXT)
+        }
         if (member != null) {
-            // The details: NAME, TITLE, CONTRIBUTION, OWNER,
-            // STATUS — one line each in the log's area. The
-            // name is the lookup's word (or "Resident" while
-            // unresolved); the title is the grid's own text,
-            // "-" when it gave none; the contribution is the
-            // donated square meters as a plain number; the
-            // owner line names the group's owner; the status
-            // is the grid's online word — or, for a caps-path
-            // member, when it last logged in — never ours.
-            val (lx, ly, lw) = intArrayOf(
+            // The details: NAME, TITLE, CONTRIBUTION,
+            // OWNER, STATUS — wrapped whole, paged and
+            // filtered (step 254 — docs/M6-MEMBER-
+            // DETAIL-FILTER.md; the five lines used to
+            // clip to the area's width and a long name
+            // or title lost its tail). The name is the
+            // lookup's word (or "Resident" while
+            // unresolved); the title is the grid's own
+            // text, "-" when it gave none; the status
+            // is the grid's online word — or, for a
+            // caps-path member, when it last logged
+            // in — never ours. NO MATCHES only while a
+            // query stands with no matching line.
+            val (lx, ly) = intArrayOf(
                 (GroupMembersDetailLayout.detailArea.x * width).toInt(),
                 (GroupMembersDetailLayout.detailArea.y * height).toInt(),
-                (GroupMembersDetailLayout.detailArea.w * width).toInt(),
             )
             val linePitch = pxScale(14, height) * 2
-            val maxChars = max(1, lw / (6 * lineScale))
-            val lines = listOf(
-                "NAME: ${member.displayName}",
-                "TITLE: ${member.title.ifBlank { "-" }}",
-                "CONTRIBUTION: ${member.contribution}",
-                "OWNER: ${if (member.isOwner) "YES" else "NO"}",
-                "STATUS: ${member.statusLine()}",
-            )
+            val maxChars = memberDetailMaxChars(width, height)
+            val wrapped = memberDetailLines(member, maxChars)
+            val matched = memberDetailFilter(wrapped, state.detailFilterQuery)
+            val detailPages = memberDetailPageCount(matched)
+            val clampedDetailPage = state.detailPage.coerceIn(0, detailPages - 1)
+            val lines = if (
+                state.detailFilterQuery.isNotBlank() && matched.isEmpty()
+            ) {
+                listOf("NO MATCHES")
+            } else {
+                memberDetailPageLines(matched, state.detailPage)
+            }
             lines.forEachIndexed { i, line ->
                 val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
                 drawText(
@@ -645,6 +717,42 @@ fun renderGroupMembersPanelPixels(
                     lineScale, lx, y, VALUE_TEXT,
                 )
             }
+            // The DETAIL label with its counts, left
+            // of FILTER on the button band, capped so
+            // the counts never run under the button.
+            val detailLabel = memberDetailLabel(
+                state.detailFilterQuery, matched.size, wrapped.size,
+                state.detailPage, detailPages,
+            )
+            val detailLabelMaxChars = max(
+                1,
+                ((GroupMembersDetailLayout.detailFilterButton.x * width).toInt() - lx) /
+                    (6 * lineScale),
+            )
+            val detailBandY = (GroupMembersDetailLayout.detailFilterButton.y * height).toInt()
+            val detailBandH = (GroupMembersDetailLayout.detailFilterButton.h * height).toInt()
+            drawText(
+                pixels, width, height, detailLabel.take(detailLabelMaxChars),
+                lineScale, lx,
+                detailBandY + (detailBandH - 7 * lineScale) / 2, VALUE_TEXT,
+            )
+            // FILTER / PREV / NEXT — the detail
+            // band's buttons (step 254), drawn while
+            // a member stands: FILTER lit while a
+            // query stands, PREV / NEXT dimmed past
+            // either end of the matched pages.
+            drawComposerButton(
+                GroupMembersDetailLayout.detailFilterButton, "FILTER",
+                lit = state.detailFilterQuery.isNotBlank(), dimmed = false,
+            )
+            drawComposerButton(
+                GroupMembersDetailLayout.detailPrevButton, "PREV",
+                lit = false, dimmed = clampedDetailPage <= 0,
+            )
+            drawComposerButton(
+                GroupMembersDetailLayout.detailNextButton, "NEXT",
+                lit = false, dimmed = clampedDetailPage >= detailPages - 1,
+            )
         }
         // PROFILE + ROLES + EJECT: teal, in thirds in the
         // composer band between the details and BACK (M6,
@@ -657,26 +765,6 @@ fun renderGroupMembersPanelPixels(
         // arm is live for this member, dimmed while the
         // grid's answer is in flight.
         if (member != null) {
-            fun drawComposerButton(rect: PanelRect, label: String, lit: Boolean, dimmed: Boolean) {
-                val (bx, by, bw, bh) = intArrayOf(
-                    (rect.x * width).toInt(),
-                    (rect.y * height).toInt(),
-                    (rect.w * width).toInt(),
-                    (rect.h * height).toInt(),
-                )
-                val hovered = !dimmed && state.hover?.let { rect.contains(it.u, it.v) } ?: false
-                val fill = when {
-                    dimmed -> BUTTON_FILL_BUSY
-                    lit || hovered -> BUTTON_FILL_HOVER
-                    else -> BUTTON_FILL
-                }
-                fillRect(pixels, width, height, bx, by, bw, bh, fill)
-                if (hovered) {
-                    drawRectOutline(pixels, width, height, bx, by, bw, bh, pxScale(2, height), HOVER_OUTLINE)
-                }
-                val labelY = by + (bh - 7 * valueScale) / 2
-                drawTextCentred(pixels, width, height, label, valueScale, bx + bw / 2, labelY, BUTTON_TEXT)
-            }
             drawComposerButton(GroupMembersDetailLayout.profileButton, "PROFILE", false, false)
             drawComposerButton(GroupMembersDetailLayout.rolesButton, "ROLES", false, false)
             drawComposerButton(

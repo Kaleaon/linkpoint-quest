@@ -843,6 +843,16 @@ import app.linkpoint.quest.xr.VrProfile
 import app.linkpoint.quest.xr.VrProfilePictures
 import app.linkpoint.quest.xr.blitTextureData
 import app.linkpoint.quest.xr.profileAboutLines
+import app.linkpoint.quest.xr.PROFILE_ABOUT_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.ProfileAboutFilterTap
+import app.linkpoint.quest.xr.profileAboutFilter
+import app.linkpoint.quest.xr.profileAboutFilterApply
+import app.linkpoint.quest.xr.profileAboutFilterStatus
+import app.linkpoint.quest.xr.profileAboutFilterTap
+import app.linkpoint.quest.xr.profileAboutLabel
+import app.linkpoint.quest.xr.profileAboutMaxChars
+import app.linkpoint.quest.xr.profileAboutPageCount
+import app.linkpoint.quest.xr.profileAboutPageLines
 import app.linkpoint.quest.xr.profileEntryOf
 import app.linkpoint.quest.xr.profileFieldMaxChars
 import app.linkpoint.quest.xr.profileEditFirstLifeVisible
@@ -21934,12 +21944,12 @@ fun main(args: Array<String>) {
         cache.entryFor(profilePeerId) == entry &&
             !cache.isLoading(profilePeerId) && !cache.hasFailed(profilePeerId)
     }
-    check("profileAboutLines wraps on word boundaries and caps at four lines with ...") {
+    check("profileAboutLines wraps whole past four lines, no ... cut (step 245)") {
         val long = "one two three four five six seven eight nine ten eleven twelve " +
             "thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty"
         val lines = profileAboutLines(long, 20)
-        lines.size == PROFILE_ABOUT_MAX_LINES &&
-            lines.last().endsWith("...") &&
+        lines.size > PROFILE_ABOUT_MAX_LINES &&
+            lines.none { it.endsWith("...") } &&
             lines.all { it.length <= 20 }
     }
     check("profileAboutLines leaves a short about whole and a blank about empty") {
@@ -51313,6 +51323,147 @@ fun main(args: Array<String>) {
             !page2.copyOfRange(prevOffset, prevOffset + 4)
                 .contentEquals(plain.copyOfRange(prevOffset, prevOffset + 4)) &&
             !page2.contentEquals(plain)
+    }
+
+    // --- 299. M6, page and filter a profile's ABOUT
+    // text by its displayed wrapped lines, step 245
+    // (docs/M6-PROFILE-ABOUT-FILTER.md). Survey: the
+    // profile view cut both tabs' about text at four
+    // wrapped lines with "..." and the rest was
+    // unreachable — the notice body's defect (244).
+    // Now it pages whole, FILTER / PREV / NEXT on
+    // the ABOUT label band (title row and every
+    // lower band taken); one query for one profile's
+    // one tab, cleared on the tab flip.
+    check("profile about filter matches wrapped lines, blank is identity, order kept") {
+        val lines = listOf("Red chair for sale", "Blue table", "CHAIR rental terms", "Lamp")
+        profileAboutFilter(lines, "") == lines &&
+            profileAboutFilter(lines, "  ") == lines &&
+            profileAboutFilter(lines, " chair ") == listOf(lines[0], lines[2]) &&
+            profileAboutFilter(lines, "BLUE") == listOf(lines[1]) &&
+            profileAboutFilter(lines, "nowhere").isEmpty()
+    }
+    check("profile about filter never matches across a wrap boundary") {
+        val lines = listOf("the red", "chair waits")
+        profileAboutFilter(lines, "redchair").isEmpty() &&
+            profileAboutFilter(lines, "red chair").isEmpty() &&
+            profileAboutFilter(lines, "chair") == listOf(lines[1])
+    }
+    check("profile about filter tap toggles, DONE trims and caps, status words") {
+        profileAboutFilterTap("") == ProfileAboutFilterTap.OpenKeyboard &&
+            profileAboutFilterTap("chair") == ProfileAboutFilterTap.Clear &&
+            profileAboutFilterApply("  chair  ") == "chair" &&
+            profileAboutFilterApply("   ") == "" &&
+            profileAboutFilterApply("x".repeat(80)).length == PROFILE_ABOUT_FILTER_MAX_LENGTH &&
+            PROFILE_ABOUT_FILTER_MAX_LENGTH == 63 &&
+            profileAboutFilterStatus("chair", 2, 8) == "FILTER \"chair\": 2 OF 8" &&
+            profileAboutFilterStatus("", 8, 8) == ""
+    }
+    check("profile about labels count matches, then the page, per tab") {
+        profileAboutLabel(false, "", 3, 3, 0, 1) == "ABOUT:" &&
+            profileAboutLabel(false, "", 9, 9, 1, 3) == "ABOUT: (2/3)" &&
+            profileAboutLabel(false, "chair", 2, 8, 0, 1) == "ABOUT: (2/8)" &&
+            profileAboutLabel(true, "chair", 7, 8, 1, 2) == "1ST LIFE: (7/8) (2/2)" &&
+            profileAboutLabel(true, "nowhere", 0, 8, 0, 1) == "1ST LIFE: (0/8)"
+    }
+    check("profile FILTER/PREV/NEXT label band, no hit collisions, gated on a record") {
+        ProfilePanelLayout.aboutFilterButton == PanelRect(0.3945f, 0.2813f, 0.1172f, 0.0625f) &&
+            ProfilePanelLayout.aboutPrevButton == PanelRect(0.5352f, 0.2813f, 0.1172f, 0.0625f) &&
+            ProfilePanelLayout.aboutNextButton == PanelRect(0.6758f, 0.2813f, 0.1172f, 0.0625f) &&
+            ProfilePanelLayout.hitAt(0.4531f, 0.3125f, aboutFilterVisible = true) == ProfilePanelHit.Filter &&
+            ProfilePanelLayout.hitAt(0.5938f, 0.3125f, aboutFilterVisible = true) == ProfilePanelHit.Prev &&
+            ProfilePanelLayout.hitAt(0.7344f, 0.3125f, aboutFilterVisible = true) == ProfilePanelHit.Next &&
+            ProfilePanelLayout.hitAt(0.4531f, 0.3125f) == null &&
+            ProfilePanelLayout.hitAt(0.10f, 0.0625f, firstLifeVisible = true, aboutFilterVisible = true) == ProfilePanelHit.FirstLife &&
+            ProfilePanelLayout.hitAt(0.5f, 0.81f, aboutFilterVisible = true) == ProfilePanelHit.Back &&
+            ProfilePanelLayout.hitAt(0.10f, 0.40f, aboutFilterVisible = true) == null
+    }
+    check("PROFILE_ABOUT_FILTER is a zero-rect FILTER field outside the form") {
+        LoginFormLayout.rect(LoginFormField.PROFILE_ABOUT_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.PROFILE_ABOUT_FILTER !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.PROFILE_ABOUT_FILTER) == "FILTER" &&
+            LoginFormField.PROFILE_ABOUT_FILTER != LoginFormField.PROFILE_ABOUT &&
+            LoginFormField.PROFILE_ABOUT_FILTER != LoginFormField.FIRST_LIFE_ABOUT
+    }
+    check("profile about pages whole past the old four-line cut, blank stays empty") {
+        val about = (1..10).joinToString("\n") { "line $it of the about" }
+        val wrapped = profileAboutLines(about, 77)
+        wrapped.size == 10 &&
+            profileAboutPageCount(wrapped) == 3 &&
+            profileAboutPageLines(wrapped, 0).size == PROFILE_ABOUT_MAX_LINES &&
+            profileAboutPageLines(wrapped, 2) == listOf("line 9 of the about", "line 10 of the about") &&
+            profileAboutPageLines(wrapped, 99) == profileAboutPageLines(wrapped, 2) &&
+            profileAboutLines("  ", 77).isEmpty() &&
+            profileAboutMaxChars(1024, 512) > 0
+    }
+    check("filtered profile about lines page the matches") {
+        val lines = (1..10).map { if (it % 2 == 0) "chair $it" else "table $it" }
+        val matched = profileAboutFilter(lines, "chair")
+        matched.size == 5 &&
+            profileAboutPageCount(matched) == 2 &&
+            profileAboutPageLines(matched, 0).size == 4 &&
+            profileAboutPageLines(matched, 1) == listOf("chair 10")
+    }
+    check("profile render NO MATCHES differs from unfiltered, match, blank and loading") {
+        val entry = ProfileEntry(
+            UUID(0, 2451), "Pick a chair or a table.", "2007-03-14",
+            UUID(0, 0), "", UUID(0, 0),
+        )
+        val plain = renderProfilePanelPixels(
+            ProfilePanelState(displayName = "Pyn", entry = entry), 1024, 512,
+        )
+        val match = renderProfilePanelPixels(
+            ProfilePanelState(displayName = "Pyn", entry = entry, aboutFilterQuery = "chair"),
+            1024, 512,
+        )
+        val noMatch = renderProfilePanelPixels(
+            ProfilePanelState(displayName = "Pyn", entry = entry, aboutFilterQuery = "nowhere"),
+            1024, 512,
+        )
+        val blank = renderProfilePanelPixels(
+            ProfilePanelState(
+                displayName = "Pyn", entry = entry.copy(aboutText = ""),
+                aboutFilterQuery = "nowhere",
+            ),
+            1024, 512,
+        )
+        val loading = renderProfilePanelPixels(
+            ProfilePanelState(displayName = "Pyn", loading = true), 1024, 512,
+        )
+        !match.contentEquals(plain) &&
+            !noMatch.contentEquals(plain) &&
+            !noMatch.contentEquals(match) &&
+            !blank.contentEquals(noMatch) &&
+            !loading.contentEquals(noMatch)
+    }
+    check("profile FILTER draws lit under a query, PREV dimmed on the first about page") {
+        val about = (1..10).joinToString("\n") { "line $it of the about" }
+        val entry = ProfileEntry(
+            UUID(0, 2452), about, "2007-03-14", UUID(0, 0), "", UUID(0, 0),
+            flAboutText = about,
+        )
+        val plain = renderProfilePanelPixels(
+            ProfilePanelState(displayName = "Pyn", entry = entry), 1024, 512,
+        )
+        val lit = renderProfilePanelPixels(
+            ProfilePanelState(displayName = "Pyn", entry = entry, aboutFilterQuery = "line"),
+            1024, 512,
+        )
+        val page2 = renderProfilePanelPixels(
+            ProfilePanelState(displayName = "Pyn", entry = entry, aboutPage = 1), 1024, 512,
+        )
+        val firstLife = renderProfilePanelPixels(
+            ProfilePanelState(displayName = "Pyn", entry = entry, showFirstLife = true),
+            1024, 512,
+        )
+        val filterOffset = ((0.29f * 512).toInt() * 1024 + (0.405f * 1024).toInt()) * 4
+        val prevOffset = ((0.29f * 512).toInt() * 1024 + (0.545f * 1024).toInt()) * 4
+        !lit.copyOfRange(filterOffset, filterOffset + 4)
+            .contentEquals(plain.copyOfRange(filterOffset, filterOffset + 4)) &&
+            !page2.copyOfRange(prevOffset, prevOffset + 4)
+                .contentEquals(plain.copyOfRange(prevOffset, prevOffset + 4)) &&
+            !page2.contentEquals(plain) &&
+            !firstLife.contentEquals(plain)
     }
 
     println()

@@ -912,6 +912,19 @@ enum class LoginFormField {
      * share state.
      */
     NOTICE_BODY_FILTER,
+    /**
+     * The profile-about filter (step 245 —
+     * docs/M6-PROFILE-ABOUT-FILTER.md): the profile
+     * view's FILTER keyboard, narrowing the open
+     * tab's wrapped about lines. Same discipline as
+     * NOTICE_BODY_FILTER: no form rect, opened from
+     * the profile view, never from a form tap.
+     * Distinct from PROFILE_ABOUT (the own-about
+     * edit, step 86) and FIRST_LIFE_ABOUT (step 98),
+     * so the drafts never share state — filtering
+     * never edits, editing never narrows.
+     */
+    PROFILE_ABOUT_FILTER,
 }
 
 /** A hover in panel UV (u left → right, v top → bottom), or null when no hand hovers. */
@@ -1085,6 +1098,7 @@ object LoginFormLayout {
         LoginFormField.AREA_SEARCH_FILTER -> "FILTER"
         LoginFormField.DIALOG_FILTER -> "FILTER"
         LoginFormField.NOTICE_BODY_FILTER -> "FILTER"
+        LoginFormField.PROFILE_ABOUT_FILTER -> "FILTER"
     }
 
     /**
@@ -1160,6 +1174,7 @@ object LoginFormLayout {
                 it != LoginFormField.AREA_SEARCH_FILTER &&
                 it != LoginFormField.DIALOG_FILTER &&
                 it != LoginFormField.NOTICE_BODY_FILTER &&
+                it != LoginFormField.PROFILE_ABOUT_FILTER &&
                 it != LoginFormField.PAY_AMOUNT &&
                 it != LoginFormField.PAY_MEMO &&
                 it != LoginFormField.GROUP_PAY_AMOUNT &&
@@ -1516,6 +1531,11 @@ object LoginFormLayout {
         // opens on it from the notice detail, M6
         // step 244).
         LoginFormField.NOTICE_BODY_FILTER -> PanelRect(0f, 0f, 0f, 0f)
+        // PROFILE ABOUT FILTER has no form rect either
+        // — same discipline as CHAT (the keyboard
+        // opens on it from the profile view, M6
+        // step 245).
+        LoginFormField.PROFILE_ABOUT_FILTER -> PanelRect(0f, 0f, 0f, 0f)
     }
 
     /**

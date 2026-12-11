@@ -487,6 +487,15 @@ import app.linkpoint.quest.xr.profilePartnerJumpable
 import app.linkpoint.quest.xr.profileRefreshVisible
 import app.linkpoint.quest.xr.profileRetryVisible
 import app.linkpoint.quest.xr.renderProfilePanelPixels
+import app.linkpoint.quest.xr.PROFILE_ABOUT_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.ProfileAboutFilterTap
+import app.linkpoint.quest.xr.profileAboutFilter
+import app.linkpoint.quest.xr.profileAboutFilterApply
+import app.linkpoint.quest.xr.profileAboutFilterStatus
+import app.linkpoint.quest.xr.profileAboutFilterTap
+import app.linkpoint.quest.xr.profileAboutLines
+import app.linkpoint.quest.xr.profileAboutMaxChars
+import app.linkpoint.quest.xr.profileAboutPageCount
 import app.linkpoint.quest.xr.ObjectInspectEntry
 import app.linkpoint.quest.xr.ObjectInspectPanelHit
 import app.linkpoint.quest.xr.ObjectInspectPanelLayout
@@ -3740,6 +3749,25 @@ class QuestVrActivity : Activity() {
      * notice's idiom. */
     private var profileStatus: String = ""
     private var profileStatusError: Boolean = false
+
+    /**
+     * The profile-about filter query standing (step
+     * 245) — blank is no filter. It belongs to ONE
+     * profile's ONE tab: STANDS across the keyboard
+     * round-trip, about paging and a refresh landing;
+     * CLEARS on a tab flip, BACK, a fresh profile
+     * open (incl. the partner jump), chat-panel close
+     * (incl. Exit VR) and fresh login. One shared
+     * state for both tabs, cleared on the flip, so a
+     * query typed on one tab never narrows the
+     * other's text. [profileAboutPage] pages the
+     * wrapped about (the matches while a query
+     * stands). Draft + cursor on PROFILE_ABOUT_FILTER.
+     */
+    private var profileAboutFilterQuery: String = ""
+    private var profileAboutFilterDraft: String = ""
+    private var profileAboutFilterCursor: Int = 0
+    private var profileAboutPage: Int = 0
 
     /**
      * When the profile view's current request went out, in
@@ -7614,6 +7642,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.AREA_SEARCH_FILTER -> areaSearchFilterDraft
                     LoginFormField.DIALOG_FILTER -> dialogFilterDraft
                     LoginFormField.NOTICE_BODY_FILTER -> noticeBodyFilterDraft
+                    LoginFormField.PROFILE_ABOUT_FILTER -> profileAboutFilterDraft
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteDraft
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameDraft
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerDraft
@@ -7695,6 +7724,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.AREA_SEARCH_FILTER -> areaSearchFilterCursor
                     LoginFormField.DIALOG_FILTER -> dialogFilterCursor
                     LoginFormField.NOTICE_BODY_FILTER -> noticeBodyFilterCursor
+                    LoginFormField.PROFILE_ABOUT_FILTER -> profileAboutFilterCursor
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteCursor
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameCursor
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerCursor
@@ -8511,6 +8541,22 @@ class QuestVrActivity : Activity() {
             // picture's id while the tab shows, so the box
             // fetches it the same way — the same cache, keyed
             // by asset id, so the two tabs never collide.
+            if (entry != null) {
+                // About page clamped against the live
+                // matches and written back (step 245) —
+                // the open tab's text, the renderer's
+                // own wrap width.
+                val wrapped = profileAboutLines(
+                    if (profileShowFirstLife) entry.flAboutText else entry.aboutText,
+                    profileAboutMaxChars(
+                        panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+                    ),
+                )
+                val pages = profileAboutPageCount(
+                    profileAboutFilter(wrapped, profileAboutFilterQuery),
+                )
+                profileAboutPage = profileAboutPage.coerceIn(0, pages - 1)
+            }
             val pictureId = profilePictureIdFor(entry, profileShowFirstLife)
             if (pictureId != null &&
                 profilePictures.pictureFor(pictureId) == null &&
@@ -8579,6 +8625,8 @@ class QuestVrActivity : Activity() {
                 picture = pictureId?.let { profilePictures.pictureFor(it) },
                 pictureFailed = pictureId?.let { profilePictures.hasFailed(it) } ?: false,
                 showFirstLife = profileShowFirstLife,
+                aboutFilterQuery = profileAboutFilterQuery,
+                aboutPage = profileAboutPage,
             )
             val cached = lastProfilePixels
             if (cached != null && lastProfileState == state) return cached
@@ -11945,7 +11993,7 @@ class QuestVrActivity : Activity() {
             // about whether the row is a link.
             val partnerJumpable = retryPeer != null &&
                 profilePartnerJumpable(profiles.entryFor(retryPeer))
-            when (val hit = ProfilePanelLayout.hitAt(click.u, click.v, retryVisible, refreshVisible, firstLifeVisible, editFirstLifeVisible, publishTogglesVisible, editFirstLifePictureVisible, editProfilePictureVisible, ownRefreshVisible, profileShowFirstLife, partnerJumpable)) {
+            when (val hit = ProfilePanelLayout.hitAt(click.u, click.v, retryVisible, refreshVisible, firstLifeVisible, editFirstLifeVisible, publishTogglesVisible, editFirstLifePictureVisible, editProfilePictureVisible, ownRefreshVisible, profileShowFirstLife, partnerJumpable, retryPeer != null && profiles.entryFor(retryPeer) != null)) {
                 null -> return
                 ProfilePanelHit.Back -> {
                     profileOpen = false
@@ -11959,6 +12007,10 @@ class QuestVrActivity : Activity() {
                     // the view too, so a reopened profile always
                     // opens on the profile tab.
                     profileShowFirstLife = false
+                    // The about filter goes with it too
+                    // (step 245): the query belonged to
+                    // this profile's tab.
+                    clearProfileAboutFilter()
                     // The pay arm goes with the profile (M6
                     // step 49): a standing draft can never
                     // fire later by surprise — a payment in
@@ -12044,6 +12096,55 @@ class QuestVrActivity : Activity() {
                     // so the toggle never opens a tab with
                     // nothing to show.
                     profileShowFirstLife = !profileShowFirstLife
+                    // Step 245 — the about filter belongs
+                    // to one tab: the flip clears query
+                    // and page, so neither tab inherits
+                    // the other's narrowing.
+                    clearProfileAboutFilter()
+                }
+                ProfilePanelHit.Filter -> {
+                    // FILTER (step 245): keyboard for an
+                    // about query, or clear the standing
+                    // one (page back to the top).
+                    when (profileAboutFilterTap(profileAboutFilterQuery)) {
+                        ProfileAboutFilterTap.OpenKeyboard -> {
+                            profileAboutFilterDraft = ""
+                            profileAboutFilterCursor = 0
+                            this.keyboardField = LoginFormField.PROFILE_ABOUT_FILTER
+                            keyboard.reset()
+                            profileStatus = "TYPE TEXT"
+                            profileStatusError = false
+                        }
+                        ProfileAboutFilterTap.Clear -> {
+                            clearProfileAboutFilter()
+                            profileStatus = ""
+                            profileStatusError = false
+                        }
+                    }
+                }
+                ProfilePanelHit.Prev -> {
+                    if (profileAboutPage > 0) profileAboutPage--
+                }
+                ProfilePanelHit.Next -> {
+                    // NEXT walks the FILTERED about pages
+                    // (step 245); no record is one page,
+                    // so NEXT is a no-op.
+                    val pages = retryPeer?.let { profiles.entryFor(it) }?.let { entry ->
+                        profileAboutPageCount(
+                            profileAboutFilter(
+                                profileAboutLines(
+                                    if (profileShowFirstLife) entry.flAboutText
+                                    else entry.aboutText,
+                                    profileAboutMaxChars(
+                                        (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelWidth,
+                                        (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelHeight,
+                                    ),
+                                ),
+                                profileAboutFilterQuery,
+                            ),
+                        )
+                    } ?: 1
+                    if (profileAboutPage < pages - 1) profileAboutPage++
                 }
                 ProfilePanelHit.EditAbout -> {
                     // M6 step 97 — the edit halves hide while
@@ -18237,6 +18338,34 @@ class QuestVrActivity : Activity() {
                         )
                         noticesStatusError = false
                     }
+                    if (keyboardField == LoginFormField.PROFILE_ABOUT_FILTER) {
+                        // DONE applies query (step 245): trimmed,
+                        // blank clears, page 0, status counts
+                        // against the open tab's wrapped
+                        // about (0 OF 0 with no record or a
+                        // blank about; the label counts the
+                        // same way).
+                        profileAboutFilterQuery =
+                            profileAboutFilterApply(profileAboutFilterDraft)
+                        profileAboutPage = 0
+                        val wrapped = profilePeer?.let { profiles.entryFor(it) }
+                            ?.let { entry ->
+                                profileAboutLines(
+                                    if (profileShowFirstLife) entry.flAboutText
+                                    else entry.aboutText,
+                                    profileAboutMaxChars(
+                                        (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelWidth,
+                                        (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelHeight,
+                                    ),
+                                )
+                            } ?: emptyList()
+                        profileStatus = profileAboutFilterStatus(
+                            profileAboutFilterQuery,
+                            profileAboutFilter(wrapped, profileAboutFilterQuery).size,
+                            wrapped.size,
+                        )
+                        profileStatusError = false
+                    }
                     if (keyboardField == LoginFormField.GROUP_MEMBERS_FILTER) {
                         // DONE applies query (step 220): trimmed,
                         // blank clears, page 0, status counts.
@@ -19419,6 +19548,16 @@ class QuestVrActivity : Activity() {
                             result.cursor.coerceAtMost(noticeBodyFilterDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.PROFILE_ABOUT_FILTER) {
+                        val result = applyKeyboardEdit(
+                            profileAboutFilterDraft, profileAboutFilterCursor, edit,
+                        ) ?: return
+                        profileAboutFilterDraft =
+                            result.text.take(PROFILE_ABOUT_FILTER_MAX_LENGTH)
+                        profileAboutFilterCursor =
+                            result.cursor.coerceAtMost(profileAboutFilterDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.GROUP_MEMBERS_FILTER) {
                         val result = applyKeyboardEdit(
                             groupMembersFilterDraft, groupMembersFilterCursor, edit,
@@ -20110,6 +20249,10 @@ class QuestVrActivity : Activity() {
                 // (M6 step 244): keyboard opens from the
                 // notice detail, never a form tap.
                 LoginFormField.NOTICE_BODY_FILTER -> {}
+                // PROFILE ABOUT FILTER unreachable here
+                // too (M6 step 245): keyboard opens from
+                // the profile view, never a form tap.
+                LoginFormField.PROFILE_ABOUT_FILTER -> {}
                 // GROUP MEMBERS FILTER unreachable here
                 // too (M6 step 220): keyboard opens from
                 // the members-list view, never a form tap.
@@ -22001,6 +22144,10 @@ class QuestVrActivity : Activity() {
         // tab, even when the view was already open for
         // another peer.
         profileShowFirstLife = false
+        // Step 245 — a fresh profile starts whole: the
+        // about filter and page belonged to the
+        // profile (and tab) before it.
+        clearProfileAboutFilter()
         refreshProfile()
     }
 
@@ -24695,6 +24842,14 @@ class QuestVrActivity : Activity() {
         noticeBodyFilterDraft = ""
         noticeBodyFilterCursor = 0
         noticeBodyPage = 0
+    }
+
+    /** Clears the profile-about filter (step 245) — query, draft, cursor and about page together, wherever the profile view's rule says it goes. */
+    private fun clearProfileAboutFilter() {
+        profileAboutFilterQuery = ""
+        profileAboutFilterDraft = ""
+        profileAboutFilterCursor = 0
+        profileAboutPage = 0
     }
 
     /** Clears the dialog message filter (step 243) — query, draft and cursor together, wherever the view's rule says it goes. */
@@ -29057,6 +29212,8 @@ class QuestVrActivity : Activity() {
         // too, so a reopened profile always opens on the
         // profile tab.
         profileShowFirstLife = false
+        // The about filter goes with it too (step 245).
+        clearProfileAboutFilter()
         // Step 91 — the timeout's clock goes with the view.
         profileRequestedAtMs = 0
         // The first-life picture picker goes with the
@@ -32347,6 +32504,8 @@ class QuestVrActivity : Activity() {
                         // M6 step 97 — the first-life tab goes
                         // with the login too.
                         profileShowFirstLife = false
+                        // The about filter too (step 245).
+                        clearProfileAboutFilter()
                         // Step 91 — the timeout's clock goes
                         // with the login.
                         profileRequestedAtMs = 0

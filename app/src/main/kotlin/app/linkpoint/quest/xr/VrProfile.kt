@@ -59,7 +59,13 @@ import java.util.UUID
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
 
-/** How many wrapped ABOUT lines the profile view shows. */
+/**
+ * How many wrapped ABOUT lines one profile page shows
+ * (step 245 — docs/M6-PROFILE-ABOUT-FILTER.md): the
+ * view used to cap the text here with "..." and the
+ * rest was unreachable; now it pages whole, four
+ * lines a page, and filters.
+ */
 const val PROFILE_ABOUT_MAX_LINES: Int = 4
 
 /**
@@ -171,25 +177,129 @@ data class VrProfile(
 }
 
 /**
- * The ABOUT text wrapped for the profile view: word-wrapped
- * ([wrapDialogMessage] — the dialog view's wrapper, so the
- * two views wrap alike) and capped at
- * [PROFILE_ABOUT_MAX_LINES] lines. A blank about wraps to
- * nothing — the panel draws "ABOUT: -" for it instead. When
- * the text runs longer than the cap, the last shown line ends
- * with "..." so the cut reads as a cut, never as the whole
- * text — three dots, ASCII, so the panel font carries them.
+ * The ABOUT text wrapped for the profile view, whole
+ * (step 245 — docs/M6-PROFILE-ABOUT-FILTER.md):
+ * word-wrapped ([wrapDialogMessage] — the dialog
+ * view's wrapper, so the two views wrap alike), no
+ * cap and no "..." — the panel pages it
+ * [PROFILE_ABOUT_MAX_LINES] lines at a time under the
+ * label, so a long about is readable to its end. A
+ * blank about wraps to nothing — the panel draws
+ * "ABOUT: -" for it instead, unfiltered. Both tabs
+ * ride this: the profile about and the first-life
+ * about wrap, page and filter the same way.
  */
-fun profileAboutLines(aboutText: String, maxChars: Int): List<String> {
-    if (aboutText.isBlank()) return emptyList()
-    val wrapped = wrapDialogMessage(aboutText, maxChars)
-    if (wrapped.size <= PROFILE_ABOUT_MAX_LINES) return wrapped
-    val shown = wrapped.take(PROFILE_ABOUT_MAX_LINES).toMutableList()
-    val last = shown.last()
-    shown[shown.lastIndex] = when {
-        last.length + 3 <= maxChars -> "$last..."
-        maxChars > 3 -> last.dropLast(3) + "..."
-        else -> last
-    }
-    return shown
+fun profileAboutLines(aboutText: String, maxChars: Int): List<String> =
+    if (aboutText.isBlank()) emptyList()
+    else wrapDialogMessage(aboutText, maxChars)
+
+/**
+ * How many characters one ABOUT line holds at this
+ * panel size (step 245) — the one definition the
+ * renderer draws with and the activity clamps /
+ * counts with, so the counted lines are the drawn
+ * lines. The lines keep the rows' full width below
+ * the picture box, never the field rows' narrowed
+ * width.
+ */
+fun profileAboutMaxChars(width: Int, height: Int): Int {
+    val lineScale = pxScale(2, height)
+    val lw = (ImPanelLayout.threadArea.w * width).toInt()
+    return maxOf(1, lw / (6 * lineScale))
+}
+
+/**
+ * The longest profile-about-filter query the keyboard
+ * takes (step 245 — docs/M6-PROFILE-ABOUT-FILTER.md):
+ * the readers' cap.
+ */
+const val PROFILE_ABOUT_FILTER_MAX_LENGTH: Int = 63
+
+/**
+ * The wrapped ABOUT lines narrowed to [query] (step
+ * 245): the notice-body filter (step 244) over a
+ * profile about. A blank query is the identity —
+ * every wrapped line, order untouched. Otherwise the
+ * query is trimmed and matched case-insensitively
+ * as a substring of each displayed wrapped line
+ * alone, never concatenated, so a phrase split
+ * across a wrap boundary does not match. The NAME /
+ * BORN / PARTNER / URL rows are not about lines,
+ * never haystacks; the wrap never changes under a
+ * query. Purely local: no wire, no re-fetch.
+ */
+fun profileAboutFilter(lines: List<String>, query: String): List<String> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return lines
+    return lines.filter { it.contains(needle, ignoreCase = true) }
+}
+
+/** What a tap on the profile view's FILTER button means (step 245). */
+sealed interface ProfileAboutFilterTap {
+    /** No query stands — open the keyboard for one. */
+    object OpenKeyboard : ProfileAboutFilterTap
+    /** A query stands — the tap clears it, the readers' toggle shape. */
+    object Clear : ProfileAboutFilterTap
+}
+
+/** One FILTER tap, gated (step 245) — blank DONE clears the same way ([profileAboutFilterApply]). */
+fun profileAboutFilterTap(query: String): ProfileAboutFilterTap =
+    if (query.isBlank()) ProfileAboutFilterTap.OpenKeyboard
+    else ProfileAboutFilterTap.Clear
+
+/**
+ * The query a keyboard DONE applies (step 245): the
+ * draft trimmed, capped at
+ * [PROFILE_ABOUT_FILTER_MAX_LENGTH] — a blank draft
+ * applies blank, which is the clear.
+ */
+fun profileAboutFilterApply(draft: String): String =
+    draft.trim().take(PROFILE_ABOUT_FILTER_MAX_LENGTH)
+
+/**
+ * The status line when a filter applies (step 245)
+ * — the query and the match count against the
+ * whole wrapped about; a blank query reads empty.
+ */
+fun profileAboutFilterStatus(query: String, matched: Int, total: Int): String =
+    if (query.isBlank()) "" else "FILTER \"$query\": $matched OF $total"
+
+/**
+ * How many pages a wrapped about runs to, at
+ * [PROFILE_ABOUT_MAX_LINES] lines a page — at
+ * least one, so a short about is one page.
+ */
+fun profileAboutPageCount(lines: List<String>): Int =
+    maxOf(1, (lines.size + PROFILE_ABOUT_MAX_LINES - 1) / PROFILE_ABOUT_MAX_LINES)
+
+/** The about lines one page shows — clamped to the first / last page. */
+fun profileAboutPageLines(lines: List<String>, page: Int): List<String> {
+    val pages = profileAboutPageCount(lines)
+    val p = page.coerceIn(0, pages - 1)
+    return lines.drop(p * PROFILE_ABOUT_MAX_LINES).take(PROFILE_ABOUT_MAX_LINES)
+}
+
+/**
+ * The ABOUT label (step 245): "ABOUT:" on the
+ * profile tab, "1ST LIFE:" on the first-life tab,
+ * with the about page "(p/n)" when the text pages
+ * and the match counts "(m/t)" first while a query
+ * stands — the readers' title shape, on the label
+ * row, the space the label band leaves left of the
+ * FILTER button. A blank about unfiltered is the
+ * renderer's dash, never this label's.
+ */
+fun profileAboutLabel(
+    showFirstLife: Boolean,
+    query: String,
+    matched: Int,
+    total: Int,
+    page: Int,
+    pageCount: Int,
+): String {
+    val pages = maxOf(1, pageCount)
+    val base = if (showFirstLife) "1ST LIFE:" else "ABOUT:"
+    val counts = if (query.isNotBlank()) " ($matched/$total)" else ""
+    val paging = if (pages > 1) " (${page.coerceIn(0, pages - 1) + 1}/$pages)" else ""
+    return "$base$counts$paging"
 }

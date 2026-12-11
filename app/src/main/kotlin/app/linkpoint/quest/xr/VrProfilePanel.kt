@@ -20,8 +20,9 @@ import kotlin.math.max
  * the form, the keyboard, the capture view, the chat view, the
  * IM view and the rest — no native change rides this step.
  *
- * The view: NAME / BORN / PARTNER / ABOUT (wrapped, up to
- * four lines) / URL — one line each in the log's area, the
+ * The view: NAME / BORN / PARTNER / ABOUT (wrapped,
+ * paged whole four lines at a time and filtered —
+ * step 245) / URL — one line each in the log's area, the
  * offer detail's shape (docs/M6-CHAT.md, step 9), so the
  * detail views can never drift — plus the resident's profile
  * picture in the top-right square (M6, step 96 —
@@ -197,9 +198,19 @@ data class ProfilePanelState(
     val picture: TextureData? = null,
     val pictureFailed: Boolean = false,
     val showFirstLife: Boolean = false,
+    /**
+     * The about filter query standing (step 245 —
+     * docs/M6-PROFILE-ABOUT-FILTER.md): blank is no
+     * filter. One query for the open profile's open
+     * tab — the activity clears it on a tab flip, so
+     * it never narrows the other tab's text.
+     */
+    val aboutFilterQuery: String = "",
+    /** The about page standing (step 245) — clamped in the renderer and written back by the activity. */
+    val aboutPage: Int = 0,
 )
 
-/** One hit of the profile view — BACK, OFFER TELEPORT, MUTE, PAY, ADD FRIEND, EDIT ABOUT, EDIT URL, EDIT 1ST LIFE, RETRY, REFRESH, 1ST LIFE, PUBLISH, MATURE, or PARTNER. */
+/** One hit of the profile view — BACK, OFFER TELEPORT, MUTE, PAY, ADD FRIEND, EDIT ABOUT, EDIT URL, EDIT 1ST LIFE, RETRY, REFRESH, 1ST LIFE, PUBLISH, MATURE, PARTNER, FILTER, PREV, or NEXT. */
 sealed interface ProfilePanelHit {
     /** BACK — returns to the IM thread. */
     object Back : ProfilePanelHit
@@ -378,6 +389,23 @@ sealed interface ProfilePanelHit {
      * 67), one profile open at a time.
      */
     object Partner : ProfilePanelHit
+
+    /**
+     * FILTER — opens the keyboard for an about query,
+     * or clears the standing one (step 245): the
+     * notice detail's FILTER (step 244) on the ABOUT
+     * label band, narrowing the open tab's wrapped
+     * about lines. It draws only while a record
+     * stands, and the hit lands only then too — a
+     * loading profile has no about to narrow.
+     */
+    object Filter : ProfilePanelHit
+
+    /** PREV — one about page back (a no-op on the first page, step 245). */
+    object Prev : ProfilePanelHit
+
+    /** NEXT — one about page forward (a no-op on the last page, step 245). */
+    object Next : ProfilePanelHit
 }
 
 /**
@@ -604,6 +632,31 @@ object ProfilePanelLayout {
      */
     val firstLifeButton = PanelRect(0.0469f, 0.0313f, 0.1875f, 0.0625f)
     /**
+     * FILTER / PREV / NEXT — the about paging band
+     * (step 245 — docs/M6-PROFILE-ABOUT-FILTER.md):
+     * the title row's ends are taken (1ST LIFE
+     * top-left, the picture box top-right) and every
+     * lower band is spoken for (composer quarters,
+     * PUBLISH / BACK / MATURE, the edit band, the
+     * status line), so the three ride the ABOUT
+     * label band itself — y 144..176 at the default
+     * panel size, exactly between the PARTNER row's
+     * end (y 144) and the about lines' start (y
+     * 176), 32 px tall like the other small buttons.
+     * FILTER x 404..524, PREV x 548..668, NEXT x
+     * 692..812 — the composer's 24 px gap between
+     * them, NEXT 12 px clear of the picture box (x
+     * 824), and the label with its counts keeps x
+     * 48..380 left of FILTER. They draw only while a
+     * record stands; FILTER lit while a query
+     * stands, PREV / NEXT dimmed past either end.
+     */
+    val aboutFilterButton = PanelRect(0.3945f, 0.2813f, 0.1172f, 0.0625f)
+    /** PREV — one about page back (step 245), the label band's middle button. */
+    val aboutPrevButton = PanelRect(0.5352f, 0.2813f, 0.1172f, 0.0625f)
+    /** NEXT — one about page forward (step 245), the label band's right button. */
+    val aboutNextButton = PanelRect(0.6758f, 0.2813f, 0.1172f, 0.0625f)
+    /**
      * OFFER TELEPORT — the left quarter of the composer row
      * (M6, step 47): the peer's id is known even while the
      * profile is loading, so the button is live whenever the
@@ -817,10 +870,19 @@ object ProfilePanelLayout {
      * The defaults (false) are the loaded states the older
      * checks pin. A non-finite UV is no hit, never a crash.
      */
-    fun hitAt(u: Float, v: Float, retryVisible: Boolean = false, refreshVisible: Boolean = false, firstLifeVisible: Boolean = false, editFirstLifeVisible: Boolean = false, publishTogglesVisible: Boolean = false, editFirstLifePictureVisible: Boolean = false, editProfilePictureVisible: Boolean = false, ownRefreshVisible: Boolean = false, showFirstLife: Boolean = false, partnerJumpable: Boolean = false): ProfilePanelHit? {
+    fun hitAt(u: Float, v: Float, retryVisible: Boolean = false, refreshVisible: Boolean = false, firstLifeVisible: Boolean = false, editFirstLifeVisible: Boolean = false, publishTogglesVisible: Boolean = false, editFirstLifePictureVisible: Boolean = false, editProfilePictureVisible: Boolean = false, ownRefreshVisible: Boolean = false, showFirstLife: Boolean = false, partnerJumpable: Boolean = false, aboutFilterVisible: Boolean = false): ProfilePanelHit? {
         if (!u.isFinite() || !v.isFinite()) return null
         if (ImPanelLayout.backButton.contains(u, v)) return ProfilePanelHit.Back
         if (firstLifeVisible && firstLifeButton.contains(u, v)) return ProfilePanelHit.FirstLife
+        // FILTER / PREV / NEXT (step 245): the label
+        // band's buttons, live exactly while a record
+        // stands — the rects touch no other hit (the
+        // PARTNER row ends where they begin, the
+        // picture box starts 12 px right of NEXT), so
+        // the order is only a guard.
+        if (aboutFilterVisible && aboutFilterButton.contains(u, v)) return ProfilePanelHit.Filter
+        if (aboutFilterVisible && aboutPrevButton.contains(u, v)) return ProfilePanelHit.Prev
+        if (aboutFilterVisible && aboutNextButton.contains(u, v)) return ProfilePanelHit.Next
         if (offerButton.contains(u, v)) return ProfilePanelHit.OfferTeleport
         if (muteButton.contains(u, v)) return ProfilePanelHit.Mute
         if (payButton.contains(u, v)) return ProfilePanelHit.Pay
@@ -874,8 +936,8 @@ object ProfilePanelLayout {
  * reads "COULD NOT LOAD", so an empty profile never reads as
  * a broken panel. A loaded profile draws NAME / BORN / PARTNER /
  * ABOUT / URL — one line each, a field longer than the rows'
- * area clipping to its prefix, the ABOUT wrapped to four
- * lines with "..." on the cut. A status longer than the panel
+ * area clipping to its prefix, the ABOUT wrapped whole
+ * and paged four lines at a time (step 245). A status longer than the panel
  * clips to its centred prefix.
  */
 fun renderProfilePanelPixels(
@@ -1003,27 +1065,55 @@ fun renderProfilePanelPixels(
                 )
             }
             // ABOUT — the label row, then the wrapped lines in
-            // the ABOUT area; a blank about reads "-" on the
-            // label row and draws no lines below it. The
+            // the ABOUT area, paged whole four at a time and
+            // filtered by the standing query (step 245 —
+            // docs/M6-PROFILE-ABOUT-FILTER.md; the view used
+            // to cut at four lines with "..." and the rest
+            // was unreachable). A blank about reads "-" on
+            // the label row unfiltered and draws no lines
+            // below it; under a query it reads NO MATCHES
+            // like any about with no matching line. The
             // first-life tab (M6 step 97) swaps both for the
             // resident's first-life about text, labelled
-            // "1ST LIFE:" — the same four-line cap, the same
-            // wrap, the same full width below the picture box.
+            // "1ST LIFE:" — the same paging, the same
+            // filter, the same wrap, the same full width
+            // below the picture box. The label carries the
+            // match counts "(m/t)" while a query stands and
+            // the page "(p/n)" while the text pages, capped
+            // to the label space left of FILTER so counts
+            // never run under the button.
             val aboutLabelY = (ProfilePanelLayout.aboutLabelRow.y * height).toInt() +
                 (linePitch - 7 * lineScale) / 2
             val aboutText = if (state.showFirstLife) entry.flAboutText else entry.aboutText
-            val aboutLabel = if (state.showFirstLife) "1ST LIFE:" else "ABOUT:"
-            if (aboutText.isBlank()) {
+            val aboutWrapped = profileAboutLines(aboutText, maxChars)
+            val aboutMatched = profileAboutFilter(aboutWrapped, state.aboutFilterQuery)
+            val aboutPages = profileAboutPageCount(aboutMatched)
+            val aboutLabel = profileAboutLabel(
+                state.showFirstLife, state.aboutFilterQuery,
+                aboutMatched.size, aboutWrapped.size, state.aboutPage, aboutPages,
+            )
+            val aboutLabelMaxChars = max(
+                1,
+                ((ProfilePanelLayout.aboutFilterButton.x * width).toInt() - lx) /
+                    (6 * lineScale),
+            )
+            if (aboutText.isBlank() && state.aboutFilterQuery.isBlank()) {
                 drawText(
-                    pixels, width, height, "$aboutLabel -".take(fieldMaxChars),
+                    pixels, width, height, "$aboutLabel -".take(aboutLabelMaxChars),
                     lineScale, lx, aboutLabelY, VALUE_TEXT,
                 )
             } else {
                 drawText(
-                    pixels, width, height, aboutLabel.take(fieldMaxChars),
+                    pixels, width, height, aboutLabel.take(aboutLabelMaxChars),
                     lineScale, lx, aboutLabelY, VALUE_TEXT,
                 )
-                val aboutLines = profileAboutLines(aboutText, maxChars)
+                val aboutLines = if (
+                    state.aboutFilterQuery.isNotBlank() && aboutMatched.isEmpty()
+                ) {
+                    listOf("NO MATCHES")
+                } else {
+                    profileAboutPageLines(aboutMatched, state.aboutPage)
+                }
                 val aboutY = (ProfilePanelLayout.aboutArea.y * height).toInt()
                 aboutLines.forEachIndexed { i, line ->
                     val y = aboutY + i * linePitch + (linePitch - 7 * lineScale) / 2
@@ -1033,6 +1123,43 @@ fun renderProfilePanelPixels(
                     )
                 }
             }
+            // FILTER / PREV / NEXT — the label band's
+            // buttons (step 245), drawn while a record
+            // stands: FILTER lit while a query stands,
+            // PREV / NEXT dimmed past either end of the
+            // matched pages, the list footer's idiom.
+            fun drawAboutButton(rect: PanelRect, label: String, lit: Boolean, dimmed: Boolean) {
+                val (gx, gy, gw, gh) = intArrayOf(
+                    (rect.x * width).toInt(), (rect.y * height).toInt(),
+                    (rect.w * width).toInt(), (rect.h * height).toInt(),
+                )
+                val hovered = !dimmed &&
+                    (state.hover?.let { rect.contains(it.u, it.v) } ?: false)
+                val fill = when {
+                    dimmed -> BUTTON_FILL_BUSY
+                    lit || hovered -> BUTTON_FILL_HOVER
+                    else -> BUTTON_FILL
+                }
+                fillRect(pixels, width, height, gx, gy, gw, gh, fill)
+                if (hovered) {
+                    drawRectOutline(pixels, width, height, gx, gy, gw, gh, pxScale(2, height), HOVER_OUTLINE)
+                }
+                val labelY = gy + (gh - 7 * valueScale) / 2
+                drawTextCentred(pixels, width, height, label, valueScale, gx + gw / 2, labelY, BUTTON_TEXT)
+            }
+            val clampedAboutPage = state.aboutPage.coerceIn(0, aboutPages - 1)
+            drawAboutButton(
+                ProfilePanelLayout.aboutFilterButton, "FILTER",
+                lit = state.aboutFilterQuery.isNotBlank(), dimmed = false,
+            )
+            drawAboutButton(
+                ProfilePanelLayout.aboutPrevButton, "PREV",
+                lit = false, dimmed = clampedAboutPage <= 0,
+            )
+            drawAboutButton(
+                ProfilePanelLayout.aboutNextButton, "NEXT",
+                lit = false, dimmed = clampedAboutPage >= aboutPages - 1,
+            )
             // URL — the profile URL, or "-" when the grid sent none.
             val urlY = (ProfilePanelLayout.urlRow.y * height).toInt() +
                 (linePitch - 7 * lineScale) / 2

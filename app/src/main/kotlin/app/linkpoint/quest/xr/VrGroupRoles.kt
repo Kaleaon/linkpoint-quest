@@ -120,8 +120,8 @@ data class GroupRoleRow(
  * longer than the cap, the last shown line ends with
  * "..." so the cut reads as a cut, never as the whole
  * text — three dots, ASCII, so the panel font carries
- * them. The profile view's [profileAboutLines] idiom, at
- * two lines instead of four.
+ * them. The profile view's old capped-about idiom
+ * (step 245 pages it whole now), at two lines.
  */
 fun roleDescriptionLines(description: String, maxChars: Int): List<String> {
     if (description.isBlank()) return emptyList()

@@ -118,17 +118,18 @@ check broke — the shared hit test did not
 change. UNVERIFIED-ON-DEVICE until a real
 Quest runs it.
 
-Next: the notice-attachment picker now
-filters and pages. The remaining unfiltered
-paging pickers sharing the move-folder shape
-are the profile / first-life picture
-pickers — they navigate into folders like
-this one did, so the same sub-visit rule is
-the starting point (query narrows the
-current folder, clears on descent), but
-their open/BACK shapes differ (they open at
-the Textures folder or root, and picking
-finishes differently) and want surveying
-before filtering them. Still owed: first run
-on a Quest; the Asset Blacklist, per-account
-and persisted, only if Joe wants it.
+Next: the profile / first-life picture
+pickers this doc named landed as step 230
+(docs/M6-PICTURE-PICKER-FILTER.md) — FILTER
+in the same free band in both, one shared
+model/wrapper with separate query/draft/
+cursor and keyboard fields per picker, the
+same sub-visit rule (query narrows the
+current folder, clears on descent, covering
+their Textures/root open), and the CLEAR
+PICTURE row filtering by its label like any
+row. No unfiltered paging picker sharing the
+move-folder shape remains. Still owed: first
+run on a Quest; the Asset Blacklist,
+per-account and persisted, only if Joe wants
+it.

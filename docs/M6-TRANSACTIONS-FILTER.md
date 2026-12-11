@@ -106,9 +106,11 @@ runs it.
 
 Next: surveyed remaining lists are already
 filtered, query-driven, capped small, or
-unpaged (radar truncates to the nearest
-nine — paging it before filtering is the
-bigger piece, next run's call, survey
-first). Still owed: first run on a Quest;
+unpaged — the radar's nearest-nine
+truncation LANDED Dec 10, 2026 as M6 step
+232 (docs/M6-RADAR-PAGING.md): the list
+pages nine at a time over every resident
+the plot carries, both modes. Still owed:
+first run on a Quest;
 the Asset Blacklist, per-account and
 persisted, only if Joe wants it.

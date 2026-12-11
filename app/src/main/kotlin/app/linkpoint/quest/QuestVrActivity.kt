@@ -873,8 +873,10 @@ import app.linkpoint.quest.xr.membershipRowPageCount
 import app.linkpoint.quest.xr.membershipRowPageRows
 import app.linkpoint.quest.xr.renderMembershipPanelPixels
 import app.linkpoint.quest.xr.GROUP_SEARCH_NAME_MAX_LENGTH
+import app.linkpoint.quest.xr.GROUP_SEARCH_FILTER_MAX_LENGTH
 import app.linkpoint.quest.xr.GROUP_SEARCH_STATUS_NO_ANSWER
 import app.linkpoint.quest.xr.GROUP_SEARCH_STATUS_SEARCHING
+import app.linkpoint.quest.xr.GroupSearchFilterTap
 import app.linkpoint.quest.xr.GroupSearchJoin
 import app.linkpoint.quest.xr.GroupSearchJoinTap
 import app.linkpoint.quest.xr.GroupSearchPanelHit
@@ -884,6 +886,10 @@ import app.linkpoint.quest.xr.GroupSearchReply
 import app.linkpoint.quest.xr.GroupSearchRow
 import app.linkpoint.quest.xr.GroupSearchSearch
 import app.linkpoint.quest.xr.groupSearchDisplayName
+import app.linkpoint.quest.xr.groupSearchFilter
+import app.linkpoint.quest.xr.groupSearchFilterApply
+import app.linkpoint.quest.xr.groupSearchFilterStatus
+import app.linkpoint.quest.xr.groupSearchFilterTap
 import app.linkpoint.quest.xr.groupJoinRefusal
 import app.linkpoint.quest.xr.groupSearchNameValid
 import app.linkpoint.quest.xr.groupSearchPageCount
@@ -2327,6 +2333,21 @@ class QuestVrActivity : Activity() {
     private var groupSearchStatus: String = ""
     private var groupSearchStatusError: Boolean = false
     private var groupSearchJoin: GroupSearchJoin = GroupSearchJoin()
+    /**
+     * The group-search filter query standing (step
+     * 236) — own query + draft + cursor on
+     * GROUP_SEARCH_FILTER, narrows the grid's answer
+     * by the displayed row, STANDS while the reply is
+     * still out (a filter typed during SEARCHING
+     * applies to the answer when it lands), cleared
+     * on a new search and wherever the view closes
+     * through [clearGroupSearch]. [groupSearchPage]
+     * pages the matches; applying or clearing drops
+     * the join arm, the page-turn rule.
+     */
+    private var groupSearchFilterQuery: String = ""
+    private var groupSearchFilterDraft: String = ""
+    private var groupSearchFilterCursor: Int = 0
     private var joiningGroupId: UUID? = null
     private var joiningGroupName: String = ""
 
@@ -7380,6 +7401,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.RADAR_FILTER -> radarFilterDraft
                     LoginFormField.PLACE_SEARCH_FILTER -> placeSearchFilterDraft
                     LoginFormField.EVENT_SEARCH_FILTER -> eventSearchFilterDraft
+                    LoginFormField.GROUP_SEARCH_FILTER -> groupSearchFilterDraft
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteDraft
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameDraft
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerDraft
@@ -7451,6 +7473,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.RADAR_FILTER -> radarFilterCursor
                     LoginFormField.PLACE_SEARCH_FILTER -> placeSearchFilterCursor
                     LoginFormField.EVENT_SEARCH_FILTER -> eventSearchFilterCursor
+                    LoginFormField.GROUP_SEARCH_FILTER -> groupSearchFilterCursor
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteCursor
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameCursor
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerCursor
@@ -8788,7 +8811,12 @@ class QuestVrActivity : Activity() {
             // first, so the search view wins while it is open.
             val search = groupSearchSearch
             val searching = search != null
-            val rows = groupSearchPageRows(groupSearchResults, groupSearchPage).map {
+            // Filtered (step 236), the rows, the page
+            // count and the clamp slice the matches;
+            // the join still resolves against the row
+            // the panel drew.
+            val matched = groupSearchFilter(groupSearchResults, groupSearchFilterQuery)
+            val rows = groupSearchPageRows(matched, groupSearchPage).map {
                 GroupSearchRow(
                     id = it.groupId,
                     displayName = groupSearchDisplayName(it.groupName),
@@ -8800,12 +8828,15 @@ class QuestVrActivity : Activity() {
             }
             val state = GroupSearchPanelState(
                 rows = rows,
-                page = groupSearchPage.coerceIn(0, groupSearchPageCount(groupSearchResults) - 1),
-                pageCount = groupSearchPageCount(groupSearchResults),
+                page = groupSearchPage.coerceIn(0, groupSearchPageCount(matched) - 1),
+                pageCount = groupSearchPageCount(matched),
                 hover = hover,
                 status = groupSearchStatus,
                 statusError = groupSearchStatusError,
                 searching = searching,
+                filterQuery = groupSearchFilterQuery,
+                matchedCount = matched.size,
+                listedCount = groupSearchResults.size,
             )
             val cached = lastGroupSearchPixels
             if (cached != null && lastGroupSearchState == state) return cached
@@ -14228,7 +14259,10 @@ class QuestVrActivity : Activity() {
             val hit = GroupSearchPanelLayout.hitAt(click.u, click.v) ?: return
             when (hit) {
                 is GroupSearchPanelHit.Row -> {
-                    val rows = groupSearchPageRows(groupSearchResults, groupSearchPage)
+                    val rows = groupSearchPageRows(
+                        groupSearchFilter(groupSearchResults, groupSearchFilterQuery),
+                        groupSearchPage,
+                    )
                     val row = rows.getOrNull(hit.index) ?: return
                     if (joiningGroupId != null) return
                     if (groupMembership.member(row.groupId) != null) {
@@ -14270,8 +14304,33 @@ class QuestVrActivity : Activity() {
                 }
                 GroupSearchPanelHit.Next -> {
                     groupSearchPage = (groupSearchPage + 1)
-                        .coerceAtMost(groupSearchPageCount(groupSearchResults) - 1)
+                        .coerceAtMost(
+                            groupSearchPageCount(
+                                groupSearchFilter(groupSearchResults, groupSearchFilterQuery),
+                            ) - 1,
+                        )
                     groupSearchJoin = groupSearchJoin.clearPending()
+                }
+                GroupSearchPanelHit.Filter -> {
+                    // FILTER (step 236): keyboard for a
+                    // query, or clear the standing one.
+                    when (groupSearchFilterTap(groupSearchFilterQuery)) {
+                        GroupSearchFilterTap.OpenKeyboard -> {
+                            groupSearchFilterDraft = ""
+                            groupSearchFilterCursor = 0
+                            this.keyboardField = LoginFormField.GROUP_SEARCH_FILTER
+                            keyboard.reset()
+                            groupSearchStatus = "TYPE NAME"
+                            groupSearchStatusError = false
+                        }
+                        GroupSearchFilterTap.Clear -> {
+                            groupSearchFilterQuery = ""
+                            groupSearchPage = 0
+                            groupSearchJoin = groupSearchJoin.clearPending()
+                            groupSearchStatus = ""
+                            groupSearchStatusError = false
+                        }
+                    }
                 }
                 GroupSearchPanelHit.Back -> clearGroupSearch()
             }
@@ -17780,6 +17839,22 @@ class QuestVrActivity : Activity() {
                         )
                         eventSearchStatusError = false
                     }
+                    if (keyboardField == LoginFormField.GROUP_SEARCH_FILTER) {
+                        // DONE applies query (step 236):
+                        // trimmed, blank clears, page 0,
+                        // join arm dropped, status counts
+                        // against the grid's whole answer.
+                        groupSearchFilterQuery =
+                            groupSearchFilterApply(groupSearchFilterDraft)
+                        groupSearchPage = 0
+                        groupSearchJoin = groupSearchJoin.clearPending()
+                        groupSearchStatus = groupSearchFilterStatus(
+                            groupSearchFilterQuery,
+                            groupSearchFilter(groupSearchResults, groupSearchFilterQuery).size,
+                            groupSearchResults.size,
+                        )
+                        groupSearchStatusError = false
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME ||
                         keyboardField == LoginFormField.AREA_SEARCH_OWNER ||
                         keyboardField == LoginFormField.AREA_SEARCH_DESCRIPTION
@@ -18668,6 +18743,16 @@ class QuestVrActivity : Activity() {
                             result.cursor.coerceAtMost(eventSearchFilterDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.GROUP_SEARCH_FILTER) {
+                        val result = applyKeyboardEdit(
+                            groupSearchFilterDraft, groupSearchFilterCursor, edit,
+                        ) ?: return
+                        groupSearchFilterDraft =
+                            result.text.take(GROUP_SEARCH_FILTER_MAX_LENGTH)
+                        groupSearchFilterCursor =
+                            result.cursor.coerceAtMost(groupSearchFilterDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME) {
                         // The area-search-name draft is the same, on the
                         // AREA_SEARCH_NAME field (M6 step 143): the edit
@@ -19172,6 +19257,11 @@ class QuestVrActivity : Activity() {
                 // from the event-search view, never a
                 // form tap.
                 LoginFormField.EVENT_SEARCH_FILTER -> {}
+                // GROUP SEARCH FILTER unreachable here
+                // too (M6 step 236): keyboard opens
+                // from the group-search view, never a
+                // form tap.
+                LoginFormField.GROUP_SEARCH_FILTER -> {}
                 // AREA SEARCH NAME is unreachable here too — the same
                 // zero-rect discipline as CHAT (M6 step 143):
                 // the keyboard opens on it from the area search
@@ -23501,6 +23591,10 @@ class QuestVrActivity : Activity() {
         groupSearchStatus = ""
         groupSearchStatusError = false
         groupSearchJoin = groupSearchJoin.clearPending()
+        // M6 step 236 — the filter goes with the view.
+        groupSearchFilterQuery = ""
+        groupSearchFilterDraft = ""
+        groupSearchFilterCursor = 0
         joiningGroupId = null
         joiningGroupName = ""
     }
@@ -23545,6 +23639,10 @@ class QuestVrActivity : Activity() {
         groupSearchOpen = true
         groupSearchResults = emptyList()
         groupSearchPage = 0
+        // Fresh answer, whole list (step 236).
+        groupSearchFilterQuery = ""
+        groupSearchFilterDraft = ""
+        groupSearchFilterCursor = 0
         groupSearchStatus = GROUP_SEARCH_STATUS_SEARCHING
         groupSearchStatusError = false
     }

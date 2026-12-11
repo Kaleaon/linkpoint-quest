@@ -1335,10 +1335,12 @@ import app.linkpoint.quest.xr.groupSessionPageUp
 import app.linkpoint.quest.xr.groupSessionTitle
 import app.linkpoint.quest.xr.DIR_FIND_FLAGS_GROUPS
 import app.linkpoint.quest.xr.GROUP_SEARCH_NAME_MAX_LENGTH
+import app.linkpoint.quest.xr.GROUP_SEARCH_FILTER_MAX_LENGTH
 import app.linkpoint.quest.xr.GROUP_SEARCH_PANEL_VISIBLE_ROWS
 import app.linkpoint.quest.xr.GROUP_SEARCH_STATUS_NO_ANSWER
 import app.linkpoint.quest.xr.GROUP_SEARCH_STATUS_SEARCHING
 import app.linkpoint.quest.xr.GROUP_SEARCH_TIMEOUT_MS
+import app.linkpoint.quest.xr.GroupSearchFilterTap
 import app.linkpoint.quest.xr.GroupSearchJoin
 import app.linkpoint.quest.xr.GroupSearchJoinTap
 import app.linkpoint.quest.xr.GroupSearchPanelHit
@@ -1347,6 +1349,11 @@ import app.linkpoint.quest.xr.GroupSearchPanelState
 import app.linkpoint.quest.xr.GroupSearchRow
 import app.linkpoint.quest.xr.GroupSearchSearch
 import app.linkpoint.quest.xr.groupSearchDisplayName
+import app.linkpoint.quest.xr.groupSearchFilter
+import app.linkpoint.quest.xr.groupSearchFilterApply
+import app.linkpoint.quest.xr.groupSearchFilterStatus
+import app.linkpoint.quest.xr.groupSearchFilterTap
+import app.linkpoint.quest.xr.groupSearchTitle
 import app.linkpoint.quest.xr.GROUP_JOIN_STATUS_NO_GROUP_ID
 import app.linkpoint.quest.xr.groupJoinRefusal
 import app.linkpoint.quest.xr.groupSearchNameValid
@@ -46319,7 +46326,7 @@ fun main(args: Array<String>) {
     }
 
     // --- 265. M6, filter the group session list by name
-    // or latest line, step 211 (docs/M6-GROUP-FILTER.md):
+    // or latest line, step 211 (docs/M6-GROUP-SEARCH-FILTER.md):
     // the list showed only its first nine sessions at
     // all; FILTER narrows it locally, no wire, and the
     // list pages. Blank is the identity, a second FILTER
@@ -49979,6 +49986,126 @@ fun main(args: Array<String>) {
         matched.map { it.eventId } == listOf(7001L, 7003L) &&
             results.firstOrNull { it.eventId == 7002L }?.name == "Harbor Lights" &&
             eventSearchPageRows(matched, 0).none { it.eventId == 7002L }
+    }
+
+    // --- 290. M6, filter the group-search results
+    // by their displayed row, step 236
+    // (docs/M6-GROUP-SEARCH-FILTER.md): a directory answer
+    // pages nine at a time, so narrowing meant a new
+    // grid ask. FILTER takes the free band between
+    // the rows and the footer, narrows the answer
+    // locally by the displayed "NAME (n members)"
+    // row, stands while the reply is out, and clears
+    // on a new search and wherever the view closes.
+    check("group filter matches the displayed row, blank is identity, order kept") {
+        val ids = (1..5).map {
+            UUID.fromString("23232323-2323-2323-2323-2323232323%02d".format(it))
+        }
+        val results = listOf(
+            DirGroupResult(ids[0], "Builders Guild", 42, 1f),
+            DirGroupResult(ids[1], "Builders Social", 1, 2f),
+            DirGroupResult(ids[2], "", 7, 3f),
+            DirGroupResult(ids[3], "Sailors Guild", 42, 4f),
+            DirGroupResult(ids[4], "Harbor Lights", 9, 5f),
+        )
+        groupSearchFilter(results, "") == results &&
+            groupSearchFilter(results, "  ") == results &&
+            groupSearchFilter(results, "builders").map { it.groupId } == listOf(ids[0], ids[1]) &&
+            groupSearchFilter(results, " GUILD ").map { it.groupId } == listOf(ids[0], ids[3]) &&
+            groupSearchFilter(results, "42 members").map { it.groupId } == listOf(ids[0], ids[3]) &&
+            groupSearchFilter(results, "(1 member)").map { it.groupId } == listOf(ids[1]) &&
+            groupSearchFilter(results, "unnamed").map { it.groupId } == listOf(ids[2]) &&
+            groupSearchFilter(results, "2323").isEmpty() &&
+            groupSearchFilter(results, "nowhere").isEmpty()
+    }
+    check("group filter tap toggles, DONE trims and caps, status words") {
+        groupSearchFilterTap("") == GroupSearchFilterTap.OpenKeyboard &&
+            groupSearchFilterTap("guild") == GroupSearchFilterTap.Clear &&
+            groupSearchFilterApply("  guild  ") == "guild" &&
+            groupSearchFilterApply("   ") == "" &&
+            groupSearchFilterApply("x".repeat(80)).length == GROUP_SEARCH_FILTER_MAX_LENGTH &&
+            GROUP_SEARCH_FILTER_MAX_LENGTH == 63 &&
+            groupSearchFilterStatus("guild", 2, 20) == "FILTER \"guild\": 2 OF 20" &&
+            groupSearchFilterStatus("", 20, 20) == ""
+    }
+    check("FILTER takes the free band, nothing else moves") {
+        val filter = GroupSearchPanelLayout.filterButton
+        filter == PanelRect(0.0469f, 0.6641f, 0.9062f, 0.0859f) &&
+            GroupSearchPanelLayout.hitAt(0.5f, 0.71f) == GroupSearchPanelHit.Filter &&
+            GroupSearchPanelLayout.hitAt(0.5f, 0.12f) == GroupSearchPanelHit.Row(0) &&
+            GroupSearchPanelLayout.hitAt(0.16f, 0.81f) == GroupSearchPanelHit.Prev &&
+            GroupSearchPanelLayout.hitAt(0.5f, 0.81f) == GroupSearchPanelHit.Back &&
+            GroupSearchPanelLayout.hitAt(0.84f, 0.81f) == GroupSearchPanelHit.Next &&
+            GroupSearchPanelLayout.hitAt(0.5f, 0.03f) == null &&
+            GroupSearchPanelLayout.hitAt(0.5f, 0.95f) == null
+    }
+    check("the group filter keyboard field is zero-rect and labelled FILTER") {
+        LoginFormLayout.rect(LoginFormField.GROUP_SEARCH_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.GROUP_SEARCH_FILTER !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.GROUP_SEARCH_FILTER) == "FILTER"
+    }
+    check("filtered group results page the matches, a tap lands on the match shown") {
+        val ids = (1..20).map {
+            UUID.fromString("45454545-4545-4545-4545-4545454545%02d".format(it))
+        }
+        val results = (1..20).map { i ->
+            DirGroupResult(
+                ids[i - 1], if (i % 2 == 1) "Guild$i" else "Harbor$i", i, i.toFloat(),
+            )
+        }
+        val matched = groupSearchFilter(results, "guild")
+        val page0 = groupSearchPageRows(matched, 0)
+        val page1 = groupSearchPageRows(matched, 1)
+        matched.size == 10 &&
+            groupSearchPageCount(matched) == 2 &&
+            page0.size == 9 && page0[0].groupId == ids[0] && page0[8].groupId == ids[16] &&
+            page1.size == 1 && page1[0].groupId == ids[18] &&
+            groupSearchPageRows(matched, 99).map { it.groupId } == page1.map { it.groupId }
+    }
+    check("the filtered group title counts matches, unfiltered shape stands") {
+        groupSearchTitle(0, 1) == "SEARCH GROUPS" &&
+            groupSearchTitle(1, 3) == "SEARCH GROUPS (2/3)" &&
+            groupSearchTitle(0, 1, "guild", 2, 20) == "SEARCH GROUPS (2/20)" &&
+            groupSearchTitle(1, 2, "guild", 10, 20) == "SEARCH GROUPS (10/20) (2/2)" &&
+            groupSearchTitle(0, 1, "nowhere", 0, 20) == "SEARCH GROUPS (0/20)" &&
+            GroupSearchPanelState().filterQuery == "" &&
+            GroupSearchPanelState().matchedCount == 0 &&
+            GroupSearchPanelState().listedCount == 0
+    }
+    check("NO MATCHES draws in the list, FILTER lit, the grid's empty line stands unfiltered") {
+        val id = UUID.fromString("67676767-6767-6767-6767-676767676701")
+        val noMatch = renderGroupSearchPanelPixels(
+            GroupSearchPanelState(
+                rows = emptyList(), filterQuery = "nowhere", matchedCount = 0, listedCount = 1,
+            ), 1024, 512,
+        )
+        val unfilteredEmpty = renderGroupSearchPanelPixels(GroupSearchPanelState(), 1024, 512)
+        val match = renderGroupSearchPanelPixels(
+            GroupSearchPanelState(
+                rows = listOf(GroupSearchRow(id, "Builders Guild", 42)),
+                filterQuery = "guild", matchedCount = 1, listedCount = 1,
+            ), 1024, 512,
+        )
+        !noMatch.contentEquals(unfilteredEmpty) &&
+            !match.contentEquals(unfilteredEmpty) &&
+            !match.contentEquals(noMatch)
+    }
+    check("the transient row marks are never haystacks, the join target is the match shown") {
+        val ids = (1..3).map {
+            UUID.fromString("89898989-8989-8989-8989-8989898989%02d".format(it))
+        }
+        val results = listOf(
+            DirGroupResult(ids[0], "Builders Guild", 42, 1f),
+            DirGroupResult(ids[1], "Harbor Lights", 9, 2f),
+            DirGroupResult(ids[2], "Sailors Guild", 7, 3f),
+        )
+        val matched = groupSearchFilter(results, "guild")
+        groupSearchFilter(results, "(member)").isEmpty() &&
+            groupSearchFilter(results, "(join?)").isEmpty() &&
+            groupSearchFilter(results, "(joining)").isEmpty() &&
+            matched.map { it.groupId } == listOf(ids[0], ids[2]) &&
+            groupSearchPageRows(matched, 0)[1].groupId == ids[2] &&
+            results.firstOrNull { it.groupId == ids[1] }?.groupName == "Harbor Lights"
     }
 
 

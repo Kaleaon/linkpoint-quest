@@ -789,6 +789,17 @@ enum class LoginFormField {
      * never from a form tap.
      */
     EVENT_SEARCH_FILTER,
+
+    /**
+     * The group-search filter (M6, step 236 —
+     * docs/M6-GROUP-SEARCH-FILTER.md) — the VR keyboard's
+     * field when it types the row-text query
+     * narrowing the group-search results. Same
+     * discipline as EVENT_SEARCH_FILTER: no form
+     * rect, opened from the group-search view,
+     * never from a form tap.
+     */
+    GROUP_SEARCH_FILTER,
 }
 
 /** A hover in panel UV (u left → right, v top → bottom), or null when no hand hovers. */
@@ -952,6 +963,7 @@ object LoginFormLayout {
         LoginFormField.RADAR_FILTER -> "FILTER"
         LoginFormField.PLACE_SEARCH_FILTER -> "FILTER"
         LoginFormField.EVENT_SEARCH_FILTER -> "FILTER"
+        LoginFormField.GROUP_SEARCH_FILTER -> "FILTER"
     }
 
     /**
@@ -1017,6 +1029,7 @@ object LoginFormLayout {
                 it != LoginFormField.RADAR_FILTER &&
                 it != LoginFormField.PLACE_SEARCH_FILTER &&
                 it != LoginFormField.EVENT_SEARCH_FILTER &&
+                it != LoginFormField.GROUP_SEARCH_FILTER &&
                 it != LoginFormField.PAY_AMOUNT &&
                 it != LoginFormField.PAY_MEMO &&
                 it != LoginFormField.GROUP_PAY_AMOUNT &&
@@ -1324,6 +1337,11 @@ object LoginFormLayout {
         // keyboard opens on it from the
         // event-search view, M6 step 235).
         LoginFormField.EVENT_SEARCH_FILTER -> PanelRect(0f, 0f, 0f, 0f)
+        // GROUP SEARCH FILTER has no form rect
+        // either — same discipline as CHAT (the
+        // keyboard opens on it from the
+        // group-search view, M6 step 236).
+        LoginFormField.GROUP_SEARCH_FILTER -> PanelRect(0f, 0f, 0f, 0f)
     }
 
     /**

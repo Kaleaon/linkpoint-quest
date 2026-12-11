@@ -40,7 +40,11 @@ import kotlin.math.max
  * <name>") leaves the row standing to retry. The empty
  * states are the search's own: "SEARCHING..." while the
  * reply is out, "NO GROUPS FOUND" when the grid
- * answered with none.
+ * answered with none. The list filters locally (step
+ * 236 — docs/M6-GROUP-SEARCH-FILTER.md): FILTER takes the free
+ * band between the rows and the footer, narrows the
+ * grid's answer by the displayed row, and never re-asks
+ * the grid.
  *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
@@ -71,6 +75,12 @@ data class GroupSearchPanelState(
     val statusError: Boolean = false,
     /** True while the grid's answer to the search is out — the rows area reads "SEARCHING...". */
     val searching: Boolean = false,
+    /** The standing filter query (step 236) — blank is no filter; lit FILTER while it stands. */
+    val filterQuery: String = "",
+    /** How many results the filter matched (step 236) — the title's count numerator. */
+    val matchedCount: Int = 0,
+    /** How many results the grid answered (step 236) — the title's count denominator. */
+    val listedCount: Int = 0,
 )
 
 /** One hit of the group-search list — a result row (by visible index) or a footer button. */
@@ -83,6 +93,8 @@ sealed interface GroupSearchPanelHit {
     object Next : GroupSearchPanelHit
     /** BACK — returns to the membership list. */
     object Back : GroupSearchPanelHit
+    /** FILTER — keyboard for a row-text query, or clear the standing one (step 236). */
+    object Filter : GroupSearchPanelHit
 }
 
 /**
@@ -102,6 +114,13 @@ object GroupSearchPanelLayout {
     val backButton = ImPanelLayout.backButton
     /** NEXT — right of BACK in the footer band, the form's button rect. */
     val nextButton = PanelRect(0.7188f, 0.7656f, 0.2344f, 0.0859f)
+    /**
+     * FILTER — the list's filter (step 236), full width
+     * in the free band between the rows (ending y 300)
+     * and the footer (starting y 392): nothing else
+     * draws there while the list shows.
+     */
+    val filterButton = PanelRect(0.0469f, 0.6641f, 0.9062f, 0.0859f)
 
     /**
      * The list hit at a click's UV, or null when the click
@@ -111,6 +130,7 @@ object GroupSearchPanelLayout {
      */
     fun hitAt(u: Float, v: Float): GroupSearchPanelHit? {
         if (!u.isFinite() || !v.isFinite()) return null
+        if (filterButton.contains(u, v)) return GroupSearchPanelHit.Filter
         if (backButton.contains(u, v)) return GroupSearchPanelHit.Back
         if (prevButton.contains(u, v)) return GroupSearchPanelHit.Prev
         if (nextButton.contains(u, v)) return GroupSearchPanelHit.Next
@@ -159,11 +179,10 @@ fun renderGroupSearchPanelPixels(
     // Title, centred — with the page when there is more
     // than one, because the status line belongs to the
     // join result, not the paging.
-    val title = if (state.pageCount > 1) {
-        "SEARCH GROUPS (${state.page + 1}/${state.pageCount})"
-    } else {
-        "SEARCH GROUPS"
-    }
+    val title = groupSearchTitle(
+        state.page, state.pageCount,
+        state.filterQuery, state.matchedCount, state.listedCount,
+    )
     val maxTitleChars = max(1, width / (6 * titleScale))
     drawTextCentred(
         pixels, width, height, title.take(maxTitleChars), titleScale,
@@ -186,8 +205,17 @@ fun renderGroupSearchPanelPixels(
             lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
         )
     } else if (state.rows.isEmpty()) {
+        // An empty match reads NO MATCHES (step
+        // 236), never the grid's NO GROUPS FOUND:
+        // the grid answered, the filter narrowed
+        // it to nothing.
+        val empty = if (state.filterQuery.isNotBlank() && state.listedCount > 0) {
+            "NO MATCHES"
+        } else {
+            "NO GROUPS FOUND"
+        }
         drawTextCentred(
-            pixels, width, height, "NO GROUPS FOUND", lineScale,
+            pixels, width, height, empty, lineScale,
             lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
         )
     } else {
@@ -216,7 +244,7 @@ fun renderGroupSearchPanelPixels(
     // end draws dimmed ([BUTTON_FILL_BUSY], the offer
     // view's dimmed-button idiom); a hovered live button
     // wears the hover fill + outline.
-    fun drawFooterButton(rect: PanelRect, label: String, dimmed: Boolean) {
+    fun drawFooterButton(rect: PanelRect, label: String, dimmed: Boolean, lit: Boolean = false) {
         val (bx, by, bw, bh) = intArrayOf(
             (rect.x * width).toInt(),
             (rect.y * height).toInt(),
@@ -226,7 +254,7 @@ fun renderGroupSearchPanelPixels(
         val hovered = !dimmed && state.hover?.let { rect.contains(it.u, it.v) } ?: false
         val fill = when {
             dimmed -> BUTTON_FILL_BUSY
-            hovered -> BUTTON_FILL_HOVER
+            hovered || lit -> BUTTON_FILL_HOVER
             else -> BUTTON_FILL
         }
         fillRect(pixels, width, height, bx, by, bw, bh, fill)
@@ -236,6 +264,13 @@ fun renderGroupSearchPanelPixels(
         val labelY = by + (bh - 7 * valueScale) / 2
         drawTextCentred(pixels, width, height, label, valueScale, bx + bw / 2, labelY, BUTTON_TEXT)
     }
+    // FILTER in the free band (step 236), lit
+    // while a query stands — the hover fill held
+    // on, the other filters' idiom.
+    drawFooterButton(
+        GroupSearchPanelLayout.filterButton, "FILTER", false,
+        lit = state.filterQuery.isNotBlank(),
+    )
     drawFooterButton(GroupSearchPanelLayout.prevButton, "PREV", state.page <= 0)
     drawFooterButton(GroupSearchPanelLayout.backButton, "BACK", false)
     drawFooterButton(GroupSearchPanelLayout.nextButton, "NEXT", state.page >= state.pageCount - 1)

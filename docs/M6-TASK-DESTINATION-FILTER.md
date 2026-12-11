@@ -125,21 +125,16 @@ earlier geometry check broke — the shared hit
 test did not change. UNVERIFIED-ON-DEVICE until
 a real Quest runs it.
 
-Next: the task destination picker now filters
-and pages. The remaining unfiltered paging
-pickers sharing the move-folder shape are the
-notice-attachment picker (step 62) and the
-profile / first-life picture pickers — but
-they navigate into folders (a sub-visit: a row
-tap opens a folder inside the picker rather
-than finishing), so their query-stands/clears
-reasoning differs from the no-sub-visit folder
-pickers and wants surveying before filtering
-them: does the query stand across descending
-into a folder (and narrow each folder's
-entries), clear on descent, or stand only
-within the folder it was typed in — and what
-does BACK do to it on the way back up? Still
-owed: first run on a Quest; the Asset
-Blacklist, per-account and persisted, only if
-Joe wants it.
+Next: the notice-attachment picker this doc
+named landed as step 229
+(docs/M6-GROUP-NOTICE-ATTACH-FILTER.md) —
+FILTER in the same free band, riding the same
+`showFilter` gate behind its own wrapper, the
+picture modes staying exact; its sub-visit
+rule is query-narrows-current-folder, clearing
+on descent. The profile / first-life picture
+pickers navigate into folders too and want
+the same survey before filtering. Still owed:
+first run on a Quest; the Asset Blacklist,
+per-account and persisted, only if Joe wants
+it.

@@ -631,6 +631,162 @@ fun taskCopyPick(item: TaskInventoryItem, inventoryRootId: UUID?): TaskCopyPick 
 fun taskCopyFolders(inventory: VrInventory): List<MoveFolderRow> =
     copyFolders(inventory)
 
+/** The longest task-destination-filter query the keyboard takes (step 228 — docs/M6-TASK-DESTINATION-FILTER.md): the longest entry name, the copy-folder filter's cap. */
+const val TASK_DESTINATION_FILTER_MAX_LENGTH: Int = 63
+
+/**
+ * The destination rows narrowed to [query] (step
+ * 228): the task move/copy destination picker
+ * already pages nine rows a page (step 200) but
+ * had no filter, so finding one folder among many
+ * meant paging through all of it. A blank query
+ * is the identity — the whole list, the sorted
+ * order untouched, the root included exactly as
+ * [taskCopyFolders] listed it. Otherwise the
+ * query is trimmed and matched case-insensitively
+ * as a substring of exactly what the row
+ * displays: the label — the name, with the parent
+ * riding a shared name ("NAME — in PARENT", so
+ * "in parent" narrows too) and the root reading
+ * "INVENTORY". The folder id is never a haystack.
+ * Order preserved. Purely local: no wire, no
+ * re-fetch.
+ */
+fun taskDestinationFilter(
+    rows: List<MoveFolderRow>,
+    query: String,
+): List<MoveFolderRow> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return rows
+    return rows.filter { row -> row.label.contains(needle, ignoreCase = true) }
+}
+
+/** What a tap on the FILTER button means (step 228). */
+sealed interface TaskDestinationFilterTap {
+    /** No query stands — open the keyboard for one. */
+    object OpenKeyboard : TaskDestinationFilterTap
+    /** A query stands — the tap clears it, the arms' toggle shape: a lit FILTER tapped again stands down. */
+    object Clear : TaskDestinationFilterTap
+}
+
+/**
+ * One FILTER tap, gated (step 228): with no query
+ * standing the keyboard opens (draft blank); with
+ * one standing the tap clears it and the whole
+ * list returns — the arms' toggle, so clearing
+ * never means backspacing a query away. DONE on
+ * the keyboard with a blank draft clears the same
+ * way ([taskDestinationFilterApply]).
+ */
+fun taskDestinationFilterTap(query: String): TaskDestinationFilterTap =
+    if (query.isBlank()) TaskDestinationFilterTap.OpenKeyboard
+    else TaskDestinationFilterTap.Clear
+
+/**
+ * The query a keyboard DONE applies (step 228):
+ * the draft trimmed, capped at
+ * [TASK_DESTINATION_FILTER_MAX_LENGTH] — a blank
+ * draft applies blank, which is the clear.
+ */
+fun taskDestinationFilterApply(draft: String): String =
+    draft.trim().take(TASK_DESTINATION_FILTER_MAX_LENGTH)
+
+/**
+ * The status line when a filter applies (step
+ * 228) — the query and the match count against
+ * the whole listed list; a blank query (the
+ * clear) reads empty.
+ */
+fun taskDestinationFilterStatus(query: String, matched: Int, total: Int): String =
+    if (query.isBlank()) "" else "FILTER \"$query\": $matched OF $total"
+
+/**
+ * The task destination picker's title: [base]
+ * ("MOVE TO" while a move pick stands, "COPY TO"
+ * otherwise — the pending verb titles the one
+ * picker, steps 200/202), with its page when
+ * there is more than one — the step-200 shape.
+ * Filtered (step 228), the count is matches
+ * against the listed list — "(3/40)", even at
+ * zero matches — before the page, so a filtered
+ * list never reads as the whole picker, whichever
+ * verb stands. The counts' longest realistic
+ * form, "(255/255) (29/29)", is 18 chars after
+ * either base, inside the title's 42-character
+ * clip at 1024 wide. The renderer calls the
+ * shared [moveFolderTitle] with a blank query
+ * for every mode but the move, copy and task
+ * destination pickers, so their titles stay
+ * exact.
+ */
+fun taskDestinationTitle(
+    base: String,
+    page: Int,
+    pageCount: Int,
+    filterQuery: String = "",
+    matchedCount: Int = 0,
+    listedCount: Int = 0,
+): String = moveFolderTitle(base, page, pageCount, filterQuery, matchedCount, listedCount)
+
+/** One hit of the task destination picker with its filter — a folder row (by visible index), FILTER, or a footer button (step 228). */
+sealed interface TaskDestinationFilterHit {
+    /** A tap on the [index]-th visible folder row — sends the picked contents item there, by the pending verb. */
+    data class FolderRow(val index: Int) : TaskDestinationFilterHit
+    /** PREV — one page back (a no-op on the first page). */
+    object Prev : TaskDestinationFilterHit
+    /** NEXT — one page forward (a no-op on the last page). */
+    object Next : TaskDestinationFilterHit
+    /** BACK — closes the picker back to the contents view. */
+    object Back : TaskDestinationFilterHit
+    /** FILTER — opens the keyboard for a query, or clears the standing one (M6, step 228). */
+    object Filter : TaskDestinationFilterHit
+}
+
+/**
+ * The task destination picker's own hit test
+ * (step 228) — the shared-renderer trap avoided
+ * by construction: the rows and footer are shared
+ * with the move, copy, notice-attachment and
+ * picture pickers, but FILTER is this picker's
+ * own here, so [MoveFolderPanelLayout.hitAt] and
+ * [MoveFolderHit] stay untouched and the
+ * notice-attachment / picture pickers keep their
+ * exact hits (the free band stays no-hit for
+ * them). Here the FILTER rect is checked first
+ * and every other hit maps from the shared test,
+ * so the lists still can never drift.
+ */
+object TaskDestinationFilterPanelLayout {
+    /**
+     * FILTER — full width in the free band between
+     * the rows and the footer (M6, step 228): the
+     * rows end at y 0.586 and the footer sits at
+     * y 0.7656, so the band at y 0.6641..0.75 sits
+     * in the gap with room either side, wholly
+     * free before this step.
+     */
+    val filterButton = PanelRect(0.0469f, 0.6641f, 0.9062f, 0.0859f)
+
+    /**
+     * The picker hit at a click's UV, or null when
+     * the click lands on no hit (title, gaps,
+     * status line). A non-finite UV is no hit,
+     * never a crash — the shared test's rule,
+     * kept here before the FILTER check.
+     */
+    fun hitAt(u: Float, v: Float): TaskDestinationFilterHit? {
+        if (!u.isFinite() || !v.isFinite()) return null
+        if (filterButton.contains(u, v)) return TaskDestinationFilterHit.Filter
+        return when (val hit = MoveFolderPanelLayout.hitAt(u, v)) {
+            null -> null
+            MoveFolderHit.Back -> TaskDestinationFilterHit.Back
+            MoveFolderHit.Prev -> TaskDestinationFilterHit.Prev
+            MoveFolderHit.Next -> TaskDestinationFilterHit.Next
+            is MoveFolderHit.FolderRow -> TaskDestinationFilterHit.FolderRow(hit.index)
+        }
+    }
+}
+
 /**
  * Whether [item] may be moved out of the object into the
  * wearer's inventory (step 202 — docs/M6-TASK-MOVE.md):

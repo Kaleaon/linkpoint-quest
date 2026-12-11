@@ -494,6 +494,14 @@ import app.linkpoint.quest.xr.taskContentsPageCount
 import app.linkpoint.quest.xr.taskCopyStatus
 import app.linkpoint.quest.xr.TaskCopyPick
 import app.linkpoint.quest.xr.taskCopyFolders
+import app.linkpoint.quest.xr.TASK_DESTINATION_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.TaskDestinationFilterHit
+import app.linkpoint.quest.xr.TaskDestinationFilterPanelLayout
+import app.linkpoint.quest.xr.TaskDestinationFilterTap
+import app.linkpoint.quest.xr.taskDestinationFilter
+import app.linkpoint.quest.xr.taskDestinationFilterApply
+import app.linkpoint.quest.xr.taskDestinationFilterStatus
+import app.linkpoint.quest.xr.taskDestinationFilterTap
 import app.linkpoint.quest.xr.taskCopyPick
 import app.linkpoint.quest.xr.taskMoveStatus
 import app.linkpoint.quest.xr.TaskMovePick
@@ -3666,6 +3674,25 @@ class QuestVrActivity : Activity() {
     /** The contents-copy picker's status line (step 200) — loop-thread only, like the view flags above. */
     private var taskCopyFolderStatus: String = ""
     private var taskCopyFolderStatusError: Boolean = false
+
+    /**
+     * The task destination filter query standing
+     * (step 228) — blank is no filter. Cleared on
+     * picker open / BACK out of the picker / the
+     * successful move or copy / panel close /
+     * fresh login / every path that closes the
+     * picker, all through
+     * [clearTaskDestinationFilter]; STANDS across
+     * a refused send (the picker has no sub-visit
+     * — a row tap sends and closes, a refusal
+     * leaves it open on the narrowed list, either
+     * verb), page clamped. Draft + cursor on
+     * TASK_DESTINATION_FILTER.
+     * [taskCopyFolderPage] pages the matches.
+     */
+    private var taskDestinationFilterQuery: String = ""
+    private var taskDestinationFilterDraft: String = ""
+    private var taskDestinationFilterCursor: Int = 0
 
     /** The last contents-copy picker pixels + the state they were rendered from (step 200) — loop-thread only, the contents cache's picker half. */
     private var lastTaskCopyFolderPixels: ByteArray? = null
@@ -7174,6 +7201,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.GIVE_RECIPIENT_FILTER -> giveRecipientFilterDraft
                     LoginFormField.MOVE_FOLDER_FILTER -> moveFolderFilterDraft
                     LoginFormField.COPY_FOLDER_FILTER -> copyFolderFilterDraft
+                    LoginFormField.TASK_DESTINATION_FILTER -> taskDestinationFilterDraft
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteDraft
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameDraft
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerDraft
@@ -7237,6 +7265,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.GIVE_RECIPIENT_FILTER -> giveRecipientFilterCursor
                     LoginFormField.MOVE_FOLDER_FILTER -> moveFolderFilterCursor
                     LoginFormField.COPY_FOLDER_FILTER -> copyFolderFilterCursor
+                    LoginFormField.TASK_DESTINATION_FILTER -> taskDestinationFilterCursor
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteCursor
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameCursor
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerCursor
@@ -9140,8 +9169,9 @@ class QuestVrActivity : Activity() {
             // Filter narrows before paging (step 227),
             // page clamped against the live list and
             // written back. showFilter is set here and
-            // in the move picker alone — the task /
-            // notice / picture modes sharing this state
+            // in the move and task destination pickers
+            // alone — the notice / picture modes
+            // sharing this state
             // never set it, so their pixels stay exact.
             // The item's own folder stays listed
             // whenever its label matches.
@@ -9185,8 +9215,9 @@ class QuestVrActivity : Activity() {
             // Filter narrows before paging (step 226),
             // page clamped against the live list and
             // written back. showFilter is set here and
-            // in the copy picker (step 227) alone — the
-            // task / notice / picture modes sharing this
+            // in the copy (step 227) and task
+            // destination (step 228) pickers alone —
+            // the notice / picture modes sharing this
             // state never set it, so their pixels stay
             // exact.
             val filtered = moveFolderFilter(all, moveFolderFilterQuery)
@@ -9389,8 +9420,16 @@ class QuestVrActivity : Activity() {
             // title reads "COPY TO": the inventory copy
             // picker's shape, the same panel and hit test.
             val all = taskCopyFolders(inventory)
-            val count = moveFolderPageCount(all)
+            // Filter narrows before paging (step 228),
+            // page clamped against the live list and
+            // written back. showFilter is set here and
+            // in the move/copy pickers alone — the
+            // notice / picture modes sharing this state
+            // never set it, so their pixels stay exact.
+            val filtered = taskDestinationFilter(all, taskDestinationFilterQuery)
+            val count = moveFolderPageCount(filtered)
             val page = taskCopyFolderPage.coerceIn(0, count - 1)
+            taskCopyFolderPage = page
             val state = MoveFolderPanelState(
                 // A standing move pick titles the shared
                 // picker "MOVE TO" (step 202): the title is
@@ -9398,12 +9437,16 @@ class QuestVrActivity : Activity() {
                 // sees the item leaves the object before
                 // tapping a folder.
                 title = if (taskMovePending != null) "MOVE TO" else "COPY TO",
-                rows = moveFolderPageRows(all, page),
+                rows = moveFolderPageRows(filtered, page),
                 page = page,
                 pageCount = count,
                 hover = hover,
                 status = taskCopyFolderStatus,
                 statusError = taskCopyFolderStatusError,
+                showFilter = true,
+                filterQuery = taskDestinationFilterQuery,
+                listedCount = all.size,
+                matchedCount = filtered.size,
             )
             val cached = lastTaskCopyFolderPixels
             if (cached != null && lastTaskCopyFolderState == state) return cached
@@ -11585,23 +11628,60 @@ class QuestVrActivity : Activity() {
         // over. The root is a row here, reading "INVENTORY":
         // the destination step 199 always used stays one tap.
         if (taskCopyFolderOpen && keyboardField == null) {
-            when (val hit = MoveFolderPanelLayout.hitAt(click.u, click.v)) {
+            // The hit test is the picker's own wrapper
+            // (`TaskDestinationFilterPanelLayout.hitAt`,
+            // step 228): FILTER is its own rect,
+            // everything else maps from the shared
+            // test untouched, so the notice-attachment
+            // / picture pickers keep their exact hits.
+            when (val hit = TaskDestinationFilterPanelLayout.hitAt(click.u, click.v)) {
                 null -> return
-                MoveFolderHit.Back -> {
+                TaskDestinationFilterHit.Filter -> {
+                    // FILTER (step 228): keyboard for a
+                    // query, or clear the standing one.
+                    when (taskDestinationFilterTap(taskDestinationFilterQuery)) {
+                        TaskDestinationFilterTap.OpenKeyboard -> {
+                            taskDestinationFilterDraft = ""
+                            taskDestinationFilterCursor = 0
+                            this.keyboardField = LoginFormField.TASK_DESTINATION_FILTER
+                            keyboard.reset()
+                            taskCopyFolderStatus = "TYPE FOLDER NAME"
+                            taskCopyFolderStatusError = false
+                        }
+                        TaskDestinationFilterTap.Clear -> {
+                            taskDestinationFilterQuery = ""
+                            taskCopyFolderPage = 0
+                            taskCopyFolderStatus = ""
+                            taskCopyFolderStatusError = false
+                        }
+                    }
+                }
+                TaskDestinationFilterHit.Back -> {
                     taskCopyFolderOpen = false
+                    clearTaskDestinationFilter()
                     taskCopyFolderStatus = ""
                     taskCopyFolderStatusError = false
                 }
-                MoveFolderHit.Prev -> {
+                TaskDestinationFilterHit.Prev -> {
                     taskCopyFolderPage = (taskCopyFolderPage - 1).coerceAtLeast(0)
                 }
-                MoveFolderHit.Next -> {
-                    val rows = taskCopyFolders(inventory)
+                TaskDestinationFilterHit.Next -> {
+                    // NEXT walks the FILTERED pages (step 228).
+                    val rows = taskDestinationFilter(
+                        taskCopyFolders(inventory), taskDestinationFilterQuery,
+                    )
                     taskCopyFolderPage = (taskCopyFolderPage + 1)
                         .coerceAtMost(moveFolderPageCount(rows) - 1)
                 }
-                is MoveFolderHit.FolderRow -> {
-                    val rows = taskCopyFolders(inventory)
+                is TaskDestinationFilterHit.FolderRow -> {
+                    // Resolve against the FILTERED page
+                    // (step 228); picking still sends to
+                    // the picked folder id with the
+                    // pending verb, and a refused send
+                    // leaves the query standing.
+                    val rows = taskDestinationFilter(
+                        taskCopyFolders(inventory), taskDestinationFilterQuery,
+                    )
                     val count = moveFolderPageCount(rows)
                     val page = taskCopyFolderPage.coerceIn(0, count - 1)
                     val row = moveFolderPageRows(rows, page).getOrNull(hit.index) ?: return
@@ -17026,6 +17106,20 @@ class QuestVrActivity : Activity() {
                         )
                         copyFolderStatusError = false
                     }
+                    if (keyboardField == LoginFormField.TASK_DESTINATION_FILTER) {
+                        // DONE applies query (step 228): trimmed,
+                        // blank clears, page 0, status counts.
+                        taskDestinationFilterQuery =
+                            taskDestinationFilterApply(taskDestinationFilterDraft)
+                        taskCopyFolderPage = 0
+                        val all = taskCopyFolders(inventory)
+                        taskCopyFolderStatus = taskDestinationFilterStatus(
+                            taskDestinationFilterQuery,
+                            taskDestinationFilter(all, taskDestinationFilterQuery).size,
+                            all.size,
+                        )
+                        taskCopyFolderStatusError = false
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME ||
                         keyboardField == LoginFormField.AREA_SEARCH_OWNER ||
                         keyboardField == LoginFormField.AREA_SEARCH_DESCRIPTION
@@ -17834,6 +17928,16 @@ class QuestVrActivity : Activity() {
                             result.cursor.coerceAtMost(copyFolderFilterDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.TASK_DESTINATION_FILTER) {
+                        val result = applyKeyboardEdit(
+                            taskDestinationFilterDraft, taskDestinationFilterCursor, edit,
+                        ) ?: return
+                        taskDestinationFilterDraft =
+                            result.text.take(TASK_DESTINATION_FILTER_MAX_LENGTH)
+                        taskDestinationFilterCursor =
+                            result.cursor.coerceAtMost(taskDestinationFilterDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME) {
                         // The area-search-name draft is the same, on the
                         // AREA_SEARCH_NAME field (M6 step 143): the edit
@@ -18303,6 +18407,11 @@ class QuestVrActivity : Activity() {
                 // too (M6 step 227): keyboard opens from
                 // the copy-picker view, never a form tap.
                 LoginFormField.COPY_FOLDER_FILTER -> {}
+                // TASK DESTINATION FILTER unreachable
+                // here too (M6 step 228): keyboard opens
+                // from the task destination-picker view,
+                // never a form tap.
+                LoginFormField.TASK_DESTINATION_FILTER -> {}
                 // AREA SEARCH NAME is unreachable here too — the same
                 // zero-rect discipline as CHAT (M6 step 143):
                 // the keyboard opens on it from the area search
@@ -20262,6 +20371,7 @@ class QuestVrActivity : Activity() {
         taskContentsFilterDraft = ""
         taskContentsFilterCursor = 0
         taskCopyFolderOpen = false
+        clearTaskDestinationFilter()
         taskCopyFolderStatus = ""
         taskCopyFolderStatusError = false
         inspectOpen = false
@@ -20390,6 +20500,7 @@ class QuestVrActivity : Activity() {
         taskContentsFilterDraft = ""
         taskContentsFilterCursor = 0
         taskCopyFolderOpen = false
+        clearTaskDestinationFilter()
         taskCopyFolderStatus = ""
         taskCopyFolderStatusError = false
     }
@@ -20419,6 +20530,7 @@ class QuestVrActivity : Activity() {
             }
             is TaskCopyPick.Picked -> {
                 taskCopyPending = pick.item
+                clearTaskDestinationFilter()
                 taskCopyFolderOpen = true
                 taskCopyFolderPage = 0
                 taskCopyFolderStatus = "PICK THE DESTINATION FOLDER"
@@ -20480,6 +20592,7 @@ class QuestVrActivity : Activity() {
         }
         taskCopyPending = null
         taskCopyFolderOpen = false
+        clearTaskDestinationFilter()
         taskCopyFolderStatus = ""
         taskCopyFolderStatusError = false
         taskCopyArmed = false
@@ -20515,6 +20628,7 @@ class QuestVrActivity : Activity() {
             }
             is TaskMovePick.Picked -> {
                 taskMovePending = pick.item
+                clearTaskDestinationFilter()
                 taskCopyFolderOpen = true
                 taskCopyFolderPage = 0
                 taskCopyFolderStatus = "LEAVES THE OBJECT - PICK FOLDER"
@@ -20577,6 +20691,7 @@ class QuestVrActivity : Activity() {
         }
         taskMovePending = null
         taskCopyFolderOpen = false
+        clearTaskDestinationFilter()
         taskCopyFolderStatus = ""
         taskCopyFolderStatusError = false
         taskMoveArmed = false
@@ -26277,6 +26392,22 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * Clears the task destination filter (step
+     * 228): query, draft and cursor together, so
+     * a query never stands while the picker is
+     * closed and a stale draft never reopens.
+     * Called on open, BACK, the successful move
+     * or copy, panel close, fresh login and every
+     * path that closes the picker; a refused send
+     * does not call it.
+     */
+    private fun clearTaskDestinationFilter() {
+        taskDestinationFilterQuery = ""
+        taskDestinationFilterDraft = ""
+        taskDestinationFilterCursor = 0
+    }
+
+    /**
      * Clears the move-folder filter (step 226):
      * query, draft and cursor together, so a query
      * never stands while the picker is closed and
@@ -27315,6 +27446,7 @@ class QuestVrActivity : Activity() {
         // the panel shows the contents with the copy still
         // armed and a row tap reopens the picker.
         taskCopyFolderOpen = false
+        clearTaskDestinationFilter()
         taskCopyFolderStatus = ""
         // The give-recipient picker goes with it too (M6
         // step 45) — the move picker's shape with a "GIVE
@@ -29562,6 +29694,8 @@ class QuestVrActivity : Activity() {
                         clearMoveFolderFilter()
                         // Copy-folder filter too (step 227).
                         clearCopyFolderFilter()
+                        // Task destination filter too (step 228).
+                        clearTaskDestinationFilter()
                         titlesStatus = ""
                         titlesStatusError = false
                         titlesListsRequested = emptySet()
@@ -30048,6 +30182,8 @@ class QuestVrActivity : Activity() {
                         clearMoveFolderFilter()
                         // Copy-folder filter too (step 227).
                         clearCopyFolderFilter()
+                        // Task destination filter too (step 228).
+                        clearTaskDestinationFilter()
                         // The resident profile goes with it (M6
                         // step 46): it is a sub-view of the IM
                         // thread view, so it closes with the
@@ -30106,6 +30242,7 @@ class QuestVrActivity : Activity() {
                         taskDeleteArmed = false
                         taskDeletePending = null
                         taskCopyFolderOpen = false
+                        clearTaskDestinationFilter()
                         taskCopyFolderStatus = ""
                         taskCopyFolderStatusError = false
                         // The contents filter goes with it too

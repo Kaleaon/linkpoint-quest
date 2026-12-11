@@ -696,6 +696,18 @@ enum class LoginFormField {
      * form tap.
      */
     COPY_FOLDER_FILTER,
+
+    /**
+     * The task destination filter (M6, step 228 —
+     * docs/M6-TASK-DESTINATION-FILTER.md) — the VR
+     * keyboard's field when it types the
+     * folder-label query narrowing the task
+     * move/copy destination picker. Same
+     * discipline as COPY_FOLDER_FILTER: no form
+     * rect, opened from the destination-picker
+     * view, never from a form tap.
+     */
+    TASK_DESTINATION_FILTER,
 }
 
 /** A hover in panel UV (u left → right, v top → bottom), or null when no hand hovers. */
@@ -851,6 +863,7 @@ object LoginFormLayout {
         LoginFormField.GIVE_RECIPIENT_FILTER -> "FILTER"
         LoginFormField.MOVE_FOLDER_FILTER -> "FILTER"
         LoginFormField.COPY_FOLDER_FILTER -> "FILTER"
+        LoginFormField.TASK_DESTINATION_FILTER -> "FILTER"
     }
 
     /**
@@ -908,6 +921,7 @@ object LoginFormLayout {
                 it != LoginFormField.GIVE_RECIPIENT_FILTER &&
                 it != LoginFormField.MOVE_FOLDER_FILTER &&
                 it != LoginFormField.COPY_FOLDER_FILTER &&
+                it != LoginFormField.TASK_DESTINATION_FILTER &&
                 it != LoginFormField.PAY_AMOUNT &&
                 it != LoginFormField.PAY_MEMO &&
                 it != LoginFormField.GROUP_PAY_AMOUNT &&
@@ -1177,6 +1191,11 @@ object LoginFormLayout {
         // keyboard opens on it from the copy-picker
         // view, M6 step 227).
         LoginFormField.COPY_FOLDER_FILTER -> PanelRect(0f, 0f, 0f, 0f)
+        // TASK DESTINATION FILTER has no form rect
+        // either — same discipline as CHAT (the
+        // keyboard opens on it from the task
+        // destination-picker view, M6 step 228).
+        LoginFormField.TASK_DESTINATION_FILTER -> PanelRect(0f, 0f, 0f, 0f)
     }
 
     /**

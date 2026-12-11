@@ -47,8 +47,8 @@ import kotlin.math.max
  * notice-attachment and profile / first-life
  * picture pickers, so the filter is gated:
  * [MoveFolderPanelState.showFilter] defaults off
- * and only the inventory move and copy pickers
- * set it — every other mode's pixels stay exact
+ * and only the inventory move, copy and task
+ * destination pickers set it — every other mode's pixels stay exact
  * — and the move picker wraps the shared hit test
  * in its own [MoveFolderFilterPanelLayout] /
  * [MoveFolderFilterHit], checking its own FILTER
@@ -100,9 +100,10 @@ data class MoveFolderPanelState(
     /**
      * Whether FILTER draws at all (step 226 —
      * docs/M6-MOVE-FOLDER-FILTER.md; copy picker
-     * step 227): default off, set only by the
-     * inventory move and copy pickers, so the
-     * task / notice-attachment / picture modes
+     * step 227, task destination step 228):
+     * default off, set only by the inventory
+     * move, copy and task destination pickers,
+     * so the notice-attachment / picture modes
      * sharing this state keep their
      * exact pixels — no FILTER, no title counts,
      * [emptyText] unchanged — whatever the fields
@@ -111,7 +112,8 @@ data class MoveFolderPanelState(
     val showFilter: Boolean = false,
     /**
      * The folder filter query standing (step 226
-     * move, step 227 copy): blank is no filter. Non-blank (and
+     * move, step 227 copy, step 228 task): blank
+     * is no filter. Non-blank (and
      * [showFilter] on), [rows] is one page of the
      * [matchedCount] matches against the
      * [listedCount]-row listed list, FILTER draws
@@ -396,7 +398,7 @@ fun renderMoveFolderPanelPixels(
     val maxChars = max(1, lw / (6 * lineScale))
     if (state.rows.isEmpty()) {
         // No rows: an empty folder-filter match reads
-        // "NO MATCHES" (step 226/227) — never the mode's
+        // "NO MATCHES" (step 226/227/228) — never the mode's
         // [emptyText] ("NO FOLDERS YET" stays the
         // no-folders state; a query standing over an
         // emptied list, listedCount 0, still reads
@@ -456,8 +458,9 @@ fun renderMoveFolderPanelPixels(
     // stands, so the wearer sees it without reading
     // the status line; a hovered button wears the
     // hover fill + outline. Gated on showFilter — the
-    // move and copy pickers' alone; the task /
-    // notice-attachment / picture modes draw nothing
+    // move, copy and task destination pickers'
+    // alone; the notice-attachment / picture
+    // modes draw nothing
     // here, pixels exact.
     if (state.showFilter) {
         val (fx, fy, fw, fh) = intArrayOf(

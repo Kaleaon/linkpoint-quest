@@ -870,6 +870,15 @@ import app.linkpoint.quest.xr.isTaskSnapshotItem
 import app.linkpoint.quest.xr.taskCopyStatus
 import app.linkpoint.quest.xr.TaskCopyPick
 import app.linkpoint.quest.xr.taskCopyFolders
+import app.linkpoint.quest.xr.TASK_DESTINATION_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.TaskDestinationFilterHit
+import app.linkpoint.quest.xr.TaskDestinationFilterPanelLayout
+import app.linkpoint.quest.xr.TaskDestinationFilterTap
+import app.linkpoint.quest.xr.taskDestinationFilter
+import app.linkpoint.quest.xr.taskDestinationFilterApply
+import app.linkpoint.quest.xr.taskDestinationFilterStatus
+import app.linkpoint.quest.xr.taskDestinationFilterTap
+import app.linkpoint.quest.xr.taskDestinationTitle
 import app.linkpoint.quest.xr.taskCopyPick
 import app.linkpoint.quest.xr.isTaskSoundItem
 import app.linkpoint.quest.xr.isTaskTextureItem
@@ -48675,6 +48684,208 @@ fun main(args: Array<String>) {
         row.folderId == objects.folderId &&
             row.folderId != clothing.folderId &&
             own.folderId == clothing.folderId &&
+            !list.contentEquals(whole)
+    }
+
+    // --- 282. M6, filter the task move/copy
+    // destination picker by its displayed label,
+    // step 228 (docs/M6-TASK-DESTINATION-
+    // FILTER.md): the picker already paged nine a
+    // page (step 200, one picker titled MOVE TO
+    // or COPY TO by the pending verb) but had no
+    // filter. The row shows the folder label —
+    // the name, the parent riding a shared name,
+    // the root as INVENTORY; the folder id never
+    // is a haystack. Its state + renderer + hit
+    // test are shared with the move, copy,
+    // notice-attachment and picture pickers, so
+    // FILTER rides the showFilter gate (default
+    // off, move + copy + task set it) behind the
+    // task picker's own wrapper and the shared
+    // layout is untouched.
+    check("the task destination filter matches the displayed label, order kept") {
+        val clothing = MoveFolderRow(
+            UUID.fromString("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"), "Clothing",
+        )
+        val clothes = MoveFolderRow(dialogId(2), "Clothes \u2014 in Outfits")
+        val objects = MoveFolderRow(dialogId(3), "Objects")
+        val root = MoveFolderRow(dialogId(4), "INVENTORY")
+        val archived = MoveFolderRow(dialogId(5), "Clothing \u2014 in Archive")
+        val rows = listOf(clothing, clothes, objects, root, archived)
+        taskDestinationFilter(rows, "") == rows &&
+            taskDestinationFilter(rows, "   ") == rows &&
+            taskDestinationFilter(rows, "cloth") == listOf(clothing, clothes, archived) &&
+            taskDestinationFilter(rows, " CLOTHING ") == listOf(clothing, archived) &&
+            taskDestinationFilter(rows, "in outfits") == listOf(clothes) &&
+            taskDestinationFilter(rows, "inventory") == listOf(root) &&
+            taskDestinationFilter(rows, "aaaaaaaa").isEmpty() &&
+            taskDestinationFilter(rows, "zzz").isEmpty()
+    }
+    check("the task destination FILTER tap toggles clear, and DONE applies trimmed or blank-clears") {
+        taskDestinationFilterTap("") == TaskDestinationFilterTap.OpenKeyboard &&
+            taskDestinationFilterTap("cloth") == TaskDestinationFilterTap.Clear &&
+            taskDestinationFilterApply("  cloth ") == "cloth" &&
+            taskDestinationFilterApply("   ") == "" &&
+            taskDestinationFilterApply("x".repeat(80)).length ==
+                TASK_DESTINATION_FILTER_MAX_LENGTH &&
+            taskDestinationFilterStatus("cloth", 3, 40) == "FILTER \"cloth\": 3 OF 40" &&
+            taskDestinationFilterStatus("", 40, 40) == ""
+    }
+    check("the task destination FILTER holds the free band full width and the shared hit test is untouched") {
+        val filter = TaskDestinationFilterPanelLayout.filterButton
+        filter == PanelRect(0.0469f, 0.6641f, 0.9062f, 0.0859f) &&
+            filter.y >= 0.586f && filter.y + filter.h <= 0.7656f &&
+            TaskDestinationFilterPanelLayout.hitAt(filter.x + filter.w / 2, filter.y + filter.h / 2) ==
+                TaskDestinationFilterHit.Filter &&
+            TaskDestinationFilterPanelLayout.hitAt(0.1641f, 0.7071f) == TaskDestinationFilterHit.Filter &&
+            TaskDestinationFilterPanelLayout.hitAt(0.836f, 0.7071f) == TaskDestinationFilterHit.Filter &&
+            TaskDestinationFilterPanelLayout.hitAt(0.5f, 0.61f) == null &&
+            TaskDestinationFilterPanelLayout.hitAt(0.1641f, 0.8086f) == TaskDestinationFilterHit.Prev &&
+            TaskDestinationFilterPanelLayout.hitAt(0.5f, 0.8086f) == TaskDestinationFilterHit.Back &&
+            TaskDestinationFilterPanelLayout.hitAt(0.836f, 0.8086f) == TaskDestinationFilterHit.Next &&
+            TaskDestinationFilterPanelLayout.hitAt(0.5f, 0.1211f) == TaskDestinationFilterHit.FolderRow(0) &&
+            TaskDestinationFilterPanelLayout.hitAt(Float.NaN, 0.5f) == null &&
+            // The shared-renderer trap, pinned: the
+            // shared notice/picture hit test still
+            // reads the band as no hit, footer and
+            // rows unchanged.
+            MoveFolderPanelLayout.hitAt(0.5f, 0.7071f) == null &&
+            MoveFolderPanelLayout.hitAt(0.1641f, 0.7071f) == null &&
+            MoveFolderPanelLayout.hitAt(0.836f, 0.7071f) == null &&
+            MoveFolderPanelLayout.hitAt(0.5f, 0.8086f) == MoveFolderHit.Back &&
+            MoveFolderPanelLayout.hitAt(0.5f, 0.1211f) == MoveFolderHit.FolderRow(0) &&
+            LoginFormLayout.rect(LoginFormField.TASK_DESTINATION_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.TASK_DESTINATION_FILTER !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.TASK_DESTINATION_FILTER) == "FILTER"
+    }
+    check("filtered task titles carry matches of listed for both verbs, and NO MATCHES is not NO FOLDERS YET") {
+        val noMatches = renderMoveFolderPanelPixels(
+            MoveFolderPanelState(
+                title = "MOVE TO", rows = emptyList(), pageCount = 1, showFilter = true,
+                filterQuery = "zzz", listedCount = 40, matchedCount = 0,
+            ), 1024, 512,
+        )
+        val none = renderMoveFolderPanelPixels(
+            MoveFolderPanelState(title = "MOVE TO", showFilter = true), 1024, 512,
+        )
+        val one = listOf(MoveFolderRow(dialogId(1), "Clothing"))
+        val lit = renderMoveFolderPanelPixels(
+            MoveFolderPanelState(
+                title = "COPY TO", rows = one, pageCount = 1, showFilter = true,
+                filterQuery = "cloth", listedCount = 40, matchedCount = 1,
+            ), 1024, 512,
+        )
+        val unlit = renderMoveFolderPanelPixels(
+            MoveFolderPanelState(
+                title = "COPY TO", rows = one, pageCount = 1, showFilter = true,
+                listedCount = 40, matchedCount = 40,
+            ), 1024, 512,
+        )
+        taskDestinationTitle("MOVE TO", 0, 1, "cloth", 3, 40) == "MOVE TO (3/40)" &&
+            taskDestinationTitle("COPY TO", 0, 1, "cloth", 3, 40) == "COPY TO (3/40)" &&
+            taskDestinationTitle("MOVE TO", 0, 1, "zzz", 0, 40) == "MOVE TO (0/40)" &&
+            taskDestinationTitle("COPY TO", 0, 1, "zzz", 0, 40) == "COPY TO (0/40)" &&
+            taskDestinationTitle("MOVE TO", 28, 29, "a", 255, 255) == "MOVE TO (255/255) (29/29)" &&
+            taskDestinationTitle("COPY TO", 28, 29, "a", 255, 255) == "COPY TO (255/255) (29/29)" &&
+            taskDestinationTitle("MOVE TO", 28, 29, "a", 255, 255).length <= 42 &&
+            taskDestinationTitle("COPY TO", 28, 29, "a", 255, 255).length <= 42 &&
+            taskDestinationTitle("MOVE TO", 1, 3) == "MOVE TO (2/3)" &&
+            taskDestinationTitle("COPY TO", 1, 3) == "COPY TO (2/3)" &&
+            taskDestinationTitle("MOVE TO", 0, 1) == "MOVE TO" &&
+            taskDestinationTitle("COPY TO", 0, 1) == "COPY TO" &&
+            !noMatches.contentEquals(none) &&
+            !lit.contentEquals(unlit)
+    }
+    check("the notice and picture modes draw exact pixels with the filter gated off") {
+        val one = listOf(MoveFolderRow(dialogId(1), "Clothing"))
+        // Notice-attachment shape: the mode's own
+        // empty text stands, never NO MATCHES,
+        // while the gate is off.
+        val emptyPlain = renderMoveFolderPanelPixels(
+            MoveFolderPanelState(
+                title = "ATTACH", rows = emptyList(), pageCount = 1,
+                emptyText = "EMPTY FOLDER",
+            ), 1024, 512,
+        )
+        val emptyGated = renderMoveFolderPanelPixels(
+            MoveFolderPanelState(
+                title = "ATTACH", rows = emptyList(), pageCount = 1,
+                emptyText = "EMPTY FOLDER",
+                filterQuery = "zzz", listedCount = 40, matchedCount = 0,
+            ), 1024, 512,
+        )
+        // Picture-picker shape: a standing query in
+        // the state changes nothing while
+        // showFilter is off — no FILTER, no title
+        // counts.
+        val picturePlain = renderMoveFolderPanelPixels(
+            MoveFolderPanelState(
+                title = "PICTURE", rows = one, pageCount = 1,
+                listedCount = 40, matchedCount = 40,
+            ), 1024, 512,
+        )
+        val pictureGated = renderMoveFolderPanelPixels(
+            MoveFolderPanelState(
+                title = "PICTURE", rows = one, pageCount = 1,
+                filterQuery = "zzz", listedCount = 40, matchedCount = 0,
+            ), 1024, 512,
+        )
+        // And the gate is what draws it: the same
+        // state with showFilter on differs.
+        val taskShown = renderMoveFolderPanelPixels(
+            MoveFolderPanelState(
+                title = "PICTURE", rows = one, pageCount = 1,
+                showFilter = true,
+                filterQuery = "zzz", listedCount = 40, matchedCount = 0,
+            ), 1024, 512,
+        )
+        emptyPlain.contentEquals(emptyGated) &&
+            picturePlain.contentEquals(pictureGated) &&
+            !picturePlain.contentEquals(taskShown) &&
+            taskDestinationTitle("MOVE TO", 1, 3) == "MOVE TO (2/3)"
+    }
+    check("filtered task destination paging and row resolution walk the matches, not the whole list") {
+        val rows = (1..20).map { n ->
+            MoveFolderRow(dialogId(n), if (n <= 14) "Folder $n" else "Archive $n")
+        }
+        val filtered = taskDestinationFilter(rows, "folder")
+        filtered.size == 14 &&
+            moveFolderPageCount(filtered) == 2 &&
+            moveFolderPageCount(rows) == 3 &&
+            moveFolderPageCount(emptyList()) == 1 &&
+            moveFolderPageRows(filtered, 0).first().label == "Folder 1" &&
+            moveFolderPageRows(filtered, 1).map { it.label } ==
+                (10..14).map { "Folder $it" } &&
+            moveFolderPageRows(filtered, 0).getOrNull(1)?.label == "Folder 2" &&
+            moveFolderPageRows(filtered, 99).map { it.label } ==
+                (10..14).map { "Folder $it" } &&
+            moveFolderPageRows(emptyList(), 0).isEmpty()
+    }
+    check("a filtered task destination row sends to its own folder, root included") {
+        val clothing = MoveFolderRow(dialogId(1), "Clothing")
+        val objects = MoveFolderRow(dialogId(2), "Objects")
+        val rows = moveFolderPageRows(taskDestinationFilter(listOf(clothing, objects), "objects"), 0)
+        val row = rows.single()
+        // The root (reading INVENTORY) is a match
+        // like any other: filtering never removes
+        // the destination step 199 copied into.
+        val root = MoveFolderRow(dialogId(3), "INVENTORY")
+        val rootRow = taskDestinationFilter(listOf(clothing, root), "inventory").single()
+        val list = renderMoveFolderPanelPixels(
+            MoveFolderPanelState(
+                title = "MOVE TO", rows = rows, pageCount = 1, showFilter = true,
+                filterQuery = "objects", listedCount = 2, matchedCount = 1,
+            ), 1024, 512,
+        )
+        val whole = renderMoveFolderPanelPixels(
+            MoveFolderPanelState(
+                title = "MOVE TO", rows = listOf(clothing, objects), pageCount = 1, showFilter = true,
+                listedCount = 2, matchedCount = 2,
+            ), 1024, 512,
+        )
+        row.folderId == objects.folderId &&
+            row.folderId != clothing.folderId &&
+            rootRow.folderId == root.folderId &&
             !list.contentEquals(whole)
     }
 

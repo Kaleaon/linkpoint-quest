@@ -1751,6 +1751,18 @@ import app.linkpoint.quest.xr.dialogFilterTap
 import app.linkpoint.quest.xr.dialogFilterTitle
 import app.linkpoint.quest.xr.dialogMessageFilter
 import app.linkpoint.quest.xr.dialogMessageWrapped
+import app.linkpoint.quest.xr.NOTICE_BODY_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.NoticeBodyFilterTap
+import app.linkpoint.quest.xr.noticeBodyFilter
+import app.linkpoint.quest.xr.noticeBodyFilterApply
+import app.linkpoint.quest.xr.noticeBodyFilterStatus
+import app.linkpoint.quest.xr.noticeBodyFilterTap
+import app.linkpoint.quest.xr.noticeBodyFilterTitle
+import app.linkpoint.quest.xr.noticeBodyMaxChars
+import app.linkpoint.quest.xr.noticeBodyPageCount
+import app.linkpoint.quest.xr.noticeBodyPageLines
+import app.linkpoint.quest.xr.noticeBodyTitle
+import app.linkpoint.quest.xr.noticeBodyWrapped
 import app.linkpoint.quest.xr.dialogTextToSend
 import app.linkpoint.quest.xr.questionPermissionWrapped
 import app.linkpoint.quest.xr.renderScriptDialogPanelPixels
@@ -51155,6 +51167,153 @@ fun main(args: Array<String>) {
             ).size == 1024 * 512 * 4
     }
 
+
+    // --- 298. M6, page and filter a group notice's body
+    // by its displayed wrapped lines, step 244
+    // (docs/M6-NOTICE-BODY-FILTER.md). Survey: every
+    // paged list already filters except the group
+    // powers views and the script-question pick, both
+    // passed over (filtering could hide a granted
+    // bit); the notice detail instead cut its body at
+    // five lines with the rest unreachable. Now the
+    // body pages whole, FILTER top-left lit while a
+    // query stands, PREV/NEXT in the footer's free
+    // rects; the query belongs to one notice.
+    check("notice body filter matches wrapped lines, blank is identity, order kept") {
+        val lines = listOf("Red chair for sale", "Blue table", "CHAIR rental terms", "Lamp")
+        noticeBodyFilter(lines, "") == lines &&
+            noticeBodyFilter(lines, "  ") == lines &&
+            noticeBodyFilter(lines, " chair ") == listOf(lines[0], lines[2]) &&
+            noticeBodyFilter(lines, "BLUE") == listOf(lines[1]) &&
+            noticeBodyFilter(lines, "nowhere").isEmpty()
+    }
+    check("notice body filter never matches across a wrap boundary") {
+        val lines = listOf("the red", "chair waits")
+        noticeBodyFilter(lines, "redchair").isEmpty() &&
+            noticeBodyFilter(lines, "red chair").isEmpty() &&
+            noticeBodyFilter(lines, "chair") == listOf(lines[1])
+    }
+    check("notice body filter tap toggles, DONE trims and caps, status words") {
+        noticeBodyFilterTap("") == NoticeBodyFilterTap.OpenKeyboard &&
+            noticeBodyFilterTap("chair") == NoticeBodyFilterTap.Clear &&
+            noticeBodyFilterApply("  chair  ") == "chair" &&
+            noticeBodyFilterApply("   ") == "" &&
+            noticeBodyFilterApply("x".repeat(80)).length == NOTICE_BODY_FILTER_MAX_LENGTH &&
+            NOTICE_BODY_FILTER_MAX_LENGTH == 63 &&
+            noticeBodyFilterStatus("chair", 2, 8) == "FILTER \"chair\": 2 OF 8" &&
+            noticeBodyFilterStatus("", 8, 8) == ""
+    }
+    check("notice body titles count matches, then the page") {
+        noticeBodyTitle(0, 1) == "NOTICE" &&
+            noticeBodyTitle(1, 3) == "NOTICE (2/3)" &&
+            noticeBodyFilterTitle(2, 8, 0, 1) == "NOTICE (2/8)" &&
+            noticeBodyFilterTitle(7, 8, 1, 2) == "NOTICE (7/8) (2/2)" &&
+            noticeBodyFilterTitle(0, 8, 0, 1) == "NOTICE (0/8)"
+    }
+    check("notice detail FILTER top-left, PREV/NEXT footer, no hit collisions") {
+        GroupNoticesDetailLayout.filterButton == PanelRect(0.0469f, 0.0234f, 0.1172f, 0.0625f) &&
+            GroupNoticesDetailLayout.prevButton == GroupNoticesPanelLayout.prevButton &&
+            GroupNoticesDetailLayout.nextButton == GroupNoticesPanelLayout.nextButton &&
+            GroupNoticesDetailLayout.hitAt(0.1055f, 0.0547f) == GroupNoticesDetailHit.Filter &&
+            GroupNoticesDetailLayout.hitAt(0.16f, 0.80f) == GroupNoticesDetailHit.Prev &&
+            GroupNoticesDetailLayout.hitAt(0.83f, 0.80f) == GroupNoticesDetailHit.Next &&
+            GroupNoticesDetailLayout.hitAt(0.5f, 0.80f) == GroupNoticesDetailHit.Back &&
+            GroupNoticesDetailLayout.hitAt(0.26f, 0.67f) == GroupNoticesDetailHit.Accept &&
+            GroupNoticesDetailLayout.hitAt(0.5f, 0.30f) == null
+    }
+    check("NOTICE_BODY_FILTER is a zero-rect FILTER field outside the form") {
+        LoginFormLayout.rect(LoginFormField.NOTICE_BODY_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.NOTICE_BODY_FILTER !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.NOTICE_BODY_FILTER) == "FILTER" &&
+            LoginFormField.NOTICE_BODY_FILTER != LoginFormField.GROUP_NOTICES_FILTER &&
+            LoginFormField.NOTICE_BODY_FILTER != LoginFormField.NOTICE_BODY
+    }
+    check("notice body pages whole past the old five-line cut, composer cut kept") {
+        val body = (1..12).joinToString("\n") { "line $it of the notice" }
+        val wrapped = noticeBodyWrapped(body, 77)
+        wrapped.size == 12 &&
+            noticeBodyPageCount(wrapped) == 3 &&
+            noticeBodyPageLines(wrapped, 0).size == 5 &&
+            noticeBodyPageLines(wrapped, 2) == listOf("line 11 of the notice", "line 12 of the notice") &&
+            noticeBodyPageLines(wrapped, 99) == noticeBodyPageLines(wrapped, 2) &&
+            noticeBodyWrapped("  ", 77) == listOf("-") &&
+            noticeBodyLines(body, 77).size == 5 &&
+            noticeBodyMaxChars(1024, 512) > 0
+    }
+    check("filtered notice body lines page the matches") {
+        val lines = (1..12).map { if (it % 2 == 0) "chair $it" else "table $it" }
+        val matched = noticeBodyFilter(lines, "chair")
+        matched.size == 6 &&
+            noticeBodyPageCount(matched) == 2 &&
+            noticeBodyPageLines(matched, 0).size == 5 &&
+            noticeBodyPageLines(matched, 1) == listOf("chair 12")
+    }
+    check("notice detail render NO MATCHES differs from unfiltered, match and loading") {
+        val entry = GroupNoticeEntry(
+            UUID(0, 2441), UUID(0, 2442), 1767225600L, "Pyn", "Dance",
+            body = "Pick a chair or a table.",
+        )
+        val plain = renderGroupNoticesPanelPixels(
+            GroupNoticesPanelState(mode = GroupNoticesPanelMode.NOTICE, notice = entry),
+            1024, 512,
+        )
+        val match = renderGroupNoticesPanelPixels(
+            GroupNoticesPanelState(
+                mode = GroupNoticesPanelMode.NOTICE, notice = entry,
+                bodyFilterQuery = "chair",
+            ),
+            1024, 512,
+        )
+        val noMatch = renderGroupNoticesPanelPixels(
+            GroupNoticesPanelState(
+                mode = GroupNoticesPanelMode.NOTICE, notice = entry,
+                bodyFilterQuery = "nowhere",
+            ),
+            1024, 512,
+        )
+        val loading = renderGroupNoticesPanelPixels(
+            GroupNoticesPanelState(
+                mode = GroupNoticesPanelMode.NOTICE,
+                notice = entry.copy(body = null),
+                bodyFilterQuery = "nowhere",
+            ),
+            1024, 512,
+        )
+        !match.contentEquals(plain) &&
+            !noMatch.contentEquals(plain) &&
+            !noMatch.contentEquals(match) &&
+            !loading.contentEquals(noMatch)
+    }
+    check("notice FILTER draws lit under a query, PREV dimmed on the first body page") {
+        val body = (1..12).joinToString("\n") { "line $it of the notice" }
+        val entry = GroupNoticeEntry(
+            UUID(0, 2443), UUID(0, 2444), 1767225600L, "Pyn", "Dance", body = body,
+        )
+        val plain = renderGroupNoticesPanelPixels(
+            GroupNoticesPanelState(mode = GroupNoticesPanelMode.NOTICE, notice = entry),
+            1024, 512,
+        )
+        val lit = renderGroupNoticesPanelPixels(
+            GroupNoticesPanelState(
+                mode = GroupNoticesPanelMode.NOTICE, notice = entry,
+                bodyFilterQuery = "line",
+            ),
+            1024, 512,
+        )
+        val page2 = renderGroupNoticesPanelPixels(
+            GroupNoticesPanelState(
+                mode = GroupNoticesPanelMode.NOTICE, notice = entry, bodyPage = 1,
+            ),
+            1024, 512,
+        )
+        val filterOffset = ((0.03f * 512).toInt() * 1024 + (0.055f * 1024).toInt()) * 4
+        val prevOffset = ((0.775f * 512).toInt() * 1024 + (0.055f * 1024).toInt()) * 4
+        !lit.copyOfRange(filterOffset, filterOffset + 4)
+            .contentEquals(plain.copyOfRange(filterOffset, filterOffset + 4)) &&
+            !page2.copyOfRange(prevOffset, prevOffset + 4)
+                .contentEquals(plain.copyOfRange(prevOffset, prevOffset + 4)) &&
+            !page2.contentEquals(plain)
+    }
 
     println()
     if (failed > 0) {

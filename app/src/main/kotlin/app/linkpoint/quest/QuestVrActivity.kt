@@ -1135,6 +1135,15 @@ import app.linkpoint.quest.xr.groupNoticesFilterStatus
 import app.linkpoint.quest.xr.groupNoticesFilterTap
 import app.linkpoint.quest.xr.noticesPageCount
 import app.linkpoint.quest.xr.noticesPageRows
+import app.linkpoint.quest.xr.NOTICE_BODY_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.NoticeBodyFilterTap
+import app.linkpoint.quest.xr.noticeBodyFilter
+import app.linkpoint.quest.xr.noticeBodyFilterApply
+import app.linkpoint.quest.xr.noticeBodyFilterStatus
+import app.linkpoint.quest.xr.noticeBodyFilterTap
+import app.linkpoint.quest.xr.noticeBodyMaxChars
+import app.linkpoint.quest.xr.noticeBodyPageCount
+import app.linkpoint.quest.xr.noticeBodyWrapped
 import app.linkpoint.quest.xr.renderGroupNoticesPanelPixels
 import app.linkpoint.quest.xr.renderGroupNoticeSendPanelPixels
 import app.linkpoint.quest.xr.VrOfferLog
@@ -5769,6 +5778,26 @@ class QuestVrActivity : Activity() {
     private var groupNoticesFilterCursor: Int = 0
 
     /**
+     * The notice-body filter query standing (step
+     * 244) — blank is no filter. It belongs to ONE
+     * notice: STANDS across the keyboard round-trip,
+     * body paging, the attachment answer and the
+     * body landing; CLEARS on BACK to the list, a
+     * fresh notice open, the notice leaving the
+     * store under the detail, the group leaving,
+     * list BACK / fresh list open, chat-panel close
+     * (incl. Exit VR) and fresh login. Distinct from
+     * the list filter above, which stands across the
+     * detail visit. [noticeBodyPage] pages the
+     * wrapped body (the matches while a query
+     * stands). Draft + cursor on NOTICE_BODY_FILTER.
+     */
+    private var noticeBodyFilterQuery: String = ""
+    private var noticeBodyFilterDraft: String = ""
+    private var noticeBodyFilterCursor: Int = 0
+    private var noticeBodyPage: Int = 0
+
+    /**
      * The notice composer, open over the notices list (M6,
      * step 61) — a sub-view of the notices view, like the
      * membership view over the group view: the list stays
@@ -7584,6 +7613,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.GROUP_LOG_FILTER -> groupLogFilterDraft
                     LoginFormField.AREA_SEARCH_FILTER -> areaSearchFilterDraft
                     LoginFormField.DIALOG_FILTER -> dialogFilterDraft
+                    LoginFormField.NOTICE_BODY_FILTER -> noticeBodyFilterDraft
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteDraft
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameDraft
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerDraft
@@ -7664,6 +7694,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.GROUP_LOG_FILTER -> groupLogFilterCursor
                     LoginFormField.AREA_SEARCH_FILTER -> areaSearchFilterCursor
                     LoginFormField.DIALOG_FILTER -> dialogFilterCursor
+                    LoginFormField.NOTICE_BODY_FILTER -> noticeBodyFilterCursor
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteCursor
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameCursor
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerCursor
@@ -8160,6 +8191,7 @@ class QuestVrActivity : Activity() {
                 groupNoticesFilterQuery = ""
                 groupNoticesFilterDraft = ""
                 groupNoticesFilterCursor = 0
+                clearNoticeBodyFilter()
             } else if (noticeComposeOpen) {
                 if (noticeAttachOpen) {
                     // The attachment picker (M6, step 62): the
@@ -8262,6 +8294,27 @@ class QuestVrActivity : Activity() {
                 // the answer is out), and a body that landed
                 // joins the row it belongs to.
                 val openNotice = noticesNoticeId?.let { id -> listed.firstOrNull { it.noticeId == id } }
+                if (noticesNoticeId != null && openNotice == null) {
+                    // The notice left the store under the
+                    // detail (step 244): the body filter
+                    // belonged to it and goes with it, so
+                    // the list fallback starts whole.
+                    clearNoticeBodyFilter()
+                }
+                if (openNotice?.body != null) {
+                    // Body page clamped against the live
+                    // matches and written back (step 244).
+                    val wrapped = noticeBodyWrapped(
+                        openNotice.body,
+                        noticeBodyMaxChars(
+                            panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+                        ),
+                    )
+                    val pages = noticeBodyPageCount(
+                        noticeBodyFilter(wrapped, noticeBodyFilterQuery),
+                    )
+                    noticeBodyPage = noticeBodyPage.coerceIn(0, pages - 1)
+                }
                 val state = if (openNotice != null) {
                     GroupNoticesPanelState(
                         mode = GroupNoticesPanelMode.NOTICE,
@@ -8271,6 +8324,8 @@ class QuestVrActivity : Activity() {
                         status = noticesStatus,
                         statusError = noticesStatusError,
                         attachmentAnswer = groupNotices.attachmentAnswer(openNotice.noticeId),
+                        bodyFilterQuery = noticeBodyFilterQuery,
+                        bodyPage = noticeBodyPage,
                     )
                 } else {
                     GroupNoticesPanelState(
@@ -13246,6 +13301,7 @@ class QuestVrActivity : Activity() {
                 groupNoticesFilterQuery = ""
                 groupNoticesFilterDraft = ""
                 groupNoticesFilterCursor = 0
+                clearNoticeBodyFilter()
             } else if (noticeComposeOpen) {
                 if (noticeAttachOpen) {
                     // The attachment picker (M6, step 62): a
@@ -13404,9 +13460,55 @@ class QuestVrActivity : Activity() {
                     null -> return
                     GroupNoticesDetailHit.Back -> {
                         // BACK to the notice list — the status
-                        // clears with the view.
+                        // clears with the view, and the body
+                        // filter with the notice (step 244);
+                        // the list filter stands.
                         noticesNoticeId = null
                         noticesStatus = ""
+                        clearNoticeBodyFilter()
+                    }
+                    GroupNoticesDetailHit.Filter -> {
+                        // FILTER (step 244): keyboard for a
+                        // body query, or clear the standing
+                        // one (page back to the top).
+                        when (noticeBodyFilterTap(noticeBodyFilterQuery)) {
+                            NoticeBodyFilterTap.OpenKeyboard -> {
+                                noticeBodyFilterDraft = ""
+                                noticeBodyFilterCursor = 0
+                                this.keyboardField = LoginFormField.NOTICE_BODY_FILTER
+                                keyboard.reset()
+                                noticesStatus = "TYPE TEXT"
+                                noticesStatusError = false
+                            }
+                            NoticeBodyFilterTap.Clear -> {
+                                clearNoticeBodyFilter()
+                                noticesStatus = ""
+                                noticesStatusError = false
+                            }
+                        }
+                    }
+                    GroupNoticesDetailHit.Prev -> {
+                        if (noticeBodyPage > 0) noticeBodyPage--
+                    }
+                    GroupNoticesDetailHit.Next -> {
+                        // NEXT walks the FILTERED body pages
+                        // (step 244); a body still out is
+                        // one page, so NEXT is a no-op.
+                        val pages = openNotice?.body?.let { body ->
+                            noticeBodyPageCount(
+                                noticeBodyFilter(
+                                    noticeBodyWrapped(
+                                        body,
+                                        noticeBodyMaxChars(
+                                            (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelWidth,
+                                            (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelHeight,
+                                        ),
+                                    ),
+                                    noticeBodyFilterQuery,
+                                ),
+                            )
+                        } ?: 1
+                        if (noticeBodyPage < pages - 1) noticeBodyPage++
                     }
                     GroupNoticesDetailHit.Accept -> {
                         // ACCEPT (M6, step 58): takes the
@@ -13435,6 +13537,7 @@ class QuestVrActivity : Activity() {
                         groupNoticesFilterQuery = ""
                         groupNoticesFilterDraft = ""
                         groupNoticesFilterCursor = 0
+                        clearNoticeBodyFilter()
                         noticesPage = 0
                     }
                     GroupNoticesPanelHit.Filter -> {
@@ -13496,6 +13599,10 @@ class QuestVrActivity : Activity() {
                         // until the answer lands.
                         noticesNoticeId = row.noticeId
                         noticesStatus = ""
+                        // A fresh notice starts whole
+                        // (step 244): body filter and page
+                        // belonged to the notice before it.
+                        clearNoticeBodyFilter()
                         requestGroupNoticeBody(row)
                     }
                 }
@@ -18100,6 +18207,36 @@ class QuestVrActivity : Activity() {
                         )
                         noticesStatusError = false
                     }
+                    if (keyboardField == LoginFormField.NOTICE_BODY_FILTER) {
+                        // DONE applies query (step 244): trimmed,
+                        // blank clears, page 0, status counts
+                        // against the open notice's wrapped
+                        // body (0 OF 0 while it is still out;
+                        // the title counts once it lands).
+                        noticeBodyFilterQuery =
+                            noticeBodyFilterApply(noticeBodyFilterDraft)
+                        noticeBodyPage = 0
+                        val wrapped = noticesGroupId?.let { groupId ->
+                            noticesNoticeId?.let { id ->
+                                groupNotices.listedNotices(groupId)
+                                    .firstOrNull { it.noticeId == id }
+                            }
+                        }?.body?.let { body ->
+                            noticeBodyWrapped(
+                                body,
+                                noticeBodyMaxChars(
+                                    (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelWidth,
+                                    (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelHeight,
+                                ),
+                            )
+                        } ?: emptyList()
+                        noticesStatus = noticeBodyFilterStatus(
+                            noticeBodyFilterQuery,
+                            noticeBodyFilter(wrapped, noticeBodyFilterQuery).size,
+                            wrapped.size,
+                        )
+                        noticesStatusError = false
+                    }
                     if (keyboardField == LoginFormField.GROUP_MEMBERS_FILTER) {
                         // DONE applies query (step 220): trimmed,
                         // blank clears, page 0, status counts.
@@ -19272,6 +19409,16 @@ class QuestVrActivity : Activity() {
                             result.cursor.coerceAtMost(groupNoticesFilterDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.NOTICE_BODY_FILTER) {
+                        val result = applyKeyboardEdit(
+                            noticeBodyFilterDraft, noticeBodyFilterCursor, edit,
+                        ) ?: return
+                        noticeBodyFilterDraft =
+                            result.text.take(NOTICE_BODY_FILTER_MAX_LENGTH)
+                        noticeBodyFilterCursor =
+                            result.cursor.coerceAtMost(noticeBodyFilterDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.GROUP_MEMBERS_FILTER) {
                         val result = applyKeyboardEdit(
                             groupMembersFilterDraft, groupMembersFilterCursor, edit,
@@ -19959,6 +20106,10 @@ class QuestVrActivity : Activity() {
                 // too (M6 step 219): keyboard opens from
                 // the notices-list view, never a form tap.
                 LoginFormField.GROUP_NOTICES_FILTER -> {}
+                // NOTICE BODY FILTER unreachable here too
+                // (M6 step 244): keyboard opens from the
+                // notice detail, never a form tap.
+                LoginFormField.NOTICE_BODY_FILTER -> {}
                 // GROUP MEMBERS FILTER unreachable here
                 // too (M6 step 220): keyboard opens from
                 // the members-list view, never a form tap.
@@ -23570,6 +23721,7 @@ class QuestVrActivity : Activity() {
         groupNoticesFilterQuery = ""
         groupNoticesFilterDraft = ""
         groupNoticesFilterCursor = 0
+        clearNoticeBodyFilter()
         noticesStatus = ""
         noticesStatusError = false
         groupNoticesOpen = true
@@ -24537,6 +24689,14 @@ class QuestVrActivity : Activity() {
      * while it is down, and the panel closes clear it
      * themselves.
      */
+    /** Clears the notice-body filter (step 244) — query, draft, cursor and body page together, wherever the detail's rule says it goes. */
+    private fun clearNoticeBodyFilter() {
+        noticeBodyFilterQuery = ""
+        noticeBodyFilterDraft = ""
+        noticeBodyFilterCursor = 0
+        noticeBodyPage = 0
+    }
+
     /** Clears the dialog message filter (step 243) — query, draft and cursor together, wherever the view's rule says it goes. */
     private fun clearDialogFilter() {
         dialogFilterQuery = ""
@@ -29197,6 +29357,8 @@ class QuestVrActivity : Activity() {
         groupNoticesFilterQuery = ""
         groupNoticesFilterDraft = ""
         groupNoticesFilterCursor = 0
+        // The body filter too (step 244).
+        clearNoticeBodyFilter()
         // The notice composer goes with it too (M6, step 61)
         // — it is a sub-view of the notices view, so it closes
         // with the chat panel; the DRAFTS stand, across a
@@ -31535,6 +31697,7 @@ class QuestVrActivity : Activity() {
                         groupNoticesFilterQuery = ""
                         groupNoticesFilterDraft = ""
                         groupNoticesFilterCursor = 0
+                        clearNoticeBodyFilter()
                         noticesStatus = ""
                         noticesStatusError = false
                         noticesListsRequested = emptySet()
@@ -33314,6 +33477,7 @@ class QuestVrActivity : Activity() {
                                                 noticesGroupId = null
                                                 noticesNoticeId = null
                                                 noticesStatus = ""
+                                                clearNoticeBodyFilter()
                                                 // The composer goes
                                                 // with it too (M6,
                                                 // step 61): its

@@ -900,6 +900,18 @@ enum class LoginFormField {
      * never narrows.
      */
     DIALOG_FILTER,
+    /**
+     * The notice-body filter (step 244 —
+     * docs/M6-NOTICE-BODY-FILTER.md): the group
+     * notice detail's FILTER keyboard. Same
+     * discipline as DIALOG_FILTER: no form rect,
+     * opened from the notice detail, never from a
+     * form tap. Distinct from GROUP_NOTICES_FILTER
+     * (the list, step 219) and NOTICE_BODY (the
+     * composer, step 61), so the drafts never
+     * share state.
+     */
+    NOTICE_BODY_FILTER,
 }
 
 /** A hover in panel UV (u left → right, v top → bottom), or null when no hand hovers. */
@@ -1072,6 +1084,7 @@ object LoginFormLayout {
         LoginFormField.GROUP_LOG_FILTER -> "FILTER"
         LoginFormField.AREA_SEARCH_FILTER -> "FILTER"
         LoginFormField.DIALOG_FILTER -> "FILTER"
+        LoginFormField.NOTICE_BODY_FILTER -> "FILTER"
     }
 
     /**
@@ -1146,6 +1159,7 @@ object LoginFormLayout {
                 it != LoginFormField.GROUP_LOG_FILTER &&
                 it != LoginFormField.AREA_SEARCH_FILTER &&
                 it != LoginFormField.DIALOG_FILTER &&
+                it != LoginFormField.NOTICE_BODY_FILTER &&
                 it != LoginFormField.PAY_AMOUNT &&
                 it != LoginFormField.PAY_MEMO &&
                 it != LoginFormField.GROUP_PAY_AMOUNT &&
@@ -1497,6 +1511,11 @@ object LoginFormLayout {
         // discipline as CHAT (the keyboard opens on it
         // from the script dialog view, M6 step 243).
         LoginFormField.DIALOG_FILTER -> PanelRect(0f, 0f, 0f, 0f)
+        // NOTICE BODY FILTER has no form rect either
+        // — same discipline as CHAT (the keyboard
+        // opens on it from the notice detail, M6
+        // step 244).
+        LoginFormField.NOTICE_BODY_FILTER -> PanelRect(0f, 0f, 0f, 0f)
     }
 
     /**

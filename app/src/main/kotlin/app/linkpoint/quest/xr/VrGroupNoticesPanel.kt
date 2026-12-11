@@ -153,6 +153,127 @@ fun groupNoticesTitle(
     return "NOTICES$count$paging"
 }
 
+
+/**
+ * The longest notice-body-filter query the keyboard
+ * takes (step 244 — docs/M6-NOTICE-BODY-FILTER.md):
+ * the readers' cap.
+ */
+const val NOTICE_BODY_FILTER_MAX_LENGTH: Int = 63
+
+/**
+ * One notice body's wrapped lines, whole (step 244):
+ * the detail used to cut the body at
+ * [GROUP_NOTICE_BODY_MAX_LINES] lines with "..." and
+ * the rest was unreachable. Now the wrap is whole and
+ * the detail pages it five lines at a time under the
+ * four header lines. A blank body reads as one "-"
+ * line, never an empty detail. The composer preview
+ * keeps its cut ([noticeBodyLines]).
+ */
+fun noticeBodyWrapped(body: String, maxChars: Int): List<String> =
+    if (body.isBlank()) listOf("-") else wrapDialogMessage(body, maxChars)
+
+/**
+ * How many characters one detail line holds at this
+ * panel size (step 244) — the one definition the
+ * renderer draws with and the activity clamps /
+ * counts with, so the counted lines are the drawn
+ * lines.
+ */
+fun noticeBodyMaxChars(width: Int, height: Int): Int {
+    val lineScale = pxScale(2, height)
+    val lw = (GroupNoticesDetailLayout.detailArea.w * width).toInt()
+    return max(1, lw / (6 * lineScale))
+}
+
+/**
+ * The wrapped body lines narrowed to [query] (step
+ * 244): the dialog filter (step 243) over a notice
+ * body. A blank query is the identity — every
+ * wrapped line, order untouched. Otherwise the
+ * query is trimmed and matched case-insensitively
+ * as a substring of each displayed wrapped line
+ * alone, never concatenated, so a phrase split
+ * across a wrap boundary does not match. The
+ * SUBJECT / FROM / DATE / ATTACHMENT header lines
+ * are not body lines, never haystacks; the wrap
+ * never changes under a query. Purely local: no
+ * wire, the attachment answer untouched.
+ */
+fun noticeBodyFilter(lines: List<String>, query: String): List<String> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return lines
+    return lines.filter { it.contains(needle, ignoreCase = true) }
+}
+
+/** What a tap on the detail's FILTER button means (step 244). */
+sealed interface NoticeBodyFilterTap {
+    /** No query stands — open the keyboard for one. */
+    object OpenKeyboard : NoticeBodyFilterTap
+    /** A query stands — the tap clears it, the readers' toggle shape. */
+    object Clear : NoticeBodyFilterTap
+}
+
+/** One FILTER tap, gated (step 244) — blank DONE clears the same way ([noticeBodyFilterApply]). */
+fun noticeBodyFilterTap(query: String): NoticeBodyFilterTap =
+    if (query.isBlank()) NoticeBodyFilterTap.OpenKeyboard
+    else NoticeBodyFilterTap.Clear
+
+/**
+ * The query a keyboard DONE applies (step 244): the
+ * draft trimmed, capped at
+ * [NOTICE_BODY_FILTER_MAX_LENGTH] — a blank draft
+ * applies blank, which is the clear.
+ */
+fun noticeBodyFilterApply(draft: String): String =
+    draft.trim().take(NOTICE_BODY_FILTER_MAX_LENGTH)
+
+/**
+ * The status line when a filter applies (step 244)
+ * — the query and the match count against the
+ * whole wrapped body; a blank query reads empty.
+ */
+fun noticeBodyFilterStatus(query: String, matched: Int, total: Int): String =
+    if (query.isBlank()) "" else "FILTER \"$query\": $matched OF $total"
+
+/**
+ * How many pages a wrapped body runs to, at
+ * [GROUP_NOTICE_BODY_MAX_LINES] lines a page — at
+ * least one, so a short body is one page.
+ */
+fun noticeBodyPageCount(lines: List<String>): Int =
+    max(1, (lines.size + GROUP_NOTICE_BODY_MAX_LINES - 1) / GROUP_NOTICE_BODY_MAX_LINES)
+
+/** The body lines one page shows — clamped to the first / last page. */
+fun noticeBodyPageLines(lines: List<String>, page: Int): List<String> {
+    val pages = noticeBodyPageCount(lines)
+    val p = page.coerceIn(0, pages - 1)
+    return lines.drop(p * GROUP_NOTICE_BODY_MAX_LINES).take(GROUP_NOTICE_BODY_MAX_LINES)
+}
+
+/**
+ * The detail's title (step 244): "NOTICE", with the
+ * body page when there is more than one — a long
+ * body never reads as one page.
+ */
+fun noticeBodyTitle(page: Int, pageCount: Int): String {
+    val pages = max(1, pageCount)
+    return if (pages > 1) "NOTICE (${page.coerceIn(0, pages - 1) + 1}/$pages)" else "NOTICE"
+}
+
+/**
+ * The detail's title while a body filter stands
+ * (step 244): the match counts "(m/t)" first, then
+ * the page "(p/n)" when the matches page — the
+ * readers' title shape.
+ */
+fun noticeBodyFilterTitle(matched: Int, total: Int, page: Int, pageCount: Int): String {
+    val pages = max(1, pageCount)
+    val base = "NOTICE ($matched/$total)"
+    return if (pages > 1) "$base (${page.coerceIn(0, pages - 1) + 1}/$pages)" else base
+}
+
 /** Which group-notices view the panel shows — the notice list, or one notice. */
 enum class GroupNoticesPanelMode {
     LIST,
@@ -205,6 +326,17 @@ data class GroupNoticesPanelState(
     val listedCount: Int = notices.size,
     /** The whole list's count (step 219). */
     val totalCount: Int = listedCount,
+    /**
+     * The notice-body filter query standing (step
+     * 244 — docs/M6-NOTICE-BODY-FILTER.md): blank
+     * is no filter. Detail-only: the list never
+     * passes it, and it is distinct from the list
+     * [filterQuery] (step 219), which stands across
+     * the detail visit untouched.
+     */
+    val bodyFilterQuery: String = "",
+    /** The body page standing (step 244) — clamped in the renderer and written back by the activity. */
+    val bodyPage: Int = 0,
 )
 
 /** One hit of the notices list — a notice row (by visible index) or a footer button. */
@@ -285,8 +417,14 @@ object GroupNoticesPanelLayout {
     }
 }
 
-/** One hit of the notice detail — ACCEPT, DECLINE, or BACK. */
+/** One hit of the notice detail — ACCEPT, DECLINE, FILTER, PREV, NEXT, or BACK. */
 sealed interface GroupNoticesDetailHit {
+    /** FILTER — opens the keyboard for a body query, or clears the standing one (step 244). */
+    object Filter : GroupNoticesDetailHit
+    /** PREV — one body page back (a no-op on the first page, step 244). */
+    object Prev : GroupNoticesDetailHit
+    /** NEXT — one body page forward (a no-op on the last page, step 244). */
+    object Next : GroupNoticesDetailHit
     /** ACCEPT — takes the open notice's attachment into inventory (inert once answered, or with no attachment). */
     object Accept : GroupNoticesDetailHit
     /** DECLINE — declines the open notice's attachment (inert once answered, or with no attachment). */
@@ -315,6 +453,17 @@ object GroupNoticesDetailLayout {
     val declineButton = PanelRect(0.5234f, 0.625f, 0.4297f, 0.1016f)
     /** BACK — centred under the answer row, the form's button rect. */
     val backButton = PanelRect(0.3828f, 0.7656f, 0.2344f, 0.0859f)
+    /**
+     * FILTER — top-left (step 244), the dialog
+     * filter's rect: the title centres short
+     * ("NOTICE"), so the top row's left end is
+     * free and nothing else holds it.
+     */
+    val filterButton = PanelRect(0.0469f, 0.0234f, 0.1172f, 0.0625f)
+    /** PREV — the list footer's left rect, free in the detail (step 244). */
+    val prevButton = GroupNoticesPanelLayout.prevButton
+    /** NEXT — the list footer's right rect, free in the detail (step 244). */
+    val nextButton = GroupNoticesPanelLayout.nextButton
 
     /**
      * The detail hit at a click's UV, or null when the click
@@ -327,6 +476,9 @@ object GroupNoticesDetailLayout {
         if (backButton.contains(u, v)) return GroupNoticesDetailHit.Back
         if (acceptButton.contains(u, v)) return GroupNoticesDetailHit.Accept
         if (declineButton.contains(u, v)) return GroupNoticesDetailHit.Decline
+        if (filterButton.contains(u, v)) return GroupNoticesDetailHit.Filter
+        if (prevButton.contains(u, v)) return GroupNoticesDetailHit.Prev
+        if (nextButton.contains(u, v)) return GroupNoticesDetailHit.Next
         return null
     }
 }
@@ -397,11 +549,53 @@ fun renderGroupNoticesPanelPixels(
     if (state.mode == GroupNoticesPanelMode.NOTICE) {
         val notice = state.notice
         // Title, centred — the view, so one notice never
-        // reads as the list.
+        // reads as the list; the body page rides it
+        // when the body pages, and the match counts
+        // while a body filter stands (step 244). While
+        // the body is still out the title stays plain:
+        // there are no lines to count yet.
+        val detailBody = notice?.body
+        val detailWrapped = detailBody?.let {
+            noticeBodyWrapped(it, noticeBodyMaxChars(width, height))
+        }
+        val detailMatched = detailWrapped?.let {
+            noticeBodyFilter(it, state.bodyFilterQuery)
+        }
+        val detailPages = detailMatched?.let { noticeBodyPageCount(it) } ?: 1
+        val detailTitle = when {
+            detailWrapped == null || detailMatched == null -> "NOTICE"
+            state.bodyFilterQuery.isNotBlank() -> noticeBodyFilterTitle(
+                detailMatched.size, detailWrapped.size, state.bodyPage, detailPages,
+            )
+            else -> noticeBodyTitle(state.bodyPage, detailPages)
+        }
         drawTextCentred(
-            pixels, width, height, "NOTICE", titleScale,
+            pixels, width, height, detailTitle, titleScale,
             width / 2, (0.039f * height).toInt(), TITLE_TEXT,
         )
+        // FILTER — top-left, lit while a body query
+        // stands (step 244); only over an open notice.
+        if (notice != null) {
+            val fr = GroupNoticesDetailLayout.filterButton
+            val (fx, fy, fw, fh) = intArrayOf(
+                (fr.x * width).toInt(), (fr.y * height).toInt(),
+                (fr.w * width).toInt(), (fr.h * height).toInt(),
+            )
+            val filterHovered = state.hover?.let { fr.contains(it.u, it.v) } ?: false
+            fillRect(
+                pixels, width, height, fx, fy, fw, fh,
+                if (state.bodyFilterQuery.isNotBlank() || filterHovered) {
+                    BUTTON_FILL_HOVER
+                } else {
+                    BUTTON_FILL
+                },
+            )
+            if (filterHovered) {
+                drawRectOutline(pixels, width, height, fx, fy, fw, fh, pxScale(2, height), HOVER_OUTLINE)
+            }
+            val filterLabelY = fy + (fh - 7 * valueScale) / 2
+            drawTextCentred(pixels, width, height, "FILTER", valueScale, fx + fw / 2, filterLabelY, BUTTON_TEXT)
+        }
         if (notice != null) {
             // The details: SUBJECT, FROM, DATE, ATTACHMENT —
             // one line each in the log's area — then the body
@@ -422,10 +616,21 @@ fun renderGroupNoticesPanelPixels(
                 "DATE: ${notice.dateLine()}",
                 notice.attachmentLine(),
             )
-            val body = if (notice.body != null) {
-                noticeBodyLines(notice.body, maxChars)
-            } else {
-                listOf("LOADING...")
+            // The body pages whole now (step 244) —
+            // five wrapped lines a page, the matches
+            // while a query stands; NO MATCHES only
+            // while a query stands over a landed body
+            // with no matching line (a blank body
+            // keeps its dash unfiltered, LOADING...
+            // while the body is out).
+            val body = when {
+                notice.body == null -> listOf("LOADING...")
+                state.bodyFilterQuery.isNotBlank() &&
+                    detailMatched.isNullOrEmpty() -> listOf("NO MATCHES")
+                else -> noticeBodyPageLines(
+                    detailMatched ?: noticeBodyWrapped(notice.body, maxChars),
+                    state.bodyPage,
+                )
             }
             (header + body).forEachIndexed { i, line ->
                 val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
@@ -480,6 +685,30 @@ fun renderGroupNoticesPanelPixels(
         }
         val backY = by + (bh - 7 * valueScale) / 2
         drawTextCentred(pixels, width, height, "BACK", valueScale, bx + bw / 2, backY, BUTTON_TEXT)
+        // PREV / NEXT — the list footer's rects,
+        // paging the body (step 244); dimmed past
+        // either end, the list footer's idiom.
+        fun drawDetailFooterButton(rect: PanelRect, label: String, dimmed: Boolean) {
+            val (px, py, pw, ph) = intArrayOf(
+                (rect.x * width).toInt(), (rect.y * height).toInt(),
+                (rect.w * width).toInt(), (rect.h * height).toInt(),
+            )
+            val hovered = !dimmed && state.hover?.let { rect.contains(it.u, it.v) } ?: false
+            val fill = when {
+                dimmed -> BUTTON_FILL_BUSY
+                hovered -> BUTTON_FILL_HOVER
+                else -> BUTTON_FILL
+            }
+            fillRect(pixels, width, height, px, py, pw, ph, fill)
+            if (hovered) {
+                drawRectOutline(pixels, width, height, px, py, pw, ph, pxScale(2, height), HOVER_OUTLINE)
+            }
+            val labelY = py + (ph - 7 * valueScale) / 2
+            drawTextCentred(pixels, width, height, label, valueScale, px + pw / 2, labelY, BUTTON_TEXT)
+        }
+        val clampedBodyPage = state.bodyPage.coerceIn(0, detailPages - 1)
+        drawDetailFooterButton(GroupNoticesDetailLayout.prevButton, "PREV", clampedBodyPage <= 0)
+        drawDetailFooterButton(GroupNoticesDetailLayout.nextButton, "NEXT", clampedBodyPage >= detailPages - 1)
     } else {
         // Title, centred — with the page when there is more
         // than one, because the status line belongs to the

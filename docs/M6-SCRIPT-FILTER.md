@@ -89,7 +89,9 @@ first also on the three badge checks before they were
 re-pinned). Warnings pre-existing.
 UNVERIFIED-ON-DEVICE until a real Quest runs it.
 
-Next: both readers filter now; next M6 piece is the
-next run's call, survey first. Still owed: first run
-on a Quest; the Asset Blacklist, per-account and
+Next: both readers filter now; the nearby chat log
+followed in step 240 (docs/M6-CHAT-LOG-FILTER.md),
+with the IM thread and group session scrollback as
+its named follow-on. Still owed: first run on
+a Quest; the Asset Blacklist, per-account and
 persisted, only if Joe wants it.

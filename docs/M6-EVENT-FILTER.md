@@ -86,8 +86,9 @@ absent"; all eight section-289 PASS), run 2 exit 0,
 "M2 verify OK" (~20.0 min). UNVERIFIED-ON-DEVICE
 until a real Quest runs it.
 
-Next: the search panels' browse answers both filter
-now; next M6 piece is the next run's call, survey
-first. Still owed: first run on a Quest; the Asset
+Next: group search took the same filter as step 236
+(docs/M6-GROUP-SEARCH-FILTER.md); next M6 piece is
+the next run's call, survey first. Still owed: first
+run on a Quest; the Asset
 Blacklist, per-account and persisted, only if Joe
 wants it.

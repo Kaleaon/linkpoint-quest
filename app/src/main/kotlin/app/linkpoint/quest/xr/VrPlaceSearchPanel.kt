@@ -46,7 +46,11 @@ import kotlin.math.max
  * the detail's TELEPORT uses, narrows the grid's answer
  * by the displayed row, and never re-asks the grid —
  * a browse answers unfiltered, and the filter is how
- * that answer narrows.
+ * that answer narrows. The detail's lines wrap
+ * whole, page and filter (step 253 —
+ * docs/M6-PLACE-DETAIL-FILTER.md): they used to
+ * clip to the detail area's width, so a long
+ * place name lost its tail.
  *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
@@ -105,6 +109,10 @@ data class PlaceSearchPanelState(
     val matchedCount: Int = 0,
     /** How many results the grid answered (step 234) — the title's count denominator. */
     val listedCount: Int = 0,
+    /** The standing detail-filter query (step 253) — blank is no filter; lit FILTER while it stands. */
+    val detailFilterQuery: String = "",
+    /** The detail page showing (step 253) — clamped against the matched lines when drawn. */
+    val detailPage: Int = 0,
 )
 
 /** One hit of the place-search list — a result row (by visible index) or a footer button. */
@@ -121,6 +129,12 @@ sealed interface PlaceSearchPanelHit {
     object Teleport : PlaceSearchPanelHit
     /** FILTER — keyboard for a row-text query, or clear the standing one (step 234). */
     object Filter : PlaceSearchPanelHit
+    /** Detail FILTER — keyboard for a detail-line query, or clear the standing one (step 253). */
+    object DetailFilter : PlaceSearchPanelHit
+    /** Detail PREV — one detail page back (a no-op on the first page, step 253). */
+    object DetailPrev : PlaceSearchPanelHit
+    /** Detail NEXT — one detail page forward (a no-op on the last page, step 253). */
+    object DetailNext : PlaceSearchPanelHit
 }
 
 /**
@@ -159,8 +173,28 @@ object PlaceSearchPanelLayout {
      * never draw together.
      */
     val filterButton = teleportButton
-    /** The place details' area — four lines at 28 px pitch, the member detail's area. */
+    /** The place details' area — the member detail's area; eight wrapped lines at 28 px pitch page in its free height (step 253). */
     val detailArea = PanelRect(0.0469f, 0.0938f, 0.9062f, 0.4922f)
+    /**
+     * FILTER / PREV / NEXT — the detail paging
+     * band (step 253 — docs/M6-PLACE-DETAIL-
+     * FILTER.md): y 280..312 at the default panel
+     * size, between the eight detail lines' end
+     * (y 272) and the TELEPORT band's start (y
+     * 340), so no button covers a line, the
+     * teleport or BACK. FILTER x 404..524, PREV x
+     * 548..668, NEXT x 692..812 — the label
+     * bands' x geometry (step 245); the DETAIL
+     * label with its counts keeps x 48..380 left
+     * of FILTER. They draw only while a detail
+     * stands; FILTER lit while a query stands,
+     * PREV / NEXT dimmed past either end.
+     */
+    val detailFilterButton = PanelRect(0.3945f, 0.5469f, 0.1172f, 0.0625f)
+    /** PREV — one detail page back (step 253), the band's middle button. */
+    val detailPrevButton = PanelRect(0.5352f, 0.5469f, 0.1172f, 0.0625f)
+    /** NEXT — one detail page forward (step 253), the band's right button. */
+    val detailNextButton = PanelRect(0.6758f, 0.5469f, 0.1172f, 0.0625f)
 
     /**
      * The list hit at a click's UV, or null when the click
@@ -176,6 +210,9 @@ object PlaceSearchPanelLayout {
         if (!u.isFinite() || !v.isFinite()) return null
         if (backButton.contains(u, v)) return PlaceSearchPanelHit.Back
         if (detailOpen) {
+            if (detailFilterButton.contains(u, v)) return PlaceSearchPanelHit.DetailFilter
+            if (detailPrevButton.contains(u, v)) return PlaceSearchPanelHit.DetailPrev
+            if (detailNextButton.contains(u, v)) return PlaceSearchPanelHit.DetailNext
             if (teleportButton.contains(u, v)) return PlaceSearchPanelHit.Teleport
             return null
         }
@@ -207,11 +244,12 @@ object PlaceSearchPanelLayout {
  * the panel clips to its centred prefix.
  *
  * The detail: the place's NAME / FOR SALE / AUCTION / DWELL,
- * one line each in the detail area, with TELEPORT in the free
- * band between the detail and the footer (dimmed while the
- * parcel-info ask is out) and BACK in the footer — PREV / NEXT
- * belong to the list, so they draw nothing while the detail is
- * up.
+ * wrapped whole and paged eight lines at a time in the
+ * detail area, filtered by the standing detail query
+ * (step 253), with FILTER / PREV / NEXT on the band
+ * under the lines, TELEPORT in the free band between
+ * the detail and the footer (dimmed while the
+ * parcel-info ask is out) and BACK in the footer.
  */
 fun renderPlaceSearchPanelPixels(
     state: PlaceSearchPanelState,
@@ -238,18 +276,33 @@ fun renderPlaceSearchPanelPixels(
             width / 2, (0.039f * height).toInt(), TITLE_TEXT,
         )
 
-        // The details: NAME, FOR SALE, AUCTION, DWELL — one line
-        // each in the detail area, the member detail's shape.
+        // The details: NAME, FOR SALE, AUCTION,
+        // DWELL — wrapped whole, paged and
+        // filtered (step 253 — docs/M6-PLACE-
+        // DETAIL-FILTER.md; the four lines used to
+        // clip to the area's width and a long name
+        // lost its tail). NO MATCHES only while a
+        // query stands with no matching line.
         val (lx, ly, lw) = intArrayOf(
             (PlaceSearchPanelLayout.detailArea.x * width).toInt(),
             (PlaceSearchPanelLayout.detailArea.y * height).toInt(),
             (PlaceSearchPanelLayout.detailArea.w * width).toInt(),
         )
         val linePitch = pxScale(14, height) * 2
-        val maxChars = max(1, lw / (6 * lineScale))
-        val lines = placeSearchDetailLines(
-            detail.name, detail.forSale, detail.auction, detail.dwell,
+        val maxChars = placeDetailMaxChars(width, height)
+        val wrapped = placeDetailLines(
+            detail.name, detail.forSale, detail.auction, detail.dwell, maxChars,
         )
+        val matched = placeDetailFilter(wrapped, state.detailFilterQuery)
+        val detailPages = placeDetailPageCount(matched)
+        val clampedDetailPage = state.detailPage.coerceIn(0, detailPages - 1)
+        val lines = if (
+            state.detailFilterQuery.isNotBlank() && matched.isEmpty()
+        ) {
+            listOf("NO MATCHES")
+        } else {
+            placeDetailPageLines(matched, state.detailPage)
+        }
         lines.forEachIndexed { i, line ->
             val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
             drawText(
@@ -257,6 +310,43 @@ fun renderPlaceSearchPanelPixels(
                 lineScale, lx, y, VALUE_TEXT,
             )
         }
+        // The DETAIL label with its counts, left of
+        // FILTER on the button band, capped so the
+        // counts never run under the button.
+        val detailLabel = placeDetailLabel(
+            state.detailFilterQuery, matched.size, wrapped.size,
+            state.detailPage, detailPages,
+        )
+        val detailLabelMaxChars = max(
+            1,
+            ((PlaceSearchPanelLayout.detailFilterButton.x * width).toInt() - lx) /
+                (6 * lineScale),
+        )
+        val detailBandY = (PlaceSearchPanelLayout.detailFilterButton.y * height).toInt()
+        val detailBandH = (PlaceSearchPanelLayout.detailFilterButton.h * height).toInt()
+        drawText(
+            pixels, width, height, detailLabel.take(detailLabelMaxChars),
+            lineScale, lx,
+            detailBandY + (detailBandH - 7 * lineScale) / 2, VALUE_TEXT,
+        )
+        // FILTER / PREV / NEXT — the detail band's
+        // buttons (step 253), drawn while a detail
+        // stands: FILTER lit while a query stands,
+        // PREV / NEXT dimmed past either end of
+        // the matched pages, the list footer's
+        // idiom.
+        drawFooterButton(
+            state, pixels, width, height, PlaceSearchPanelLayout.detailFilterButton,
+            "FILTER", false, lit = state.detailFilterQuery.isNotBlank(),
+        )
+        drawFooterButton(
+            state, pixels, width, height, PlaceSearchPanelLayout.detailPrevButton,
+            "PREV", clampedDetailPage <= 0,
+        )
+        drawFooterButton(
+            state, pixels, width, height, PlaceSearchPanelLayout.detailNextButton,
+            "NEXT", clampedDetailPage >= detailPages - 1,
+        )
 
         // TELEPORT in the free band between the detail and
         // the footer — full width, the teleport view's

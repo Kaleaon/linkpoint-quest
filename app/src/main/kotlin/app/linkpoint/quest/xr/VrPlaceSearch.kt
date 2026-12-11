@@ -75,6 +75,14 @@ import java.util.UUID
  *   rows at once, and a detail whose place left the answer
  *   falls back to the list, never a dead detail — the same
  *   fallback the member detail rides.
+ * - DETAIL FILTER (M6, step 253 — docs/M6-PLACE-
+ *   DETAIL-FILTER.md): the detail's four lines each
+ *   clipped to the detail area's width, so a long
+ *   place name (the grid's own text, unbounded here)
+ *   lost its tail with no way to read it. Now the
+ *   lines wrap whole, page eight at a time in the
+ *   detail area's free height and filter by their
+ *   displayed wrapped lines.
  * - The vendored `DirPlacesReply` decode carried the reply's
  *   StatusData block (the base reads it for BANNED_WORD and
  *   the rest) since M6 step 127 (docs/M6-PLACE-STATUS.md) —
@@ -315,6 +323,145 @@ fun placeSearchDetailLines(
     "AUCTION: ${if (auction) "YES" else "NO"}",
     "DWELL: ${formatDwell(dwell)}",
 )
+
+/**
+ * How many wrapped detail lines one detail page
+ * shows (step 253 — docs/M6-PLACE-DETAIL-
+ * FILTER.md): eight lines at the detail area's
+ * 28 px pitch fill y 48..272 at the default
+ * panel size, clear of the FILTER / PREV / NEXT
+ * band below them and the TELEPORT band under
+ * that — the free height the four clipped lines
+ * never used.
+ */
+const val PLACE_DETAIL_MAX_LINES: Int = 8
+
+/**
+ * The place detail's lines wrapped whole (step
+ * 253): each of [placeSearchDetailLines]' four
+ * lines word-wrapped ([wrapDialogMessage] — the
+ * dialog view's wrapper, so the views wrap
+ * alike), no clip — the panel pages them
+ * [PLACE_DETAIL_MAX_LINES] at a time, so a long
+ * place name is readable to its end. Explicit
+ * breaks in a field wrap as breaks.
+ */
+fun placeDetailLines(
+    name: String,
+    forSale: Boolean,
+    auction: Boolean,
+    dwell: Float,
+    maxChars: Int,
+): List<String> = placeSearchDetailLines(name, forSale, auction, dwell)
+    .flatMap { wrapDialogMessage(it, maxChars) }
+
+/**
+ * How many characters one detail line holds at
+ * this panel size (step 253) — the one definition
+ * the renderer draws with and the activity clamps
+ * / counts with, so the counted lines are the
+ * drawn lines. The lines keep the detail area's
+ * full width.
+ */
+fun placeDetailMaxChars(width: Int, height: Int): Int {
+    val lineScale = pxScale(2, height)
+    val lw = (PlaceSearchPanelLayout.detailArea.w * width).toInt()
+    return maxOf(1, lw / (6 * lineScale))
+}
+
+/**
+ * The longest place-detail-filter query the
+ * keyboard takes (step 253 — docs/M6-PLACE-
+ * DETAIL-FILTER.md): the readers' cap.
+ */
+const val PLACE_DETAIL_FILTER_MAX_LENGTH: Int = 63
+
+/**
+ * The wrapped detail lines narrowed to [query]
+ * (step 253): the event-detail filter (step
+ * 252) over the place detail. A blank query is
+ * the identity — every wrapped line, order
+ * untouched. Otherwise the query is trimmed and
+ * matched case-insensitively as a substring of
+ * each displayed wrapped line alone, never
+ * concatenated, so a phrase split across a wrap
+ * boundary does not match. The parcel id is not
+ * a detail line, never a haystack; the wrap
+ * never changes under a query. Purely local: no
+ * wire, no re-ask of the grid.
+ */
+fun placeDetailFilter(lines: List<String>, query: String): List<String> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return lines
+    return lines.filter { it.contains(needle, ignoreCase = true) }
+}
+
+/** What a tap on the detail's FILTER button means (step 253). */
+sealed interface PlaceDetailFilterTap {
+    /** No query stands — open the keyboard for one. */
+    object OpenKeyboard : PlaceDetailFilterTap
+    /** A query stands — the tap clears it, the readers' toggle shape. */
+    object Clear : PlaceDetailFilterTap
+}
+
+/** One FILTER tap, gated (step 253) — blank DONE clears the same way ([placeDetailFilterApply]). */
+fun placeDetailFilterTap(query: String): PlaceDetailFilterTap =
+    if (query.isBlank()) PlaceDetailFilterTap.OpenKeyboard
+    else PlaceDetailFilterTap.Clear
+
+/**
+ * The query a keyboard DONE applies (step 253):
+ * the draft trimmed, capped at
+ * [PLACE_DETAIL_FILTER_MAX_LENGTH] — a blank
+ * draft applies blank, which is the clear.
+ */
+fun placeDetailFilterApply(draft: String): String =
+    draft.trim().take(PLACE_DETAIL_FILTER_MAX_LENGTH)
+
+/**
+ * The status line when a filter applies (step
+ * 253) — the query and the match count against
+ * the whole wrapped detail; a blank query reads
+ * empty.
+ */
+fun placeDetailFilterStatus(query: String, matched: Int, total: Int): String =
+    if (query.isBlank()) "" else "FILTER \"$query\": $matched OF $total"
+
+/**
+ * How many pages a wrapped detail runs to, at
+ * [PLACE_DETAIL_MAX_LINES] lines a page — at
+ * least one, so a short detail is one page.
+ */
+fun placeDetailPageCount(lines: List<String>): Int =
+    maxOf(1, (lines.size + PLACE_DETAIL_MAX_LINES - 1) / PLACE_DETAIL_MAX_LINES)
+
+/** The detail lines one page shows — clamped to the first / last page. */
+fun placeDetailPageLines(lines: List<String>, page: Int): List<String> {
+    val pages = placeDetailPageCount(lines)
+    val p = page.coerceIn(0, pages - 1)
+    return lines.drop(p * PLACE_DETAIL_MAX_LINES).take(PLACE_DETAIL_MAX_LINES)
+}
+
+/**
+ * The DETAIL label (step 253): "DETAIL:" with
+ * the match counts "(m/t)" first while a query
+ * stands, then the detail page "(p/n)" when the
+ * text pages — the readers' title shape, on the
+ * button band, the space the band leaves left
+ * of the FILTER button.
+ */
+fun placeDetailLabel(
+    query: String,
+    matched: Int,
+    total: Int,
+    page: Int,
+    pageCount: Int,
+): String {
+    val pages = maxOf(1, pageCount)
+    val counts = if (query.isNotBlank()) " ($matched/$total)" else ""
+    val paging = if (pages > 1) " (${page.coerceIn(0, pages - 1) + 1}/$pages)" else ""
+    return "DETAIL:$counts$paging"
+}
 
 /** How many pages the search results need — the list paged at nine rows, the list layout's nine. */
 fun placeSearchPageCount(results: List<DirPlaceResult>): Int {

@@ -1515,6 +1515,18 @@ import app.linkpoint.quest.xr.PLACE_TELEPORT_STATUS_NO_PLACE_ID
 import app.linkpoint.quest.xr.PLACE_TELEPORT_STATUS_NO_POSITION
 import app.linkpoint.quest.xr.PLACE_TELEPORT_TIMEOUT_MS
 import app.linkpoint.quest.xr.PLACE_SEARCH_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.PLACE_DETAIL_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.PLACE_DETAIL_MAX_LINES
+import app.linkpoint.quest.xr.PlaceDetailFilterTap
+import app.linkpoint.quest.xr.placeDetailFilter
+import app.linkpoint.quest.xr.placeDetailFilterApply
+import app.linkpoint.quest.xr.placeDetailFilterStatus
+import app.linkpoint.quest.xr.placeDetailFilterTap
+import app.linkpoint.quest.xr.placeDetailLabel
+import app.linkpoint.quest.xr.placeDetailLines
+import app.linkpoint.quest.xr.placeDetailMaxChars
+import app.linkpoint.quest.xr.placeDetailPageCount
+import app.linkpoint.quest.xr.placeDetailPageLines
 import app.linkpoint.quest.xr.PlaceSearchDetail
 import app.linkpoint.quest.xr.PlaceSearchFilterTap
 import app.linkpoint.quest.xr.PlaceSearchPanelHit
@@ -52553,6 +52565,130 @@ fun main(args: Array<String>) {
             renderEventSearchPanelPixels(
                 EventSearchPanelState(
                     detail = EventSearchDetail(name, "Dec 8", "Pyn", "PG"),
+                    detailFilterQuery = query,
+                    detailPage = page,
+                ),
+                1024, 512,
+            )
+        val plain = rendered("", 0)
+        val lit = rendered("line", 0)
+        val page2 = rendered("", 1)
+        val filterOffset = ((0.55f * 512).toInt() * 1024 + (0.405f * 1024).toInt()) * 4
+        val prevOffset = ((0.55f * 512).toInt() * 1024 + (0.545f * 1024).toInt()) * 4
+        !lit.copyOfRange(filterOffset, filterOffset + 4)
+            .contentEquals(plain.copyOfRange(filterOffset, filterOffset + 4)) &&
+            !page2.copyOfRange(prevOffset, prevOffset + 4)
+                .contentEquals(plain.copyOfRange(prevOffset, prevOffset + 4)) &&
+            !page2.contentEquals(plain)
+    }
+
+    // --- 307. M6, page and filter a place
+    // detail by its displayed wrapped lines,
+    // step 253 (docs/M6-PLACE-DETAIL-FILTER.md).
+    // Survey: the detail's four lines clipped to
+    // the detail area's width, so a long place
+    // name lost its tail; group powers /
+    // script-question pick stay passed over. Now
+    // the lines wrap whole, page eight at a time
+    // over the FILTER / PREV / NEXT band; one
+    // query for one open detail, distinct from
+    // PLACE_SEARCH_FILTER and PLACE_SEARCH_NAME.
+    check("place detail filter matches wrapped lines, blank is identity, order kept") {
+        val lines = listOf("NAME: Sunny Park", "chair rental terms", "CHAIR setup at 7", "DWELL: 12.5")
+        placeDetailFilter(lines, "") == lines &&
+            placeDetailFilter(lines, "  ") == lines &&
+            placeDetailFilter(lines, " chair ") == listOf(lines[1], lines[2]) &&
+            placeDetailFilter(lines, "SUNNY") == listOf(lines[0]) &&
+            placeDetailFilter(lines, "nowhere").isEmpty()
+    }
+    check("place detail filter never matches across a wrap boundary") {
+        val lines = listOf("NAME: the red", "chair waits")
+        placeDetailFilter(lines, "redchair").isEmpty() &&
+            placeDetailFilter(lines, "red chair").isEmpty() &&
+            placeDetailFilter(lines, "chair") == listOf(lines[1])
+    }
+    check("place detail filter tap toggles, DONE trims and caps, status words") {
+        placeDetailFilterTap("") == PlaceDetailFilterTap.OpenKeyboard &&
+            placeDetailFilterTap("chair") == PlaceDetailFilterTap.Clear &&
+            placeDetailFilterApply("  chair  ") == "chair" &&
+            placeDetailFilterApply("   ") == "" &&
+            placeDetailFilterApply("x".repeat(80)).length == PLACE_DETAIL_FILTER_MAX_LENGTH &&
+            PLACE_DETAIL_FILTER_MAX_LENGTH == 63 &&
+            placeDetailFilterStatus("chair", 2, 4) == "FILTER \"chair\": 2 OF 4" &&
+            placeDetailFilterStatus("", 4, 4) == ""
+    }
+    check("place detail labels count matches, then the page") {
+        placeDetailLabel("", 4, 4, 0, 1) == "DETAIL:" &&
+            placeDetailLabel("", 9, 9, 1, 2) == "DETAIL: (2/2)" &&
+            placeDetailLabel("chair", 2, 4, 0, 1) == "DETAIL: (2/4)" &&
+            placeDetailLabel("chair", 9, 12, 1, 2) == "DETAIL: (9/12) (2/2)" &&
+            placeDetailLabel("nowhere", 0, 4, 0, 1) == "DETAIL: (0/4)"
+    }
+    check("place detail FILTER/PREV/NEXT band, no hit collisions, gated on a detail") {
+        PlaceSearchPanelLayout.detailFilterButton == PanelRect(0.3945f, 0.5469f, 0.1172f, 0.0625f) &&
+            PlaceSearchPanelLayout.detailPrevButton == PanelRect(0.5352f, 0.5469f, 0.1172f, 0.0625f) &&
+            PlaceSearchPanelLayout.detailNextButton == PanelRect(0.6758f, 0.5469f, 0.1172f, 0.0625f) &&
+            PlaceSearchPanelLayout.hitAt(0.4531f, 0.5781f, detailOpen = true) == PlaceSearchPanelHit.DetailFilter &&
+            PlaceSearchPanelLayout.hitAt(0.5938f, 0.5781f, detailOpen = true) == PlaceSearchPanelHit.DetailPrev &&
+            PlaceSearchPanelLayout.hitAt(0.7344f, 0.5781f, detailOpen = true) == PlaceSearchPanelHit.DetailNext &&
+            PlaceSearchPanelLayout.hitAt(0.4531f, 0.5781f) != PlaceSearchPanelHit.DetailFilter &&
+            PlaceSearchPanelLayout.hitAt(0.5f, 0.7070f, detailOpen = true) == PlaceSearchPanelHit.Teleport &&
+            PlaceSearchPanelLayout.hitAt(0.5f, 0.8086f, detailOpen = true) == PlaceSearchPanelHit.Back &&
+            PlaceSearchPanelLayout.hitAt(0.10f, 0.5781f, detailOpen = true) == null
+    }
+    check("PLACE_DETAIL_FILTER is a zero-rect FILTER field outside the form") {
+        LoginFormLayout.rect(LoginFormField.PLACE_DETAIL_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.PLACE_DETAIL_FILTER !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.PLACE_DETAIL_FILTER) == "FILTER" &&
+            LoginFormField.PLACE_DETAIL_FILTER != LoginFormField.PLACE_SEARCH_FILTER &&
+            LoginFormField.PLACE_DETAIL_FILTER != LoginFormField.PLACE_SEARCH_NAME
+    }
+    check("place detail pages whole past the old width clip, explicit breaks included") {
+        val name = (1..5).joinToString("\n") { "line $it of the place name" }
+        val wrapped = placeDetailLines(name, true, false, 12.5f, 77)
+        wrapped.size == 8 &&
+            wrapped[0] == "NAME: line 1 of the place name" &&
+            wrapped[5] == "FOR SALE: YES" &&
+            wrapped[7] == "DWELL: 12.5" &&
+            placeDetailPageCount(wrapped) == 1 &&
+            placeDetailPageLines(wrapped, 0).size == PLACE_DETAIL_MAX_LINES &&
+            placeDetailPageLines(wrapped + "extra", 1) == listOf("extra") &&
+            placeDetailPageLines(wrapped + "extra", 99) == listOf("extra") &&
+            placeDetailMaxChars(1024, 512) > 0
+    }
+    check("filtered place detail lines page the matches, wrap unchanged") {
+        val lines = (1..12).map { if (it % 2 == 0) "chair $it" else "table $it" }
+        val matched = placeDetailFilter(lines, "chair")
+        matched.size == 6 &&
+            placeDetailPageCount(matched) == 1 &&
+            placeDetailPageLines(matched, 0).size == 6 &&
+            placeDetailFilter(lines, "") == lines &&
+            placeDetailPageCount(lines) == 2
+    }
+    check("place detail render NO MATCHES differs from unfiltered and match") {
+        fun rendered(query: String) =
+            renderPlaceSearchPanelPixels(
+                PlaceSearchPanelState(
+                    detail = PlaceSearchDetail(
+                        "Sunny Park", true, false, 12.5f,
+                    ),
+                    detailFilterQuery = query,
+                ),
+                1024, 512,
+            )
+        val plain = rendered("")
+        val match = rendered("sunny")
+        val noMatch = rendered("nowhere")
+        !match.contentEquals(plain) &&
+            !noMatch.contentEquals(plain) &&
+            !noMatch.contentEquals(match)
+    }
+    check("place detail FILTER draws lit under a query, PREV dimmed on the first detail page") {
+        val name = (1..9).joinToString("\n") { "line $it of the place name" }
+        fun rendered(query: String, page: Int) =
+            renderPlaceSearchPanelPixels(
+                PlaceSearchPanelState(
+                    detail = PlaceSearchDetail(name, true, false, 12.5f),
                     detailFilterQuery = query,
                     detailPage = page,
                 ),

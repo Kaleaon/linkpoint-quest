@@ -1025,6 +1025,8 @@ import app.linkpoint.quest.xr.PLACE_TELEPORT_STATUS_FINDING
 import app.linkpoint.quest.xr.PLACE_TELEPORT_STATUS_NO_ANSWER
 import app.linkpoint.quest.xr.PLACE_TELEPORT_STATUS_NO_POSITION
 import app.linkpoint.quest.xr.PLACE_SEARCH_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.PLACE_DETAIL_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.PlaceDetailFilterTap
 import app.linkpoint.quest.xr.PlaceSearchDetail
 import app.linkpoint.quest.xr.PlaceSearchFilterTap
 import app.linkpoint.quest.xr.PlaceSearchPanelHit
@@ -1036,6 +1038,13 @@ import app.linkpoint.quest.xr.PlaceSearchSearch
 import app.linkpoint.quest.xr.PlaceTeleportFetch
 import app.linkpoint.quest.xr.isPlaceSearchBrowse
 import app.linkpoint.quest.xr.placeSearchDetailLines
+import app.linkpoint.quest.xr.placeDetailFilter
+import app.linkpoint.quest.xr.placeDetailFilterApply
+import app.linkpoint.quest.xr.placeDetailFilterStatus
+import app.linkpoint.quest.xr.placeDetailFilterTap
+import app.linkpoint.quest.xr.placeDetailLines
+import app.linkpoint.quest.xr.placeDetailMaxChars
+import app.linkpoint.quest.xr.placeDetailPageCount
 import app.linkpoint.quest.xr.placeSearchFilter
 import app.linkpoint.quest.xr.placeSearchFilterApply
 import app.linkpoint.quest.xr.placeSearchFilterStatus
@@ -2682,6 +2691,25 @@ class QuestVrActivity : Activity() {
     private var placeSearchFilterQuery: String = ""
     private var placeSearchFilterDraft: String = ""
     private var placeSearchFilterCursor: Int = 0
+    /**
+     * The place-detail filter query standing (step
+     * 253) — own query + draft + cursor on
+     * PLACE_DETAIL_FILTER, narrows the open
+     * detail's wrapped lines. One query for one
+     * open detail: STANDS across the keyboard
+     * round-trip, detail paging and a reply
+     * landing; CLEARS on BACK to the list, a fresh
+     * detail open (the same place starts whole),
+     * the detail's place leaving the answer, a new
+     * search and wherever the view closes through
+     * [clearPlaceSearch] — so a query typed on one
+     * place never narrows another's detail.
+     * [placeDetailPage] pages the matches.
+     */
+    private var placeDetailFilterQuery: String = ""
+    private var placeDetailFilterDraft: String = ""
+    private var placeDetailFilterCursor: Int = 0
+    private var placeDetailPage: Int = 0
     /**
      * The parcel-info ask in flight for the open detail's
      * teleport (M6, step 120 — docs/M6-PLACE-TELEPORT.md), or
@@ -7876,6 +7904,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.TRANSACTIONS_FILTER -> transactionsFilterDraft
                     LoginFormField.RADAR_FILTER -> radarFilterDraft
                     LoginFormField.PLACE_SEARCH_FILTER -> placeSearchFilterDraft
+                    LoginFormField.PLACE_DETAIL_FILTER -> placeDetailFilterDraft
                     LoginFormField.EVENT_SEARCH_FILTER -> eventSearchFilterDraft
                     LoginFormField.EVENT_DETAIL_FILTER -> eventDetailFilterDraft
                     LoginFormField.GROUP_SEARCH_FILTER -> groupSearchFilterDraft
@@ -7966,6 +7995,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.TRANSACTIONS_FILTER -> transactionsFilterCursor
                     LoginFormField.RADAR_FILTER -> radarFilterCursor
                     LoginFormField.PLACE_SEARCH_FILTER -> placeSearchFilterCursor
+                    LoginFormField.PLACE_DETAIL_FILTER -> placeDetailFilterCursor
                     LoginFormField.EVENT_SEARCH_FILTER -> eventSearchFilterCursor
                     LoginFormField.EVENT_DETAIL_FILTER -> eventDetailFilterCursor
                     LoginFormField.GROUP_SEARCH_FILTER -> groupSearchFilterCursor
@@ -10857,6 +10887,30 @@ class QuestVrActivity : Activity() {
                     dwell = it.dwell,
                 )
             }
+            // Detail page clamp against the live
+            // matches writes back (step 253); a
+            // detail whose place left the answer
+            // clears its query with it, so the next
+            // detail starts whole.
+            if (detail != null) {
+                val detailPages = placeDetailPageCount(
+                    placeDetailFilter(
+                        placeDetailLines(
+                            detail.name, detail.forSale, detail.auction, detail.dwell,
+                            placeDetailMaxChars(
+                                panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+                            ),
+                        ),
+                        placeDetailFilterQuery,
+                    ),
+                )
+                placeDetailPage = placeDetailPage.coerceIn(0, detailPages - 1)
+            } else if (placeSearchDetailId != null) {
+                placeDetailFilterQuery = ""
+                placeDetailFilterDraft = ""
+                placeDetailFilterCursor = 0
+                placeDetailPage = 0
+            }
             val state = PlaceSearchPanelState(
                 rows = rows,
                 page = placeSearchPage.coerceIn(0, placeSearchPageCount(matched) - 1),
@@ -10878,6 +10932,8 @@ class QuestVrActivity : Activity() {
                 filterQuery = placeSearchFilterQuery,
                 matchedCount = matched.size,
                 listedCount = placeSearchResults.size,
+                detailFilterQuery = placeDetailFilterQuery,
+                detailPage = placeDetailPage,
             )
             val cached = lastPlaceSearchPixels
             if (cached != null && lastPlaceSearchState == state) return cached
@@ -17370,6 +17426,11 @@ class QuestVrActivity : Activity() {
                     )
                     val row = rows.getOrNull(hit.index) ?: return
                     placeSearchDetailId = row.parcelId
+                    // Fresh detail, whole lines (step 253).
+                    placeDetailFilterQuery = ""
+                    placeDetailFilterDraft = ""
+                    placeDetailFilterCursor = 0
+                    placeDetailPage = 0
                     placeSearchStatus = ""
                     placeSearchStatusError = false
                 }
@@ -17404,9 +17465,68 @@ class QuestVrActivity : Activity() {
                         }
                     }
                 }
+                PlaceSearchPanelHit.DetailFilter -> {
+                    // Detail FILTER (step 253): keyboard
+                    // for a detail-line query, or clear
+                    // the standing one (page back to
+                    // the top).
+                    when (placeDetailFilterTap(placeDetailFilterQuery)) {
+                        PlaceDetailFilterTap.OpenKeyboard -> {
+                            placeDetailFilterDraft = ""
+                            placeDetailFilterCursor = 0
+                            this.keyboardField = LoginFormField.PLACE_DETAIL_FILTER
+                            keyboard.reset()
+                            placeSearchStatus = "TYPE TEXT"
+                            placeSearchStatusError = false
+                        }
+                        PlaceDetailFilterTap.Clear -> {
+                            placeDetailFilterQuery = ""
+                            placeDetailPage = 0
+                            placeSearchStatus = ""
+                            placeSearchStatusError = false
+                        }
+                    }
+                }
+                PlaceSearchPanelHit.DetailPrev -> {
+                    if (placeDetailPage > 0) placeDetailPage--
+                }
+                PlaceSearchPanelHit.DetailNext -> {
+                    // NEXT walks the FILTERED detail
+                    // pages (step 253); no detail is
+                    // one page, so NEXT is a no-op.
+                    val detailHit = placeSearchDetailId?.let { id ->
+                        placeSearchResults.firstOrNull { it.parcelId == id }
+                    }
+                    val pages = if (detailHit == null) {
+                        1
+                    } else {
+                        placeDetailPageCount(
+                            placeDetailFilter(
+                                placeDetailLines(
+                                    placeSearchDisplayName(detailHit.name),
+                                    detailHit.forSale,
+                                    detailHit.auction,
+                                    detailHit.dwell,
+                                    placeDetailMaxChars(
+                                        (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelWidth,
+                                        (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelHeight,
+                                    ),
+                                ),
+                                placeDetailFilterQuery,
+                            ),
+                        )
+                    }
+                    if (placeDetailPage < pages - 1) placeDetailPage++
+                }
                 PlaceSearchPanelHit.Back -> {
                     if (detailOpen) {
                         placeSearchDetailId = null
+                        // The detail query goes with the
+                        // detail (step 253).
+                        placeDetailFilterQuery = ""
+                        placeDetailFilterDraft = ""
+                        placeDetailFilterCursor = 0
+                        placeDetailPage = 0
                         placeTeleportFetch = null
                         placeParcelInfoReply = null
                     } else {
@@ -19695,6 +19815,39 @@ class QuestVrActivity : Activity() {
                         )
                         placeSearchStatusError = false
                     }
+                    if (keyboardField == LoginFormField.PLACE_DETAIL_FILTER) {
+                        // DONE applies query (step 253):
+                        // trimmed, blank clears, page 0,
+                        // status counts against the open
+                        // detail's wrapped lines (0 OF 0
+                        // with no detail standing).
+                        placeDetailFilterQuery =
+                            placeDetailFilterApply(placeDetailFilterDraft)
+                        placeDetailPage = 0
+                        val detailHit = placeSearchDetailId?.let { id ->
+                            placeSearchResults.firstOrNull { it.parcelId == id }
+                        }
+                        val wrapped = if (detailHit == null) {
+                            emptyList()
+                        } else {
+                            placeDetailLines(
+                                placeSearchDisplayName(detailHit.name),
+                                detailHit.forSale,
+                                detailHit.auction,
+                                detailHit.dwell,
+                                placeDetailMaxChars(
+                                    (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelWidth,
+                                    (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelHeight,
+                                ),
+                            )
+                        }
+                        placeSearchStatus = placeDetailFilterStatus(
+                            placeDetailFilterQuery,
+                            placeDetailFilter(wrapped, placeDetailFilterQuery).size,
+                            wrapped.size,
+                        )
+                        placeSearchStatusError = false
+                    }
                     if (keyboardField == LoginFormField.EVENT_SEARCH_FILTER) {
                         // DONE applies query (step 235):
                         // trimmed, blank clears, page 0,
@@ -20892,6 +21045,16 @@ class QuestVrActivity : Activity() {
                             result.cursor.coerceAtMost(placeSearchFilterDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.PLACE_DETAIL_FILTER) {
+                        val result = applyKeyboardEdit(
+                            placeDetailFilterDraft, placeDetailFilterCursor, edit,
+                        ) ?: return
+                        placeDetailFilterDraft =
+                            result.text.take(PLACE_DETAIL_FILTER_MAX_LENGTH)
+                        placeDetailFilterCursor =
+                            result.cursor.coerceAtMost(placeDetailFilterDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.EVENT_SEARCH_FILTER) {
                         val result = applyKeyboardEdit(
                             eventSearchFilterDraft, eventSearchFilterCursor, edit,
@@ -21527,6 +21690,10 @@ class QuestVrActivity : Activity() {
                 // from the place-search view, never a
                 // form tap.
                 LoginFormField.PLACE_SEARCH_FILTER -> {}
+                // PLACE DETAIL FILTER unreachable here
+                // too (M6 step 253): keyboard opens from
+                // the place detail, never a form tap.
+                LoginFormField.PLACE_DETAIL_FILTER -> {}
                 // EVENT SEARCH FILTER unreachable here
                 // too (M6 step 235): keyboard opens
                 // from the event-search view, never a
@@ -24475,6 +24642,12 @@ class QuestVrActivity : Activity() {
                 val detailId = placeSearchDetailId
                 if (detailId != null && reply.results.none { it.parcelId == detailId }) {
                     placeSearchDetailId = null
+                    // The detail query goes with the
+                    // detail (step 253).
+                    placeDetailFilterQuery = ""
+                    placeDetailFilterDraft = ""
+                    placeDetailFilterCursor = 0
+                    placeDetailPage = 0
                 }
                 // The grid's status note names the line when the
                 // reply carried one (M6 step 127); a bare
@@ -26399,6 +26572,11 @@ class QuestVrActivity : Activity() {
         placeSearchFilterQuery = ""
         placeSearchFilterDraft = ""
         placeSearchFilterCursor = 0
+        // M6 step 253 — the detail filter too.
+        placeDetailFilterQuery = ""
+        placeDetailFilterDraft = ""
+        placeDetailFilterCursor = 0
+        placeDetailPage = 0
         // M6 step 120 — the teleport ask goes with the view:
         // a standing fetch or a stashed reply can never fire
         // after the view closed.
@@ -26453,6 +26631,11 @@ class QuestVrActivity : Activity() {
         placeSearchFilterQuery = ""
         placeSearchFilterDraft = ""
         placeSearchFilterCursor = 0
+        // Fresh answer, no detail (step 253).
+        placeDetailFilterQuery = ""
+        placeDetailFilterDraft = ""
+        placeDetailFilterCursor = 0
+        placeDetailPage = 0
         placeSearchStatus = if (browse) PLACE_SEARCH_STATUS_BROWSING else PLACE_SEARCH_STATUS_SEARCHING
         placeSearchStatusError = false
     }

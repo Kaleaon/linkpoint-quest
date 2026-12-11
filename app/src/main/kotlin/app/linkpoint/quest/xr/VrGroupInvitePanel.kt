@@ -57,6 +57,13 @@ import kotlin.math.max
  * answers, and reads "GROUP: ..." until then, never an
  * invented name; the list rows prefix it the same way.
  *
+ * Step 248 (docs/M6-INVITE-MESSAGE-FILTER.md): the
+ * detail's MESSAGE used to clip to one line with no
+ * marker — the rest unreachable. It now wraps whole
+ * under its label, pages four lines at a time and
+ * filters by its displayed wrapped lines, over the
+ * shared invite-message model in VrFriendPanel.kt.
+ *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
 
@@ -261,6 +268,20 @@ data class GroupInvitePanelState(
     val listPage: Int = 0,
     /** How many pages the (filtered) list runs to (step 214) — at least one. */
     val listPageCount: Int = 1,
+    /**
+     * The message filter query standing (step 248
+     * — docs/M6-INVITE-MESSAGE-FILTER.md): blank is
+     * no filter. One query for the open
+     * invitation's message — the activity clears
+     * it when the detail closes or the invitation
+     * changes, so it never narrows another
+     * invitation's text. Detail-only: the list
+     * never passes it, and it is not the list's
+     * [filterQuery] (step 214).
+     */
+    val messageFilterQuery: String = "",
+    /** The message page standing (step 248) — clamped in the renderer and written back by the activity. */
+    val messagePage: Int = 0,
 )
 
 /**
@@ -330,7 +351,7 @@ object GroupInvitePanelLayout {
     }
 }
 
-/** One hit of the invite detail — ACCEPT, DECLINE, or BACK. */
+/** One hit of the invite detail — ACCEPT, DECLINE, BACK, FILTER, PREV or NEXT. */
 sealed interface GroupInviteDetailHit {
     /** ACCEPT — answers the open invitation yes (inert once answered, or while its answer is in flight). */
     object Accept : GroupInviteDetailHit
@@ -338,6 +359,23 @@ sealed interface GroupInviteDetailHit {
     object Decline : GroupInviteDetailHit
     /** BACK — returns to the invite list. */
     object Back : GroupInviteDetailHit
+
+    /**
+     * FILTER — opens the keyboard for a message
+     * query, or clears the standing one (step
+     * 248): the friend detail's FILTER on the
+     * MESSAGE label band, narrowing the open
+     * invitation's wrapped message lines. It
+     * draws only while an invitation stands, and
+     * the hit lands only then too.
+     */
+    object Filter : GroupInviteDetailHit
+
+    /** PREV — one message page back (a no-op on the first page, step 248). */
+    object Prev : GroupInviteDetailHit
+
+    /** NEXT — one message page forward (a no-op on the last page, step 248). */
+    object Next : GroupInviteDetailHit
 }
 
 /**
@@ -361,6 +399,31 @@ object GroupInviteDetailLayout {
     val declineButton = PanelRect(0.5234f, 0.625f, 0.4297f, 0.1016f)
     /** BACK — centred under the answer row, the form's button rect. */
     val backButton = PanelRect(0.3828f, 0.7656f, 0.2344f, 0.0859f)
+    /**
+     * FILTER / PREV / NEXT — the message paging
+     * band (step 248 — docs/M6-INVITE-MESSAGE-
+     * FILTER.md): every lower band is spoken for
+     * (ACCEPT / DECLINE, BACK, the status line),
+     * so the three ride the MESSAGE label band
+     * itself — y 104..132 at the default panel
+     * size, the label row between FROM (ending
+     * y 104) and the message lines (starting
+     * y 132), 28 px tall, the row's own pitch;
+     * one row lower than the friend detail's
+     * band, whose details carry no GROUP row.
+     * FILTER x 404..524, PREV x 548..668, NEXT
+     * x 692..812 — the friend label band's x
+     * geometry, and the label with its counts
+     * keeps x 48..380 left of FILTER. They draw
+     * only while an invitation stands; FILTER
+     * lit while a query stands, PREV / NEXT
+     * dimmed past either end.
+     */
+    val messageFilterButton = PanelRect(0.3945f, 0.2031f, 0.1172f, 0.0547f)
+    /** PREV — one message page back (step 248), the label band's middle button. */
+    val messagePrevButton = PanelRect(0.5352f, 0.2031f, 0.1172f, 0.0547f)
+    /** NEXT — one message page forward (step 248), the label band's right button. */
+    val messageNextButton = PanelRect(0.6758f, 0.2031f, 0.1172f, 0.0547f)
 
     /**
      * The detail hit at a click's UV, or null when the click
@@ -369,9 +432,18 @@ object GroupInviteDetailLayout {
      * the order is only a guard. A non-finite UV is no hit,
      * never a crash.
      */
-    fun hitAt(u: Float, v: Float): GroupInviteDetailHit? {
+    fun hitAt(u: Float, v: Float, messageFilterVisible: Boolean = false): GroupInviteDetailHit? {
         if (!u.isFinite() || !v.isFinite()) return null
         if (backButton.contains(u, v)) return GroupInviteDetailHit.Back
+        // FILTER / PREV / NEXT (step 248): the label
+        // band's buttons, live exactly while an
+        // invitation stands — the rects touch no
+        // other hit (the FROM row ends where they
+        // begin, the message lines start where
+        // they end), so the order is only a guard.
+        if (messageFilterVisible && messageFilterButton.contains(u, v)) return GroupInviteDetailHit.Filter
+        if (messageFilterVisible && messagePrevButton.contains(u, v)) return GroupInviteDetailHit.Prev
+        if (messageFilterVisible && messageNextButton.contains(u, v)) return GroupInviteDetailHit.Next
         if (acceptButton.contains(u, v)) return GroupInviteDetailHit.Accept
         if (declineButton.contains(u, v)) return GroupInviteDetailHit.Decline
         return null
@@ -400,7 +472,8 @@ object GroupInviteDetailLayout {
  * INVITE: the invitation's details — GROUP (the resolved
  * name, or "..." while the lookup has not answered — the
  * dots are ASCII, so the panel font carries them), FROM,
- * MESSAGE (the grid's own text, or "—" when the grid sent
+ * MESSAGE (wrapped whole, paged four lines at a time
+ * and filtered, step 248; "—" when the grid sent
  * none), FEE ("L$ 300", or "FREE" when joining costs
  * nothing) and STATUS (PENDING / ACCEPTED / DECLINED) — with
  * ACCEPT and DECLINE side by side and BACK under them; the
@@ -435,35 +508,121 @@ fun renderGroupInvitePanelPixels(
             width / 2, (0.039f * height).toInt(), TITLE_TEXT,
         )
         if (invite != null) {
-            // The details: GROUP, FROM, MESSAGE, FEE, STATUS —
-            // one line each in the log's area. The group name is
-            // the lookup's answer (step 52); while it has not
-            // landed the line reads "GROUP: ..." — the dots are
-            // ASCII, so the panel font carries them — never an
-            // invented name and never a UUID. The message is the
-            // grid's own text; when the grid sent none the line
-            // reads "—", never an invented message.
-            val (lx, ly, lw) = intArrayOf(
+            // The details: GROUP, FROM, the MESSAGE
+            // label, four wrapped message lines, FEE
+            // and STATUS on their stable rows — nine
+            // lines in the log's area. The group name
+            // is the lookup's answer (step 52); while
+            // it has not landed the line reads
+            // "GROUP: ..." — the dots are ASCII, so
+            // the panel font carries them — never an
+            // invented name and never a UUID. The
+            // message is the grid's own text, wrapped
+            // whole and paged four lines at a time
+            // under its label, filtered by the
+            // standing query (step 248 — docs/M6-
+            // INVITE-MESSAGE-FILTER.md; the view used
+            // to clip it to one line with no marker
+            // and the rest was unreachable). A blank
+            // message reads "—" on the label row
+            // unfiltered and draws no lines below it;
+            // under a query it reads NO MATCHES like
+            // any message with no matching line. The
+            // label carries the match counts "(m/t)"
+            // while a query stands and the page
+            // "(p/n)" while the text pages, capped to
+            // the label space left of FILTER so
+            // counts never run under the button.
+            val (lx, ly) = intArrayOf(
                 (GroupInviteDetailLayout.detailArea.x * width).toInt(),
                 (GroupInviteDetailLayout.detailArea.y * height).toInt(),
-                (GroupInviteDetailLayout.detailArea.w * width).toInt(),
             )
             val linePitch = pxScale(14, height) * 2
-            val maxChars = max(1, lw / (6 * lineScale))
-            val lines = listOf(
-                "GROUP: ${state.groupNames[invite.groupId] ?: "..."}",
-                "FROM: ${invite.fromName}",
-                "MESSAGE: ${invite.text.ifBlank { "—" }}",
-                "FEE: ${invite.feeLine()}",
-                "STATUS: ${invite.answer}",
+            val maxChars = inviteMessageMaxChars(width, height)
+            val messageWrapped = inviteMessageLines(invite.text, maxChars)
+            val messageMatched = inviteMessageFilter(
+                messageWrapped, state.messageFilterQuery,
             )
+            val messagePages = inviteMessagePageCount(messageMatched)
+            val messageLabel = inviteMessageLabel(
+                state.messageFilterQuery,
+                messageMatched.size, messageWrapped.size,
+                state.messagePage, messagePages,
+            )
+            val messageLabelMaxChars = max(
+                1,
+                ((GroupInviteDetailLayout.messageFilterButton.x * width).toInt() - lx) /
+                    (6 * lineScale),
+            )
+            val messageLines = when {
+                invite.text.isBlank() &&
+                    state.messageFilterQuery.isBlank() -> emptyList()
+                state.messageFilterQuery.isNotBlank() &&
+                    messageMatched.isEmpty() -> listOf("NO MATCHES")
+                else -> inviteMessagePageLines(messageMatched, state.messagePage)
+            }
+            val lines = listOf(
+                "GROUP: ${state.groupNames[invite.groupId] ?: "..."}".take(maxChars),
+                "FROM: ${invite.fromName}".take(maxChars),
+                (if (invite.text.isBlank() &&
+                    state.messageFilterQuery.isBlank()
+                ) {
+                    "$messageLabel —"
+                } else {
+                    messageLabel
+                }).take(messageLabelMaxChars),
+            ) + messageLines.map { it.take(maxChars) } +
+                List(INVITE_MESSAGE_MAX_LINES - messageLines.size) { "" } +
+                listOf(
+                    "FEE: ${invite.feeLine()}".take(maxChars),
+                    "STATUS: ${invite.answer}".take(maxChars),
+                )
             lines.forEachIndexed { i, line ->
+                if (line.isEmpty()) return@forEachIndexed
                 val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
                 drawText(
-                    pixels, width, height, line.take(maxChars),
+                    pixels, width, height, line,
                     lineScale, lx, y, VALUE_TEXT,
                 )
             }
+            // FILTER / PREV / NEXT — the label
+            // band's buttons (step 248), drawn while
+            // an invitation stands: FILTER lit while a
+            // query stands, PREV / NEXT dimmed past
+            // either end of the matched pages, the
+            // list footer's idiom.
+            fun drawMessageButton(rect: PanelRect, label: String, lit: Boolean, dimmed: Boolean) {
+                val (gx, gy, gw, gh) = intArrayOf(
+                    (rect.x * width).toInt(), (rect.y * height).toInt(),
+                    (rect.w * width).toInt(), (rect.h * height).toInt(),
+                )
+                val hovered = !dimmed &&
+                    (state.hover?.let { rect.contains(it.u, it.v) } ?: false)
+                val fill = when {
+                    dimmed -> BUTTON_FILL_BUSY
+                    lit || hovered -> BUTTON_FILL_HOVER
+                    else -> BUTTON_FILL
+                }
+                fillRect(pixels, width, height, gx, gy, gw, gh, fill)
+                if (hovered) {
+                    drawRectOutline(pixels, width, height, gx, gy, gw, gh, pxScale(2, height), HOVER_OUTLINE)
+                }
+                val labelY = gy + (gh - 7 * valueScale) / 2
+                drawTextCentred(pixels, width, height, label, valueScale, gx + gw / 2, labelY, BUTTON_TEXT)
+            }
+            val clampedMessagePage = state.messagePage.coerceIn(0, messagePages - 1)
+            drawMessageButton(
+                GroupInviteDetailLayout.messageFilterButton, "FILTER",
+                lit = state.messageFilterQuery.isNotBlank(), dimmed = false,
+            )
+            drawMessageButton(
+                GroupInviteDetailLayout.messagePrevButton, "PREV",
+                lit = false, dimmed = clampedMessagePage <= 0,
+            )
+            drawMessageButton(
+                GroupInviteDetailLayout.messageNextButton, "NEXT",
+                lit = false, dimmed = clampedMessagePage >= messagePages - 1,
+            )
             // ACCEPT / DECLINE: teal while the invitation waits
             // for an answer, dimmed once it is answered (or
             // while its capability answer is in flight) — an

@@ -42,6 +42,14 @@ import kotlin.math.max
  * chat view's FRIENDS badge is the same count, so the wearer
  * sees it before opening the panel.
  *
+ * Step 248 (docs/M6-INVITE-MESSAGE-FILTER.md): the
+ * detail's MESSAGE used to clip to one line with no
+ * marker — the rest unreachable. It now wraps whole
+ * under its label, pages four lines at a time and
+ * filters by its displayed wrapped lines, over the
+ * shared invite-message model the group-invite
+ * detail shares.
+ *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
 
@@ -186,6 +194,135 @@ fun friendTitle(
     return "FRIENDS$count$paging"
 }
 
+
+/** How many wrapped message lines one detail page shows (step 248): the details used to clip the message to one line with no marker and the rest was unreachable; now it pages whole, four lines a page, and filters. */
+const val INVITE_MESSAGE_MAX_LINES: Int = 4
+
+/**
+ * The message wrapped for an invitation detail,
+ * whole (step 248 —
+ * docs/M6-INVITE-MESSAGE-FILTER.md):
+ * word-wrapped ([wrapDialogMessage]), no cap —
+ * the panel pages it [INVITE_MESSAGE_MAX_LINES]
+ * lines at a time under its label, so a message
+ * past one displayed line (the wire text rides
+ * the IM `str2`; the shell's own typed cap is
+ * 254) is readable to its end. A blank message
+ * wraps to nothing — the panel draws
+ * "MESSAGE: —" for it, unfiltered. Shared by
+ * the friend-request detail and the group-invite
+ * detail, whose messages are the same shape.
+ */
+fun inviteMessageLines(text: String, maxChars: Int): List<String> =
+    if (text.isBlank()) emptyList()
+    else wrapDialogMessage(text, maxChars)
+
+/**
+ * How many characters one message line holds at
+ * this panel size (step 248) — the one definition
+ * the renderers draw with and the activity clamps /
+ * counts with. The friend and invite detail areas
+ * are the same rect, so one width serves both.
+ */
+fun inviteMessageMaxChars(width: Int, height: Int): Int {
+    val lineScale = pxScale(2, height)
+    val lw = (FriendDetailLayout.detailArea.w * width).toInt()
+    return maxOf(1, lw / (6 * lineScale))
+}
+
+/** The longest invite-message-filter query the keyboard takes (step 248): the readers' cap. */
+const val INVITE_MESSAGE_FILTER_MAX_LENGTH: Int = 63
+
+/**
+ * The wrapped message lines narrowed to [query]
+ * (step 248): the teleport-message filter (step
+ * 247) over an invitation message. A blank query
+ * is the identity — every wrapped line, order
+ * untouched. Otherwise the query is trimmed and
+ * matched case-insensitively as a substring of
+ * each displayed wrapped line alone, never
+ * concatenated, so a phrase split across a wrap
+ * boundary does not match. The FROM / GROUP /
+ * FEE / STATUS / RIGHTS rows are not message
+ * lines, never haystacks; the sender, group and
+ * session ids never are either; the wrap never
+ * changes under a query. Purely local: no wire,
+ * no re-fetch.
+ */
+fun inviteMessageFilter(lines: List<String>, query: String): List<String> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return lines
+    return lines.filter { it.contains(needle, ignoreCase = true) }
+}
+
+/** What a tap on a detail's message FILTER button means (step 248). */
+sealed interface InviteMessageFilterTap {
+    /** No query stands — open the keyboard for one. */
+    object OpenKeyboard : InviteMessageFilterTap
+    /** A query stands — the tap clears it, the readers' toggle shape. */
+    object Clear : InviteMessageFilterTap
+}
+
+/** One FILTER tap, gated (step 248) — blank DONE clears the same way ([inviteMessageFilterApply]). */
+fun inviteMessageFilterTap(query: String): InviteMessageFilterTap =
+    if (query.isBlank()) InviteMessageFilterTap.OpenKeyboard
+    else InviteMessageFilterTap.Clear
+
+/**
+ * The query a keyboard DONE applies (step 248):
+ * the draft trimmed, capped at
+ * [INVITE_MESSAGE_FILTER_MAX_LENGTH] — a blank
+ * draft applies blank, which is the clear.
+ */
+fun inviteMessageFilterApply(draft: String): String =
+    draft.trim().take(INVITE_MESSAGE_FILTER_MAX_LENGTH)
+
+/**
+ * The status line when a filter applies (step
+ * 248) — the query and the match count against
+ * the whole wrapped message; a blank query reads
+ * empty.
+ */
+fun inviteMessageFilterStatus(query: String, matched: Int, total: Int): String =
+    if (query.isBlank()) "" else "FILTER \"$query\": $matched OF $total"
+
+/**
+ * How many pages a wrapped message runs to, at
+ * [INVITE_MESSAGE_MAX_LINES] lines a page — at
+ * least one, so a short message is one page.
+ */
+fun inviteMessagePageCount(lines: List<String>): Int =
+    maxOf(1, (lines.size + INVITE_MESSAGE_MAX_LINES - 1) / INVITE_MESSAGE_MAX_LINES)
+
+/** The message lines one page shows — clamped to the first / last page. */
+fun inviteMessagePageLines(lines: List<String>, page: Int): List<String> {
+    val pages = inviteMessagePageCount(lines)
+    val p = page.coerceIn(0, pages - 1)
+    return lines.drop(p * INVITE_MESSAGE_MAX_LINES).take(INVITE_MESSAGE_MAX_LINES)
+}
+
+/**
+ * The MESSAGE label (step 248): "MESSAGE:" with
+ * the match counts "(m/t)" first while a query
+ * stands, then the message page "(p/n)" when the
+ * text pages — the readers' title shape, on the
+ * label row left of the FILTER button. A blank
+ * message unfiltered is the renderer's dash,
+ * never this label's.
+ */
+fun inviteMessageLabel(
+    query: String,
+    matched: Int,
+    total: Int,
+    page: Int,
+    pageCount: Int,
+): String {
+    val pages = maxOf(1, pageCount)
+    val counts = if (query.isNotBlank()) " ($matched/$total)" else ""
+    val paging = if (pages > 1) " (${page.coerceIn(0, pages - 1) + 1}/$pages)" else ""
+    return "MESSAGE:$counts$paging"
+}
+
 /** Which friend view the panel shows — the friend list, or one request. */
 enum class FriendPanelMode {
     LIST,
@@ -227,6 +364,19 @@ data class FriendPanelState(
     val listPage: Int = 0,
     /** How many pages the (filtered) list runs to (step 213) — at least one. */
     val listPageCount: Int = 1,
+    /**
+     * The message filter query standing (step 248
+     * — docs/M6-INVITE-MESSAGE-FILTER.md): blank is
+     * no filter. One query for the open request's
+     * message — the activity clears it when the
+     * detail closes or the request changes, so it
+     * never narrows another request's text.
+     * Detail-only: the list never passes it, and it
+     * is not the list's [filterQuery] (step 213).
+     */
+    val messageFilterQuery: String = "",
+    /** The message page standing (step 248) — clamped in the renderer and written back by the activity. */
+    val messagePage: Int = 0,
 )
 
 /**
@@ -295,7 +445,7 @@ object FriendPanelLayout {
     }
 }
 
-/** One hit of the friend detail — ACCEPT, DECLINE, or BACK. */
+/** One hit of the friend detail — ACCEPT, DECLINE, BACK, FILTER, PREV or NEXT. */
 sealed interface FriendDetailHit {
     /** ACCEPT — answers the open request yes (inert once answered). */
     object Accept : FriendDetailHit
@@ -303,6 +453,23 @@ sealed interface FriendDetailHit {
     object Decline : FriendDetailHit
     /** BACK — returns to the friend list. */
     object Back : FriendDetailHit
+
+    /**
+     * FILTER — opens the keyboard for a message
+     * query, or clears the standing one (step
+     * 248): the teleport detail's FILTER (step
+     * 247) on the MESSAGE label band, narrowing
+     * the open request's wrapped message lines.
+     * It draws only while a request stands, and
+     * the hit lands only then too.
+     */
+    object Filter : FriendDetailHit
+
+    /** PREV — one message page back (a no-op on the first page, step 248). */
+    object Prev : FriendDetailHit
+
+    /** NEXT — one message page forward (a no-op on the last page, step 248). */
+    object Next : FriendDetailHit
 }
 
 /**
@@ -326,6 +493,29 @@ object FriendDetailLayout {
     val declineButton = PanelRect(0.5234f, 0.625f, 0.4297f, 0.1016f)
     /** BACK — centred under the answer row, the form's button rect. */
     val backButton = PanelRect(0.3828f, 0.7656f, 0.2344f, 0.0859f)
+    /**
+     * FILTER / PREV / NEXT — the message paging
+     * band (step 248 — docs/M6-INVITE-MESSAGE-
+     * FILTER.md): every lower band is spoken for
+     * (ACCEPT / DECLINE, BACK, the status line),
+     * so the three ride the MESSAGE label band
+     * itself — y 76..104 at the default panel
+     * size, the label row between FROM (ending
+     * y 76) and the message lines (starting
+     * y 104), 28 px tall, the row's own pitch.
+     * FILTER x 404..524, PREV x 548..668, NEXT
+     * x 692..812 — the teleport label band's x
+     * geometry (step 247), and the label with its
+     * counts keeps x 48..380 left of FILTER. They
+     * draw only while a request stands; FILTER
+     * lit while a query stands, PREV / NEXT
+     * dimmed past either end.
+     */
+    val messageFilterButton = PanelRect(0.3945f, 0.1484f, 0.1172f, 0.0547f)
+    /** PREV — one message page back (step 248), the label band's middle button. */
+    val messagePrevButton = PanelRect(0.5352f, 0.1484f, 0.1172f, 0.0547f)
+    /** NEXT — one message page forward (step 248), the label band's right button. */
+    val messageNextButton = PanelRect(0.6758f, 0.1484f, 0.1172f, 0.0547f)
 
     /**
      * The detail hit at a click's UV, or null when the click
@@ -334,9 +524,18 @@ object FriendDetailLayout {
      * the order is only a guard. A non-finite UV is no hit,
      * never a crash.
      */
-    fun hitAt(u: Float, v: Float): FriendDetailHit? {
+    fun hitAt(u: Float, v: Float, messageFilterVisible: Boolean = false): FriendDetailHit? {
         if (!u.isFinite() || !v.isFinite()) return null
         if (backButton.contains(u, v)) return FriendDetailHit.Back
+        // FILTER / PREV / NEXT (step 248): the label
+        // band's buttons, live exactly while a
+        // request stands — the rects touch no other
+        // hit (the FROM row ends where they begin,
+        // the message lines start where they end),
+        // so the order is only a guard.
+        if (messageFilterVisible && messageFilterButton.contains(u, v)) return FriendDetailHit.Filter
+        if (messageFilterVisible && messagePrevButton.contains(u, v)) return FriendDetailHit.Prev
+        if (messageFilterVisible && messageNextButton.contains(u, v)) return FriendDetailHit.Next
         if (acceptButton.contains(u, v)) return FriendDetailHit.Accept
         if (declineButton.contains(u, v)) return FriendDetailHit.Decline
         return null
@@ -358,8 +557,9 @@ object FriendDetailLayout {
  * rows bright, answered rows dim, so the eye finds the
  * unanswered first; or the empty hint when no request exists
  * yet, so an empty log reads as empty, never as a broken
- * panel. FRIEND: the request's details — FROM, MESSAGE (the
- * grid's own text, or "—" when the grid sent none), STATUS
+ * panel. FRIEND: the request's details — FROM, MESSAGE
+ * (wrapped whole, paged four lines at a time and
+ * filtered, step 248; "—" when the grid sent none), STATUS
  * (PENDING / ACCEPTED / DECLINED), and RIGHTS (the right
  * accepting grants — SEE ONLINE both ways, step 105) — with
  * ACCEPT and DECLINE side by side and BACK under them; the
@@ -393,34 +593,120 @@ fun renderFriendPanelPixels(
             width / 2, (0.039f * height).toInt(), TITLE_TEXT,
         )
         if (friend != null) {
-            // The details: FROM, MESSAGE, STATUS, RIGHTS —
-            // one line each in the log's area. The message is
-            // the grid's own text; when the grid sent none the
-            // line reads "—", never an invented message. The
-            // RIGHTS line names the right accepting grants
-            // (SEE ONLINE both ways, step 105) — the offer
-            // itself carries no rights on the wire, so the
-            // line is the UI naming the grid's creation rule.
-            val (lx, ly, lw) = intArrayOf(
+            // The details: FROM, the MESSAGE label,
+            // four wrapped message lines, STATUS and
+            // RIGHTS on their stable rows — eight
+            // lines in the log's area. The message is
+            // the grid's own text, wrapped whole and
+            // paged four lines at a time under its
+            // label, filtered by the standing query
+            // (step 248 — docs/M6-INVITE-MESSAGE-
+            // FILTER.md; the view used to clip it to
+            // one line with no marker and the rest
+            // was unreachable). A blank message reads
+            // "—" on the label row unfiltered and
+            // draws no lines below it; under a query
+            // it reads NO MATCHES like any message
+            // with no matching line. The label carries
+            // the match counts "(m/t)" while a query
+            // stands and the page "(p/n)" while the
+            // text pages, capped to the label space
+            // left of FILTER so counts never run
+            // under the button. The RIGHTS line names
+            // the right accepting grants (SEE ONLINE
+            // both ways, step 105) — the offer itself
+            // carries no rights on the wire, so the
+            // line is the UI naming the grid's
+            // creation rule.
+            val (lx, ly) = intArrayOf(
                 (FriendDetailLayout.detailArea.x * width).toInt(),
                 (FriendDetailLayout.detailArea.y * height).toInt(),
-                (FriendDetailLayout.detailArea.w * width).toInt(),
             )
             val linePitch = pxScale(14, height) * 2
-            val maxChars = max(1, lw / (6 * lineScale))
-            val lines = listOf(
-                "FROM: ${friend.fromName}",
-                "MESSAGE: ${friend.text.ifBlank { "—" }}",
-                "STATUS: ${friend.answer}",
-                friendOfferRightsLine(),
+            val maxChars = inviteMessageMaxChars(width, height)
+            val messageWrapped = inviteMessageLines(friend.text, maxChars)
+            val messageMatched = inviteMessageFilter(
+                messageWrapped, state.messageFilterQuery,
             )
+            val messagePages = inviteMessagePageCount(messageMatched)
+            val messageLabel = inviteMessageLabel(
+                state.messageFilterQuery,
+                messageMatched.size, messageWrapped.size,
+                state.messagePage, messagePages,
+            )
+            val messageLabelMaxChars = max(
+                1,
+                ((FriendDetailLayout.messageFilterButton.x * width).toInt() - lx) /
+                    (6 * lineScale),
+            )
+            val messageLines = when {
+                friend.text.isBlank() &&
+                    state.messageFilterQuery.isBlank() -> emptyList()
+                state.messageFilterQuery.isNotBlank() &&
+                    messageMatched.isEmpty() -> listOf("NO MATCHES")
+                else -> inviteMessagePageLines(messageMatched, state.messagePage)
+            }
+            val lines = listOf(
+                "FROM: ${friend.fromName}".take(maxChars),
+                (if (friend.text.isBlank() &&
+                    state.messageFilterQuery.isBlank()
+                ) {
+                    "$messageLabel —"
+                } else {
+                    messageLabel
+                }).take(messageLabelMaxChars),
+            ) + messageLines.map { it.take(maxChars) } +
+                List(INVITE_MESSAGE_MAX_LINES - messageLines.size) { "" } +
+                listOf(
+                    "STATUS: ${friend.answer}".take(maxChars),
+                    friendOfferRightsLine().take(maxChars),
+                )
             lines.forEachIndexed { i, line ->
+                if (line.isEmpty()) return@forEachIndexed
                 val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
                 drawText(
-                    pixels, width, height, line.take(maxChars),
+                    pixels, width, height, line,
                     lineScale, lx, y, VALUE_TEXT,
                 )
             }
+            // FILTER / PREV / NEXT — the label
+            // band's buttons (step 248), drawn while
+            // a request stands: FILTER lit while a
+            // query stands, PREV / NEXT dimmed past
+            // either end of the matched pages, the
+            // list footer's idiom.
+            fun drawMessageButton(rect: PanelRect, label: String, lit: Boolean, dimmed: Boolean) {
+                val (gx, gy, gw, gh) = intArrayOf(
+                    (rect.x * width).toInt(), (rect.y * height).toInt(),
+                    (rect.w * width).toInt(), (rect.h * height).toInt(),
+                )
+                val hovered = !dimmed &&
+                    (state.hover?.let { rect.contains(it.u, it.v) } ?: false)
+                val fill = when {
+                    dimmed -> BUTTON_FILL_BUSY
+                    lit || hovered -> BUTTON_FILL_HOVER
+                    else -> BUTTON_FILL
+                }
+                fillRect(pixels, width, height, gx, gy, gw, gh, fill)
+                if (hovered) {
+                    drawRectOutline(pixels, width, height, gx, gy, gw, gh, pxScale(2, height), HOVER_OUTLINE)
+                }
+                val labelY = gy + (gh - 7 * valueScale) / 2
+                drawTextCentred(pixels, width, height, label, valueScale, gx + gw / 2, labelY, BUTTON_TEXT)
+            }
+            val clampedMessagePage = state.messagePage.coerceIn(0, messagePages - 1)
+            drawMessageButton(
+                FriendDetailLayout.messageFilterButton, "FILTER",
+                lit = state.messageFilterQuery.isNotBlank(), dimmed = false,
+            )
+            drawMessageButton(
+                FriendDetailLayout.messagePrevButton, "PREV",
+                lit = false, dimmed = clampedMessagePage <= 0,
+            )
+            drawMessageButton(
+                FriendDetailLayout.messageNextButton, "NEXT",
+                lit = false, dimmed = clampedMessagePage >= messagePages - 1,
+            )
             // ACCEPT / DECLINE: teal while the request waits
             // for an answer, dimmed once it is answered — an
             // answered request never reads as answerable, and

@@ -323,6 +323,15 @@ import app.linkpoint.quest.xr.friendPageCount
 import app.linkpoint.quest.xr.friendPageDown
 import app.linkpoint.quest.xr.friendPageRows
 import app.linkpoint.quest.xr.friendPageUp
+import app.linkpoint.quest.xr.INVITE_MESSAGE_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.InviteMessageFilterTap
+import app.linkpoint.quest.xr.inviteMessageFilter
+import app.linkpoint.quest.xr.inviteMessageFilterApply
+import app.linkpoint.quest.xr.inviteMessageFilterStatus
+import app.linkpoint.quest.xr.inviteMessageFilterTap
+import app.linkpoint.quest.xr.inviteMessageLines
+import app.linkpoint.quest.xr.inviteMessageMaxChars
+import app.linkpoint.quest.xr.inviteMessagePageCount
 import app.linkpoint.quest.xr.FriendDetailHit
 import app.linkpoint.quest.xr.FriendDetailLayout
 import app.linkpoint.quest.xr.FriendPanelHit
@@ -4339,6 +4348,29 @@ class QuestVrActivity : Activity() {
     private var friendRequestPage: Int = 0
 
     /**
+     * The friend-message filter query standing
+     * (step 248) — blank is no filter, narrowing
+     * the open request's wrapped message lines.
+     * One query for ONE request: STANDS across
+     * the keyboard round-trip, message paging
+     * and answering; CLEARS on BACK to the list,
+     * a fresh request open, the request leaving
+     * the log, list BACK / a fresh list open,
+     * chat-panel close incl. Exit VR, and fresh
+     * login. Draft + cursor on
+     * FRIEND_MESSAGE_FILTER — not
+     * FRIEND_REQUEST_FILTER (the list, step 213,
+     * which stands across the detail) and not
+     * FRIEND_MESSAGE (the compose, step 80).
+     * [friendMessagePage] pages four lines at a
+     * time.
+     */
+    private var friendMessageFilterQuery: String = ""
+    private var friendMessageFilterDraft: String = ""
+    private var friendMessageFilterCursor: Int = 0
+    private var friendMessagePage: Int = 0
+
+    /**
      * The last friend pixels rendered for the panel + the state
      * they were rendered from (M6 step 11) — loop-thread only,
      * the friend half of the chat's cache above.
@@ -5722,6 +5754,30 @@ class QuestVrActivity : Activity() {
     private var groupInviteFilterDraft: String = ""
     private var groupInviteFilterCursor: Int = 0
     private var groupInviteFilterPage: Int = 0
+
+    /**
+     * The group-invite-message filter query
+     * standing (step 248) — blank is no filter,
+     * narrowing the open invitation's wrapped
+     * message lines. One query for ONE
+     * invitation: STANDS across the keyboard
+     * round-trip, message paging and answering;
+     * CLEARS on BACK to the list, a fresh
+     * invitation open, the invitation leaving
+     * the log, list BACK / a fresh list open,
+     * chat-panel close incl. Exit VR, and fresh
+     * login. Draft + cursor on
+     * GROUP_INVITE_MESSAGE_FILTER — not
+     * GROUP_INVITE_FILTER (the list, step 214,
+     * which stands across the detail) and not
+     * GROUP_INVITE_NAME (invite sending).
+     * [groupInviteMessagePage] pages four lines
+     * at a time.
+     */
+    private var groupInviteMessageFilterQuery: String = ""
+    private var groupInviteMessageFilterDraft: String = ""
+    private var groupInviteMessageFilterCursor: Int = 0
+    private var groupInviteMessagePage: Int = 0
 
     /**
      * The invitations whose capability answer is in flight
@@ -7702,6 +7758,8 @@ class QuestVrActivity : Activity() {
                     LoginFormField.TELEPORT_REQUEST_FILTER -> teleportRequestFilterDraft
                     LoginFormField.TELEPORT_LURE_MESSAGE_FILTER -> lureMessageFilterDraft
                     LoginFormField.TELEPORT_REQUEST_MESSAGE_FILTER -> requestMessageFilterDraft
+                    LoginFormField.FRIEND_MESSAGE_FILTER -> friendMessageFilterDraft
+                    LoginFormField.GROUP_INVITE_MESSAGE_FILTER -> groupInviteMessageFilterDraft
                     LoginFormField.GROUP_NOTICES_FILTER -> groupNoticesFilterDraft
                     LoginFormField.GROUP_MEMBERS_FILTER -> groupMembersFilterDraft
                     LoginFormField.OBJECTS_FILTER -> objectsFilterDraft
@@ -7787,6 +7845,8 @@ class QuestVrActivity : Activity() {
                     LoginFormField.TELEPORT_REQUEST_FILTER -> teleportRequestFilterCursor
                     LoginFormField.TELEPORT_LURE_MESSAGE_FILTER -> lureMessageFilterCursor
                     LoginFormField.TELEPORT_REQUEST_MESSAGE_FILTER -> requestMessageFilterCursor
+                    LoginFormField.FRIEND_MESSAGE_FILTER -> friendMessageFilterCursor
+                    LoginFormField.GROUP_INVITE_MESSAGE_FILTER -> groupInviteMessageFilterCursor
                     LoginFormField.GROUP_NOTICES_FILTER -> groupNoticesFilterCursor
                     LoginFormField.GROUP_MEMBERS_FILTER -> groupMembersFilterCursor
                     LoginFormField.OBJECTS_FILTER -> objectsFilterCursor
@@ -8179,14 +8239,37 @@ class QuestVrActivity : Activity() {
             val sessionId = friendSessionId
             val entry = sessionId?.let { friendLog.entry(it) }
             val state = if (entry != null) {
+                // Message page clamped against the
+                // matched lines, written back (step
+                // 248), so PREV / NEXT dim honestly.
+                val messagePages = inviteMessagePageCount(
+                    inviteMessageFilter(
+                        inviteMessageLines(
+                            entry.text,
+                            inviteMessageMaxChars(
+                                panel.geometry.pixelWidth,
+                                panel.geometry.pixelHeight,
+                            ),
+                        ),
+                        friendMessageFilterQuery,
+                    ),
+                )
+                friendMessagePage = friendMessagePage.coerceIn(0, messagePages - 1)
                 FriendPanelState(
                     mode = FriendPanelMode.FRIEND,
                     friend = entry,
                     hover = hover,
                     status = friendStatus,
                     statusError = friendStatusError,
+                    messageFilterQuery = friendMessageFilterQuery,
+                    messagePage = friendMessagePage,
                 )
             } else {
+                // The open request left the log under
+                // its message query (step 248): the
+                // query clears with it, never to
+                // narrow the next request opened.
+                if (sessionId != null) clearFriendMessageFilter()
                 // Filter narrows before paging (step 213),
                 // page clamped against the live log.
                 val allFriends = friendLog.listedFriends()
@@ -8225,6 +8308,23 @@ class QuestVrActivity : Activity() {
             val sessionId = groupInviteSessionId
             val entry = sessionId?.let { groupInviteLog.entry(it) }
             val state = if (entry != null) {
+                // Message page clamped against the
+                // matched lines, written back (step
+                // 248), so PREV / NEXT dim honestly.
+                val messagePages = inviteMessagePageCount(
+                    inviteMessageFilter(
+                        inviteMessageLines(
+                            entry.text,
+                            inviteMessageMaxChars(
+                                panel.geometry.pixelWidth,
+                                panel.geometry.pixelHeight,
+                            ),
+                        ),
+                        groupInviteMessageFilterQuery,
+                    ),
+                )
+                groupInviteMessagePage =
+                    groupInviteMessagePage.coerceIn(0, messagePages - 1)
                 GroupInvitePanelState(
                     mode = GroupInvitePanelMode.INVITE,
                     invite = entry,
@@ -8233,8 +8333,15 @@ class QuestVrActivity : Activity() {
                     hover = hover,
                     status = groupInviteStatus,
                     statusError = groupInviteStatusError,
+                    messageFilterQuery = groupInviteMessageFilterQuery,
+                    messagePage = groupInviteMessagePage,
                 )
             } else {
+                // The open invitation left the log
+                // under its message query (step 248):
+                // the query clears with it, never to
+                // narrow the next invitation opened.
+                if (sessionId != null) clearGroupInviteMessageFilter()
                 // Filter narrows before paging (step 214),
                 // page clamped against the live log; the
                 // resolved group names are a haystack.
@@ -11569,17 +11676,63 @@ class QuestVrActivity : Activity() {
         if (friendOpen && keyboardField == null) {
             val sessionId = friendSessionId
             if (sessionId != null) {
-                // One request: ACCEPT, DECLINE, BACK.
-                when (FriendDetailLayout.hitAt(click.u, click.v)) {
+                // One request: ACCEPT, DECLINE, BACK, and the
+                // message FILTER / PREV / NEXT (step
+                // 248), live while the request stands.
+                val openEntry = friendLog.entry(sessionId)
+                when (
+                    FriendDetailLayout.hitAt(
+                        click.u, click.v,
+                        messageFilterVisible = openEntry != null,
+                    )
+                ) {
                     null -> return
                     FriendDetailHit.Back -> {
                         // BACK to the friend list — the status
-                        // clears with the view.
+                        // and the message query clear with
+                        // the view (step 248).
                         friendSessionId = null
                         friendStatus = ""
+                        clearFriendMessageFilter()
                     }
                     FriendDetailHit.Accept -> answerFriend(sessionId, true)
                     FriendDetailHit.Decline -> answerFriend(sessionId, false)
+                    FriendDetailHit.Filter -> {
+                        when (inviteMessageFilterTap(friendMessageFilterQuery)) {
+                            InviteMessageFilterTap.OpenKeyboard -> {
+                                friendMessageFilterDraft = ""
+                                friendMessageFilterCursor = 0
+                                this.keyboardField =
+                                    LoginFormField.FRIEND_MESSAGE_FILTER
+                                keyboard.reset()
+                                friendStatus = "TYPE TEXT"
+                                friendStatusError = false
+                            }
+                            InviteMessageFilterTap.Clear -> {
+                                clearFriendMessageFilter()
+                                friendStatus = ""
+                                friendStatusError = false
+                            }
+                        }
+                    }
+                    FriendDetailHit.Prev -> {
+                        if (friendMessagePage > 0) friendMessagePage--
+                    }
+                    FriendDetailHit.Next -> {
+                        val pages = inviteMessagePageCount(
+                            inviteMessageFilter(
+                                inviteMessageLines(
+                                    openEntry?.text ?: "",
+                                    inviteMessageMaxChars(
+                                        (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelWidth,
+                                        (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelHeight,
+                                    ),
+                                ),
+                                friendMessageFilterQuery,
+                            ),
+                        )
+                        if (friendMessagePage < pages - 1) friendMessagePage++
+                    }
                 }
                 return
             }
@@ -11641,6 +11794,8 @@ class QuestVrActivity : Activity() {
                     friendRequestFilterDraft = ""
                     friendRequestFilterCursor = 0
                     friendRequestPage = 0
+                    // The message query too (step 248).
+                    clearFriendMessageFilter()
                 }
                 is FriendPanelHit.FriendRow -> {
                     // Resolve against the FILTERED page
@@ -11659,6 +11814,10 @@ class QuestVrActivity : Activity() {
                     // by request.
                     friendSessionId = friend.sessionId
                     friendStatus = ""
+                    // Fresh request: whole message,
+                    // first page (step 248) — the same
+                    // request reopened starts whole.
+                    clearFriendMessageFilter()
                 }
             }
             return
@@ -13417,17 +13576,63 @@ class QuestVrActivity : Activity() {
         if (groupInviteOpen && keyboardField == null) {
             val sessionId = groupInviteSessionId
             if (sessionId != null) {
-                // One invitation: ACCEPT, DECLINE, BACK.
-                when (GroupInviteDetailLayout.hitAt(click.u, click.v)) {
+                // One invitation: ACCEPT, DECLINE, BACK, and the
+                // message FILTER / PREV / NEXT (step
+                // 248), live while the invitation stands.
+                val openEntry = groupInviteLog.entry(sessionId)
+                when (
+                    GroupInviteDetailLayout.hitAt(
+                        click.u, click.v,
+                        messageFilterVisible = openEntry != null,
+                    )
+                ) {
                     null -> return
                     GroupInviteDetailHit.Back -> {
                         // BACK to the invite list — the status
-                        // clears with the view.
+                        // and the message query clear with
+                        // the view (step 248).
                         groupInviteSessionId = null
                         groupInviteStatus = ""
+                        clearGroupInviteMessageFilter()
                     }
                     GroupInviteDetailHit.Accept -> answerGroupInvite(sessionId, true)
                     GroupInviteDetailHit.Decline -> answerGroupInvite(sessionId, false)
+                    GroupInviteDetailHit.Filter -> {
+                        when (inviteMessageFilterTap(groupInviteMessageFilterQuery)) {
+                            InviteMessageFilterTap.OpenKeyboard -> {
+                                groupInviteMessageFilterDraft = ""
+                                groupInviteMessageFilterCursor = 0
+                                this.keyboardField =
+                                    LoginFormField.GROUP_INVITE_MESSAGE_FILTER
+                                keyboard.reset()
+                                groupInviteStatus = "TYPE TEXT"
+                                groupInviteStatusError = false
+                            }
+                            InviteMessageFilterTap.Clear -> {
+                                clearGroupInviteMessageFilter()
+                                groupInviteStatus = ""
+                                groupInviteStatusError = false
+                            }
+                        }
+                    }
+                    GroupInviteDetailHit.Prev -> {
+                        if (groupInviteMessagePage > 0) groupInviteMessagePage--
+                    }
+                    GroupInviteDetailHit.Next -> {
+                        val pages = inviteMessagePageCount(
+                            inviteMessageFilter(
+                                inviteMessageLines(
+                                    openEntry?.text ?: "",
+                                    inviteMessageMaxChars(
+                                        (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelWidth,
+                                        (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelHeight,
+                                    ),
+                                ),
+                                groupInviteMessageFilterQuery,
+                            ),
+                        )
+                        if (groupInviteMessagePage < pages - 1) groupInviteMessagePage++
+                    }
                 }
                 return
             }
@@ -13490,6 +13695,8 @@ class QuestVrActivity : Activity() {
                     groupInviteFilterDraft = ""
                     groupInviteFilterCursor = 0
                     groupInviteFilterPage = 0
+                    // The message query too (step 248).
+                    clearGroupInviteMessageFilter()
                 }
                 is GroupInvitePanelHit.InviteRow -> {
                     // Resolve against the FILTERED page
@@ -13515,6 +13722,10 @@ class QuestVrActivity : Activity() {
                     requestGroupProfileFor(invite.groupId)
                     groupInviteSessionId = invite.sessionId
                     groupInviteStatus = ""
+                    // Fresh invitation: whole message,
+                    // first page (step 248) — the same
+                    // invitation reopened starts whole.
+                    clearGroupInviteMessageFilter()
                 }
             }
             return
@@ -15642,6 +15853,8 @@ class QuestVrActivity : Activity() {
                 groupInviteFilterDraft = ""
                 groupInviteFilterCursor = 0
                 groupInviteFilterPage = 0
+                // The message query too (step 248).
+                clearGroupInviteMessageFilter()
                 // Opening the list asks for the names it does not
                 // have yet (step 52): an invitation that arrived
                 // before this login's cache, or whose arrival-time
@@ -17739,6 +17952,8 @@ class QuestVrActivity : Activity() {
                     friendRequestFilterDraft = ""
                     friendRequestFilterCursor = 0
                     friendRequestPage = 0
+                    // The message query too (step 248).
+                    clearFriendMessageFilter()
                 }
                 ChatPanelItem.INVENTORY -> {
                     // The inventory view (M6 step 14) — the panel
@@ -18790,6 +19005,60 @@ class QuestVrActivity : Activity() {
                             wrapped.size,
                         )
                         requestStatusError = false
+                    }
+                    if (keyboardField == LoginFormField.FRIEND_MESSAGE_FILTER) {
+                        // DONE applies query (step 248): trimmed,
+                        // blank clears, page 0, status counts
+                        // against the open request's wrapped
+                        // message (0 OF 0 with no request or a
+                        // blank message; the label counts
+                        // the same way).
+                        friendMessageFilterQuery =
+                            inviteMessageFilterApply(friendMessageFilterDraft)
+                        friendMessagePage = 0
+                        val wrapped = friendSessionId?.let { friendLog.entry(it) }
+                            ?.let { openEntry ->
+                                inviteMessageLines(
+                                    openEntry.text,
+                                    inviteMessageMaxChars(
+                                        (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelWidth,
+                                        (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelHeight,
+                                    ),
+                                )
+                            } ?: emptyList()
+                        friendStatus = inviteMessageFilterStatus(
+                            friendMessageFilterQuery,
+                            inviteMessageFilter(wrapped, friendMessageFilterQuery).size,
+                            wrapped.size,
+                        )
+                        friendStatusError = false
+                    }
+                    if (keyboardField == LoginFormField.GROUP_INVITE_MESSAGE_FILTER) {
+                        // DONE applies query (step 248): trimmed,
+                        // blank clears, page 0, status counts
+                        // against the open invitation's wrapped
+                        // message (0 OF 0 with no invitation or a
+                        // blank message; the label counts
+                        // the same way).
+                        groupInviteMessageFilterQuery =
+                            inviteMessageFilterApply(groupInviteMessageFilterDraft)
+                        groupInviteMessagePage = 0
+                        val wrapped = groupInviteSessionId?.let { groupInviteLog.entry(it) }
+                            ?.let { openEntry ->
+                                inviteMessageLines(
+                                    openEntry.text,
+                                    inviteMessageMaxChars(
+                                        (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelWidth,
+                                        (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelHeight,
+                                    ),
+                                )
+                            } ?: emptyList()
+                        groupInviteStatus = inviteMessageFilterStatus(
+                            groupInviteMessageFilterQuery,
+                            inviteMessageFilter(wrapped, groupInviteMessageFilterQuery).size,
+                            wrapped.size,
+                        )
+                        groupInviteStatusError = false
                     }
                     if (keyboardField == LoginFormField.GROUP_MEMBERS_FILTER) {
                         // DONE applies query (step 220): trimmed,
@@ -20013,6 +20282,26 @@ class QuestVrActivity : Activity() {
                             result.cursor.coerceAtMost(requestMessageFilterDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.FRIEND_MESSAGE_FILTER) {
+                        val result = applyKeyboardEdit(
+                            friendMessageFilterDraft, friendMessageFilterCursor, edit,
+                        ) ?: return
+                        friendMessageFilterDraft =
+                            result.text.take(INVITE_MESSAGE_FILTER_MAX_LENGTH)
+                        friendMessageFilterCursor =
+                            result.cursor.coerceAtMost(friendMessageFilterDraft.length)
+                        return
+                    }
+                    if (keyboardField == LoginFormField.GROUP_INVITE_MESSAGE_FILTER) {
+                        val result = applyKeyboardEdit(
+                            groupInviteMessageFilterDraft, groupInviteMessageFilterCursor, edit,
+                        ) ?: return
+                        groupInviteMessageFilterDraft =
+                            result.text.take(INVITE_MESSAGE_FILTER_MAX_LENGTH)
+                        groupInviteMessageFilterCursor =
+                            result.cursor.coerceAtMost(groupInviteMessageFilterDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.GROUP_MEMBERS_FILTER) {
                         val result = applyKeyboardEdit(
                             groupMembersFilterDraft, groupMembersFilterCursor, edit,
@@ -20718,6 +21007,12 @@ class QuestVrActivity : Activity() {
                 // request detail, never a form tap.
                 LoginFormField.TELEPORT_LURE_MESSAGE_FILTER -> {}
                 LoginFormField.TELEPORT_REQUEST_MESSAGE_FILTER -> {}
+                // FRIEND / GROUP INVITE MESSAGE FILTER
+                // unreachable here too (M6 step 248):
+                // keyboard opens from the friend /
+                // invite detail, never a form tap.
+                LoginFormField.FRIEND_MESSAGE_FILTER -> {}
+                LoginFormField.GROUP_INVITE_MESSAGE_FILTER -> {}
                 // GROUP MEMBERS FILTER unreachable here
                 // too (M6 step 220): keyboard opens from
                 // the members-list view, never a form tap.
@@ -25343,6 +25638,22 @@ class QuestVrActivity : Activity() {
         requestMessagePage = 0
     }
 
+    /** Clears the friend-message filter (step 248) — query, draft, cursor and message page together, wherever the friend detail's rule says it goes. */
+    private fun clearFriendMessageFilter() {
+        friendMessageFilterQuery = ""
+        friendMessageFilterDraft = ""
+        friendMessageFilterCursor = 0
+        friendMessagePage = 0
+    }
+
+    /** Clears the group-invite-message filter (step 248) — query, draft, cursor and message page together, wherever the invite detail's rule says it goes. */
+    private fun clearGroupInviteMessageFilter() {
+        groupInviteMessageFilterQuery = ""
+        groupInviteMessageFilterDraft = ""
+        groupInviteMessageFilterCursor = 0
+        groupInviteMessagePage = 0
+    }
+
     /** Clears the dialog message filter (step 243) — query, draft and cursor together, wherever the view's rule says it goes. */
     private fun clearDialogFilter() {
         dialogFilterQuery = ""
@@ -29613,6 +29924,8 @@ class QuestVrActivity : Activity() {
         offerSessionId = null
         friendOpen = false
         friendSessionId = null
+        // The friend-message filter too (step 248).
+        clearFriendMessageFilter()
         // The friends list goes with it too (M6 step 39) — it
         // is a sub-view of the IM view, so it closes with the
         // chat panel; the list itself stands, and the wearer
@@ -29681,6 +29994,9 @@ class QuestVrActivity : Activity() {
         // Teleport message filters too (step 247).
         clearLureMessageFilter()
         clearRequestMessageFilter()
+        // Invite message filters too (step 248).
+        clearFriendMessageFilter()
+        clearGroupInviteMessageFilter()
         // The rights arm + editor go with it too (M6 step
         // 88) — a draft never stands while the panel is down.
         friendRightsArmed = false
@@ -29862,6 +30178,8 @@ class QuestVrActivity : Activity() {
         groupInviteOpen = false
         groupInviteSessionId = null
         groupInviteStatus = ""
+        // The invite-message filter too (step 248).
+        clearGroupInviteMessageFilter()
         landmarkOpen = false
         landmarkCreate = landmarkCreate.disarm()
         landmarkDraft = ""
@@ -32242,6 +32560,9 @@ class QuestVrActivity : Activity() {
                         friendLog = restoredFriendLog(
                             loadFriendLogExternal(viewerSession?.agentUuid),
                         )
+                        // The friend-message filter too
+                        // (step 248).
+                        clearFriendMessageFilter()
                         // The lure log goes with it (M6, step 47):
                         // same fresh-conversation rule — a lure
                         // from the old region is not waiting in
@@ -32338,6 +32659,9 @@ class QuestVrActivity : Activity() {
                         groupInviteStatus = ""
                         groupInviteStatusError = false
                         groupInviteAnswering = emptySet()
+                        // The invite-message filter too
+                        // (step 248).
+                        clearGroupInviteMessageFilter()
                         // The group names go with it (M6, step
                         // 52): same fresh-conversation rule — a
                         // name from the old region is not a name
@@ -32956,6 +33280,9 @@ class QuestVrActivity : Activity() {
                         // old account's queries never narrow new.
                         clearLureMessageFilter()
                         clearRequestMessageFilter()
+                        // Invite message filters too (step 248).
+                        clearFriendMessageFilter()
+                        clearGroupInviteMessageFilter()
                         // Group-notices filter too (step 219).
                         groupNoticesFilterQuery = ""
                         groupNoticesFilterDraft = ""
@@ -33244,6 +33571,9 @@ class QuestVrActivity : Activity() {
                         friendSessionId = null
                         friendStatus = ""
                         friendStatusError = false
+                        // The friend-message filter too
+                        // (step 248).
+                        clearFriendMessageFilter()
                         // The inventory view goes with it too (M6,
                         // step 14): the view closes with the panel
                         // and the open folder resets to the root —

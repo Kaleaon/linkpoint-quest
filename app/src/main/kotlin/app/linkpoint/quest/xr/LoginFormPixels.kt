@@ -964,6 +964,30 @@ enum class LoginFormField {
      * state.
      */
     TELEPORT_REQUEST_MESSAGE_FILTER,
+    /**
+     * The friend-request message filter (step 248 —
+     * docs/M6-INVITE-MESSAGE-FILTER.md): the friend
+     * detail's FILTER keyboard, narrowing the open
+     * request's wrapped message lines. Same
+     * discipline as TELEPORT_LURE_MESSAGE_FILTER: no
+     * form rect, opened from the friend detail,
+     * never from a form tap. Distinct from
+     * FRIEND_REQUEST_FILTER (the request list, step
+     * 213) and FRIEND_MESSAGE (the request compose,
+     * step 80), so the drafts never share state.
+     */
+    FRIEND_MESSAGE_FILTER,
+    /**
+     * The group-invite message filter (step 248):
+     * the invite detail's FILTER keyboard,
+     * narrowing the open invitation's wrapped
+     * message lines. Same discipline as
+     * FRIEND_MESSAGE_FILTER. Distinct from
+     * GROUP_INVITE_FILTER (the invite list, step
+     * 214) and GROUP_INVITE_NAME (invite sending),
+     * so the drafts never share state.
+     */
+    GROUP_INVITE_MESSAGE_FILTER,
 }
 
 /** A hover in panel UV (u left → right, v top → bottom), or null when no hand hovers. */
@@ -1141,6 +1165,8 @@ object LoginFormLayout {
         LoginFormField.ROLE_DESCRIPTION_FILTER -> "FILTER"
         LoginFormField.TELEPORT_LURE_MESSAGE_FILTER -> "FILTER"
         LoginFormField.TELEPORT_REQUEST_MESSAGE_FILTER -> "FILTER"
+        LoginFormField.FRIEND_MESSAGE_FILTER -> "FILTER"
+        LoginFormField.GROUP_INVITE_MESSAGE_FILTER -> "FILTER"
     }
 
     /**
@@ -1220,6 +1246,8 @@ object LoginFormLayout {
                 it != LoginFormField.ROLE_DESCRIPTION_FILTER &&
                 it != LoginFormField.TELEPORT_LURE_MESSAGE_FILTER &&
                 it != LoginFormField.TELEPORT_REQUEST_MESSAGE_FILTER &&
+                it != LoginFormField.FRIEND_MESSAGE_FILTER &&
+                it != LoginFormField.GROUP_INVITE_MESSAGE_FILTER &&
                 it != LoginFormField.PAY_AMOUNT &&
                 it != LoginFormField.PAY_MEMO &&
                 it != LoginFormField.GROUP_PAY_AMOUNT &&
@@ -1592,6 +1620,12 @@ object LoginFormLayout {
         // the lure / request detail, M6 step 247).
         LoginFormField.TELEPORT_LURE_MESSAGE_FILTER -> PanelRect(0f, 0f, 0f, 0f)
         LoginFormField.TELEPORT_REQUEST_MESSAGE_FILTER -> PanelRect(0f, 0f, 0f, 0f)
+        // FRIEND / GROUP INVITE MESSAGE FILTER have
+        // no form rect either — same discipline as
+        // CHAT (the keyboard opens on them from the
+        // friend / invite detail, M6 step 248).
+        LoginFormField.FRIEND_MESSAGE_FILTER -> PanelRect(0f, 0f, 0f, 0f)
+        LoginFormField.GROUP_INVITE_MESSAGE_FILTER -> PanelRect(0f, 0f, 0f, 0f)
     }
 
     /**

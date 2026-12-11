@@ -1684,6 +1684,18 @@ import app.linkpoint.quest.xr.teleportMessageLines
 import app.linkpoint.quest.xr.teleportMessageMaxChars
 import app.linkpoint.quest.xr.teleportMessagePageCount
 import app.linkpoint.quest.xr.teleportMessagePageLines
+import app.linkpoint.quest.xr.INVITE_MESSAGE_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.INVITE_MESSAGE_MAX_LINES
+import app.linkpoint.quest.xr.InviteMessageFilterTap
+import app.linkpoint.quest.xr.inviteMessageFilter
+import app.linkpoint.quest.xr.inviteMessageFilterApply
+import app.linkpoint.quest.xr.inviteMessageFilterStatus
+import app.linkpoint.quest.xr.inviteMessageFilterTap
+import app.linkpoint.quest.xr.inviteMessageLabel
+import app.linkpoint.quest.xr.inviteMessageLines
+import app.linkpoint.quest.xr.inviteMessageMaxChars
+import app.linkpoint.quest.xr.inviteMessagePageCount
+import app.linkpoint.quest.xr.inviteMessagePageLines
 import app.linkpoint.quest.xr.GROUP_ROLE_DESCRIPTION_MAX_LINES
 import app.linkpoint.quest.xr.ROLE_DESCRIPTION_FILTER_MAX_LENGTH
 import app.linkpoint.quest.xr.RoleDescriptionFilterTap
@@ -32014,7 +32026,7 @@ fun main(args: Array<String>) {
             entry.rightsGiven == FRESH_FRIENDSHIP_RIGHTS &&
             entry.rightsHas == FRESH_FRIENDSHIP_RIGHTS
     }
-    check("friend detail render draws the RIGHTS line on the fourth detail row") {
+    check("friend detail render draws the RIGHTS line on the eighth detail row") {
         val log = VrFriendLog.EMPTY.appendIncoming(
             friendIncoming("Pyn", chatOther, chatOwn, ImDialog.FRIENDSHIP_OFFERED, "be my friend", friendSession),
             chatOwn,
@@ -32024,12 +32036,15 @@ fun main(args: Array<String>) {
             FriendPanelState(mode = FriendPanelMode.FRIEND, friend = entry), 1024, 512,
         )
         val (lx, ly, lw, _) = formRectPx(FriendDetailLayout.detailArea, 1024, 512)
-        // The detail rows run at 28 px pitch; the fourth
-        // row's glyphs sit inside its 28 px band, and the
+        // The detail rows run at 28 px pitch; the eighth
+        // row's glyphs sit inside its 28 px band (FROM,
+        // the MESSAGE label, four message lines, STATUS,
+        // RIGHTS — step 248 moved it off the fourth row),
+        // and the
         // bright text colour (235, 240, 245) only ever
         // comes from drawn text — the dark background
         // carries none of it.
-        formCount(pixels, 1024, lx, ly + 3 * 28, lw, 28, 235, 240, 245) > 0
+        formCount(pixels, 1024, lx, ly + 7 * 28, lw, 28, 235, 240, 245) > 0
     }
     check("friend detail render keeps the RIGHTS line once the offer is answered") {
         val log = VrFriendLog.EMPTY.appendIncoming(
@@ -32041,7 +32056,7 @@ fun main(args: Array<String>) {
             FriendPanelState(mode = FriendPanelMode.FRIEND, friend = entry), 1024, 512,
         )
         val (lx, ly, lw, _) = formRectPx(FriendDetailLayout.detailArea, 1024, 512)
-        formCount(pixels, 1024, lx, ly + 3 * 28, lw, 28, 235, 240, 245) > 0
+        formCount(pixels, 1024, lx, ly + 7 * 28, lw, 28, 235, 240, 245) > 0
     }
     check("the offer lines use the panel font's hyphen, never the em-dash it cannot draw") {
         !friendRequestSentLine().contains('—') && !friendRequestArmedLine("Hi").contains('—') &&
@@ -51808,6 +51823,178 @@ fun main(args: Array<String>) {
         )
         val filterOffset = ((0.152f * 512).toInt() * 1024 + (0.405f * 1024).toInt()) * 4
         val prevOffset = ((0.152f * 512).toInt() * 1024 + (0.545f * 1024).toInt()) * 4
+        !lit.copyOfRange(filterOffset, filterOffset + 4)
+            .contentEquals(plain.copyOfRange(filterOffset, filterOffset + 4)) &&
+            !page2.copyOfRange(prevOffset, prevOffset + 4)
+                .contentEquals(plain.copyOfRange(prevOffset, prevOffset + 4)) &&
+            !page2.contentEquals(plain)
+    }
+
+    // --- 302. M6, page and filter an invitation
+    // message by its displayed wrapped lines,
+    // step 248 (docs/M6-INVITE-MESSAGE-
+    // FILTER.md). Survey: both invitation details
+    // (friend request + group invite) clipped the
+    // message to one line with no marker — a
+    // message past one displayed line lost its
+    // tail unreachable, worse than the teleport
+    // details' four-line cut (247). Now both wrap
+    // whole under the label, FILTER / PREV / NEXT
+    // on the label band, one shared model; one
+    // query per open entry, distinct from the
+    // list filters (213/214).
+    check("invite message filter matches wrapped lines, blank is identity, order kept") {
+        val lines = listOf("Meet at the red chair", "Blue table duty", "CHAIR rental terms", "Lamp")
+        inviteMessageFilter(lines, "") == lines &&
+            inviteMessageFilter(lines, "  ") == lines &&
+            inviteMessageFilter(lines, " chair ") == listOf(lines[0], lines[2]) &&
+            inviteMessageFilter(lines, "BLUE") == listOf(lines[1]) &&
+            inviteMessageFilter(lines, "nowhere").isEmpty()
+    }
+    check("invite message filter never matches across a wrap boundary") {
+        val lines = listOf("the red", "chair waits")
+        inviteMessageFilter(lines, "redchair").isEmpty() &&
+            inviteMessageFilter(lines, "red chair").isEmpty() &&
+            inviteMessageFilter(lines, "chair") == listOf(lines[1])
+    }
+    check("invite message filter tap toggles, DONE trims and caps, status words") {
+        inviteMessageFilterTap("") == InviteMessageFilterTap.OpenKeyboard &&
+            inviteMessageFilterTap("chair") == InviteMessageFilterTap.Clear &&
+            inviteMessageFilterApply("  chair  ") == "chair" &&
+            inviteMessageFilterApply("   ") == "" &&
+            inviteMessageFilterApply("x".repeat(80)).length == INVITE_MESSAGE_FILTER_MAX_LENGTH &&
+            INVITE_MESSAGE_FILTER_MAX_LENGTH == 63 &&
+            inviteMessageFilterStatus("chair", 2, 4) == "FILTER \"chair\": 2 OF 4" &&
+            inviteMessageFilterStatus("", 4, 4) == ""
+    }
+    check("invite message labels count matches, then the page") {
+        inviteMessageLabel("", 2, 2, 0, 1) == "MESSAGE:" &&
+            inviteMessageLabel("", 5, 5, 1, 2) == "MESSAGE: (2/2)" &&
+            inviteMessageLabel("chair", 2, 4, 0, 1) == "MESSAGE: (2/4)" &&
+            inviteMessageLabel("chair", 3, 4, 1, 2) == "MESSAGE: (3/4) (2/2)" &&
+            inviteMessageLabel("nowhere", 0, 4, 0, 1) == "MESSAGE: (0/4)"
+    }
+    check("friend FILTER/PREV/NEXT label band, no hit collisions, gated on a request") {
+        FriendDetailLayout.messageFilterButton == PanelRect(0.3945f, 0.1484f, 0.1172f, 0.0547f) &&
+            FriendDetailLayout.messagePrevButton == PanelRect(0.5352f, 0.1484f, 0.1172f, 0.0547f) &&
+            FriendDetailLayout.messageNextButton == PanelRect(0.6758f, 0.1484f, 0.1172f, 0.0547f) &&
+            FriendDetailLayout.hitAt(0.4531f, 0.1758f, messageFilterVisible = true) == FriendDetailHit.Filter &&
+            FriendDetailLayout.hitAt(0.5938f, 0.1758f, messageFilterVisible = true) == FriendDetailHit.Prev &&
+            FriendDetailLayout.hitAt(0.7344f, 0.1758f, messageFilterVisible = true) == FriendDetailHit.Next &&
+            FriendDetailLayout.hitAt(0.4531f, 0.1758f) == null &&
+            FriendDetailLayout.hitAt(0.2618f, 0.6758f, messageFilterVisible = true) == FriendDetailHit.Accept &&
+            FriendDetailLayout.hitAt(0.5f, 0.8086f, messageFilterVisible = true) == FriendDetailHit.Back &&
+            FriendDetailLayout.hitAt(0.10f, 0.1758f, messageFilterVisible = true) == null
+    }
+    check("invite FILTER/PREV/NEXT label band one row lower, gated on an invitation") {
+        GroupInviteDetailLayout.messageFilterButton == PanelRect(0.3945f, 0.2031f, 0.1172f, 0.0547f) &&
+            GroupInviteDetailLayout.messagePrevButton == PanelRect(0.5352f, 0.2031f, 0.1172f, 0.0547f) &&
+            GroupInviteDetailLayout.messageNextButton == PanelRect(0.6758f, 0.2031f, 0.1172f, 0.0547f) &&
+            GroupInviteDetailLayout.hitAt(0.4531f, 0.2305f, messageFilterVisible = true) == GroupInviteDetailHit.Filter &&
+            GroupInviteDetailLayout.hitAt(0.5938f, 0.2305f, messageFilterVisible = true) == GroupInviteDetailHit.Prev &&
+            GroupInviteDetailLayout.hitAt(0.7344f, 0.2305f, messageFilterVisible = true) == GroupInviteDetailHit.Next &&
+            GroupInviteDetailLayout.hitAt(0.4531f, 0.2305f) == null &&
+            GroupInviteDetailLayout.hitAt(0.2618f, 0.6758f, messageFilterVisible = true) == GroupInviteDetailHit.Accept &&
+            GroupInviteDetailLayout.hitAt(0.5f, 0.8086f, messageFilterVisible = true) == GroupInviteDetailHit.Back
+    }
+    check("invite message FILTER fields are zero-rect FILTER fields outside the form") {
+        LoginFormLayout.rect(LoginFormField.FRIEND_MESSAGE_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormLayout.rect(LoginFormField.GROUP_INVITE_MESSAGE_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.FRIEND_MESSAGE_FILTER !in LoginFormLayout.formFields &&
+            LoginFormField.GROUP_INVITE_MESSAGE_FILTER !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.FRIEND_MESSAGE_FILTER) == "FILTER" &&
+            LoginFormLayout.label(LoginFormField.GROUP_INVITE_MESSAGE_FILTER) == "FILTER" &&
+            LoginFormField.FRIEND_MESSAGE_FILTER != LoginFormField.FRIEND_REQUEST_FILTER &&
+            LoginFormField.FRIEND_MESSAGE_FILTER != LoginFormField.FRIEND_MESSAGE &&
+            LoginFormField.GROUP_INVITE_MESSAGE_FILTER != LoginFormField.GROUP_INVITE_FILTER &&
+            LoginFormField.GROUP_INVITE_MESSAGE_FILTER != LoginFormField.GROUP_INVITE_NAME &&
+            LoginFormField.FRIEND_MESSAGE_FILTER != LoginFormField.GROUP_INVITE_MESSAGE_FILTER
+    }
+    check("invite message pages whole past the old one-line clip, blank stays empty") {
+        val text = (1..9).joinToString("\n") { "line $it of the message" }
+        val wrapped = inviteMessageLines(text, 77)
+        wrapped.size == 9 &&
+            inviteMessagePageCount(wrapped) == 3 &&
+            inviteMessagePageLines(wrapped, 0).size == INVITE_MESSAGE_MAX_LINES &&
+            inviteMessagePageLines(wrapped, 2) == listOf("line 9 of the message") &&
+            inviteMessagePageLines(wrapped, 99) == inviteMessagePageLines(wrapped, 2) &&
+            inviteMessageLines("  ", 77).isEmpty() &&
+            inviteMessageMaxChars(1024, 512) > 0
+    }
+    check("filtered invite message lines page the matches") {
+        val lines = (1..10).map { if (it % 2 == 0) "chair $it" else "table $it" }
+        val matched = inviteMessageFilter(lines, "chair")
+        matched.size == 5 &&
+            inviteMessagePageCount(matched) == 2 &&
+            inviteMessagePageLines(matched, 0).size == 4 &&
+            inviteMessagePageLines(matched, 1) == listOf("chair 10")
+    }
+    check("friend render NO MATCHES differs from unfiltered, match and blank") {
+        val friend = FriendshipOfferEntry(
+            UUID(0, 2481), UUID(0, 2482), "Pyn",
+            "Pick a chair or a table for the hall.",
+        )
+        val plain = renderFriendPanelPixels(
+            FriendPanelState(mode = FriendPanelMode.FRIEND, friend = friend), 1024, 512,
+        )
+        val match = renderFriendPanelPixels(
+            FriendPanelState(
+                mode = FriendPanelMode.FRIEND, friend = friend,
+                messageFilterQuery = "chair",
+            ),
+            1024, 512,
+        )
+        val noMatch = renderFriendPanelPixels(
+            FriendPanelState(
+                mode = FriendPanelMode.FRIEND, friend = friend,
+                messageFilterQuery = "nowhere",
+            ),
+            1024, 512,
+        )
+        val blank = renderFriendPanelPixels(
+            FriendPanelState(
+                mode = FriendPanelMode.FRIEND, friend = friend.copy(text = ""),
+                messageFilterQuery = "nowhere",
+            ),
+            1024, 512,
+        )
+        val blankPlain = renderFriendPanelPixels(
+            FriendPanelState(
+                mode = FriendPanelMode.FRIEND, friend = friend.copy(text = ""),
+            ),
+            1024, 512,
+        )
+        !match.contentEquals(plain) &&
+            !noMatch.contentEquals(plain) &&
+            !noMatch.contentEquals(match) &&
+            !blank.contentEquals(noMatch) &&
+            !blankPlain.contentEquals(blank)
+    }
+    check("invite FILTER draws lit under a query, PREV dimmed on the first message page") {
+        val text = (1..9).joinToString("\n") { "line $it of the message" }
+        val invite = GroupInviteEntry(UUID(0, 2483), UUID(0, 2484), "Pyn", text, 0, null, UUID(0, 2483), false)
+        val plain = renderGroupInvitePanelPixels(
+            GroupInvitePanelState(
+                mode = GroupInvitePanelMode.INVITE, invite = invite,
+            ),
+            1024, 512,
+        )
+        val lit = renderGroupInvitePanelPixels(
+            GroupInvitePanelState(
+                mode = GroupInvitePanelMode.INVITE, invite = invite,
+                messageFilterQuery = "line",
+            ),
+            1024, 512,
+        )
+        val page2 = renderGroupInvitePanelPixels(
+            GroupInvitePanelState(
+                mode = GroupInvitePanelMode.INVITE, invite = invite,
+                messagePage = 1,
+            ),
+            1024, 512,
+        )
+        val filterOffset = ((0.206f * 512).toInt() * 1024 + (0.405f * 1024).toInt()) * 4
+        val prevOffset = ((0.206f * 512).toInt() * 1024 + (0.545f * 1024).toInt()) * 4
         !lit.copyOfRange(filterOffset, filterOffset + 4)
             .contentEquals(plain.copyOfRange(filterOffset, filterOffset + 4)) &&
             !page2.copyOfRange(prevOffset, prevOffset + 4)

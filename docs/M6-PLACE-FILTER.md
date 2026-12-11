@@ -85,8 +85,8 @@ on a region crossing"; all eight section-288 PASS), run 2
 exit 0, "M2 verify OK" (~21.2 min). UNVERIFIED-ON-DEVICE
 until a real Quest runs it.
 
-Next: event search is the same browse shape if a crowd
-of events needs it; next M6 piece is the next run's
-call, survey first. Still owed: first run on a Quest;
+Next: event search took the same filter as step 235
+(docs/M6-EVENT-FILTER.md); next M6 piece is the next
+run's call, survey first. Still owed: first run on a Quest;
 the Asset Blacklist, per-account and persisted, only if
 Joe wants it.

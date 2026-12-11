@@ -1685,9 +1685,11 @@ import app.linkpoint.quest.xr.renderScriptQuestionPanelPixels
 import app.linkpoint.quest.xr.wrapDialogMessage
 import app.linkpoint.quest.xr.CoarseNearby
 import app.linkpoint.quest.xr.CoarseYou
+import app.linkpoint.quest.xr.RADAR_FILTER_MAX_LENGTH
 import app.linkpoint.quest.xr.RADAR_LIST_ROWS
 import app.linkpoint.quest.xr.RADAR_MAX_DOTS
 import app.linkpoint.quest.xr.RADAR_RANGE_M
+import app.linkpoint.quest.xr.RadarFilterTap
 import app.linkpoint.quest.xr.RadarOfferAction
 import app.linkpoint.quest.xr.RadarDot
 import app.linkpoint.quest.xr.RadarPanelHit
@@ -1698,6 +1700,11 @@ import app.linkpoint.quest.xr.RadarPlot
 import app.linkpoint.quest.xr.RadarRangeMode
 import app.linkpoint.quest.xr.RadarRequestAction
 import app.linkpoint.quest.xr.coarseRadarPlotFor
+import app.linkpoint.quest.xr.radarFilter
+import app.linkpoint.quest.xr.radarFilterApply
+import app.linkpoint.quest.xr.radarFilterStatus
+import app.linkpoint.quest.xr.radarFilterTap
+import app.linkpoint.quest.xr.radarRowText
 import app.linkpoint.quest.xr.coarseNearbyFor
 import app.linkpoint.quest.xr.radarOfferAction
 import app.linkpoint.quest.xr.radarPageCount
@@ -18323,7 +18330,7 @@ fun main(args: Array<String>) {
             RadarPlot.EMPTY.mode == RadarRangeMode.NEARBY
     }
     check("radar layout: RANGE hits, the plot still misses, BACK still backs") {
-        val range = RadarPanelLayout.itemAt(0.7149f, 0.7072f, 3)
+        val range = RadarPanelLayout.itemAt(0.8360f, 0.7072f, 3)
         val plot = RadarPanelLayout.itemAt(0.25f, 0.5f, 3)
         val back = RadarPanelLayout.itemAt(0.7266f, 0.8086f, 3)
         range == RadarPanelHit.Range && plot == null && back == RadarPanelHit.Back
@@ -49544,7 +49551,7 @@ fun main(args: Array<String>) {
             RadarPanelLayout.itemAt(0.9024f, 0.8086f, 9) == RadarPanelHit.Next &&
             RadarPanelLayout.itemAt(0.7266f, 0.8086f, 9) == RadarPanelHit.Back &&
             RadarPanelLayout.itemAt(0.6055f, 0.8086f, 9) == null &&
-            RadarPanelLayout.itemAt(0.7149f, 0.7072f, 9) == RadarPanelHit.Range &&
+            RadarPanelLayout.itemAt(0.8360f, 0.7072f, 9) == RadarPanelHit.Range &&
             RadarPanelLayout.rect(RadarPanelHit.Prev) == prev &&
             RadarPanelLayout.rect(RadarPanelHit.Next) == next
     }
@@ -49582,6 +49589,150 @@ fun main(args: Array<String>) {
             !middle.contentEquals(last) &&
             !first.contentEquals(last) &&
             !single.contentEquals(first)
+    }
+
+
+    // --- 287. M6, filter the radar list by its
+    // displayed row, step 233
+    // (docs/M6-RADAR-FILTER.md): the list pages
+    // (step 232) but a crowd still meant paging to
+    // find one resident. FILTER splits the RANGE
+    // band into halves, narrows the list by the
+    // displayed "NAME - 12 M" row, and the plot's
+    // dots stay unfiltered; the query stands
+    // across RANGE and the sub-views and clears
+    // wherever the view closes.
+    check("radar filter matches the displayed row, blank is identity, order kept") {
+        val ids = (1..5).map {
+            UUID.fromString("66666666-6666-6666-6666-6666666666%02d".format(it))
+        }
+        val residents = listOf(
+            RadarDot(ids[0], 3f, 0f, 3f, "Pyn", true),
+            RadarDot(ids[1], 12f, 0f, 12f, "Sen", true),
+            RadarDot(ids[2], 12f, 0f, 12.9f, null, false),
+            RadarDot(ids[3], 30f, 0f, 30f, "Pynna", true),
+            RadarDot(ids[4], 8f, 0f, 8f, "Jorge", true),
+        )
+        radarRowText(residents[0]) == "Pyn - 3 M" &&
+            radarRowText(residents[2]) == "Resident - 12 M" &&
+            radarFilter(residents, "") == residents &&
+            radarFilter(residents, "  ") == residents &&
+            radarFilter(residents, "pyn").map { it.agentId } == listOf(ids[0], ids[3]) &&
+            radarFilter(residents, " PYN ").map { it.agentId } == listOf(ids[0], ids[3]) &&
+            radarFilter(residents, "12 m").map { it.agentId } == listOf(ids[1], ids[2]) &&
+            radarFilter(residents, "resident").map { it.agentId } == listOf(ids[2]) &&
+            radarFilter(residents, "6666").isEmpty() &&
+            radarFilter(residents, "nobody").isEmpty()
+    }
+    check("radar filter tap toggles, DONE trims and caps, status words") {
+        radarFilterTap("") == RadarFilterTap.OpenKeyboard &&
+            radarFilterTap("pyn") == RadarFilterTap.Clear &&
+            radarFilterApply("  pyn  ") == "pyn" &&
+            radarFilterApply("   ") == "" &&
+            radarFilterApply("x".repeat(80)).length == RADAR_FILTER_MAX_LENGTH &&
+            RADAR_FILTER_MAX_LENGTH == 63 &&
+            radarFilterStatus("pyn", 2, 20) == "FILTER \"pyn\": 2 OF 20" &&
+            radarFilterStatus("", 20, 20) == ""
+    }
+    check("FILTER and RANGE halve the band, nothing else moves") {
+        val filter = RadarPanelLayout.filterButton
+        val range = RadarPanelLayout.rangeButton
+        filter == PanelRect(0.4766f, 0.6642f, 0.2344f, 0.0859f) &&
+            range == PanelRect(0.7188f, 0.6642f, 0.2344f, 0.0859f) &&
+            filter.x == RadarPanelLayout.listArea.x &&
+            kotlin.math.abs(range.x + range.w -
+                (RadarPanelLayout.listArea.x + RadarPanelLayout.listArea.w)) < 0.0001f &&
+            filter.x + filter.w < range.x &&
+            filter.y == range.y && filter.h == range.h &&
+            RadarPanelLayout.itemAt(0.5938f, 0.7072f, 9) == RadarPanelHit.Filter &&
+            RadarPanelLayout.itemAt(0.8360f, 0.7072f, 9) == RadarPanelHit.Range &&
+            RadarPanelLayout.itemAt(0.7149f, 0.7072f, 9) == null &&
+            RadarPanelLayout.itemAt(0.7266f, 0.8086f, 9) == RadarPanelHit.Back &&
+            RadarPanelLayout.itemAt(0.7149f, 0.8906f, 9) == RadarPanelHit.Objects &&
+            RadarPanelLayout.rect(RadarPanelHit.Filter) == filter &&
+            RadarPanelLayout.rect(RadarPanelHit.Range) == range
+    }
+    check("the radar filter keyboard field is zero-rect and labelled FILTER") {
+        LoginFormLayout.rect(LoginFormField.RADAR_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.RADAR_FILTER !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.RADAR_FILTER) == "FILTER"
+    }
+    check("filtered radar rows page the matches, a tap lands on the match shown") {
+        val ids = (1..20).map {
+            UUID.fromString("77777777-7777-7777-7777-7777777777%02d".format(it))
+        }
+        val plot = RadarPlot(
+            dots = emptyList(), totalInRange = 20,
+            residents = ids.mapIndexed { i, id ->
+                RadarDot(id, (i + 1).toFloat(), 0f, (i + 1).toFloat(),
+                    if (i % 2 == 0) "Fox${i + 1}" else "Bear${i + 1}", true)
+            },
+        )
+        val matched = radarFilter(plot.residents, "fox")
+        val page0 = radarRowsFor(plot, 0, "fox")
+        val page1 = radarRowsFor(plot, 1, "fox")
+        matched.size == 10 &&
+            radarPageCount(matched.size) == 2 &&
+            page0.size == 9 && page0[0].agentId == ids[0] && page0[8].agentId == ids[16] &&
+            page1.size == 1 && page1[0].agentId == ids[18] &&
+            radarRowsFor(plot, 99, "fox").map { it.agentId } == page1.map { it.agentId } &&
+            RadarPanelLayout.itemAt(0.55f, 0.1992f, page1.size) == RadarPanelHit.Row(0) &&
+            RadarPanelLayout.itemAt(0.7695f, 0.1992f, page1.size) == RadarPanelHit.Offer(0) &&
+            RadarPanelLayout.itemAt(0.8896f, 0.1992f, page1.size) == RadarPanelHit.Request(0)
+    }
+    check("the filtered radar title counts matches, unfiltered shape stands") {
+        radarTitle(0, 1) == "RADAR" &&
+            radarTitle(0, 3) == "RADAR (1/3)" &&
+            radarTitle(0, 1, "pyn", 2, 20) == "RADAR (2/20)" &&
+            radarTitle(1, 2, "fox", 10, 20) == "RADAR (10/20) (2/2)" &&
+            radarTitle(0, 1, "nobody", 0, 20) == "RADAR (0/20)" &&
+            RadarPanelState().filterQuery == "" &&
+            RadarPanelState().matchedCount == 0 &&
+            RadarPanelState().listedCount == 0
+    }
+    check("NO MATCHES draws in the list, FILTER lit, header counts everyone") {
+        val id = UUID.fromString("88888888-8888-8888-8888-888888888801")
+        val plot = RadarPlot(
+            dots = listOf(RadarDot(id, 3f, 0f, 3f, "Pyn", true)),
+            totalInRange = 1,
+            residents = listOf(RadarDot(id, 3f, 0f, 3f, "Pyn", true)),
+        )
+        val noMatch = renderRadarPanelPixels(
+            RadarPanelState(
+                plot = plot, rows = emptyList(), headKnown = true,
+                filterQuery = "nobody", matchedCount = 0, listedCount = 1,
+            ), 1024, 512,
+        )
+        val unfilteredEmpty = renderRadarPanelPixels(
+            RadarPanelState(plot = plot, rows = emptyList(), headKnown = true), 1024, 512,
+        )
+        val match = renderRadarPanelPixels(
+            RadarPanelState(
+                plot = plot, rows = radarRowsFor(plot, 0, "pyn"), headKnown = true,
+                filterQuery = "pyn", matchedCount = 1, listedCount = 1,
+            ), 1024, 512,
+        )
+        !noMatch.contentEquals(unfilteredEmpty) &&
+            !match.contentEquals(unfilteredEmpty) &&
+            !match.contentEquals(noMatch)
+    }
+    check("the plot dots stay unfiltered while the list narrows") {
+        val ids = (1..20).map {
+            UUID.fromString("99999999-9999-9999-9999-9999999999%02d".format(it))
+        }
+        val presence = ResidentPresence(
+            ids.mapIndexed { i, id ->
+                Resident(id, Vec3((i + 1).toFloat(), 1.66f, 0f), (i + 1).toFloat(),
+                    if (i == 19) "Pyn" else "R${i + 1}", true)
+            },
+            emptyList(),
+        )
+        val plot = radarPlotFor(presence, Vec3(0f, 1.66f, 0f))
+        val rows = radarRowsFor(plot, 0, "pyn")
+        plot.dots.size == RADAR_MAX_DOTS &&
+            plot.residents.size == 20 &&
+            rows.size == 1 && rows[0].agentId == ids[19] &&
+            radarFilter(plot.residents, "pyn").size == 1
     }
 
 

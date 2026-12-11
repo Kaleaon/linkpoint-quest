@@ -54,6 +54,18 @@ import kotlin.math.sqrt
  * the title carries the page when there is more than
  * one.
  *
+ * M6 step 233 (docs/M6-RADAR-FILTER.md): FILTER narrows
+ * the list by its displayed row ("NAME - 12 M") — the
+ * RANGE band splits into FILTER / RANGE halves, the
+ * query stands across a RANGE flip (the same residents
+ * at another radius; the page resets as it always has)
+ * and across the OBJECTS / SOUND sub-views, and clears
+ * wherever the view closes. The plot's dots stay
+ * UNFILTERED — spatial awareness is the plot's job, the
+ * list is the tap surface the filter narrows; the
+ * header still counts everyone in range and the title
+ * counts carry the filter.
+ *
  * Distances are horizontal: the plot is top-down, so a
  * resident on a sky platform above reads by their ground
  * distance, not their 3D distance — the row's metres are the
@@ -220,9 +232,92 @@ fun radarPageDown(page: Int, rowCount: Int): Int =
 /**
  * The radar title (M6 step 232): "RADAR", with the page
  * when there is more than one — the other panels' idiom.
+ * Filtered (step 233), the count is matches against the
+ * residents the plot carries — "(3/40)", even at zero
+ * matches — before the page, so a filtered list never
+ * reads as everyone in range; the header still counts
+ * everyone, unfiltered.
  */
-fun radarTitle(page: Int, pageCount: Int): String =
-    if (pageCount > 1) "RADAR (${page + 1}/$pageCount)" else "RADAR"
+fun radarTitle(
+    page: Int,
+    pageCount: Int,
+    filterQuery: String = "",
+    matchedCount: Int = 0,
+    listedCount: Int = 0,
+): String {
+    val count = if (filterQuery.isNotBlank()) " ($matchedCount/$listedCount)" else ""
+    val pagePart = if (pageCount > 1) " (${page + 1}/$pageCount)" else ""
+    return "RADAR$count$pagePart"
+}
+
+/** The longest radar-filter query the keyboard takes (step 233 — docs/M6-RADAR-FILTER.md): the transactions filter's cap. */
+const val RADAR_FILTER_MAX_LENGTH: Int = 63
+
+/**
+ * One resident's row as the list displays it (step 233):
+ * "NAME - 12 M" — the name or the "Resident" fallback,
+ * capped as the row caps it, and the whole-metre
+ * distance. The filter's haystack and the row's text
+ * are this one string, so they can never disagree.
+ */
+fun radarRowText(dot: RadarDot): String =
+    "${(dot.displayName ?: NAMEPLATE_FALLBACK_TEXT).take(NAMEPLATE_MAX_TEXT_CHARS)}" +
+        " - ${dot.distanceM.toInt()} M"
+
+/**
+ * The residents narrowed to [query] (step 233): a blank
+ * query is the identity — everyone, nearest-first order
+ * untouched. Otherwise the query is trimmed and matched
+ * case-insensitively as a substring of exactly what the
+ * row displays ([radarRowText] — the name and the
+ * distance), so a name narrows and "12 m" narrows too.
+ * The agent id is never a haystack — an unresolved
+ * resident reads "Resident", never a UUID fragment.
+ * Order preserved. The plot's dots are NOT filtered —
+ * spatial awareness stays whole. Purely local: no wire,
+ * no re-read of the grid.
+ */
+fun radarFilter(residents: List<RadarDot>, query: String): List<RadarDot> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return residents
+    return residents.filter { dot -> radarRowText(dot).contains(needle, ignoreCase = true) }
+}
+
+/** What a tap on the FILTER button means (step 233). */
+sealed interface RadarFilterTap {
+    /** No query stands — open the keyboard for one. */
+    object OpenKeyboard : RadarFilterTap
+    /** A query stands — the tap clears it, the arms' toggle shape: a lit FILTER tapped again stands down. */
+    object Clear : RadarFilterTap
+}
+
+/**
+ * One FILTER tap, gated (step 233): with no query
+ * standing the keyboard opens (draft blank); with one
+ * standing the tap clears it and the whole list
+ * returns. DONE on the keyboard with a blank draft
+ * clears the same way ([radarFilterApply]).
+ */
+fun radarFilterTap(query: String): RadarFilterTap =
+    if (query.isBlank()) RadarFilterTap.OpenKeyboard
+    else RadarFilterTap.Clear
+
+/**
+ * The query a keyboard DONE applies (step 233): the
+ * draft trimmed, capped at [RADAR_FILTER_MAX_LENGTH] —
+ * a blank draft applies blank, which is the clear.
+ */
+fun radarFilterApply(draft: String): String =
+    draft.trim().take(RADAR_FILTER_MAX_LENGTH)
+
+/**
+ * The status line when a filter applies (step 233) —
+ * the query and the match count against the residents
+ * the plot carries; a blank query (the clear) reads
+ * empty.
+ */
+fun radarFilterStatus(query: String, matched: Int, total: Int): String =
+    if (query.isBlank()) "" else "FILTER \"$query\": $matched OF $total"
 
 /**
  * One page of the list rows for a plot (M6 step 232):
@@ -231,13 +326,16 @@ fun radarTitle(page: Int, pageCount: Int): String =
  * nearest first, name or the "Resident" fallback. A page
  * past either end clamps, never reads past the list, so
  * residents coming and going under a standing page can
- * never strand the wearer past the end.
+ * never strand the wearer past the end. Filtered (step
+ * 233), the page slices the [radarFilter] matches — the
+ * rows a tap lands on are the matches the panel drew.
  */
-fun radarRowsFor(plot: RadarPlot, page: Int = 0): List<RadarRow> {
-    val clamped = page.coerceIn(0, radarPageCount(plot.residents.size) - 1)
+fun radarRowsFor(plot: RadarPlot, page: Int = 0, filterQuery: String = ""): List<RadarRow> {
+    val residents = radarFilter(plot.residents, filterQuery)
+    val clamped = page.coerceIn(0, radarPageCount(residents.size) - 1)
     val from = clamped * RADAR_LIST_ROWS
-    val to = min(plot.residents.size, from + RADAR_LIST_ROWS)
-    val slice = if (from >= to) emptyList() else plot.residents.subList(from, to)
+    val to = min(residents.size, from + RADAR_LIST_ROWS)
+    val slice = if (from >= to) emptyList() else residents.subList(from, to)
     return slice.map { dot ->
         RadarRow(
             dot.agentId,
@@ -299,6 +397,15 @@ sealed interface RadarPanelHit {
      * M6 step 28.
      */
     data object Range : RadarPanelHit
+
+    /**
+     * FILTER — narrows the list by its displayed row
+     * (M6 step 233, docs/M6-RADAR-FILTER.md): the first
+     * tap opens the keyboard for a query, a second tap
+     * while one stands clears it. The plot's dots stay
+     * unfiltered.
+     */
+    data object Filter : RadarPanelHit
 
     /**
      * OBJECTS — opens the objects list (M6 step 141,
@@ -381,12 +488,17 @@ object RadarPanelLayout {
     val nextButton = PanelRect(0.8516f, 0.7656f, 0.1016f, 0.0859f)
 
     /**
-     * RANGE — under the list, between the rows and BACK (M6
-     * step 28): the mode switch, full list width. It sits
-     * below the ninth row's end (0.6642) and above BACK
-     * (0.7656), clear of both.
+     * FILTER / RANGE — under the list, between the rows
+     * and BACK (M6 step 28, split step 233): the band
+     * halves with an 8 px gap, FILTER left, RANGE right,
+     * spanning the list's width exactly. "RANGE: REGION"
+     * at value type needs 234 of the half's 240 px, so
+     * the label stays whole. Both sit below the ninth
+     * row's end (0.6642) and above BACK (0.7656), clear
+     * of both.
      */
-    val rangeButton = PanelRect(0.4766f, 0.6642f, 0.4766f, 0.0859f)
+    val filterButton = PanelRect(0.4766f, 0.6642f, 0.2344f, 0.0859f)
+    val rangeButton = PanelRect(0.7188f, 0.6642f, 0.2344f, 0.0859f)
 
     /**
      * OBJECTS — under the list, below BACK (M6 step 141):
@@ -462,6 +574,7 @@ object RadarPanelLayout {
         RadarPanelHit.Prev -> prevButton
         RadarPanelHit.Next -> nextButton
         RadarPanelHit.Range -> rangeButton
+        RadarPanelHit.Filter -> filterButton
         RadarPanelHit.Objects -> objectsButton
         RadarPanelHit.Sound -> soundButton
         is RadarPanelHit.Row -> rowRect(hit.index)
@@ -486,6 +599,7 @@ object RadarPanelLayout {
         if (prevButton.contains(u, v)) return RadarPanelHit.Prev
         if (nextButton.contains(u, v)) return RadarPanelHit.Next
         if (rangeButton.contains(u, v)) return RadarPanelHit.Range
+        if (filterButton.contains(u, v)) return RadarPanelHit.Filter
         if (objectsButton.contains(u, v)) return RadarPanelHit.Objects
         if (soundButton.contains(u, v)) return RadarPanelHit.Sound
         for (i in 0 until min(rowCount, RADAR_LIST_ROWS)) {
@@ -556,6 +670,18 @@ data class RadarPanelState(
      */
     val page: Int = 0,
     val pageCount: Int = 1,
+    /**
+     * The filter query standing (M6 step 233) + the
+     * match count against the residents the plot
+     * carries — FILTER draws lit while a query stands,
+     * the title counts read from these, and an empty
+     * match reads NO MATCHES, never the plot's NO
+     * RESIDENTS line. Part of the state so the pixels
+     * cache re-renders on an apply / clear.
+     */
+    val filterQuery: String = "",
+    val matchedCount: Int = 0,
+    val listedCount: Int = 0,
 )
 
 /** The unresolved dot's colour — dim slate, against the resolved dot's teal. */
@@ -598,7 +724,9 @@ fun renderRadarPanelPixels(
 
     // Title, centred.
     drawTextCentred(
-        pixels, width, height, radarTitle(state.page, state.pageCount), titleScale,
+        pixels, width, height,
+        radarTitle(state.page, state.pageCount, state.filterQuery, state.matchedCount, state.listedCount),
+        titleScale,
         width / 2, (0.039f * height).toInt(), TITLE_TEXT,
     )
 
@@ -732,6 +860,13 @@ fun renderRadarPanelPixels(
     val offerW = (RadarPanelLayout.offerButtonWidth * width).toInt()
     val requestW = (RadarPanelLayout.requestButtonWidth * width).toInt()
     val maxChars = max(1, (lw - offerW - requestW - 2 * pxScale(8, height)) / (6 * lineScale))
+    if (state.rows.isEmpty() && state.filterQuery.isNotBlank() && state.listedCount > 0) {
+        // An empty match reads NO MATCHES in the list
+        // (step 233), never the plot's NO RESIDENTS line —
+        // residents stand, the query just finds none.
+        val y = ly + rowPitchPx + (rowPitchPx - 7 * lineScale) / 2
+        drawText(pixels, width, height, "NO MATCHES", lineScale, lx, y, LABEL_TEXT)
+    }
     state.rows.forEachIndexed { i, row ->
         val y = ly + (i + 1) * rowPitchPx + (rowPitchPx - 7 * lineScale) / 2
         val rowRect = RadarPanelLayout.rowRect(i)
@@ -839,6 +974,25 @@ fun renderRadarPanelPixels(
     }
     drawPageButton(RadarPanelLayout.prevButton, "PREV", state.page <= 0)
     drawPageButton(RadarPanelLayout.nextButton, "NEXT", state.page >= state.pageCount - 1)
+
+    // FILTER: the list filter (M6 step 233), teal, the
+    // left half of the RANGE band — lit while a query
+    // stands, so the wearer sees the list is narrowed
+    // (and a second tap clears it).
+    val (fx, fy, fw, fh) = intArrayOf(
+        (RadarPanelLayout.filterButton.x * width).toInt(),
+        (RadarPanelLayout.filterButton.y * height).toInt(),
+        (RadarPanelLayout.filterButton.w * width).toInt(),
+        (RadarPanelLayout.filterButton.h * height).toInt(),
+    )
+    val filterHovered = state.hover?.let { RadarPanelLayout.filterButton.contains(it.u, it.v) } ?: false
+    val filterFill = if (state.filterQuery.isNotBlank() || filterHovered) BUTTON_FILL_HOVER else BUTTON_FILL
+    fillRect(pixels, width, height, fx, fy, fw, fh, filterFill)
+    if (filterHovered) {
+        drawRectOutline(pixels, width, height, fx, fy, fw, fh, pxScale(2, height), HOVER_OUTLINE)
+    }
+    val filterY = fy + (fh - 7 * valueScale) / 2
+    drawTextCentred(pixels, width, height, "FILTER", valueScale, fx + fw / 2, filterY, BUTTON_TEXT)
 
     // RANGE: the mode switch (M6 step 28), teal, under the
     // list between the rows and BACK — it reads the range

@@ -68,6 +68,8 @@ import app.linkpoint.quest.xr.CoarseNearby
 import app.linkpoint.quest.xr.ObjectsPanelHit
 import app.linkpoint.quest.xr.ObjectsPanelLayout
 import app.linkpoint.quest.xr.ObjectsPanelState
+import app.linkpoint.quest.xr.RADAR_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.RadarFilterTap
 import app.linkpoint.quest.xr.RadarOfferAction
 import app.linkpoint.quest.xr.RadarPanelHit
 import app.linkpoint.quest.xr.RadarPanelLayout
@@ -79,6 +81,10 @@ import app.linkpoint.quest.xr.RadarRow
 import app.linkpoint.quest.xr.ResidentPresence
 import app.linkpoint.quest.xr.coarseRadarPlotFor
 import app.linkpoint.quest.xr.coarseNearbyFor
+import app.linkpoint.quest.xr.radarFilter
+import app.linkpoint.quest.xr.radarFilterApply
+import app.linkpoint.quest.xr.radarFilterStatus
+import app.linkpoint.quest.xr.radarFilterTap
 import app.linkpoint.quest.xr.radarOfferAction
 import app.linkpoint.quest.xr.radarPageCount
 import app.linkpoint.quest.xr.radarPageDown
@@ -3130,6 +3136,22 @@ class QuestVrActivity : Activity() {
      * (written back) as residents come and go.
      */
     private var radarPage: Int = 0
+
+    /**
+     * The radar filter query standing (step 233) — own
+     * query + draft + cursor on RADAR_FILTER, narrows
+     * the list by the displayed row ("NAME - 12 M"),
+     * STANDS across a RANGE flip (the same residents at
+     * another radius; the page resets on the flip as it
+     * always has) and across the OBJECTS / SOUND
+     * sub-views, cleared on open, every radar-close
+     * path, panel close, fresh login and Exit VR
+     * through [clearRadarFilter]. The plot's dots stay
+     * unfiltered. [radarPage] pages the matches.
+     */
+    private var radarFilterQuery: String = ""
+    private var radarFilterDraft: String = ""
+    private var radarFilterCursor: Int = 0
 
     /**
      * Whether the panel shows the objects list instead of the
@@ -7315,6 +7337,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.PROFILE_PICTURE_FILTER -> profilePictureFilterDraft
                     LoginFormField.FIRST_LIFE_PICTURE_FILTER -> firstLifePictureFilterDraft
                     LoginFormField.TRANSACTIONS_FILTER -> transactionsFilterDraft
+                    LoginFormField.RADAR_FILTER -> radarFilterDraft
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteDraft
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameDraft
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerDraft
@@ -7383,6 +7406,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.PROFILE_PICTURE_FILTER -> profilePictureFilterCursor
                     LoginFormField.FIRST_LIFE_PICTURE_FILTER -> firstLifePictureFilterCursor
                     LoginFormField.TRANSACTIONS_FILTER -> transactionsFilterCursor
+                    LoginFormField.RADAR_FILTER -> radarFilterCursor
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteCursor
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameCursor
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerCursor
@@ -10269,17 +10293,24 @@ class QuestVrActivity : Activity() {
                 RadarRangeMode.REGION -> lastCoarseNearby.you != null
             }
             // The list pages over every resident the plot
-            // carries (M6 step 232); the page clamps here,
-            // written back, so residents leaving under a
-            // standing page never strand it past the end.
-            val radarPageCount = radarPageCount(plot.residents.size)
+            // carries (M6 step 232), narrowed by the
+            // filter query (step 233); the page clamps
+            // against the matches here, written back, so
+            // residents leaving under a standing page
+            // never strand it past the end. The dots stay
+            // unfiltered.
+            val radarMatched = radarFilter(plot.residents, radarFilterQuery)
+            val radarPageCount = radarPageCount(radarMatched.size)
             if (radarPage >= radarPageCount) radarPage = radarPageCount - 1
             if (radarPage < 0) radarPage = 0
             val state = RadarPanelState(
                 plot = plot,
-                rows = radarRowsFor(plot, radarPage),
+                rows = radarRowsFor(plot, radarPage, radarFilterQuery),
                 page = radarPage,
                 pageCount = radarPageCount,
+                filterQuery = radarFilterQuery,
+                matchedCount = radarMatched.size,
+                listedCount = plot.residents.size,
                 headKnown = known,
                 mode = radarRange,
                 hover = hover,
@@ -16146,18 +16177,20 @@ class QuestVrActivity : Activity() {
                 }
             }
             // The page slice the panel drew (M6 step 232),
+            // narrowed by the filter query (step 233) and
             // clamped the pixels provider's way — a row
             // tap lands on the resident the page shows,
             // never the same slot on the first page.
-            val radarPageCount = radarPageCount(plot.residents.size)
+            val radarMatched = radarFilter(plot.residents, radarFilterQuery)
+            val radarPageCount = radarPageCount(radarMatched.size)
             if (radarPage >= radarPageCount) radarPage = radarPageCount - 1
             if (radarPage < 0) radarPage = 0
-            val rows = radarRowsFor(plot, radarPage)
+            val rows = radarRowsFor(plot, radarPage, radarFilterQuery)
             when (val hit = RadarPanelLayout.itemAt(click.u, click.v, rows.size)) {
                 null -> return
                 RadarPanelHit.Back -> closeRadarPanel()
                 RadarPanelHit.Prev -> radarPage = radarPageUp(radarPage)
-                RadarPanelHit.Next -> radarPage = radarPageDown(radarPage, plot.residents.size)
+                RadarPanelHit.Next -> radarPage = radarPageDown(radarPage, radarMatched.size)
                 RadarPanelHit.Range -> {
                     radarRange = if (radarRange == RadarRangeMode.NEARBY) {
                         RadarRangeMode.REGION
@@ -16166,8 +16199,35 @@ class QuestVrActivity : Activity() {
                     }
                     radarStatus = ""
                     // A different list stands now — first
-                    // page (M6 step 232).
+                    // page (M6 step 232). The filter query
+                    // STANDS across the flip (step 233):
+                    // the same residents at another
+                    // radius, so the same name query reads
+                    // against both; the lit FILTER and the
+                    // title counts carry it, the apply
+                    // line clears with the status as it
+                    // always has on a flip.
                     radarPage = 0
+                }
+                RadarPanelHit.Filter -> {
+                    // FILTER (step 233): keyboard for a
+                    // query, or clear the standing one.
+                    when (radarFilterTap(radarFilterQuery)) {
+                        RadarFilterTap.OpenKeyboard -> {
+                            radarFilterDraft = ""
+                            radarFilterCursor = 0
+                            this.keyboardField = LoginFormField.RADAR_FILTER
+                            keyboard.reset()
+                            radarStatus = "TYPE NAME"
+                            radarStatusError = false
+                        }
+                        RadarFilterTap.Clear -> {
+                            radarFilterQuery = ""
+                            radarPage = 0
+                            radarStatus = ""
+                            radarStatusError = false
+                        }
+                    }
                 }
                 RadarPanelHit.Objects -> {
                     // The objects list (M6 step 141) — a sub-view
@@ -16229,6 +16289,9 @@ class QuestVrActivity : Activity() {
                     imLog = imLog.markRead(row.agentId)
                     radarOpen = false
                     radarPage = 0
+                    // The radar filter closes with the
+                    // thread open too (step 233).
+                    clearRadarFilter()
                     // The IM-list filter closes with the
                     // thread open too (step 210): BACK
                     // from the thread returns to the
@@ -17546,6 +17609,33 @@ class QuestVrActivity : Activity() {
                         )
                         transactionsStatusError = false
                     }
+                    if (keyboardField == LoginFormField.RADAR_FILTER) {
+                        // DONE applies query (step 233):
+                        // trimmed, blank clears, page 0,
+                        // status counts against the
+                        // residents the plot carries now.
+                        radarFilterQuery =
+                            radarFilterApply(radarFilterDraft)
+                        radarPage = 0
+                        val head = currentRigPlacement()?.avatarPosition
+                        val presence = lastPresence
+                        val plot = when (radarRange) {
+                            RadarRangeMode.NEARBY -> if (head != null && presence != null) {
+                                radarPlotFor(presence, head)
+                            } else {
+                                RadarPlot.EMPTY
+                            }
+                            RadarRangeMode.REGION -> coarseRadarPlotFor(lastCoarseNearby) { id ->
+                                regionConnect?.displayNames?.names?.get(id)
+                            }
+                        }
+                        radarStatus = radarFilterStatus(
+                            radarFilterQuery,
+                            radarFilter(plot.residents, radarFilterQuery).size,
+                            plot.residents.size,
+                        )
+                        radarStatusError = false
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME ||
                         keyboardField == LoginFormField.AREA_SEARCH_OWNER ||
                         keyboardField == LoginFormField.AREA_SEARCH_DESCRIPTION
@@ -18404,6 +18494,16 @@ class QuestVrActivity : Activity() {
                             result.cursor.coerceAtMost(transactionsFilterDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.RADAR_FILTER) {
+                        val result = applyKeyboardEdit(
+                            radarFilterDraft, radarFilterCursor, edit,
+                        ) ?: return
+                        radarFilterDraft =
+                            result.text.take(RADAR_FILTER_MAX_LENGTH)
+                        radarFilterCursor =
+                            result.cursor.coerceAtMost(radarFilterDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME) {
                         // The area-search-name draft is the same, on the
                         // AREA_SEARCH_NAME field (M6 step 143): the edit
@@ -18894,6 +18994,10 @@ class QuestVrActivity : Activity() {
                 // from the ledger view, never a form
                 // tap.
                 LoginFormField.TRANSACTIONS_FILTER -> {}
+                // RADAR FILTER unreachable here too
+                // (M6 step 233): keyboard opens from
+                // the radar view, never a form tap.
+                LoginFormField.RADAR_FILTER -> {}
                 // AREA SEARCH NAME is unreachable here too — the same
                 // zero-rect discipline as CHAT (M6 step 143):
                 // the keyboard opens on it from the area search
@@ -26942,6 +27046,22 @@ class QuestVrActivity : Activity() {
      * fresh login; a TAB cycle does not call it
      * (the query stands across the tab slices).
      */
+    /**
+     * Clears the radar filter (step 233): query,
+     * draft and cursor together, so a query never
+     * stands while the radar view is closed and a
+     * stale draft never reopens. Called on open,
+     * every radar-close path, panel close, fresh
+     * login and Exit VR; a RANGE flip and the
+     * OBJECTS / SOUND sub-views do not call it (the
+     * query stands across both).
+     */
+    private fun clearRadarFilter() {
+        radarFilterQuery = ""
+        radarFilterDraft = ""
+        radarFilterCursor = 0
+    }
+
     private fun clearTransactionsFilter() {
         transactionsFilterQuery = ""
         transactionsFilterDraft = ""
@@ -27423,6 +27543,8 @@ class QuestVrActivity : Activity() {
         radarOpen = false
         radarStatus = ""
         radarPage = 0
+        // The radar filter too (step 233).
+        clearRadarFilter()
         // The objects list goes with it too (M6, step 141) —
         // it is a sub-view of the radar view, so it closes
         // with the chat panel; the list is live from the
@@ -28060,6 +28182,8 @@ class QuestVrActivity : Activity() {
             requestCursor = 0
             radarOpen = false
             radarPage = 0
+            // The radar filter too (step 233).
+            clearRadarFilter()
             // The sound view goes with the radar view (M6 step
             // 184) — it is the radar's sub-view, so switching
             // to chat closes it; otherwise its pixels would
@@ -28100,6 +28224,8 @@ class QuestVrActivity : Activity() {
             closeChatPanel()
             radarOpen = true
             radarPage = 0
+            // Fresh visit: whole list (step 233).
+            clearRadarFilter()
             keyboardField = null
             keyboard.reset()
             panelController?.show()
@@ -28112,6 +28238,8 @@ class QuestVrActivity : Activity() {
         radarOpen = false
         radarStatus = ""
         radarPage = 0
+        // The radar filter too (step 233).
+        clearRadarFilter()
         // The objects list goes with the radar view too (M6
         // step 141) — it is a sub-view of the radar view, so
         // it closes with it; the page resets, so a reopened
@@ -29321,6 +29449,8 @@ class QuestVrActivity : Activity() {
                     lastCoarseNearby = CoarseNearby.EMPTY
                     radarRange = RadarRangeMode.NEARBY
                     radarPage = 0
+                    // The radar filter too (step 233).
+                    clearRadarFilter()
                     // The drafts are unsent text from the old VR
                     // session, so they clear (M6 steps 2/4/6) —
                     // the logs stand, and clear on the next login.
@@ -30634,6 +30764,8 @@ class QuestVrActivity : Activity() {
                         radarOpen = false
                         radarStatus = ""
                         radarPage = 0
+                        // The radar filter too (step 233).
+                        clearRadarFilter()
                         // The scrollback page goes with the chat
                         // view (M6 step 156) — the draft clears
                         // with the log, and the page clears with
@@ -30774,6 +30906,8 @@ class QuestVrActivity : Activity() {
                         clearFirstLifePictureFilter()
                         // Transactions filter too (step 231).
                         clearTransactionsFilter()
+                        // Radar filter too (step 233).
+                        clearRadarFilter()
                         transactionsStatus = ""
                         transactionsStatusError = false
                         // The resident profile goes with it (M6

@@ -757,6 +757,16 @@ enum class LoginFormField {
      * form tap.
      */
     TRANSACTIONS_FILTER,
+
+    /**
+     * The radar filter (M6, step 233 —
+     * docs/M6-RADAR-FILTER.md) — the VR keyboard's
+     * field when it types the row-text query
+     * narrowing the radar list. Same discipline as
+     * TRANSACTIONS_FILTER: no form rect, opened
+     * from the radar view, never from a form tap.
+     */
+    RADAR_FILTER,
 }
 
 /** A hover in panel UV (u left → right, v top → bottom), or null when no hand hovers. */
@@ -917,6 +927,7 @@ object LoginFormLayout {
         LoginFormField.PROFILE_PICTURE_FILTER -> "FILTER"
         LoginFormField.FIRST_LIFE_PICTURE_FILTER -> "FILTER"
         LoginFormField.TRANSACTIONS_FILTER -> "FILTER"
+        LoginFormField.RADAR_FILTER -> "FILTER"
     }
 
     /**
@@ -979,6 +990,7 @@ object LoginFormLayout {
                 it != LoginFormField.PROFILE_PICTURE_FILTER &&
                 it != LoginFormField.FIRST_LIFE_PICTURE_FILTER &&
                 it != LoginFormField.TRANSACTIONS_FILTER &&
+                it != LoginFormField.RADAR_FILTER &&
                 it != LoginFormField.PAY_AMOUNT &&
                 it != LoginFormField.PAY_MEMO &&
                 it != LoginFormField.GROUP_PAY_AMOUNT &&
@@ -1272,6 +1284,10 @@ object LoginFormLayout {
         // keyboard opens on it from the ledger
         // view, M6 step 231).
         LoginFormField.TRANSACTIONS_FILTER -> PanelRect(0f, 0f, 0f, 0f)
+        // RADAR FILTER has no form rect either — same
+        // discipline as CHAT (the keyboard opens on it
+        // from the radar view, M6 step 233).
+        LoginFormField.RADAR_FILTER -> PanelRect(0f, 0f, 0f, 0f)
     }
 
     /**

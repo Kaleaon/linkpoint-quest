@@ -145,8 +145,9 @@ Next: both picture pickers now filter and
 page, so no unfiltered paging picker sharing
 the move-folder shape remains — the
 move/copy/task/notice-attach/picture filter
-run (steps 226–230) is complete. The next
-genuinely workable M6 piece is the next run's
-call (survey first). Still owed: first run on
-a Quest; the Asset Blacklist, per-account and
-persisted, only if Joe wants it.
+run (steps 226–230) is complete. Surveyed
+next, the Transactions ledger filtered as
+step 231 (docs/M6-TRANSACTIONS-FILTER.md).
+Still owed: first run on a Quest; the Asset
+Blacklist, per-account and persisted, only
+if Joe wants it.

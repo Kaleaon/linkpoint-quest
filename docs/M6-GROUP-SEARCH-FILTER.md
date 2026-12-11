@@ -81,8 +81,8 @@ the match shown. verify.sh run 1 exit 0, "M2 verify OK"
 211's M6-GROUP-FILTER.md before it could land wrong).
 UNVERIFIED-ON-DEVICE until a real Quest runs it.
 
-Next: people search is the same directory-answer shape
-if it needs it; next M6 piece is the next run's call,
-survey first. Still owed: first run on a Quest; the
-Asset Blacklist, per-account and persisted, only if Joe
-wants it.
+Next: people search took the same filter as step 237
+(docs/M6-PEOPLE-SEARCH-FILTER.md); next M6 piece is
+the next run's call, survey first. Still owed: first
+run on a Quest; the Asset Blacklist, per-account and
+persisted, only if Joe wants it.

@@ -1376,12 +1376,14 @@ import app.linkpoint.quest.xr.peopleSearchTimedOut
 import app.linkpoint.quest.xr.renderPeopleSearchPanelPixels
 import app.linkpoint.quest.xr.DIR_FIND_FLAGS_EVENTS
 import app.linkpoint.quest.xr.EVENT_SEARCH_TEXT_MAX_LENGTH
+import app.linkpoint.quest.xr.EVENT_SEARCH_FILTER_MAX_LENGTH
 import app.linkpoint.quest.xr.EVENT_SEARCH_PANEL_VISIBLE_ROWS
 import app.linkpoint.quest.xr.EVENT_SEARCH_STATUS_BROWSING
 import app.linkpoint.quest.xr.EVENT_SEARCH_STATUS_NO_ANSWER
 import app.linkpoint.quest.xr.EVENT_SEARCH_STATUS_SEARCHING
 import app.linkpoint.quest.xr.EVENT_SEARCH_TIMEOUT_MS
 import app.linkpoint.quest.xr.EventSearchDetail
+import app.linkpoint.quest.xr.EventSearchFilterTap
 import app.linkpoint.quest.xr.EventSearchPanelHit
 import app.linkpoint.quest.xr.EventSearchPanelLayout
 import app.linkpoint.quest.xr.EventSearchPanelState
@@ -1391,6 +1393,11 @@ import app.linkpoint.quest.xr.EventSearchStatus
 import app.linkpoint.quest.xr.eventMaturityWord
 import app.linkpoint.quest.xr.eventSearchDetailLines
 import app.linkpoint.quest.xr.eventSearchDisplayName
+import app.linkpoint.quest.xr.eventSearchFilter
+import app.linkpoint.quest.xr.eventSearchFilterApply
+import app.linkpoint.quest.xr.eventSearchFilterStatus
+import app.linkpoint.quest.xr.eventSearchFilterTap
+import app.linkpoint.quest.xr.eventSearchTitle
 import app.linkpoint.quest.xr.eventSearchPageCount
 import app.linkpoint.quest.xr.eventSearchPageRows
 import app.linkpoint.quest.xr.eventSearchRowText
@@ -33780,7 +33787,7 @@ fun main(args: Array<String>) {
             EventSearchPanelLayout.hitAt(0.84f, 0.81f, detailOpen = true) == null &&
             EventSearchPanelLayout.hitAt(0.5f, 0.81f, detailOpen = true) == EventSearchPanelHit.Back &&
             EventSearchPanelLayout.hitAt(0.5f, 0.71f, detailOpen = true) == EventSearchPanelHit.Teleport &&
-            EventSearchPanelLayout.hitAt(0.5f, 0.71f, detailOpen = false) == null
+            EventSearchPanelLayout.hitAt(0.5f, 0.71f, detailOpen = false) == EventSearchPanelHit.Filter
     }
     check("event search render shows SEARCHING... while searching and NO EVENTS FOUND when empty") {
         val searching = renderEventSearchPanelPixels(
@@ -49856,6 +49863,122 @@ fun main(args: Array<String>) {
         matched.map { it.parcelId } == listOf(ids[0], ids[2]) &&
             results.firstOrNull { it.parcelId == ids[1] }?.name == "Harbor" &&
             placeSearchPageRows(matched, 0).none { it.parcelId == ids[1] }
+    }
+
+    // --- 289. M6, filter the event-search results
+    // by their displayed row, step 235
+    // (docs/M6-EVENT-FILTER.md): a browse answers
+    // unfiltered and a search answer pages nine at
+    // a time, so narrowing meant a new grid ask.
+    // FILTER takes the free band the detail's
+    // TELEPORT uses, narrows the answer locally by
+    // the displayed "NAME (date)" row, stands
+    // across a detail visit, and clears on a new
+    // search and wherever the view closes.
+    check("event filter matches the displayed row, blank is identity, order kept") {
+        val owners = (1..5).map {
+            UUID.fromString("12121212-1212-1212-1212-1212121212%02d".format(it))
+        }
+        val results = listOf(
+            DirEventResult(owners[0], "Jazz Night", 7001L, "Dec 8, 7:00 PM", 1_770_000_000L, 0L),
+            DirEventResult(owners[1], "Jazz Brunch", 7002L, "Dec 9, 10:00 AM", 1_770_100_000L, 0L),
+            DirEventResult(owners[2], "", 7003L, "Dec 8, 8:00 PM", 1_770_050_000L, 1L),
+            DirEventResult(owners[3], "Rock Night", 7004L, "Dec 10, 9:00 PM", 1_770_200_000L, 2L),
+            DirEventResult(owners[4], "Harbor Lights", 7005L, "Dec 11, 6:00 PM", 1_770_300_000L, 0L),
+        )
+        eventSearchFilter(results, "") == results &&
+            eventSearchFilter(results, "  ") == results &&
+            eventSearchFilter(results, "jazz").map { it.eventId } == listOf(7001L, 7002L) &&
+            eventSearchFilter(results, " NIGHT ").map { it.eventId } == listOf(7001L, 7004L) &&
+            eventSearchFilter(results, "dec 8").map { it.eventId } == listOf(7001L, 7003L) &&
+            eventSearchFilter(results, "unnamed").map { it.eventId } == listOf(7003L) &&
+            eventSearchFilter(results, "7001").isEmpty() &&
+            eventSearchFilter(results, "1212").isEmpty() &&
+            eventSearchFilter(results, "nowhere").isEmpty()
+    }
+    check("event filter tap toggles, DONE trims and caps, status words") {
+        eventSearchFilterTap("") == EventSearchFilterTap.OpenKeyboard &&
+            eventSearchFilterTap("jazz") == EventSearchFilterTap.Clear &&
+            eventSearchFilterApply("  jazz  ") == "jazz" &&
+            eventSearchFilterApply("   ") == "" &&
+            eventSearchFilterApply("x".repeat(80)).length == EVENT_SEARCH_FILTER_MAX_LENGTH &&
+            EVENT_SEARCH_FILTER_MAX_LENGTH == 63 &&
+            eventSearchFilterStatus("jazz", 2, 20) == "FILTER \"jazz\": 2 OF 20" &&
+            eventSearchFilterStatus("", 20, 20) == ""
+    }
+    check("FILTER takes the free band, TELEPORT keeps it in detail, nothing else moves") {
+        val filter = EventSearchPanelLayout.filterButton
+        filter == PanelRect(0.0469f, 0.6641f, 0.9062f, 0.0859f) &&
+            filter == EventSearchPanelLayout.teleportButton &&
+            EventSearchPanelLayout.hitAt(0.5f, 0.71f) == EventSearchPanelHit.Filter &&
+            EventSearchPanelLayout.hitAt(0.5f, 0.71f, detailOpen = true) == EventSearchPanelHit.Teleport &&
+            EventSearchPanelLayout.hitAt(0.5f, 0.12f) == EventSearchPanelHit.Row(0) &&
+            EventSearchPanelLayout.hitAt(0.16f, 0.81f) == EventSearchPanelHit.Prev &&
+            EventSearchPanelLayout.hitAt(0.5f, 0.81f) == EventSearchPanelHit.Back &&
+            EventSearchPanelLayout.hitAt(0.84f, 0.81f) == EventSearchPanelHit.Next
+    }
+    check("the event filter keyboard field is zero-rect and labelled FILTER") {
+        LoginFormLayout.rect(LoginFormField.EVENT_SEARCH_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.EVENT_SEARCH_FILTER !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.EVENT_SEARCH_FILTER) == "FILTER"
+    }
+    check("filtered event results page the matches, a tap lands on the match shown") {
+        val owner = UUID.fromString("34343434-3434-3434-3434-343434343401")
+        val results = (1..20).map { i ->
+            DirEventResult(
+                owner, if (i % 2 == 1) "Jazz$i" else "Rock$i", 8000L + i,
+                "Dec 8, 7:00 PM", 1_770_000_000L + i, 0L,
+            )
+        }
+        val matched = eventSearchFilter(results, "jazz")
+        val page0 = eventSearchPageRows(matched, 0)
+        val page1 = eventSearchPageRows(matched, 1)
+        matched.size == 10 &&
+            eventSearchPageCount(matched) == 2 &&
+            page0.size == 9 && page0[0].eventId == 8001L && page0[8].eventId == 8017L &&
+            page1.size == 1 && page1[0].eventId == 8019L &&
+            eventSearchPageRows(matched, 99).map { it.eventId } == page1.map { it.eventId }
+    }
+    check("the filtered event title counts matches, unfiltered shape stands") {
+        eventSearchTitle(false, 0, 1) == "SEARCH EVENTS" &&
+            eventSearchTitle(true, 0, 1) == "BROWSE EVENTS" &&
+            eventSearchTitle(false, 1, 3) == "SEARCH EVENTS (2/3)" &&
+            eventSearchTitle(true, 0, 1, "jazz", 2, 20) == "BROWSE EVENTS (2/20)" &&
+            eventSearchTitle(false, 1, 2, "jazz", 10, 20) == "SEARCH EVENTS (10/20) (2/2)" &&
+            eventSearchTitle(false, 0, 1, "nowhere", 0, 20) == "SEARCH EVENTS (0/20)" &&
+            EventSearchPanelState().filterQuery == "" &&
+            EventSearchPanelState().matchedCount == 0 &&
+            EventSearchPanelState().listedCount == 0
+    }
+    check("NO MATCHES draws in the list, FILTER lit, the grid's empty line stands unfiltered") {
+        val owner = UUID.fromString("56565656-5656-5656-5656-565656565601")
+        val noMatch = renderEventSearchPanelPixels(
+            EventSearchPanelState(
+                rows = emptyList(), filterQuery = "nowhere", matchedCount = 0, listedCount = 1,
+            ), 1024, 512,
+        )
+        val unfilteredEmpty = renderEventSearchPanelPixels(EventSearchPanelState(), 1024, 512)
+        val match = renderEventSearchPanelPixels(
+            EventSearchPanelState(
+                rows = listOf(EventSearchRow(7001L, "Jazz Night", "Dec 8, 7:00 PM", owner)),
+                filterQuery = "jazz", matchedCount = 1, listedCount = 1,
+            ), 1024, 512,
+        )
+        !noMatch.contentEquals(unfilteredEmpty) &&
+            !match.contentEquals(unfilteredEmpty) &&
+            !match.contentEquals(noMatch)
+    }
+    check("the event detail still resolves against the whole answer while the list narrows") {
+        val owner = UUID.fromString("78787878-7878-7878-7878-787878787801")
+        val results = listOf(
+            DirEventResult(owner, "Jazz Night", 7001L, "Dec 8, 7:00 PM", 1_770_000_000L, 0L),
+            DirEventResult(owner, "Harbor Lights", 7002L, "Dec 9, 6:00 PM", 1_770_100_000L, 0L),
+            DirEventResult(owner, "Jazz Brunch", 7003L, "Dec 10, 10:00 AM", 1_770_200_000L, 0L),
+        )
+        val matched = eventSearchFilter(results, "jazz")
+        matched.map { it.eventId } == listOf(7001L, 7003L) &&
+            results.firstOrNull { it.eventId == 7002L }?.name == "Harbor Lights" &&
+            eventSearchPageRows(matched, 0).none { it.eventId == 7002L }
     }
 
 

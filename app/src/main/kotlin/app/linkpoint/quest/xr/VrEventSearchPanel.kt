@@ -39,7 +39,12 @@ import kotlin.math.max
  * answered with none. A browse (M6 step 128,
  * docs/M6-EVENT-BROWSE.md) titles itself "BROWSE EVENTS"
  * and reads "BROWSING..." while its reply is out, so the
- * wearer sees which ask is running.
+ * wearer sees which ask is running. The list filters
+ * locally (step 235 — docs/M6-EVENT-FILTER.md): FILTER
+ * takes the free band the detail's TELEPORT uses,
+ * narrows the grid's answer by the displayed row, and
+ * never re-asks the grid — a browse answers unfiltered,
+ * and the filter is how that answer narrows.
  *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
@@ -84,6 +89,12 @@ data class EventSearchPanelState(
     val detail: EventSearchDetail? = null,
     /** True while the event-info ask for the open detail's teleport is out — the TELEPORT button draws dimmed. */
     val findingEvent: Boolean = false,
+    /** The standing filter query (step 235) — blank is no filter; lit FILTER while it stands. */
+    val filterQuery: String = "",
+    /** How many results the filter matched (step 235) — the title's count numerator. */
+    val matchedCount: Int = 0,
+    /** How many results the grid answered (step 235) — the title's count denominator. */
+    val listedCount: Int = 0,
 )
 
 /** One hit of the event-search list — a result row (by visible index) or a footer button. */
@@ -98,6 +109,8 @@ sealed interface EventSearchPanelHit {
     object Back : EventSearchPanelHit
     /** TELEPORT — asks the dataserver for the open detail's event position and teleports to it. */
     object Teleport : EventSearchPanelHit
+    /** FILTER — keyboard for a row-text query, or clear the standing one (step 235). */
+    object Filter : EventSearchPanelHit
 }
 
 /**
@@ -127,6 +140,15 @@ object EventSearchPanelLayout {
      * area ends at y 300 and BACK starts at y 392.
      */
     val teleportButton = PanelRect(0.0469f, 0.6641f, 0.9062f, 0.0859f)
+    /**
+     * FILTER — the list's filter (step 235), in the
+     * same free band the detail's TELEPORT takes: the
+     * rows end at y 300 and the footer starts at
+     * y 392, so the band is free while the list shows
+     * and TELEPORT's while a detail is open — the two
+     * never draw together.
+     */
+    val filterButton = teleportButton
     /** The event details' area — four lines at 28 px pitch, the member detail's area. */
     val detailArea = PanelRect(0.0469f, 0.0938f, 0.9062f, 0.4922f)
 
@@ -147,6 +169,7 @@ object EventSearchPanelLayout {
             if (teleportButton.contains(u, v)) return EventSearchPanelHit.Teleport
             return null
         }
+        if (filterButton.contains(u, v)) return EventSearchPanelHit.Filter
         if (prevButton.contains(u, v)) return EventSearchPanelHit.Prev
         if (nextButton.contains(u, v)) return EventSearchPanelHit.Next
         val row = ImPanelLayout.rowAt(u, v) ?: return null
@@ -234,12 +257,10 @@ fun renderEventSearchPanelPixels(
         // search result, not the paging. A browse titles
         // itself "BROWSE EVENTS" (M6 step 128), so the
         // wearer sees which ask the list answers.
-        val titleVerb = if (state.browsing) "BROWSE EVENTS" else "SEARCH EVENTS"
-        val title = if (state.pageCount > 1) {
-            "$titleVerb (${state.page + 1}/${state.pageCount})"
-        } else {
-            titleVerb
-        }
+        val title = eventSearchTitle(
+            state.browsing, state.page, state.pageCount,
+            state.filterQuery, state.matchedCount, state.listedCount,
+        )
         val maxTitleChars = max(1, width / (6 * titleScale))
         drawTextCentred(
             pixels, width, height, title.take(maxTitleChars), titleScale,
@@ -262,8 +283,17 @@ fun renderEventSearchPanelPixels(
                 lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
             )
         } else if (state.rows.isEmpty()) {
+            // An empty match reads NO MATCHES (step
+            // 235), never the grid's NO EVENTS FOUND:
+            // the grid answered, the filter narrowed
+            // it to nothing.
+            val empty = if (state.filterQuery.isNotBlank() && state.listedCount > 0) {
+                "NO MATCHES"
+            } else {
+                "NO EVENTS FOUND"
+            }
             drawTextCentred(
-                pixels, width, height, "NO EVENTS FOUND", lineScale,
+                pixels, width, height, empty, lineScale,
                 lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
             )
         } else {
@@ -283,6 +313,13 @@ fun renderEventSearchPanelPixels(
         // end draws dimmed ([BUTTON_FILL_BUSY], the offer
         // view's dimmed-button idiom); a hovered live button
         // wears the hover fill + outline.
+        // FILTER in the free band (step 235), lit
+        // while a query stands — the hover fill held
+        // on, the other filters' idiom.
+        drawFooterButton(
+            state, pixels, width, height, EventSearchPanelLayout.filterButton, "FILTER",
+            false, lit = state.filterQuery.isNotBlank(),
+        )
         drawFooterButton(state, pixels, width, height, EventSearchPanelLayout.prevButton, "PREV", state.page <= 0)
         drawFooterButton(state, pixels, width, height, EventSearchPanelLayout.backButton, "BACK", false)
         drawFooterButton(state, pixels, width, height, EventSearchPanelLayout.nextButton, "NEXT", state.page >= state.pageCount - 1)
@@ -310,6 +347,7 @@ private fun drawFooterButton(
     rect: PanelRect,
     label: String,
     dimmed: Boolean,
+    lit: Boolean = false,
 ) {
     val valueScale = pxScale(3, height)
     val (bx, by, bw, bh) = intArrayOf(
@@ -321,7 +359,7 @@ private fun drawFooterButton(
     val hovered = !dimmed && state.hover?.let { rect.contains(it.u, it.v) } ?: false
     val fill = when {
         dimmed -> BUTTON_FILL_BUSY
-        hovered -> BUTTON_FILL_HOVER
+        hovered || lit -> BUTTON_FILL_HOVER
         else -> BUTTON_FILL
     }
     fillRect(pixels, width, height, bx, by, bw, bh, fill)

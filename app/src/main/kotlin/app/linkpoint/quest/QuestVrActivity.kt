@@ -891,10 +891,12 @@ import app.linkpoint.quest.xr.groupSearchPageRows
 import app.linkpoint.quest.xr.groupSearchTimedOut
 import app.linkpoint.quest.xr.renderGroupSearchPanelPixels
 import app.linkpoint.quest.xr.EVENT_SEARCH_TEXT_MAX_LENGTH
+import app.linkpoint.quest.xr.EVENT_SEARCH_FILTER_MAX_LENGTH
 import app.linkpoint.quest.xr.EVENT_SEARCH_STATUS_BROWSING
 import app.linkpoint.quest.xr.EVENT_SEARCH_STATUS_NO_ANSWER
 import app.linkpoint.quest.xr.EVENT_SEARCH_STATUS_SEARCHING
 import app.linkpoint.quest.xr.EventSearchDetail
+import app.linkpoint.quest.xr.EventSearchFilterTap
 import app.linkpoint.quest.xr.EventSearchPanelHit
 import app.linkpoint.quest.xr.EventSearchPanelLayout
 import app.linkpoint.quest.xr.EventSearchPanelState
@@ -903,6 +905,10 @@ import app.linkpoint.quest.xr.EventSearchRow
 import app.linkpoint.quest.xr.EventSearchSearch
 import app.linkpoint.quest.xr.eventMaturityWord
 import app.linkpoint.quest.xr.eventSearchDisplayName
+import app.linkpoint.quest.xr.eventSearchFilter
+import app.linkpoint.quest.xr.eventSearchFilterApply
+import app.linkpoint.quest.xr.eventSearchFilterStatus
+import app.linkpoint.quest.xr.eventSearchFilterTap
 import app.linkpoint.quest.xr.eventSearchPageCount
 import app.linkpoint.quest.xr.eventSearchPageRows
 import app.linkpoint.quest.xr.eventSearchStatusIsError
@@ -2420,6 +2426,20 @@ class QuestVrActivity : Activity() {
     private var eventSearchStatus: String = ""
     private var eventSearchStatusError: Boolean = false
     private var eventSearchDetailId: Long? = null
+    /**
+     * The event-search filter query standing (step
+     * 235) — own query + draft + cursor on
+     * EVENT_SEARCH_FILTER, narrows the grid's answer
+     * by the displayed row, STANDS across a detail
+     * visit (BACK returns to the filtered list) and
+     * while the reply is still out, cleared on a new
+     * search and wherever the view closes through
+     * [clearEventSearch]. [eventSearchPage] pages
+     * the matches.
+     */
+    private var eventSearchFilterQuery: String = ""
+    private var eventSearchFilterDraft: String = ""
+    private var eventSearchFilterCursor: Int = 0
 
     /** The last search-view pixels and the last panel state rendered from them. */
     private var lastEventSearchPixels: ByteArray? = null
@@ -7359,6 +7379,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.TRANSACTIONS_FILTER -> transactionsFilterDraft
                     LoginFormField.RADAR_FILTER -> radarFilterDraft
                     LoginFormField.PLACE_SEARCH_FILTER -> placeSearchFilterDraft
+                    LoginFormField.EVENT_SEARCH_FILTER -> eventSearchFilterDraft
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteDraft
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameDraft
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerDraft
@@ -7429,6 +7450,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.TRANSACTIONS_FILTER -> transactionsFilterCursor
                     LoginFormField.RADAR_FILTER -> radarFilterCursor
                     LoginFormField.PLACE_SEARCH_FILTER -> placeSearchFilterCursor
+                    LoginFormField.EVENT_SEARCH_FILTER -> eventSearchFilterCursor
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteCursor
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameCursor
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerCursor
@@ -10077,7 +10099,12 @@ class QuestVrActivity : Activity() {
             // the way the nameplates do.
             val search = eventSearchSearch
             val searching = search != null
-            val rows = eventSearchPageRows(eventSearchResults, eventSearchPage).map {
+            // Filtered (step 235), the rows, the page
+            // count and the clamp slice the matches;
+            // the detail still resolves against the
+            // whole answer below.
+            val matched = eventSearchFilter(eventSearchResults, eventSearchFilterQuery)
+            val rows = eventSearchPageRows(matched, eventSearchPage).map {
                 EventSearchRow(
                     eventId = it.eventId,
                     displayName = eventSearchDisplayName(it.name),
@@ -10098,8 +10125,8 @@ class QuestVrActivity : Activity() {
             }
             val state = EventSearchPanelState(
                 rows = rows,
-                page = eventSearchPage.coerceIn(0, eventSearchPageCount(eventSearchResults) - 1),
-                pageCount = eventSearchPageCount(eventSearchResults),
+                page = eventSearchPage.coerceIn(0, eventSearchPageCount(matched) - 1),
+                pageCount = eventSearchPageCount(matched),
                 hover = hover,
                 status = eventSearchStatus,
                 statusError = eventSearchStatusError,
@@ -10107,6 +10134,9 @@ class QuestVrActivity : Activity() {
                 browsing = search?.browse == true,
                 detail = detail,
                 findingEvent = eventTeleportFetch != null,
+                filterQuery = eventSearchFilterQuery,
+                matchedCount = matched.size,
+                listedCount = eventSearchResults.size,
             )
             val cached = lastEventSearchPixels
             if (cached != null && lastEventSearchState == state) return cached
@@ -15843,7 +15873,10 @@ class QuestVrActivity : Activity() {
             val hit = EventSearchPanelLayout.hitAt(click.u, click.v, detailOpen) ?: return
             when (hit) {
                 is EventSearchPanelHit.Row -> {
-                    val rows = eventSearchPageRows(eventSearchResults, eventSearchPage)
+                    val rows = eventSearchPageRows(
+                        eventSearchFilter(eventSearchResults, eventSearchFilterQuery),
+                        eventSearchPage,
+                    )
                     val row = rows.getOrNull(hit.index) ?: return
                     eventSearchDetailId = row.eventId
                     if (row.ownerId != UUID(0, 0)) {
@@ -15857,7 +15890,31 @@ class QuestVrActivity : Activity() {
                 }
                 EventSearchPanelHit.Next -> {
                     eventSearchPage = (eventSearchPage + 1)
-                        .coerceAtMost(eventSearchPageCount(eventSearchResults) - 1)
+                        .coerceAtMost(
+                            eventSearchPageCount(
+                                eventSearchFilter(eventSearchResults, eventSearchFilterQuery),
+                            ) - 1,
+                        )
+                }
+                EventSearchPanelHit.Filter -> {
+                    // FILTER (step 235): keyboard for a
+                    // query, or clear the standing one.
+                    when (eventSearchFilterTap(eventSearchFilterQuery)) {
+                        EventSearchFilterTap.OpenKeyboard -> {
+                            eventSearchFilterDraft = ""
+                            eventSearchFilterCursor = 0
+                            this.keyboardField = LoginFormField.EVENT_SEARCH_FILTER
+                            keyboard.reset()
+                            eventSearchStatus = "TYPE NAME"
+                            eventSearchStatusError = false
+                        }
+                        EventSearchFilterTap.Clear -> {
+                            eventSearchFilterQuery = ""
+                            eventSearchPage = 0
+                            eventSearchStatus = ""
+                            eventSearchStatusError = false
+                        }
+                    }
                 }
                 EventSearchPanelHit.Back -> {
                     if (detailOpen) {
@@ -17708,6 +17765,21 @@ class QuestVrActivity : Activity() {
                         )
                         placeSearchStatusError = false
                     }
+                    if (keyboardField == LoginFormField.EVENT_SEARCH_FILTER) {
+                        // DONE applies query (step 235):
+                        // trimmed, blank clears, page 0,
+                        // status counts against the
+                        // grid's whole answer.
+                        eventSearchFilterQuery =
+                            eventSearchFilterApply(eventSearchFilterDraft)
+                        eventSearchPage = 0
+                        eventSearchStatus = eventSearchFilterStatus(
+                            eventSearchFilterQuery,
+                            eventSearchFilter(eventSearchResults, eventSearchFilterQuery).size,
+                            eventSearchResults.size,
+                        )
+                        eventSearchStatusError = false
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME ||
                         keyboardField == LoginFormField.AREA_SEARCH_OWNER ||
                         keyboardField == LoginFormField.AREA_SEARCH_DESCRIPTION
@@ -18586,6 +18658,16 @@ class QuestVrActivity : Activity() {
                             result.cursor.coerceAtMost(placeSearchFilterDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.EVENT_SEARCH_FILTER) {
+                        val result = applyKeyboardEdit(
+                            eventSearchFilterDraft, eventSearchFilterCursor, edit,
+                        ) ?: return
+                        eventSearchFilterDraft =
+                            result.text.take(EVENT_SEARCH_FILTER_MAX_LENGTH)
+                        eventSearchFilterCursor =
+                            result.cursor.coerceAtMost(eventSearchFilterDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME) {
                         // The area-search-name draft is the same, on the
                         // AREA_SEARCH_NAME field (M6 step 143): the edit
@@ -19085,6 +19167,11 @@ class QuestVrActivity : Activity() {
                 // from the place-search view, never a
                 // form tap.
                 LoginFormField.PLACE_SEARCH_FILTER -> {}
+                // EVENT SEARCH FILTER unreachable here
+                // too (M6 step 235): keyboard opens
+                // from the event-search view, never a
+                // form tap.
+                LoginFormField.EVENT_SEARCH_FILTER -> {}
                 // AREA SEARCH NAME is unreachable here too — the same
                 // zero-rect discipline as CHAT (M6 step 143):
                 // the keyboard opens on it from the area search
@@ -23679,6 +23766,10 @@ class QuestVrActivity : Activity() {
         eventSearchStatus = ""
         eventSearchStatusError = false
         eventSearchDetailId = null
+        // M6 step 235 — the filter goes with the view.
+        eventSearchFilterQuery = ""
+        eventSearchFilterDraft = ""
+        eventSearchFilterCursor = 0
         // M6 step 121 — the teleport ask goes with the view:
         // a standing fetch or a stashed reply can never fire
         // after the view closed.
@@ -23728,6 +23819,10 @@ class QuestVrActivity : Activity() {
         eventSearchResults = emptyList()
         eventSearchPage = 0
         eventSearchDetailId = null
+        // Fresh answer, whole list (step 235).
+        eventSearchFilterQuery = ""
+        eventSearchFilterDraft = ""
+        eventSearchFilterCursor = 0
         eventSearchStatus = if (browse) EVENT_SEARCH_STATUS_BROWSING else EVENT_SEARCH_STATUS_SEARCHING
         eventSearchStatusError = false
     }

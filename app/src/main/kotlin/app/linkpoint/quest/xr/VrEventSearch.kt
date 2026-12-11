@@ -353,3 +353,89 @@ fun eventSearchPageRows(results: List<DirEventResult>, page: Int): List<DirEvent
     if (from >= results.size) return emptyList()
     return results.subList(from, to)
 }
+
+/**
+ * The event-search list title (step 235): "SEARCH
+ * EVENTS" / "BROWSE EVENTS", with the page when there
+ * is more than one — the panel's standing idiom.
+ * Filtered, the count is matches against the results
+ * the grid answered — "(3/40)", even at zero matches —
+ * before the page, so a filtered list never reads as
+ * the whole answer.
+ */
+fun eventSearchTitle(
+    browsing: Boolean,
+    page: Int,
+    pageCount: Int,
+    filterQuery: String = "",
+    matchedCount: Int = 0,
+    listedCount: Int = 0,
+): String {
+    val verb = if (browsing) "BROWSE EVENTS" else "SEARCH EVENTS"
+    val count = if (filterQuery.isNotBlank()) " ($matchedCount/$listedCount)" else ""
+    val pagePart = if (pageCount > 1) " (${page + 1}/$pageCount)" else ""
+    return "$verb$count$pagePart"
+}
+
+/** The longest event-filter query the keyboard takes (step 235 — docs/M6-EVENT-FILTER.md): the place filter's cap. */
+const val EVENT_SEARCH_FILTER_MAX_LENGTH: Int = 63
+
+/**
+ * The results narrowed to [query] (step 235): a blank
+ * query is the identity — the grid's whole answer,
+ * order untouched. Otherwise the query is trimmed and
+ * matched case-insensitively as a substring of exactly
+ * what the row displays ([eventSearchRowText] over the
+ * display name — the name or "UNNAMED", and the grid's
+ * date string), so a name narrows and "dec 8" narrows
+ * too. The event id and the owner id are never
+ * haystacks. Order preserved. Purely local: no wire,
+ * no re-ask of the grid — a browse (step 128) answers
+ * unfiltered, and this is how the wearer narrows that
+ * answer without a new search.
+ */
+fun eventSearchFilter(results: List<DirEventResult>, query: String): List<DirEventResult> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return results
+    return results.filter { result ->
+        eventSearchRowText(eventSearchDisplayName(result.name), result.date)
+            .contains(needle, ignoreCase = true)
+    }
+}
+
+/** What a tap on the FILTER button means (step 235). */
+sealed interface EventSearchFilterTap {
+    /** No query stands — open the keyboard for one. */
+    object OpenKeyboard : EventSearchFilterTap
+    /** A query stands — the tap clears it, the arms' toggle shape: a lit FILTER tapped again stands down. */
+    object Clear : EventSearchFilterTap
+}
+
+/**
+ * One FILTER tap, gated (step 235): with no query
+ * standing the keyboard opens (draft blank); with one
+ * standing the tap clears it and the whole answer
+ * returns. DONE on the keyboard with a blank draft
+ * clears the same way ([eventSearchFilterApply]).
+ */
+fun eventSearchFilterTap(query: String): EventSearchFilterTap =
+    if (query.isBlank()) EventSearchFilterTap.OpenKeyboard
+    else EventSearchFilterTap.Clear
+
+/**
+ * The query a keyboard DONE applies (step 235): the
+ * draft trimmed, capped at
+ * [EVENT_SEARCH_FILTER_MAX_LENGTH] — a blank draft
+ * applies blank, which is the clear.
+ */
+fun eventSearchFilterApply(draft: String): String =
+    draft.trim().take(EVENT_SEARCH_FILTER_MAX_LENGTH)
+
+/**
+ * The status line when a filter applies (step 235) —
+ * the query and the match count against the results
+ * the grid answered; a blank query (the clear) reads
+ * empty.
+ */
+fun eventSearchFilterStatus(query: String, matched: Int, total: Int): String =
+    if (query.isBlank()) "" else "FILTER \"$query\": $matched OF $total"

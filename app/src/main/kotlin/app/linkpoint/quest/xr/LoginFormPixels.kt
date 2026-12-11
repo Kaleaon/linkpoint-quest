@@ -721,6 +721,30 @@ enum class LoginFormField {
      * tap.
      */
     NOTICE_ATTACH_FILTER,
+
+    /**
+     * The profile-picture filter (M6, step 230 —
+     * docs/M6-PICTURE-PICKER-FILTER.md) — the VR
+     * keyboard's field when it types the row-label
+     * query narrowing the profile picture picker's
+     * current folder. Same discipline as
+     * NOTICE_ATTACH_FILTER: no form rect, opened
+     * from the profile-picture-picker view, never
+     * from a form tap. Its own field (and draft +
+     * cursor in the activity) so its query can
+     * never leak into the first-life picker.
+     */
+    PROFILE_PICTURE_FILTER,
+
+    /**
+     * The first-life-picture filter (M6, step 230 —
+     * docs/M6-PICTURE-PICKER-FILTER.md) — the
+     * first-life picker's own field, the profile
+     * field's mirror: no form rect, opened from
+     * the first-life-picture-picker view, never a
+     * form tap, own draft + cursor.
+     */
+    FIRST_LIFE_PICTURE_FILTER,
 }
 
 /** A hover in panel UV (u left → right, v top → bottom), or null when no hand hovers. */
@@ -878,6 +902,8 @@ object LoginFormLayout {
         LoginFormField.COPY_FOLDER_FILTER -> "FILTER"
         LoginFormField.TASK_DESTINATION_FILTER -> "FILTER"
         LoginFormField.NOTICE_ATTACH_FILTER -> "FILTER"
+        LoginFormField.PROFILE_PICTURE_FILTER -> "FILTER"
+        LoginFormField.FIRST_LIFE_PICTURE_FILTER -> "FILTER"
     }
 
     /**
@@ -937,6 +963,8 @@ object LoginFormLayout {
                 it != LoginFormField.COPY_FOLDER_FILTER &&
                 it != LoginFormField.TASK_DESTINATION_FILTER &&
                 it != LoginFormField.NOTICE_ATTACH_FILTER &&
+                it != LoginFormField.PROFILE_PICTURE_FILTER &&
+                it != LoginFormField.FIRST_LIFE_PICTURE_FILTER &&
                 it != LoginFormField.PAY_AMOUNT &&
                 it != LoginFormField.PAY_MEMO &&
                 it != LoginFormField.GROUP_PAY_AMOUNT &&
@@ -1216,6 +1244,15 @@ object LoginFormLayout {
         // keyboard opens on it from the
         // notice-attachment-picker view, M6 step 229).
         LoginFormField.NOTICE_ATTACH_FILTER -> PanelRect(0f, 0f, 0f, 0f)
+        // PROFILE PICTURE FILTER has no form rect
+        // either — same discipline as CHAT (the
+        // keyboard opens on it from the
+        // profile-picture-picker view, M6 step 230).
+        LoginFormField.PROFILE_PICTURE_FILTER -> PanelRect(0f, 0f, 0f, 0f)
+        // FIRST LIFE PICTURE FILTER likewise (the
+        // keyboard opens on it from the
+        // first-life-picture-picker view, step 230).
+        LoginFormField.FIRST_LIFE_PICTURE_FILTER -> PanelRect(0f, 0f, 0f, 0f)
     }
 
     /**

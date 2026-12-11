@@ -198,3 +198,32 @@ fun validateFirstLifePicture(entry: ProfileEntry, assetId: UUID): String? =
  */
 fun validateClearFirstLifePicture(entry: ProfileEntry): String? =
     if (entry.flImageId == UUID(0, 0)) "NO PICTURE" else null
+
+/**
+ * The first-life picture picker's title:
+ * [FIRST_LIFE_PICTURE_PICKER_TITLE] ("1ST LIFE
+ * PICTURE"), with its page when there is more
+ * than one — the step-100 shape. Filtered (M6
+ * step 230 — docs/M6-PICTURE-PICKER-FILTER.md),
+ * the count is matches against the open
+ * folder's listed list — "(3/40)", even at zero
+ * matches — before the page, so a filtered list
+ * never reads as the whole folder. The counts'
+ * longest realistic form, "(255/255) (29/29)",
+ * is 18 chars after the 16-char base — 34 in
+ * all, inside the title's 42-character clip at
+ * 1024 wide. The filter model itself is shared
+ * with the profile picker ([pictureFilter] in
+ * VrProfilePicture.kt); only the standing
+ * query/draft/cursor and the keyboard field are
+ * this picker's own.
+ */
+fun firstLifePictureTitle(
+    page: Int,
+    pageCount: Int,
+    filterQuery: String = "",
+    matchedCount: Int = 0,
+    listedCount: Int = 0,
+): String = moveFolderTitle(
+    FIRST_LIFE_PICTURE_PICKER_TITLE, page, pageCount, filterQuery, matchedCount, listedCount,
+)

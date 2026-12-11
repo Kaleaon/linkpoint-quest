@@ -457,3 +457,228 @@ const val CLEAR_PICTURE_ROW_LABEL: String = "CLEAR PICTURE"
  */
 fun validateClearProfilePicture(entry: ProfileEntry): String? =
     if (entry.imageId == UUID(0, 0)) "NO PICTURE" else null
+
+/**
+ * M6 parity, step 230 — filter BOTH picture
+ * pickers by their displayed label
+ * (docs/M6-PICTURE-PICKER-FILTER.md).
+ *
+ * The profile (step 101) and first-life (step
+ * 100) pickers already paged nine rows a page
+ * over the open folder but had no filter, so
+ * finding one texture among many meant paging
+ * through all of it. The band between the rows
+ * and the footer was wholly free (the
+ * notice-attach picker's band, step 229), so
+ * FILTER holds it full width, narrowing the
+ * CURRENT folder's rows by the displayed label,
+ * lit while a query stands.
+ *
+ * One shared model, two separate states — the
+ * deliberate shape: the two pickers' rows are
+ * the same [MoveFolderRow]s with the same
+ * labels ("NAME /", "NAME (Texture)", and the
+ * shared "CLEAR PICTURE" row), the same layout
+ * and the same sub-visit, so the filter, tap,
+ * apply, status and hit wrapper are shared here
+ * exactly as [CLEAR_PICTURE_ROW_ID] already is.
+ * What is NOT shared is the standing state: the
+ * activity keeps a query + draft + cursor per
+ * picker on its own keyboard field
+ * (PROFILE_PICTURE_FILTER /
+ * FIRST_LIFE_PICTURE_FILTER), so a query typed
+ * in one picker can never narrow the other.
+ * The state + renderer are shared with the
+ * move, copy, task destination and
+ * notice-attachment pickers, so FILTER rides
+ * the [MoveFolderPanelState.showFilter] gate
+ * (default off; both picture pickers now set
+ * it, the last modes to join) behind the
+ * picture pickers' own
+ * [PictureFilterPanelLayout] wrapper — the
+ * shared hit test is untouched.
+ *
+ * The CLEAR row filters by its label like any
+ * other row — the surveyed decision: it is a
+ * displayed row that counts toward the page
+ * (step 102), so "clear" finds it and any other
+ * query hides it until the filter clears, the
+ * same predictability every other row has.
+ * Pinning it above every filter would make an
+ * empty match impossible to read as NO MATCHES
+ * and the title counts dishonest (a pinned row
+ * is neither matched nor listed content).
+ * Clearing the filter (second FILTER tap, blank
+ * DONE) always brings it back.
+ *
+ * Sub-visit rule (step 229's): the query
+ * narrows the current folder only and clears on
+ * descending into a folder (the folder openers,
+ * which also cover the Textures/root open), on
+ * BACK (which closes the picker — there is no
+ * up-navigation), the picture pick, the CLEAR
+ * pick, panel close, fresh login and every
+ * path that closes the picker. A refused pick
+ * or clear (PICTURE UNCHANGED / NO PICTURE /
+ * NOT CONNECTED / NO PROFILE LOADED) leaves the
+ * picker open, and the query stands across it,
+ * on the narrowed list the refusal came from.
+ *
+ * Everything here is UNVERIFIED-ON-DEVICE until
+ * a real Quest runs it.
+ */
+
+/** The longest picture-filter query the keyboard takes (step 230 — docs/M6-PICTURE-PICKER-FILTER.md): the longest entry name, the notice-attach filter's cap. */
+const val PICTURE_FILTER_MAX_LENGTH: Int = 63
+
+/**
+ * The current folder's rows narrowed to [query]
+ * (step 230), shared by both picture pickers:
+ * a blank query is the identity — the whole
+ * list, the listed order untouched (CLEAR
+ * first when it shows, then subfolders, then
+ * textures, each sorted by name). Otherwise
+ * the query is trimmed and matched
+ * case-insensitively as a substring of exactly
+ * what the row displays: the label — a folder's
+ * "NAME /", a texture's "NAME (Texture)", the
+ * CLEAR row's "CLEAR PICTURE" — so "/",
+ * "(texture)" and "clear" narrow too. The row
+ * id is never a haystack. Order preserved.
+ * Purely local: no wire, no re-fetch, and it
+ * narrows the open folder only — descending
+ * clears it, so a query never silently narrows
+ * a folder it was not typed against.
+ */
+fun pictureFilter(
+    rows: List<MoveFolderRow>,
+    query: String,
+): List<MoveFolderRow> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return rows
+    return rows.filter { row -> row.label.contains(needle, ignoreCase = true) }
+}
+
+/** What a tap on the FILTER button means (step 230), shared by both picture pickers. */
+sealed interface PictureFilterTap {
+    /** No query stands — open the keyboard for one. */
+    object OpenKeyboard : PictureFilterTap
+    /** A query stands — the tap clears it, the arms' toggle shape: a lit FILTER tapped again stands down. */
+    object Clear : PictureFilterTap
+}
+
+/**
+ * One FILTER tap, gated (step 230): with no
+ * query standing the keyboard opens (draft
+ * blank); with one standing the tap clears it
+ * and the whole folder list returns — the arms'
+ * toggle, so clearing never means backspacing
+ * a query away. DONE on the keyboard with a
+ * blank draft clears the same way
+ * ([pictureFilterApply]).
+ */
+fun pictureFilterTap(query: String): PictureFilterTap =
+    if (query.isBlank()) PictureFilterTap.OpenKeyboard
+    else PictureFilterTap.Clear
+
+/**
+ * The query a keyboard DONE applies (step 230):
+ * the draft trimmed, capped at
+ * [PICTURE_FILTER_MAX_LENGTH] — a blank draft
+ * applies blank, which is the clear.
+ */
+fun pictureFilterApply(draft: String): String =
+    draft.trim().take(PICTURE_FILTER_MAX_LENGTH)
+
+/**
+ * The status line when a filter applies (step
+ * 230) — the query and the match count against
+ * the current folder's whole listed list (the
+ * CLEAR row counts in both when it matches,
+ * like any row); a blank query (the clear)
+ * reads empty.
+ */
+fun pictureFilterStatus(query: String, matched: Int, total: Int): String =
+    if (query.isBlank()) "" else "FILTER \"$query\": $matched OF $total"
+
+/**
+ * The profile picture picker's title:
+ * [PROFILE_PICTURE_PICKER_TITLE] ("PROFILE
+ * PICTURE"), with its page when there is more
+ * than one — the step-101 shape. Filtered (step
+ * 230), the count is matches against the open
+ * folder's listed list — "(3/40)", even at zero
+ * matches — before the page, so a filtered list
+ * never reads as the whole folder. The counts'
+ * longest realistic form, "(255/255) (29/29)",
+ * is 18 chars after the 15-char base — 33 in
+ * all, inside the title's 42-character clip at
+ * 1024 wide.
+ */
+fun profilePictureTitle(
+    page: Int,
+    pageCount: Int,
+    filterQuery: String = "",
+    matchedCount: Int = 0,
+    listedCount: Int = 0,
+): String = moveFolderTitle(
+    PROFILE_PICTURE_PICKER_TITLE, page, pageCount, filterQuery, matchedCount, listedCount,
+)
+
+/** One hit of a picture picker with its filter — a row (by visible index), FILTER, or a footer button (step 230), shared by both picture pickers. */
+sealed interface PictureFilterHit {
+    /** A tap on the [index]-th visible row — a folder row descends, a texture row pictures, the CLEAR row clears (the kind resolved live, never from the label). */
+    data class FolderRow(val index: Int) : PictureFilterHit
+    /** PREV — one page back (a no-op on the first page). */
+    object Prev : PictureFilterHit
+    /** NEXT — one page forward (a no-op on the last page). */
+    object Next : PictureFilterHit
+    /** BACK — closes the picker back to the profile view, nothing picked. */
+    object Back : PictureFilterHit
+    /** FILTER — opens the keyboard for a query, or clears the standing one (M6, step 230). */
+    object Filter : PictureFilterHit
+}
+
+/**
+ * The picture pickers' own hit test (step 230),
+ * shared by both — the shared-renderer trap
+ * avoided by construction: the rows and footer
+ * are shared with the move, copy, task
+ * destination and notice-attachment pickers,
+ * but FILTER is the picture pickers' own here,
+ * so [MoveFolderPanelLayout.hitAt] and
+ * [MoveFolderHit] stay untouched. Here the
+ * FILTER rect is checked first and every other
+ * hit maps from the shared test, so the lists
+ * still can never drift.
+ */
+object PictureFilterPanelLayout {
+    /**
+     * FILTER — full width in the free band between
+     * the rows and the footer (M6, step 230): the
+     * rows end at y 0.586 and the footer sits at
+     * y 0.7656, so the band at y 0.6641..0.75 sits
+     * in the gap with room either side, wholly
+     * free before this step.
+     */
+    val filterButton = PanelRect(0.0469f, 0.6641f, 0.9062f, 0.0859f)
+
+    /**
+     * The picker hit at a click's UV, or null when
+     * the click lands on no hit (title, gaps,
+     * status line). A non-finite UV is no hit,
+     * never a crash — the shared test's rule,
+     * kept here before the FILTER check.
+     */
+    fun hitAt(u: Float, v: Float): PictureFilterHit? {
+        if (!u.isFinite() || !v.isFinite()) return null
+        if (filterButton.contains(u, v)) return PictureFilterHit.Filter
+        return when (val hit = MoveFolderPanelLayout.hitAt(u, v)) {
+            null -> null
+            MoveFolderHit.Back -> PictureFilterHit.Back
+            MoveFolderHit.Prev -> PictureFilterHit.Prev
+            MoveFolderHit.Next -> PictureFilterHit.Next
+            is MoveFolderHit.FolderRow -> PictureFilterHit.FolderRow(hit.index)
+        }
+    }
+}

@@ -1497,6 +1497,16 @@ import app.linkpoint.quest.xr.profileEditProfilePictureVisible
 import app.linkpoint.quest.xr.profilePictureRows
 import app.linkpoint.quest.xr.profilePictureTap
 import app.linkpoint.quest.xr.validateClearFirstLifePicture
+import app.linkpoint.quest.xr.PICTURE_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.PictureFilterHit
+import app.linkpoint.quest.xr.PictureFilterPanelLayout
+import app.linkpoint.quest.xr.PictureFilterTap
+import app.linkpoint.quest.xr.pictureFilter
+import app.linkpoint.quest.xr.pictureFilterApply
+import app.linkpoint.quest.xr.pictureFilterStatus
+import app.linkpoint.quest.xr.pictureFilterTap
+import app.linkpoint.quest.xr.profilePictureTitle
+import app.linkpoint.quest.xr.firstLifePictureTitle
 import app.linkpoint.quest.xr.validateClearProfilePicture
 import app.linkpoint.quest.xr.validateFirstLifePicture
 import app.linkpoint.quest.xr.validateProfilePicture
@@ -49127,6 +49137,171 @@ fun main(args: Array<String>) {
             folderRow.folderId == clothing.folderId &&
             !list.contentEquals(whole)
     }
+
+    // --- 284. M6, filter BOTH picture pickers by
+    // their displayed label, step 230
+    // (docs/M6-PICTURE-PICKER-FILTER.md): both
+    // already paged nine a page over the open
+    // folder (steps 100/101) but had no filter.
+    // One shared model/wrapper (same rows, labels,
+    // layout, sub-visit — the CLEAR sentinel's
+    // precedent), separate query/draft/cursor and
+    // keyboard field per picker so queries never
+    // leak between them. The CLEAR PICTURE row
+    // filters by its label like any row. Query
+    // narrows the current folder only, clears on
+    // descent; shared hit test untouched.
+    check("the picture filter matches the displayed label, CLEAR row included, order kept") {
+        val clear = MoveFolderRow(CLEAR_PICTURE_ROW_ID, CLEAR_PICTURE_ROW_LABEL)
+        val textures = MoveFolderRow(dialogId(1), "Textures /")
+        val sunset = MoveFolderRow(
+            UUID.fromString("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"), "Sunset (Texture)",
+        )
+        val portrait = MoveFolderRow(dialogId(3), "Portrait (Texture)")
+        val clearSky = MoveFolderRow(dialogId(4), "Clear Sky (Texture)")
+        val rows = listOf(clear, textures, sunset, portrait, clearSky)
+        pictureFilter(rows, "") == rows &&
+            pictureFilter(rows, "   ") == rows &&
+            // CLEAR filters by label like any row:
+            // "clear" finds it (and Clear Sky), any
+            // other query hides it until cleared.
+            pictureFilter(rows, "clear") == listOf(clear, clearSky) &&
+            pictureFilter(rows, "clear picture") == listOf(clear) &&
+            pictureFilter(rows, "sunset") == listOf(sunset) &&
+            pictureFilter(rows, " SUNSET ") == listOf(sunset) &&
+            pictureFilter(rows, "(texture)") == listOf(sunset, portrait, clearSky) &&
+            pictureFilter(rows, "/") == listOf(textures) &&
+            pictureFilter(rows, "portrait (texture)") == listOf(portrait) &&
+            pictureFilter(rows, "aaaaaaaa").isEmpty() &&
+            pictureFilter(rows, "zzz").isEmpty()
+    }
+    check("the picture FILTER tap toggles clear, and DONE applies trimmed or blank-clears") {
+        pictureFilterTap("") == PictureFilterTap.OpenKeyboard &&
+            pictureFilterTap("sunset") == PictureFilterTap.Clear &&
+            pictureFilterApply("  sunset ") == "sunset" &&
+            pictureFilterApply("   ") == "" &&
+            pictureFilterApply("x".repeat(80)).length ==
+                PICTURE_FILTER_MAX_LENGTH &&
+            PICTURE_FILTER_MAX_LENGTH == 63 &&
+            pictureFilterStatus("sunset", 1, 40) == "FILTER \"sunset\": 1 OF 40" &&
+            pictureFilterStatus("", 40, 40) == ""
+    }
+    check("the picture FILTER holds the free band full width and the shared hit test is untouched") {
+        val filter = PictureFilterPanelLayout.filterButton
+        filter == PanelRect(0.0469f, 0.6641f, 0.9062f, 0.0859f) &&
+            filter.y >= 0.586f && filter.y + filter.h <= 0.7656f &&
+            PictureFilterPanelLayout.hitAt(filter.x + filter.w / 2, filter.y + filter.h / 2) ==
+                PictureFilterHit.Filter &&
+            PictureFilterPanelLayout.hitAt(0.1641f, 0.7071f) == PictureFilterHit.Filter &&
+            PictureFilterPanelLayout.hitAt(0.836f, 0.7071f) == PictureFilterHit.Filter &&
+            PictureFilterPanelLayout.hitAt(0.5f, 0.61f) == null &&
+            PictureFilterPanelLayout.hitAt(0.1641f, 0.8086f) == PictureFilterHit.Prev &&
+            PictureFilterPanelLayout.hitAt(0.5f, 0.8086f) == PictureFilterHit.Back &&
+            PictureFilterPanelLayout.hitAt(0.836f, 0.8086f) == PictureFilterHit.Next &&
+            PictureFilterPanelLayout.hitAt(0.5f, 0.1211f) == PictureFilterHit.FolderRow(0) &&
+            PictureFilterPanelLayout.hitAt(Float.NaN, 0.5f) == null &&
+            MoveFolderPanelLayout.hitAt(0.5f, 0.7071f) == null &&
+            MoveFolderPanelLayout.hitAt(0.5f, 0.8086f) == MoveFolderHit.Back &&
+            MoveFolderPanelLayout.hitAt(0.5f, 0.1211f) == MoveFolderHit.FolderRow(0)
+    }
+    check("each picture picker has its own zero-rect FILTER keyboard field") {
+        LoginFormField.PROFILE_PICTURE_FILTER != LoginFormField.FIRST_LIFE_PICTURE_FILTER &&
+            LoginFormLayout.rect(LoginFormField.PROFILE_PICTURE_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormLayout.rect(LoginFormField.FIRST_LIFE_PICTURE_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.PROFILE_PICTURE_FILTER !in LoginFormLayout.formFields &&
+            LoginFormField.FIRST_LIFE_PICTURE_FILTER !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.PROFILE_PICTURE_FILTER) == "FILTER" &&
+            LoginFormLayout.label(LoginFormField.FIRST_LIFE_PICTURE_FILTER) == "FILTER"
+    }
+    check("filtered picture titles carry matches of listed, both pickers") {
+        profilePictureTitle(0, 1, "sunset", 3, 40) == "PROFILE PICTURE (3/40)" &&
+            profilePictureTitle(0, 1, "zzz", 0, 40) == "PROFILE PICTURE (0/40)" &&
+            profilePictureTitle(28, 29, "a", 255, 255) == "PROFILE PICTURE (255/255) (29/29)" &&
+            profilePictureTitle(28, 29, "a", 255, 255).length <= 42 &&
+            profilePictureTitle(1, 3) == "PROFILE PICTURE (2/3)" &&
+            profilePictureTitle(0, 1) == "PROFILE PICTURE" &&
+            firstLifePictureTitle(0, 1, "sunset", 3, 40) == "1ST LIFE PICTURE (3/40)" &&
+            firstLifePictureTitle(0, 1, "zzz", 0, 40) == "1ST LIFE PICTURE (0/40)" &&
+            firstLifePictureTitle(28, 29, "a", 255, 255) == "1ST LIFE PICTURE (255/255) (29/29)" &&
+            firstLifePictureTitle(28, 29, "a", 255, 255).length <= 42 &&
+            firstLifePictureTitle(1, 3) == "1ST LIFE PICTURE (2/3)" &&
+            firstLifePictureTitle(0, 1) == "1ST LIFE PICTURE"
+    }
+    check("NO MATCHES is not EMPTY FOLDER in either picture picker, and FILTER draws lit") {
+        fun pixels(title: String, empty: String, query: String, listed: Int, matched: Int, rows: List<MoveFolderRow>) =
+            renderMoveFolderPanelPixels(
+                MoveFolderPanelState(
+                    title = title, rows = rows, pageCount = 1,
+                    emptyText = empty, showFilter = true,
+                    filterQuery = query, listedCount = listed, matchedCount = matched,
+                ), 1024, 512,
+            )
+        val one = listOf(MoveFolderRow(dialogId(1), "Sunset (Texture)"))
+        val profileNoMatches = pixels(PROFILE_PICTURE_PICKER_TITLE, PROFILE_PICTURE_PICKER_EMPTY_TEXT, "zzz", 40, 0, emptyList())
+        val profileNoMatchesOther = pixels(PROFILE_PICTURE_PICKER_TITLE, "ZZZ OTHER", "zzz", 40, 0, emptyList())
+        val firstLifeNoMatches = pixels(FIRST_LIFE_PICTURE_PICKER_TITLE, FIRST_LIFE_PICTURE_PICKER_EMPTY_TEXT, "zzz", 40, 0, emptyList())
+        val firstLifeNoMatchesOther = pixels(FIRST_LIFE_PICTURE_PICKER_TITLE, "ZZZ OTHER", "zzz", 40, 0, emptyList())
+        val profileEmptyListed = pixels(PROFILE_PICTURE_PICKER_TITLE, PROFILE_PICTURE_PICKER_EMPTY_TEXT, "zzz", 0, 0, emptyList())
+        val profileEmptyOther = pixels(PROFILE_PICTURE_PICKER_TITLE, "ZZZ OTHER", "zzz", 0, 0, emptyList())
+        val lit = pixels(PROFILE_PICTURE_PICKER_TITLE, PROFILE_PICTURE_PICKER_EMPTY_TEXT, "sunset", 40, 1, one)
+        val unlit = pixels(PROFILE_PICTURE_PICKER_TITLE, PROFILE_PICTURE_PICKER_EMPTY_TEXT, "", 40, 40, one)
+        profileNoMatches.contentEquals(profileNoMatchesOther) &&
+            firstLifeNoMatches.contentEquals(firstLifeNoMatchesOther) &&
+            !profileEmptyListed.contentEquals(profileEmptyOther) &&
+            !lit.contentEquals(unlit)
+    }
+    check("filtered picture paging and row resolution walk the matches, not the whole folder") {
+        val clear = MoveFolderRow(CLEAR_PICTURE_ROW_ID, CLEAR_PICTURE_ROW_LABEL)
+        val rows = listOf(clear) + (1..20).map { n ->
+            MoveFolderRow(dialogId(n), if (n <= 14) "Texture $n (Texture)" else "Archive $n /")
+        }
+        val filtered = pictureFilter(rows, "texture")
+        // CLEAR is hidden by this query (label rule),
+        // so 14 matches page as 9 + 5.
+        filtered.size == 14 &&
+            clear !in filtered &&
+            moveFolderPageCount(filtered) == 2 &&
+            moveFolderPageCount(rows) == 3 &&
+            moveFolderPageCount(emptyList()) == 1 &&
+            moveFolderPageRows(filtered, 0).first().label == "Texture 1 (Texture)" &&
+            moveFolderPageRows(filtered, 1).map { it.label } ==
+                (10..14).map { "Texture $it (Texture)" } &&
+            moveFolderPageRows(filtered, 99).map { it.label } ==
+                (10..14).map { "Texture $it (Texture)" } &&
+            moveFolderPageRows(emptyList(), 0).isEmpty() &&
+            // And "clear" brings exactly the CLEAR row.
+            pictureFilter(rows, "clear") == listOf(clear)
+    }
+    check("a filtered picture row keeps its own id, folder, texture and CLEAR alike") {
+        val clear = MoveFolderRow(CLEAR_PICTURE_ROW_ID, CLEAR_PICTURE_ROW_LABEL)
+        val folder = MoveFolderRow(dialogId(1), "Portraits /")
+        val sunset = MoveFolderRow(dialogId(2), "Sunset (Texture)")
+        val portrait = MoveFolderRow(dialogId(3), "Portrait (Texture)")
+        val all = listOf(clear, folder, sunset, portrait)
+        val row = moveFolderPageRows(pictureFilter(all, "sunset"), 0).single()
+        val folderRow = pictureFilter(all, "/").single()
+        val clearRow = pictureFilter(all, "clear picture").single()
+        val list = renderMoveFolderPanelPixels(
+            MoveFolderPanelState(
+                title = PROFILE_PICTURE_PICKER_TITLE, rows = listOf(row), pageCount = 1,
+                emptyText = PROFILE_PICTURE_PICKER_EMPTY_TEXT, showFilter = true,
+                filterQuery = "sunset", listedCount = 4, matchedCount = 1,
+            ), 1024, 512,
+        )
+        val whole = renderMoveFolderPanelPixels(
+            MoveFolderPanelState(
+                title = PROFILE_PICTURE_PICKER_TITLE, rows = all, pageCount = 1,
+                emptyText = PROFILE_PICTURE_PICKER_EMPTY_TEXT, showFilter = true,
+                listedCount = 4, matchedCount = 4,
+            ), 1024, 512,
+        )
+        row.folderId == sunset.folderId &&
+            row.folderId != portrait.folderId &&
+            folderRow.folderId == folder.folderId &&
+            clearRow.folderId == CLEAR_PICTURE_ROW_ID &&
+            !list.contentEquals(whole)
+    }
+
 
     println()
     if (failed > 0) {

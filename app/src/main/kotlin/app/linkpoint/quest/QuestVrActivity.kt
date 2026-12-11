@@ -684,6 +684,14 @@ import app.linkpoint.quest.xr.validateClearFirstLifePicture
 import app.linkpoint.quest.xr.validateClearProfilePicture
 import app.linkpoint.quest.xr.validateFirstLifePicture
 import app.linkpoint.quest.xr.validateProfilePicture
+import app.linkpoint.quest.xr.PICTURE_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.PictureFilterHit
+import app.linkpoint.quest.xr.PictureFilterPanelLayout
+import app.linkpoint.quest.xr.PictureFilterTap
+import app.linkpoint.quest.xr.pictureFilter
+import app.linkpoint.quest.xr.pictureFilterApply
+import app.linkpoint.quest.xr.pictureFilterStatus
+import app.linkpoint.quest.xr.pictureFilterTap
 import app.linkpoint.quest.xr.NoticeAttachment
 import app.linkpoint.quest.xr.attachmentPointDisplayName
 import app.linkpoint.quest.xr.attachmentPointPageCount
@@ -5561,6 +5569,26 @@ class QuestVrActivity : Activity() {
     private var firstLifePictureStatus: String = ""
     private var firstLifePictureStatusError: Boolean = false
 
+    /**
+     * The first-life picture filter query standing
+     * (step 230) — blank is no filter. Its own
+     * query + draft + cursor on
+     * FIRST_LIFE_PICTURE_FILTER, never shared with
+     * the profile picker, so a query typed here
+     * can never narrow that picker. It narrows the
+     * CURRENT folder only: cleared on descending
+     * (in [openFirstLifePictureFolder], which also
+     * covers the Textures/root open), on BACK, the
+     * picture/CLEAR pick, panel close, fresh login
+     * and every path that closes the picker, all
+     * through [clearFirstLifePictureFilter]; it
+     * stands across a refused pick/clear.
+     * [firstLifePicturePage] pages the matches.
+     */
+    private var firstLifePictureFilterQuery: String = ""
+    private var firstLifePictureFilterDraft: String = ""
+    private var firstLifePictureFilterCursor: Int = 0
+
     /** The folder a picker fetch is in flight for (M6, step 100) — the inventory view's `inventoryLoadingFolder` shape. */
     private var firstLifePictureLoadingFolder: UUID? = null
 
@@ -5583,6 +5611,24 @@ class QuestVrActivity : Activity() {
     private var profilePicturePage: Int = 0
     private var profilePictureStatus: String = ""
     private var profilePictureStatusError: Boolean = false
+
+    /**
+     * The profile picture filter query standing
+     * (step 230) — the first-life field's mirror:
+     * own query + draft + cursor on
+     * PROFILE_PICTURE_FILTER, narrows the CURRENT
+     * folder only, cleared on descending (in
+     * [openProfilePictureFolder], covering the
+     * Textures/root open), BACK, the picture/CLEAR
+     * pick, panel close, fresh login and every
+     * closing path through
+     * [clearProfilePictureFilter]; stands across a
+     * refused pick/clear. [profilePicturePage]
+     * pages the matches.
+     */
+    private var profilePictureFilterQuery: String = ""
+    private var profilePictureFilterDraft: String = ""
+    private var profilePictureFilterCursor: Int = 0
 
     /** The folder a picker fetch is in flight for (M6, step 101) — the inventory view's `inventoryLoadingFolder` shape. */
     private var profilePictureLoadingFolder: UUID? = null
@@ -7228,6 +7274,8 @@ class QuestVrActivity : Activity() {
                     LoginFormField.COPY_FOLDER_FILTER -> copyFolderFilterDraft
                     LoginFormField.TASK_DESTINATION_FILTER -> taskDestinationFilterDraft
                     LoginFormField.NOTICE_ATTACH_FILTER -> noticeAttachFilterDraft
+                    LoginFormField.PROFILE_PICTURE_FILTER -> profilePictureFilterDraft
+                    LoginFormField.FIRST_LIFE_PICTURE_FILTER -> firstLifePictureFilterDraft
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteDraft
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameDraft
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerDraft
@@ -7293,6 +7341,8 @@ class QuestVrActivity : Activity() {
                     LoginFormField.COPY_FOLDER_FILTER -> copyFolderFilterCursor
                     LoginFormField.TASK_DESTINATION_FILTER -> taskDestinationFilterCursor
                     LoginFormField.NOTICE_ATTACH_FILTER -> noticeAttachFilterCursor
+                    LoginFormField.PROFILE_PICTURE_FILTER -> profilePictureFilterCursor
+                    LoginFormField.FIRST_LIFE_PICTURE_FILTER -> firstLifePictureFilterCursor
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteCursor
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameCursor
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerCursor
@@ -7802,11 +7852,9 @@ class QuestVrActivity : Activity() {
                     // before paging (step 229), page
                     // clamped against the live list and
                     // written back. showFilter is set
-                    // here and in the move/copy/task
-                    // destination pickers alone — the
-                    // picture modes sharing this state
-                    // never set it, so their pixels stay
-                    // exact. An empty match reads "NO
+                    // here and in every other picker
+                    // sharing this state (picture
+                    // pickers joined at step 230). An empty match reads "NO
                     // MATCHES"; "EMPTY FOLDER" stays the
                     // listed-nothing state.
                     val filtered = noticeAttachFilter(allRows, noticeAttachFilterQuery)
@@ -7935,8 +7983,20 @@ class QuestVrActivity : Activity() {
             } else {
                 emptyList()
             }
-            val pageCount = moveFolderPageCount(allRows)
+            // Filter narrows the current folder
+            // before paging (step 230), page clamped
+            // against the live list and written back.
+            // showFilter is set here and in every
+            // other picker sharing this state (the
+            // picture pickers joined last). An empty
+            // match reads "NO MATCHES"; "EMPTY
+            // FOLDER" stays the listed-nothing state.
+            // The CLEAR row filters by its label
+            // like any row.
+            val filtered = pictureFilter(allRows, profilePictureFilterQuery)
+            val pageCount = moveFolderPageCount(filtered)
             val page = profilePicturePage.coerceIn(0, pageCount - 1)
+            profilePicturePage = page
             val loading = profilePictureLoadingFolder != null &&
                 profilePictureLoadingFolder == folderId
             val status = when {
@@ -7946,13 +8006,17 @@ class QuestVrActivity : Activity() {
             }
             val state = MoveFolderPanelState(
                 title = PROFILE_PICTURE_PICKER_TITLE,
-                rows = moveFolderPageRows(allRows, page),
+                rows = moveFolderPageRows(filtered, page),
                 page = page,
                 pageCount = pageCount,
                 hover = hover,
                 status = status,
                 statusError = profilePictureStatusError,
                 emptyText = PROFILE_PICTURE_PICKER_EMPTY_TEXT,
+                showFilter = true,
+                filterQuery = profilePictureFilterQuery,
+                listedCount = allRows.size,
+                matchedCount = filtered.size,
             )
             val cached = lastProfilePicturePixels
             if (cached != null && lastProfilePictureState == state) return cached
@@ -7980,8 +8044,16 @@ class QuestVrActivity : Activity() {
             } else {
                 emptyList()
             }
-            val pageCount = moveFolderPageCount(allRows)
+            // Filter narrows the current folder
+            // before paging (step 230), page clamped
+            // and written back, own query — the
+            // profile picker's mirror. "NO MATCHES"
+            // for an empty match, "EMPTY FOLDER" for
+            // listed-nothing; CLEAR filters by label.
+            val filtered = pictureFilter(allRows, firstLifePictureFilterQuery)
+            val pageCount = moveFolderPageCount(filtered)
             val page = firstLifePicturePage.coerceIn(0, pageCount - 1)
+            firstLifePicturePage = page
             val loading = firstLifePictureLoadingFolder != null &&
                 firstLifePictureLoadingFolder == folderId
             val status = when {
@@ -7991,13 +8063,17 @@ class QuestVrActivity : Activity() {
             }
             val state = MoveFolderPanelState(
                 title = FIRST_LIFE_PICTURE_PICKER_TITLE,
-                rows = moveFolderPageRows(allRows, page),
+                rows = moveFolderPageRows(filtered, page),
                 page = page,
                 pageCount = pageCount,
                 hover = hover,
                 status = status,
                 statusError = firstLifePictureStatusError,
                 emptyText = FIRST_LIFE_PICTURE_PICKER_EMPTY_TEXT,
+                showFilter = true,
+                filterQuery = firstLifePictureFilterQuery,
+                listedCount = allRows.size,
+                matchedCount = filtered.size,
             )
             val cached = lastFirstLifePicturePixels
             if (cached != null && lastFirstLifePictureState == state) return cached
@@ -9214,10 +9290,8 @@ class QuestVrActivity : Activity() {
             // Filter narrows before paging (step 227),
             // page clamped against the live list and
             // written back. showFilter is set here and
-            // in the move, task destination and
-            // notice-attach (step 229) pickers alone —
-            // the picture modes sharing this state
-            // never set it, so their pixels stay exact.
+            // in every other picker sharing this
+            // state (picture pickers joined step 230).
             // The item's own folder stays listed
             // whenever its label matches.
             val filtered = copyFolderFilter(all, copyFolderFilterQuery)
@@ -9261,10 +9335,8 @@ class QuestVrActivity : Activity() {
             // page clamped against the live list and
             // written back. showFilter is set here and
             // in the copy (step 227), task destination
-            // (step 228) and notice-attach (step 229)
-            // pickers alone — the picture modes
-            // sharing this state never set it, so
-            // their pixels stay exact.
+            // (step 228), notice-attach (step 229) and
+            // picture (step 230) pickers.
             val filtered = moveFolderFilter(all, moveFolderFilterQuery)
             val count = moveFolderPageCount(filtered)
             val page = moveFolderPage.coerceIn(0, count - 1)
@@ -9468,10 +9540,8 @@ class QuestVrActivity : Activity() {
             // Filter narrows before paging (step 228),
             // page clamped against the live list and
             // written back. showFilter is set here and
-            // in the move/copy/notice-attach (step 229)
-            // pickers alone — the picture modes
-            // sharing this state never set it, so
-            // their pixels stay exact.
+            // in every other picker sharing this
+            // state (picture pickers joined step 230).
             val filtered = taskDestinationFilter(all, taskDestinationFilterQuery)
             val count = moveFolderPageCount(filtered)
             val page = taskCopyFolderPage.coerceIn(0, count - 1)
@@ -11102,8 +11172,8 @@ class QuestVrActivity : Activity() {
         // (`CopyFolderFilterPanelLayout.hitAt`, step 227):
         // FILTER is its own rect, everything else maps
         // from the shared test untouched, so the task /
-        // notice-attachment (own wrapper, step 229) /
-        // picture pickers keep their exact hits.
+        // notice-attachment (step 229) / picture
+        // (step 230) pickers keep their exact hits.
         if (copyFolderOpen && keyboardField == null) {
             val pendingId = inventoryCopy.pendingId
             when (val hit = CopyFolderFilterPanelLayout.hitAt(click.u, click.v)) {
@@ -11178,8 +11248,8 @@ class QuestVrActivity : Activity() {
         // FILTER is its own rect, everything else maps
         // from the shared test untouched, so the task /
         // notice-attachment / picture pickers keep
-        // their exact hits (the copy picker has its own
-        // wrapper, step 227; notice-attach step 229).
+        // their exact hits (own wrappers: copy step
+        // 227; notice-attach 229; picture 230).
         if (moveFolderOpen && keyboardField == null) {
             val pendingId = inventoryMove.pendingId
             when (val hit = MoveFolderFilterPanelLayout.hitAt(click.u, click.v)) {
@@ -11403,6 +11473,7 @@ class QuestVrActivity : Activity() {
                     // it too (M6 step 100): it opened over
                     // this profile, and the profile is gone.
                     firstLifePictureOpen = false
+                    clearFirstLifePictureFilter()
                     firstLifePictureFolderId = null
                     firstLifePicturePage = 0
                     firstLifePictureStatus = ""
@@ -11412,6 +11483,7 @@ class QuestVrActivity : Activity() {
                     // too (M6 step 101): it opened over this
                     // profile, and the profile is gone.
                     profilePictureOpen = false
+                    clearProfilePictureFilter()
                     profilePictureFolderId = null
                     profilePicturePage = 0
                     profilePictureStatus = ""
@@ -11679,7 +11751,7 @@ class QuestVrActivity : Activity() {
             // step 228): FILTER is its own rect,
             // everything else maps from the shared
             // test untouched, so the notice-attachment
-            // (own wrapper, step 229) / picture pickers
+            // (step 229) / picture (step 230) pickers
             // keep their exact hits.
             when (val hit = TaskDestinationFilterPanelLayout.hitAt(click.u, click.v)) {
                 null -> return
@@ -12645,7 +12717,7 @@ class QuestVrActivity : Activity() {
                     // step 229): FILTER is its own rect,
                     // everything else maps from the shared
                     // test untouched, so the picture pickers
-                    // keep their exact hits.
+                    // (own wrapper, step 230) keep theirs.
                     when (val hit = NoticeAttachFilterPanelLayout.hitAt(click.u, click.v)) {
                         null -> return
                         NoticeAttachFilterHit.Filter -> {
@@ -12907,32 +12979,76 @@ class QuestVrActivity : Activity() {
         // together: while a picker is up, no click reaches
         // the profile underneath it.
         if (profilePictureOpen && keyboardField == null) {
-            when (val hit = MoveFolderPanelLayout.hitAt(click.u, click.v)) {
+            // The hit test is the picture pickers' own
+            // shared wrapper
+            // (`PictureFilterPanelLayout.hitAt`, step
+            // 230): FILTER is its own rect, everything
+            // else maps from the shared test untouched.
+            // This picker's query/draft/cursor are its
+            // own — never the first-life picker's.
+            when (val hit = PictureFilterPanelLayout.hitAt(click.u, click.v)) {
                 null -> return
-                MoveFolderHit.Back -> {
+                PictureFilterHit.Filter -> {
+                    // FILTER (step 230): keyboard for a
+                    // query, or clear the standing one.
+                    when (pictureFilterTap(profilePictureFilterQuery)) {
+                        PictureFilterTap.OpenKeyboard -> {
+                            profilePictureFilterDraft = ""
+                            profilePictureFilterCursor = 0
+                            this.keyboardField = LoginFormField.PROFILE_PICTURE_FILTER
+                            keyboard.reset()
+                            profilePictureStatus = "TYPE PICTURE NAME"
+                            profilePictureStatusError = false
+                        }
+                        PictureFilterTap.Clear -> {
+                            profilePictureFilterQuery = ""
+                            profilePicturePage = 0
+                            profilePictureStatus = ""
+                            profilePictureStatusError = false
+                        }
+                    }
+                }
+                PictureFilterHit.Back -> {
                     profilePictureOpen = false
+                    clearProfilePictureFilter()
                     profilePictureStatus = ""
                     profilePictureStatusError = false
                 }
-                MoveFolderHit.Prev -> {
+                PictureFilterHit.Prev -> {
                     profilePicturePage = (profilePicturePage - 1).coerceAtLeast(0)
                 }
-                MoveFolderHit.Next -> {
+                PictureFilterHit.Next -> {
+                    // NEXT walks the FILTERED pages
+                    // (step 230).
                     val folderId = profilePictureFolderId ?: inventory.rootId
-                    val rows = if (folderId != null) {
-                        profilePictureRows(inventory, folderId, profilePictureClearVisible())
-                    } else {
-                        emptyList()
-                    }
+                    val rows = pictureFilter(
+                        if (folderId != null) {
+                            profilePictureRows(inventory, folderId, profilePictureClearVisible())
+                        } else {
+                            emptyList()
+                        },
+                        profilePictureFilterQuery,
+                    )
                     profilePicturePage = (profilePicturePage + 1)
                         .coerceAtMost(moveFolderPageCount(rows) - 1)
                 }
-                is MoveFolderHit.FolderRow -> {
+                is PictureFilterHit.FolderRow -> {
+                    // Resolve against the FILTERED page
+                    // of the current folder (step 230);
+                    // a folder row descends (clearing
+                    // the query in openProfilePictureFolder),
+                    // a texture/CLEAR row picks and, on
+                    // success, closes (clearing there);
+                    // a refused pick stands the query.
                     val folderId = profilePictureFolderId ?: inventory.rootId ?: return
-                    val rows = profilePictureRows(inventory, folderId, profilePictureClearVisible())
+                    val rows = pictureFilter(
+                        profilePictureRows(inventory, folderId, profilePictureClearVisible()),
+                        profilePictureFilterQuery,
+                    )
                     val page = profilePicturePage.coerceIn(
                         0, moveFolderPageCount(rows) - 1,
                     )
+                    profilePicturePage = page
                     val row = moveFolderPageRows(rows, page)
                         .getOrNull(hit.index) ?: return
                     when (val tap = profilePictureTap(inventory, folderId, row.folderId)) {
@@ -12954,32 +13070,62 @@ class QuestVrActivity : Activity() {
         // before the profile's: while the picker is up, no
         // click reaches the profile underneath it.
         if (firstLifePictureOpen && keyboardField == null) {
-            when (val hit = MoveFolderPanelLayout.hitAt(click.u, click.v)) {
+            // The picture pickers' shared wrapper
+            // (step 230), this picker's own
+            // query/draft/cursor — the profile
+            // picker's mirror, never shared state.
+            when (val hit = PictureFilterPanelLayout.hitAt(click.u, click.v)) {
                 null -> return
-                MoveFolderHit.Back -> {
+                PictureFilterHit.Filter -> {
+                    when (pictureFilterTap(firstLifePictureFilterQuery)) {
+                        PictureFilterTap.OpenKeyboard -> {
+                            firstLifePictureFilterDraft = ""
+                            firstLifePictureFilterCursor = 0
+                            this.keyboardField = LoginFormField.FIRST_LIFE_PICTURE_FILTER
+                            keyboard.reset()
+                            firstLifePictureStatus = "TYPE PICTURE NAME"
+                            firstLifePictureStatusError = false
+                        }
+                        PictureFilterTap.Clear -> {
+                            firstLifePictureFilterQuery = ""
+                            firstLifePicturePage = 0
+                            firstLifePictureStatus = ""
+                            firstLifePictureStatusError = false
+                        }
+                    }
+                }
+                PictureFilterHit.Back -> {
                     firstLifePictureOpen = false
+                    clearFirstLifePictureFilter()
                     firstLifePictureStatus = ""
                     firstLifePictureStatusError = false
                 }
-                MoveFolderHit.Prev -> {
+                PictureFilterHit.Prev -> {
                     firstLifePicturePage = (firstLifePicturePage - 1).coerceAtLeast(0)
                 }
-                MoveFolderHit.Next -> {
+                PictureFilterHit.Next -> {
                     val folderId = firstLifePictureFolderId ?: inventory.rootId
-                    val rows = if (folderId != null) {
-                        firstLifePictureRows(inventory, folderId, firstLifePictureClearVisible())
-                    } else {
-                        emptyList()
-                    }
+                    val rows = pictureFilter(
+                        if (folderId != null) {
+                            firstLifePictureRows(inventory, folderId, firstLifePictureClearVisible())
+                        } else {
+                            emptyList()
+                        },
+                        firstLifePictureFilterQuery,
+                    )
                     firstLifePicturePage = (firstLifePicturePage + 1)
                         .coerceAtMost(moveFolderPageCount(rows) - 1)
                 }
-                is MoveFolderHit.FolderRow -> {
+                is PictureFilterHit.FolderRow -> {
                     val folderId = firstLifePictureFolderId ?: inventory.rootId ?: return
-                    val rows = firstLifePictureRows(inventory, folderId, firstLifePictureClearVisible())
+                    val rows = pictureFilter(
+                        firstLifePictureRows(inventory, folderId, firstLifePictureClearVisible()),
+                        firstLifePictureFilterQuery,
+                    )
                     val page = firstLifePicturePage.coerceIn(
                         0, moveFolderPageCount(rows) - 1,
                     )
+                    firstLifePicturePage = page
                     val row = moveFolderPageRows(rows, page)
                         .getOrNull(hit.index) ?: return
                     when (val tap = firstLifePictureTap(inventory, folderId, row.folderId)) {
@@ -17231,6 +17377,46 @@ class QuestVrActivity : Activity() {
                         )
                         noticeAttachStatusError = false
                     }
+                    if (keyboardField == LoginFormField.PROFILE_PICTURE_FILTER) {
+                        // DONE applies query (step 230): trimmed,
+                        // blank clears, page 0, status counts
+                        // against the current folder's list
+                        // (CLEAR row included when listed).
+                        profilePictureFilterQuery =
+                            pictureFilterApply(profilePictureFilterDraft)
+                        profilePicturePage = 0
+                        val folderId = profilePictureFolderId ?: inventory.rootId
+                        val all = if (folderId != null) {
+                            profilePictureRows(inventory, folderId, profilePictureClearVisible())
+                        } else {
+                            emptyList()
+                        }
+                        profilePictureStatus = pictureFilterStatus(
+                            profilePictureFilterQuery,
+                            pictureFilter(all, profilePictureFilterQuery).size,
+                            all.size,
+                        )
+                        profilePictureStatusError = false
+                    }
+                    if (keyboardField == LoginFormField.FIRST_LIFE_PICTURE_FILTER) {
+                        // DONE applies query (step 230), own
+                        // draft — the profile block's mirror.
+                        firstLifePictureFilterQuery =
+                            pictureFilterApply(firstLifePictureFilterDraft)
+                        firstLifePicturePage = 0
+                        val folderId = firstLifePictureFolderId ?: inventory.rootId
+                        val all = if (folderId != null) {
+                            firstLifePictureRows(inventory, folderId, firstLifePictureClearVisible())
+                        } else {
+                            emptyList()
+                        }
+                        firstLifePictureStatus = pictureFilterStatus(
+                            firstLifePictureFilterQuery,
+                            pictureFilter(all, firstLifePictureFilterQuery).size,
+                            all.size,
+                        )
+                        firstLifePictureStatusError = false
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME ||
                         keyboardField == LoginFormField.AREA_SEARCH_OWNER ||
                         keyboardField == LoginFormField.AREA_SEARCH_DESCRIPTION
@@ -18059,6 +18245,26 @@ class QuestVrActivity : Activity() {
                             result.cursor.coerceAtMost(noticeAttachFilterDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.PROFILE_PICTURE_FILTER) {
+                        val result = applyKeyboardEdit(
+                            profilePictureFilterDraft, profilePictureFilterCursor, edit,
+                        ) ?: return
+                        profilePictureFilterDraft =
+                            result.text.take(PICTURE_FILTER_MAX_LENGTH)
+                        profilePictureFilterCursor =
+                            result.cursor.coerceAtMost(profilePictureFilterDraft.length)
+                        return
+                    }
+                    if (keyboardField == LoginFormField.FIRST_LIFE_PICTURE_FILTER) {
+                        val result = applyKeyboardEdit(
+                            firstLifePictureFilterDraft, firstLifePictureFilterCursor, edit,
+                        ) ?: return
+                        firstLifePictureFilterDraft =
+                            result.text.take(PICTURE_FILTER_MAX_LENGTH)
+                        firstLifePictureFilterCursor =
+                            result.cursor.coerceAtMost(firstLifePictureFilterDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME) {
                         // The area-search-name draft is the same, on the
                         // AREA_SEARCH_NAME field (M6 step 143): the edit
@@ -18538,6 +18744,12 @@ class QuestVrActivity : Activity() {
                 // the notice-attachment-picker view,
                 // never a form tap.
                 LoginFormField.NOTICE_ATTACH_FILTER -> {}
+                // PROFILE / FIRST LIFE PICTURE FILTER
+                // unreachable here too (M6 step 230):
+                // keyboard opens from the picture-picker
+                // views, never a form tap.
+                LoginFormField.PROFILE_PICTURE_FILTER -> {}
+                LoginFormField.FIRST_LIFE_PICTURE_FILTER -> {}
                 // AREA SEARCH NAME is unreachable here too — the same
                 // zero-rect discipline as CHAT (M6 step 143):
                 // the keyboard opens on it from the area search
@@ -24873,6 +25085,10 @@ class QuestVrActivity : Activity() {
      * skeleton knew.
      */
     private fun openFirstLifePictureFolder(folderId: UUID?) {
+        // The filter narrows one folder only (step
+        // 230): descending clears it, and the
+        // Textures/root open comes through here too.
+        clearFirstLifePictureFilter()
         firstLifePictureFolderId = folderId
         firstLifePicturePage = 0
         firstLifePictureStatus = ""
@@ -24944,6 +25160,7 @@ class QuestVrActivity : Activity() {
         }
         profiles = profiles.withEntry(entry.copy(flImageId = pick.assetId))
         firstLifePictureOpen = false
+        clearFirstLifePictureFilter()
         firstLifePictureFolderId = null
         firstLifePicturePage = 0
         firstLifePictureStatus = ""
@@ -25001,6 +25218,9 @@ class QuestVrActivity : Activity() {
      * skeleton knew.
      */
     private fun openProfilePictureFolder(folderId: UUID?) {
+        // Step 230: descending clears the filter;
+        // the Textures/root open comes through here.
+        clearProfilePictureFilter()
         profilePictureFolderId = folderId
         profilePicturePage = 0
         profilePictureStatus = ""
@@ -25072,6 +25292,7 @@ class QuestVrActivity : Activity() {
         }
         profiles = profiles.withEntry(entry.copy(imageId = pick.assetId))
         profilePictureOpen = false
+        clearProfilePictureFilter()
         profilePictureFolderId = null
         profilePicturePage = 0
         profilePictureStatus = ""
@@ -25157,6 +25378,7 @@ class QuestVrActivity : Activity() {
         }
         profiles = profiles.withEntry(entry.copy(imageId = UUID(0, 0)))
         profilePictureOpen = false
+        clearProfilePictureFilter()
         profilePictureFolderId = null
         profilePicturePage = 0
         profilePictureStatus = ""
@@ -25210,6 +25432,7 @@ class QuestVrActivity : Activity() {
         }
         profiles = profiles.withEntry(entry.copy(flImageId = UUID(0, 0)))
         firstLifePictureOpen = false
+        clearFirstLifePictureFilter()
         firstLifePictureFolderId = null
         firstLifePicturePage = 0
         firstLifePictureStatus = ""
@@ -26541,6 +26764,32 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * Clears the profile picture filter (step
+     * 230): query, draft and cursor together, so
+     * a query never stands while the picker is
+     * closed or over a folder it was not typed
+     * against, and a stale draft never reopens.
+     * Called on descending / Textures-root open,
+     * BACK, the successful picture/CLEAR pick,
+     * panel close, fresh login and every path
+     * that closes the picker; a refused pick or
+     * clear does not call it. The first-life
+     * filter is untouched — separate state.
+     */
+    private fun clearProfilePictureFilter() {
+        profilePictureFilterQuery = ""
+        profilePictureFilterDraft = ""
+        profilePictureFilterCursor = 0
+    }
+
+    /** Clears the first-life picture filter (step 230) — [clearProfilePictureFilter]'s mirror, own state only. */
+    private fun clearFirstLifePictureFilter() {
+        firstLifePictureFilterQuery = ""
+        firstLifePictureFilterDraft = ""
+        firstLifePictureFilterCursor = 0
+    }
+
+    /**
      * Clears the task destination filter (step
      * 228): query, draft and cursor together, so
      * a query never stands while the picker is
@@ -27161,6 +27410,7 @@ class QuestVrActivity : Activity() {
         // profile too (M6 step 100): it opened over this
         // profile, and the panel is down.
         firstLifePictureOpen = false
+        clearFirstLifePictureFilter()
         firstLifePictureFolderId = null
         firstLifePicturePage = 0
         firstLifePictureStatus = ""
@@ -27170,6 +27420,7 @@ class QuestVrActivity : Activity() {
         // too (M6 step 101): it opened over this profile,
         // and the panel is down.
         profilePictureOpen = false
+        clearProfilePictureFilter()
         profilePictureFolderId = null
         profilePicturePage = 0
         profilePictureStatus = ""
@@ -29848,6 +30099,9 @@ class QuestVrActivity : Activity() {
                         clearTaskDestinationFilter()
                         // Notice-attach filter too (step 229).
                         clearNoticeAttachFilter()
+                        // Picture filters too (step 230), both.
+                        clearProfilePictureFilter()
+                        clearFirstLifePictureFilter()
                         titlesStatus = ""
                         titlesStatusError = false
                         titlesListsRequested = emptySet()
@@ -29877,6 +30131,7 @@ class QuestVrActivity : Activity() {
                         // for the old login's profile, and
                         // the picker with it.
                         firstLifePictureOpen = false
+                        clearFirstLifePictureFilter()
                         firstLifePictureFolderId = null
                         firstLifePicturePage = 0
                         firstLifePictureStatus = ""
@@ -29887,6 +30142,7 @@ class QuestVrActivity : Activity() {
                         // the old login's profile, and the
                         // picker with it.
                         profilePictureOpen = false
+                        clearProfilePictureFilter()
                         profilePictureFolderId = null
                         profilePicturePage = 0
                         profilePictureStatus = ""
@@ -30339,6 +30595,9 @@ class QuestVrActivity : Activity() {
                         clearTaskDestinationFilter()
                         // Notice-attach filter too (step 229).
                         clearNoticeAttachFilter()
+                        // Picture filters too (step 230), both.
+                        clearProfilePictureFilter()
+                        clearFirstLifePictureFilter()
                         // The resident profile goes with it (M6
                         // step 46): it is a sub-view of the IM
                         // thread view, so it closes with the

@@ -138,6 +138,21 @@ import kotlin.math.max
  * endings for the same object, and hiding either would
  * lose one.
  *
+ * Step 250 (docs/M6-OBJECT-DESCRIPTION-FILTER.md)
+ * pages and filters the DESCRIPTION: it used to cut
+ * at two wrapped lines with "..." on the claim 127
+ * characters fits two lines at panel width — true
+ * only unbroken; explicit breaks / short lines wrap
+ * past two lines well inside 127 characters and the
+ * tail was unreachable. Now it wraps whole, pages
+ * two lines at a time and filters by its displayed
+ * wrapped lines, FILTER / PREV / NEXT riding the
+ * DESCRIPTION label band (every lower band is spoken
+ * for: BACK, REFRESH / BUY / TAKE / PAY, the status
+ * line) — the role detail's shape (step 246). They
+ * draw only while a record stands; FILTER lit while
+ * a query stands, PREV / NEXT dimmed past either end.
+ *
  * Pure Kotlin, no Android imports: the tap on an in-world
  * object (M6 steps 23/24) becomes something the wearer can
  * read while in-world. A tap opens this view for the object
@@ -151,7 +166,8 @@ import kotlin.math.max
  * keyboard, the capture view, the chat view, the IM view and
  * the rest — no native change rides this step.
  *
- * The view: NAME / DESCRIPTION (wrapped, up to two lines) /
+ * The view: NAME / DESCRIPTION (wrapped whole, paged
+ * two lines at a time and filtered — step 250) /
  * OWNER / GROUP / PERMS / SALE / EVERYONE / NEXT OWNER / GROUP
  * PERMS / BASE PERMS — one line each in the log's area, the offer detail's shape
  * (docs/M6-CHAT.md, step 9), so the detail views can never
@@ -266,9 +282,21 @@ data class ObjectInspectPanelState(
      * whose contents to ask for).
      */
     val contentsVisible: Boolean = false,
+    /**
+     * The object-description filter query standing
+     * (step 250 — docs/M6-OBJECT-DESCRIPTION-
+     * FILTER.md): blank is no filter. One query for
+     * the inspected object's description — the
+     * activity clears it when the inspector closes
+     * or the object changes, so it never narrows
+     * another object's text.
+     */
+    val descriptionFilterQuery: String = "",
+    /** The description page standing (step 250) — clamped in the renderer and written back by the activity. */
+    val descriptionPage: Int = 0,
 )
 
-/** One hit of the inspector view — BACK, REFRESH (M6 step 89), BUY (M6 step 95), PAY (M6 step 109), TAKE (M6 step 167), TAKE COPY (M6 step 168), DELETE (M6 step 169), RETURN (M6 step 170), HIDE (M6 step 150), or CONTENTS (M6 step 189). */
+/** One hit of the inspector view — BACK, REFRESH (M6 step 89), BUY (M6 step 95), PAY (M6 step 109), TAKE (M6 step 167), TAKE COPY (M6 step 168), DELETE (M6 step 169), RETURN (M6 step 170), HIDE (M6 step 150), CONTENTS (M6 step 189), FILTER, PREV or NEXT (M6 step 250). */
 sealed interface ObjectInspectPanelHit {
     /** BACK — closes the inspector, returning to the world (or the chat view underneath it). */
     object Back : ObjectInspectPanelHit
@@ -383,6 +411,20 @@ sealed interface ObjectInspectPanelHit {
      * width with room.
      */
     object Contents : ObjectInspectPanelHit
+    /**
+     * FILTER — opens the keyboard for a description
+     * query, or clears the standing one (step 250):
+     * the role detail's FILTER (step 246) on the
+     * DESCRIPTION label band, narrowing the inspected
+     * object's wrapped description lines. It draws
+     * only while a record stands, and the hit lands
+     * only then too.
+     */
+    object Filter : ObjectInspectPanelHit
+    /** PREV — one description page back (a no-op on the first page, step 250). */
+    object Prev : ObjectInspectPanelHit
+    /** NEXT — one description page forward (a no-op on the last page, step 250). */
+    object Next : ObjectInspectPanelHit
 }
 
 /**
@@ -598,6 +640,30 @@ object ObjectInspectPanelLayout {
     val contentsButton = PanelRect(0.0469f, 0.0312f, 0.1875f, 0.0625f)
 
     /**
+     * FILTER / PREV / NEXT — the description paging
+     * band (step 250 — docs/M6-OBJECT-DESCRIPTION-
+     * FILTER.md): every lower band is spoken for
+     * (BACK, REFRESH / BUY / TAKE / PAY, the status
+     * line), so the three ride the DESCRIPTION label
+     * band itself — y 80..108 at the default panel
+     * size, the label row between NAME (ending y 80)
+     * and the description lines (starting y 108),
+     * 28 px tall, the row's own pitch. FILTER x
+     * 404..524, PREV x 548..668, NEXT x 692..812 —
+     * the role label band's x geometry (step 246),
+     * the composer's 24 px gap between them, and the
+     * label with its counts keeps x 48..380 left of
+     * FILTER. They draw only while a record stands;
+     * FILTER lit while a query stands, PREV / NEXT
+     * dimmed past either end.
+     */
+    val descriptionFilterButton = PanelRect(0.3945f, 0.15625f, 0.1172f, 0.0547f)
+    /** PREV — one description page back (step 250), the label band's middle button. */
+    val descriptionPrevButton = PanelRect(0.5352f, 0.15625f, 0.1172f, 0.0547f)
+    /** NEXT — one description page forward (step 250), the label band's right button. */
+    val descriptionNextButton = PanelRect(0.6758f, 0.15625f, 0.1172f, 0.0547f)
+
+    /**
      * The inspector hit at a click's UV, or null when the click
      * lands on no hit (title, fields, gaps, status line).
      * BACK is checked first — the rects do not overlap, so
@@ -649,12 +715,21 @@ object ObjectInspectPanelLayout {
      * mirrored left. A non-finite UV
      * is no hit, never a crash.
      */
-    fun hitAt(u: Float, v: Float, buyVisible: Boolean = false, payVisible: Boolean = false, hideVisible: Boolean = false, takeVisible: Boolean = false, takeCopyVisible: Boolean = false, deleteVisible: Boolean = false, returnVisible: Boolean = false, contentsVisible: Boolean = false): ObjectInspectPanelHit? {
+    fun hitAt(u: Float, v: Float, buyVisible: Boolean = false, payVisible: Boolean = false, hideVisible: Boolean = false, takeVisible: Boolean = false, takeCopyVisible: Boolean = false, deleteVisible: Boolean = false, returnVisible: Boolean = false, contentsVisible: Boolean = false, descriptionFilterVisible: Boolean = false): ObjectInspectPanelHit? {
         if (!u.isFinite() || !v.isFinite()) return null
         if (ImPanelLayout.backButton.contains(u, v)) return ObjectInspectPanelHit.Back
         if (hideVisible && hideButton.contains(u, v)) return ObjectInspectPanelHit.Hide
         if (returnVisible && returnButton.contains(u, v)) return ObjectInspectPanelHit.Return
         if (contentsVisible && contentsButton.contains(u, v)) return ObjectInspectPanelHit.Contents
+        // FILTER / PREV / NEXT (step 250): the label
+        // band's buttons, live exactly while a record
+        // stands — the rects touch no other hit (the
+        // NAME row ends where they begin, the
+        // description lines start where they end), so
+        // the order is only a guard.
+        if (descriptionFilterVisible && descriptionFilterButton.contains(u, v)) return ObjectInspectPanelHit.Filter
+        if (descriptionFilterVisible && descriptionPrevButton.contains(u, v)) return ObjectInspectPanelHit.Prev
+        if (descriptionFilterVisible && descriptionNextButton.contains(u, v)) return ObjectInspectPanelHit.Next
         val actionShows = takeVisible || buyVisible
         if (takeCopyVisible && buyVisible && payVisible) {
             if (payButtonQuarter.contains(u, v)) return ObjectInspectPanelHit.Pay
@@ -722,8 +797,8 @@ object ObjectInspectPanelLayout {
  * broken panel. A loaded entry draws NAME / DESCRIPTION /
  * OWNER / GROUP / PERMS / SALE / EVERYONE / NEXT OWNER / GROUP
  * PERMS / BASE PERMS — one line each, a field longer than the rows' area clipping to
- * its prefix, the DESCRIPTION wrapped to two lines with "..."
- * on the cut. A status longer than the panel clips to its
+ * its prefix, the DESCRIPTION wrapped whole, paged
+ * two lines at a time and filtered (step 250). A status longer than the panel clips to its
  * centred prefix. A cached entry wins over loading and
  * failed (M6 step 84): while a refresh is in flight, or
  * after a refresh that went nowhere, the panel keeps showing
@@ -801,30 +876,101 @@ fun renderObjectInspectPanelPixels(
                 )
             }
             // DESCRIPTION — the label row, then the wrapped lines
-            // in the DESCRIPTION area; a blank description reads
-            // "-" on the label row and draws no lines below it.
+            // in the DESCRIPTION area, whole and paged two
+            // at a time under the standing filter (step
+            // 250 — docs/M6-OBJECT-DESCRIPTION-FILTER.md;
+            // the view used to cut at two lines with
+            // "..." and the rest was unreachable). A blank
+            // description reads "-" on the label row
+            // unfiltered and draws no lines below it;
+            // under a query it reads NO MATCHES like any
+            // description with no matching line. The
+            // label carries the match counts "(m/t)"
+            // while a query stands and the page "(p/n)"
+            // while the text pages, capped to the label
+            // space left of FILTER so counts never run
+            // under the button.
+            val descriptionMaxChars = objectDescriptionMaxChars(width, height)
+            val descriptionWrapped = objectInspectDescriptionLines(entry.description, descriptionMaxChars)
+            val descriptionMatched = objectDescriptionFilter(
+                descriptionWrapped, state.descriptionFilterQuery,
+            )
+            val descriptionPages = objectDescriptionPageCount(descriptionMatched)
+            val descriptionLabel = objectDescriptionLabel(
+                state.descriptionFilterQuery,
+                descriptionMatched.size, descriptionWrapped.size,
+                state.descriptionPage, descriptionPages,
+            )
+            val descriptionLabelMaxChars = max(
+                1,
+                ((ObjectInspectPanelLayout.descriptionFilterButton.x * width).toInt() - lx) /
+                    (6 * lineScale),
+            )
             val descriptionLabelY = (ObjectInspectPanelLayout.descriptionLabelRow.y * height).toInt() +
                 (linePitch - 7 * lineScale) / 2
-            if (entry.description.isBlank()) {
-                drawText(
-                    pixels, width, height, "DESCRIPTION: -",
-                    lineScale, lx, descriptionLabelY, VALUE_TEXT,
-                )
-            } else {
-                drawText(
-                    pixels, width, height, "DESCRIPTION:",
-                    lineScale, lx, descriptionLabelY, VALUE_TEXT,
-                )
-                val descriptionLines = objectInspectDescriptionLines(entry.description, maxChars)
-                val descriptionY = (ObjectInspectPanelLayout.descriptionArea.y * height).toInt()
-                descriptionLines.forEachIndexed { i, line ->
-                    val y = descriptionY + i * linePitch + (linePitch - 7 * lineScale) / 2
-                    drawText(
-                        pixels, width, height, line.take(maxChars),
-                        lineScale, lx, y, VALUE_TEXT,
-                    )
-                }
+            drawText(
+                pixels, width, height,
+                (if (entry.description.isBlank() &&
+                    state.descriptionFilterQuery.isBlank()
+                ) {
+                    "$descriptionLabel -"
+                } else {
+                    descriptionLabel
+                }).take(descriptionLabelMaxChars),
+                lineScale, lx, descriptionLabelY, VALUE_TEXT,
+            )
+            val descriptionLines = when {
+                entry.description.isBlank() &&
+                    state.descriptionFilterQuery.isBlank() -> emptyList()
+                state.descriptionFilterQuery.isNotBlank() &&
+                    descriptionMatched.isEmpty() -> listOf("NO MATCHES")
+                else -> objectDescriptionPageLines(descriptionMatched, state.descriptionPage)
             }
+            val descriptionY = (ObjectInspectPanelLayout.descriptionArea.y * height).toInt()
+            descriptionLines.forEachIndexed { i, line ->
+                val y = descriptionY + i * linePitch + (linePitch - 7 * lineScale) / 2
+                drawText(
+                    pixels, width, height, line.take(descriptionMaxChars),
+                    lineScale, lx, y, VALUE_TEXT,
+                )
+            }
+            // FILTER / PREV / NEXT — the label band's
+            // buttons (step 250), drawn while a record
+            // stands: FILTER lit while a query stands,
+            // PREV / NEXT dimmed past either end of the
+            // matched pages, the list footer's idiom.
+            fun drawDescriptionButton(rect: PanelRect, label: String, lit: Boolean, dimmed: Boolean) {
+                val (gx, gy, gw, gh) = intArrayOf(
+                    (rect.x * width).toInt(), (rect.y * height).toInt(),
+                    (rect.w * width).toInt(), (rect.h * height).toInt(),
+                )
+                val hovered = !dimmed &&
+                    (state.hover?.let { rect.contains(it.u, it.v) } ?: false)
+                val fill = when {
+                    dimmed -> BUTTON_FILL_BUSY
+                    lit || hovered -> BUTTON_FILL_HOVER
+                    else -> BUTTON_FILL
+                }
+                fillRect(pixels, width, height, gx, gy, gw, gh, fill)
+                if (hovered) {
+                    drawRectOutline(pixels, width, height, gx, gy, gw, gh, pxScale(2, height), HOVER_OUTLINE)
+                }
+                val labelY = gy + (gh - 7 * valueScale) / 2
+                drawTextCentred(pixels, width, height, label, valueScale, gx + gw / 2, labelY, BUTTON_TEXT)
+            }
+            val clampedDescriptionPage = state.descriptionPage.coerceIn(0, descriptionPages - 1)
+            drawDescriptionButton(
+                ObjectInspectPanelLayout.descriptionFilterButton, "FILTER",
+                lit = state.descriptionFilterQuery.isNotBlank(), dimmed = false,
+            )
+            drawDescriptionButton(
+                ObjectInspectPanelLayout.descriptionPrevButton, "PREV",
+                lit = false, dimmed = clampedDescriptionPage <= 0,
+            )
+            drawDescriptionButton(
+                ObjectInspectPanelLayout.descriptionNextButton, "NEXT",
+                lit = false, dimmed = clampedDescriptionPage >= descriptionPages - 1,
+            )
         }
         state.loading -> {
             drawTextCentred(

@@ -895,6 +895,16 @@ import app.linkpoint.quest.xr.inspectNextOwnerLine
 import app.linkpoint.quest.xr.inspectPermsLine
 import app.linkpoint.quest.xr.inspectSaleLine
 import app.linkpoint.quest.xr.objectInspectDescriptionLines
+import app.linkpoint.quest.xr.OBJECT_DESCRIPTION_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.ObjectDescriptionFilterTap
+import app.linkpoint.quest.xr.objectDescriptionFilter
+import app.linkpoint.quest.xr.objectDescriptionFilterApply
+import app.linkpoint.quest.xr.objectDescriptionFilterStatus
+import app.linkpoint.quest.xr.objectDescriptionFilterTap
+import app.linkpoint.quest.xr.objectDescriptionLabel
+import app.linkpoint.quest.xr.objectDescriptionMaxChars
+import app.linkpoint.quest.xr.objectDescriptionPageCount
+import app.linkpoint.quest.xr.objectDescriptionPageLines
 import app.linkpoint.quest.xr.objectInspectEntryOf
 import app.linkpoint.quest.xr.permWords
 import app.linkpoint.quest.xr.saleTypeWord
@@ -28985,9 +28995,10 @@ fun main(args: Array<String>) {
         inspectSaleLine(entry) == "SALE: L$ 250 (COPY)" &&
             inspectSaleLine(entry.copy(saleType = 0)) == "SALE: NOT FOR SALE"
     }
-    check("objectInspectDescriptionLines wraps to two lines with ... on the cut") {
+    check("objectInspectDescriptionLines wraps whole past the old two-line cut, blank wraps to nothing") {
         val lines = objectInspectDescriptionLines("one two three four five six seven", 9)
-        lines.size == 2 && lines[0] == "one two" && lines[1].endsWith("...") &&
+        lines.size > OBJECT_INSPECT_DESCRIPTION_MAX_LINES &&
+            lines.none { it.endsWith("...") } &&
             objectInspectDescriptionLines("", 20).isEmpty() &&
             objectInspectDescriptionLines("short", 20) == listOf("short")
     }
@@ -51518,8 +51529,8 @@ fun main(args: Array<String>) {
     // wrapped lines with "...", inline after the
     // label, and the rest was unreachable — the
     // profile ABOUT's defect (245). The object
-    // inspect description keeps its cut: 127
-    // characters fits its two lines at panel width.
+    // inspect description kept its cut then; step
+    // 250 (section 304) pages and filters it too.
     // Now the description wraps whole under its
     // label, FILTER / PREV / NEXT on the label band;
     // one query for one role, distinct from the
@@ -52145,6 +52156,140 @@ fun main(args: Array<String>) {
             dialogFilterTap("chair") == DialogFilterTap.Clear &&
             dialogFilterApply("  chair  ") == "chair" &&
             dialogFilterStatus("chair", 2, 12) == "FILTER \"chair\": 2 OF 12"
+    }
+
+    // --- 304. M6, page and filter an object
+    // description by its displayed wrapped lines,
+    // step 250 (docs/M6-OBJECT-DESCRIPTION-
+    // FILTER.md). Survey: the inspector cut the
+    // description at two wrapped lines with "..."
+    // on the claim 127 characters fits two lines at
+    // panel width — true only unbroken; explicit
+    // breaks / short lines wrap past two lines well
+    // inside 127 characters and the tail was
+    // unreachable, the textbox dialog's defect
+    // (249). Now it wraps whole under its label,
+    // FILTER / PREV / NEXT on the label band; one
+    // query for one inspected object, distinct from
+    // OBJECTS_FILTER and TASK_CONTENTS_FILTER.
+    check("object description filter matches wrapped lines, blank is identity, order kept") {
+        val lines = listOf("Red chair for sale", "Blue table", "CHAIR rental terms", "Lamp")
+        objectDescriptionFilter(lines, "") == lines &&
+            objectDescriptionFilter(lines, "  ") == lines &&
+            objectDescriptionFilter(lines, " chair ") == listOf(lines[0], lines[2]) &&
+            objectDescriptionFilter(lines, "BLUE") == listOf(lines[1]) &&
+            objectDescriptionFilter(lines, "nowhere").isEmpty()
+    }
+    check("object description filter never matches across a wrap boundary") {
+        val lines = listOf("the red", "chair waits")
+        objectDescriptionFilter(lines, "redchair").isEmpty() &&
+            objectDescriptionFilter(lines, "red chair").isEmpty() &&
+            objectDescriptionFilter(lines, "chair") == listOf(lines[1])
+    }
+    check("object description filter tap toggles, DONE trims and caps, status words") {
+        objectDescriptionFilterTap("") == ObjectDescriptionFilterTap.OpenKeyboard &&
+            objectDescriptionFilterTap("chair") == ObjectDescriptionFilterTap.Clear &&
+            objectDescriptionFilterApply("  chair  ") == "chair" &&
+            objectDescriptionFilterApply("   ") == "" &&
+            objectDescriptionFilterApply("x".repeat(80)).length == OBJECT_DESCRIPTION_FILTER_MAX_LENGTH &&
+            OBJECT_DESCRIPTION_FILTER_MAX_LENGTH == 63 &&
+            objectDescriptionFilterStatus("chair", 2, 4) == "FILTER \"chair\": 2 OF 4" &&
+            objectDescriptionFilterStatus("", 4, 4) == ""
+    }
+    check("object description labels count matches, then the page") {
+        objectDescriptionLabel("", 2, 2, 0, 1) == "DESCRIPTION:" &&
+            objectDescriptionLabel("", 5, 5, 1, 3) == "DESCRIPTION: (2/3)" &&
+            objectDescriptionLabel("chair", 2, 4, 0, 1) == "DESCRIPTION: (2/4)" &&
+            objectDescriptionLabel("chair", 3, 4, 1, 2) == "DESCRIPTION: (3/4) (2/2)" &&
+            objectDescriptionLabel("nowhere", 0, 4, 0, 1) == "DESCRIPTION: (0/4)"
+    }
+    check("object FILTER/PREV/NEXT label band, no hit collisions, gated on an entry") {
+        ObjectInspectPanelLayout.descriptionFilterButton == PanelRect(0.3945f, 0.15625f, 0.1172f, 0.0547f) &&
+            ObjectInspectPanelLayout.descriptionPrevButton == PanelRect(0.5352f, 0.15625f, 0.1172f, 0.0547f) &&
+            ObjectInspectPanelLayout.descriptionNextButton == PanelRect(0.6758f, 0.15625f, 0.1172f, 0.0547f) &&
+            ObjectInspectPanelLayout.hitAt(0.4531f, 0.1836f, descriptionFilterVisible = true) == ObjectInspectPanelHit.Filter &&
+            ObjectInspectPanelLayout.hitAt(0.5938f, 0.1836f, descriptionFilterVisible = true) == ObjectInspectPanelHit.Prev &&
+            ObjectInspectPanelLayout.hitAt(0.7344f, 0.1836f, descriptionFilterVisible = true) == ObjectInspectPanelHit.Next &&
+            ObjectInspectPanelLayout.hitAt(0.4531f, 0.1836f) == null &&
+            ObjectInspectPanelLayout.hitAt(0.5f, 0.8086f, descriptionFilterVisible = true) == ObjectInspectPanelHit.Back &&
+            ObjectInspectPanelLayout.hitAt(0.10f, 0.1836f, descriptionFilterVisible = true) == null &&
+            ObjectInspectPanelLayout.descriptionFilterButton.y ==
+                ObjectInspectPanelLayout.descriptionLabelRow.y
+    }
+    check("OBJECT_DESCRIPTION_FILTER is a zero-rect FILTER field outside the form") {
+        LoginFormLayout.rect(LoginFormField.OBJECT_DESCRIPTION_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.OBJECT_DESCRIPTION_FILTER !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.OBJECT_DESCRIPTION_FILTER) == "FILTER" &&
+            LoginFormField.OBJECT_DESCRIPTION_FILTER != LoginFormField.OBJECTS_FILTER &&
+            LoginFormField.OBJECT_DESCRIPTION_FILTER != LoginFormField.TASK_CONTENTS_FILTER
+    }
+    check("object description pages whole past the old two-line cut, explicit breaks included") {
+        val description = (1..5).joinToString("\n") { "line $it of the object" }
+        val wrapped = objectInspectDescriptionLines(description, 77)
+        wrapped.size == 5 &&
+            objectDescriptionPageCount(wrapped) == 3 &&
+            objectDescriptionPageLines(wrapped, 0).size == OBJECT_INSPECT_DESCRIPTION_MAX_LINES &&
+            objectDescriptionPageLines(wrapped, 2) == listOf("line 5 of the object") &&
+            objectDescriptionPageLines(wrapped, 99) == objectDescriptionPageLines(wrapped, 2) &&
+            objectInspectDescriptionLines("  ", 77).isEmpty() &&
+            objectDescriptionMaxChars(1024, 512) > 0
+    }
+    check("filtered object description lines page the matches, wrap unchanged") {
+        val lines = (1..6).map { if (it % 2 == 0) "chair $it" else "table $it" }
+        val matched = objectDescriptionFilter(lines, "chair")
+        matched.size == 3 &&
+            objectDescriptionPageCount(matched) == 2 &&
+            objectDescriptionPageLines(matched, 0).size == 2 &&
+            objectDescriptionPageLines(matched, 1) == listOf("chair 6") &&
+            objectDescriptionFilter(lines, "") == lines
+    }
+    check("object render NO MATCHES differs from unfiltered, match and blank") {
+        val entry = objectInspectEntryOf(familyIncoming())
+            .copy(description = "Pick a chair or a table for the hall.")
+        val plain = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(entry = entry), 1024, 512,
+        )
+        val match = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(entry = entry, descriptionFilterQuery = "chair"), 1024, 512,
+        )
+        val noMatch = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(entry = entry, descriptionFilterQuery = "nowhere"), 1024, 512,
+        )
+        val blank = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(
+                entry = entry.copy(description = ""),
+                descriptionFilterQuery = "nowhere",
+            ),
+            1024, 512,
+        )
+        val blankPlain = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(entry = entry.copy(description = "")), 1024, 512,
+        )
+        !match.contentEquals(plain) &&
+            !noMatch.contentEquals(plain) &&
+            !noMatch.contentEquals(match) &&
+            !blank.contentEquals(noMatch) &&
+            !blankPlain.contentEquals(blank)
+    }
+    check("object FILTER draws lit under a query, PREV dimmed on the first description page") {
+        val description = (1..5).joinToString("\n") { "line $it of the object" }
+        val entry = objectInspectEntryOf(familyIncoming()).copy(description = description)
+        val plain = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(entry = entry), 1024, 512,
+        )
+        val lit = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(entry = entry, descriptionFilterQuery = "line"), 1024, 512,
+        )
+        val page2 = renderObjectInspectPanelPixels(
+            ObjectInspectPanelState(entry = entry, descriptionPage = 1), 1024, 512,
+        )
+        val filterOffset = ((0.16f * 512).toInt() * 1024 + (0.405f * 1024).toInt()) * 4
+        val prevOffset = ((0.16f * 512).toInt() * 1024 + (0.545f * 1024).toInt()) * 4
+        !lit.copyOfRange(filterOffset, filterOffset + 4)
+            .contentEquals(plain.copyOfRange(filterOffset, filterOffset + 4)) &&
+            !page2.copyOfRange(prevOffset, prevOffset + 4)
+                .contentEquals(plain.copyOfRange(prevOffset, prevOffset + 4)) &&
+            !page2.contentEquals(plain)
     }
 
     println()

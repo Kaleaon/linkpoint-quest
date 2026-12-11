@@ -82,10 +82,21 @@ import java.util.UUID
  * so the view says LOADING... until the wearer closes it —
  * the profile's discipline, not a timeout the shell invented.
  *
+ * DESCRIPTION FILTER (M6, step 250 — docs/M6-OBJECT-
+ * DESCRIPTION-FILTER.md): the inspector used to cap
+ * the object's description at two wrapped lines with
+ * "..." on the claim 127 characters fits two lines
+ * at panel width — true only unbroken: explicit
+ * breaks / short lines wrap past two lines well
+ * inside 127 characters and the tail was
+ * unreachable, the textbox dialog's defect (step
+ * 249). Now it wraps whole, pages two lines at a
+ * time and filters by its displayed wrapped lines.
+ *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
 
-/** How many wrapped DESCRIPTION lines the inspect view shows. */
+/** How many wrapped DESCRIPTION lines one inspect page shows (step 250): the view used to cap the text here with "..." and the rest was unreachable; now it pages whole, two lines a page, and filters. */
 const val OBJECT_INSPECT_DESCRIPTION_MAX_LINES: Int = 2
 
 /**
@@ -280,29 +291,131 @@ fun inspectSaleLine(entry: ObjectInspectEntry): String {
 }
 
 /**
- * The DESCRIPTION wrapped to [OBJECT_INSPECT_DESCRIPTION_MAX_LINES]
- * lines, "..." on the cut — the profile's old ABOUT
- * discipline (step 245 pages it whole now; step 246
- * pages the role description whole too — this one
- * keeps its cut, an object description caps at 127
- * characters and fits its two lines at panel width),
- * at two lines: the
- * inspect view has seven rows to show, and the description is
- * one of them. A blank description reads no lines; the panel
- * draws "DESCRIPTION: -" for it.
+ * The DESCRIPTION wrapped whole (step 250 — docs/M6-
+ * OBJECT-DESCRIPTION-FILTER.md): word-wrapped
+ * ([wrapDialogMessage] — the dialog view's wrapper,
+ * so the views wrap alike), no cap and no "..." —
+ * the panel pages it
+ * [OBJECT_INSPECT_DESCRIPTION_MAX_LINES] lines at a
+ * time under its label, so a description with
+ * explicit breaks is readable to its end. A blank
+ * description wraps to nothing — the panel draws
+ * "DESCRIPTION: -" for it, unfiltered.
  */
-fun objectInspectDescriptionLines(description: String, maxChars: Int): List<String> {
-    if (description.isBlank()) return emptyList()
-    val wrapped = wrapDialogMessage(description, maxChars)
-    if (wrapped.size <= OBJECT_INSPECT_DESCRIPTION_MAX_LINES) return wrapped
-    val shown = wrapped.take(OBJECT_INSPECT_DESCRIPTION_MAX_LINES).toMutableList()
-    val last = shown.last()
-    shown[shown.lastIndex] = when {
-        last.length + 3 <= maxChars -> "$last..."
-        maxChars > 3 -> last.dropLast(3) + "..."
-        else -> last
-    }
-    return shown
+fun objectInspectDescriptionLines(description: String, maxChars: Int): List<String> =
+    if (description.isBlank()) emptyList()
+    else wrapDialogMessage(description, maxChars)
+
+/**
+ * How many characters one description line holds at
+ * this panel size (step 250) — the one definition
+ * the renderer draws with and the activity clamps /
+ * counts with, so the counted lines are the drawn
+ * lines. The lines keep the description area's full
+ * width, under their label.
+ */
+fun objectDescriptionMaxChars(width: Int, height: Int): Int {
+    val lineScale = pxScale(2, height)
+    val lw = (ObjectInspectPanelLayout.descriptionArea.w * width).toInt()
+    return maxOf(1, lw / (6 * lineScale))
+}
+
+/**
+ * The longest object-description-filter query the
+ * keyboard takes (step 250 — docs/M6-OBJECT-
+ * DESCRIPTION-FILTER.md): the readers' cap.
+ */
+const val OBJECT_DESCRIPTION_FILTER_MAX_LENGTH: Int = 63
+
+/**
+ * The wrapped description lines narrowed to [query]
+ * (step 250): the role-description filter (step
+ * 246) over an object description. A blank query
+ * is the identity — every wrapped line, order
+ * untouched. Otherwise the query is trimmed and
+ * matched case-insensitively as a substring of each
+ * displayed wrapped line alone, never concatenated,
+ * so a phrase split across a wrap boundary does
+ * not match. The NAME / OWNER / GROUP / PERMS /
+ * SALE rows are not description lines, never
+ * haystacks; the object, owner and group ids never
+ * are either; the wrap never changes under a query.
+ * Purely local: no wire, no re-fetch.
+ */
+fun objectDescriptionFilter(lines: List<String>, query: String): List<String> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return lines
+    return lines.filter { it.contains(needle, ignoreCase = true) }
+}
+
+/** What a tap on the inspector's FILTER button means (step 250). */
+sealed interface ObjectDescriptionFilterTap {
+    /** No query stands — open the keyboard for one. */
+    object OpenKeyboard : ObjectDescriptionFilterTap
+    /** A query stands — the tap clears it, the readers' toggle shape. */
+    object Clear : ObjectDescriptionFilterTap
+}
+
+/** One FILTER tap, gated (step 250) — blank DONE clears the same way ([objectDescriptionFilterApply]). */
+fun objectDescriptionFilterTap(query: String): ObjectDescriptionFilterTap =
+    if (query.isBlank()) ObjectDescriptionFilterTap.OpenKeyboard
+    else ObjectDescriptionFilterTap.Clear
+
+/**
+ * The query a keyboard DONE applies (step 250): the
+ * draft trimmed, capped at
+ * [OBJECT_DESCRIPTION_FILTER_MAX_LENGTH] — a blank
+ * draft applies blank, which is the clear.
+ */
+fun objectDescriptionFilterApply(draft: String): String =
+    draft.trim().take(OBJECT_DESCRIPTION_FILTER_MAX_LENGTH)
+
+/**
+ * The status line when a filter applies (step 250)
+ * — the query and the match count against the
+ * whole wrapped description; a blank query reads
+ * empty.
+ */
+fun objectDescriptionFilterStatus(query: String, matched: Int, total: Int): String =
+    if (query.isBlank()) "" else "FILTER \"$query\": $matched OF $total"
+
+/**
+ * How many pages a wrapped description runs to, at
+ * [OBJECT_INSPECT_DESCRIPTION_MAX_LINES] lines a
+ * page — at least one, so a short description is
+ * one page.
+ */
+fun objectDescriptionPageCount(lines: List<String>): Int =
+    maxOf(1, (lines.size + OBJECT_INSPECT_DESCRIPTION_MAX_LINES - 1) / OBJECT_INSPECT_DESCRIPTION_MAX_LINES)
+
+/** The description lines one page shows — clamped to the first / last page. */
+fun objectDescriptionPageLines(lines: List<String>, page: Int): List<String> {
+    val pages = objectDescriptionPageCount(lines)
+    val p = page.coerceIn(0, pages - 1)
+    return lines.drop(p * OBJECT_INSPECT_DESCRIPTION_MAX_LINES).take(OBJECT_INSPECT_DESCRIPTION_MAX_LINES)
+}
+
+/**
+ * The DESCRIPTION label (step 250): "DESCRIPTION:"
+ * with the match counts "(m/t)" first while a query
+ * stands, then the description page "(p/n)" when
+ * the text pages — the readers' title shape, on
+ * the label row, the space the label band leaves
+ * left of the FILTER button. A blank description
+ * unfiltered is the renderer's dash, never this
+ * label's.
+ */
+fun objectDescriptionLabel(
+    query: String,
+    matched: Int,
+    total: Int,
+    page: Int,
+    pageCount: Int,
+): String {
+    val pages = maxOf(1, pageCount)
+    val counts = if (query.isNotBlank()) " ($matched/$total)" else ""
+    val paging = if (pages > 1) " (${page.coerceIn(0, pages - 1) + 1}/$pages)" else ""
+    return "DESCRIPTION:$counts$paging"
 }
 
 /**

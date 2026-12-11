@@ -553,6 +553,15 @@ import app.linkpoint.quest.xr.recordStatusAfterTimeout
 import app.linkpoint.quest.xr.VrObjectInspect
 import app.linkpoint.quest.xr.objectInspectEntryOf
 import app.linkpoint.quest.xr.renderObjectInspectPanelPixels
+import app.linkpoint.quest.xr.OBJECT_DESCRIPTION_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.ObjectDescriptionFilterTap
+import app.linkpoint.quest.xr.objectDescriptionFilter
+import app.linkpoint.quest.xr.objectDescriptionFilterApply
+import app.linkpoint.quest.xr.objectDescriptionFilterStatus
+import app.linkpoint.quest.xr.objectDescriptionFilterTap
+import app.linkpoint.quest.xr.objectDescriptionMaxChars
+import app.linkpoint.quest.xr.objectDescriptionPageCount
+import app.linkpoint.quest.xr.objectInspectDescriptionLines
 import app.linkpoint.quest.xr.VrTaskContents
 import app.linkpoint.quest.xr.TaskInventoryPanelHit
 import app.linkpoint.quest.xr.TaskInventoryPanelLayout
@@ -3855,6 +3864,29 @@ class QuestVrActivity : Activity() {
      * notice's idiom. */
     private var inspectStatus: String = ""
     private var inspectStatusError: Boolean = false
+
+    /**
+     * The object-description filter query standing
+     * (step 250) — blank is no filter. It belongs to
+     * ONE inspected object's description: STANDS
+     * across the keyboard round-trip, description
+     * paging, a refresh landing, and a contents /
+     * pay sub-view visit; CLEARS on BACK, a fresh
+     * inspect open (the same object reopened starts
+     * whole), the entry leaving, chat-panel close
+     * (incl. Exit VR) and fresh login.
+     * [objectDescriptionPage] pages the wrapped
+     * description (the matches while a query
+     * stands). Draft + cursor on
+     * OBJECT_DESCRIPTION_FILTER — not OBJECTS_FILTER
+     * (the nearby-objects list) or
+     * TASK_CONTENTS_FILTER (the contents sub-view,
+     * step 205).
+     */
+    private var objectDescriptionFilterQuery: String = ""
+    private var objectDescriptionFilterDraft: String = ""
+    private var objectDescriptionFilterCursor: Int = 0
+    private var objectDescriptionPage: Int = 0
 
     /**
      * When the inspector view's current request went out, in
@@ -7764,6 +7796,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.TELEPORT_REQUEST_MESSAGE_FILTER -> requestMessageFilterDraft
                     LoginFormField.FRIEND_MESSAGE_FILTER -> friendMessageFilterDraft
                     LoginFormField.GROUP_INVITE_MESSAGE_FILTER -> groupInviteMessageFilterDraft
+                    LoginFormField.OBJECT_DESCRIPTION_FILTER -> objectDescriptionFilterDraft
                     LoginFormField.GROUP_NOTICES_FILTER -> groupNoticesFilterDraft
                     LoginFormField.GROUP_MEMBERS_FILTER -> groupMembersFilterDraft
                     LoginFormField.OBJECTS_FILTER -> objectsFilterDraft
@@ -7851,6 +7884,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.TELEPORT_REQUEST_MESSAGE_FILTER -> requestMessageFilterCursor
                     LoginFormField.FRIEND_MESSAGE_FILTER -> friendMessageFilterCursor
                     LoginFormField.GROUP_INVITE_MESSAGE_FILTER -> groupInviteMessageFilterCursor
+                    LoginFormField.OBJECT_DESCRIPTION_FILTER -> objectDescriptionFilterCursor
                     LoginFormField.GROUP_NOTICES_FILTER -> groupNoticesFilterCursor
                     LoginFormField.GROUP_MEMBERS_FILTER -> groupMembersFilterCursor
                     LoginFormField.OBJECTS_FILTER -> objectsFilterCursor
@@ -8091,12 +8125,30 @@ class QuestVrActivity : Activity() {
             val id = inspectObjectId
             if (id == null) {
                 inspectOpen = false
+                // The description filter too (step 250):
+                // its entry left.
+                clearObjectDescriptionFilter()
                 // Step 91 — no subject, no request: the
                 // timeout's clock clears with the view.
                 inspectRequestedAtMs = 0
             } else {
                 val entry = objectInspect.entryFor(id)
                 val groupId = entry?.groupId
+                // Description page clamped against the
+                // live matches and written back (step
+                // 250) — the renderer's own wrap width.
+                val descriptionPages = objectDescriptionPageCount(
+                    objectDescriptionFilter(
+                        objectInspectDescriptionLines(
+                            entry?.description ?: "",
+                            objectDescriptionMaxChars(
+                                panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+                            ),
+                        ),
+                        objectDescriptionFilterQuery,
+                    ),
+                )
+                objectDescriptionPage = objectDescriptionPage.coerceIn(0, descriptionPages - 1)
                 val state = ObjectInspectPanelState(
                     entry = entry,
                     ownerName = entry?.ownerId?.let { names[it] } ?: "Resident",
@@ -8170,6 +8222,8 @@ class QuestVrActivity : Activity() {
                     // derendered this object (the HIDE button
                     // reads SHOW then).
                     hidden = derendered.isDerendered(id),
+                    descriptionFilterQuery = objectDescriptionFilterQuery,
+                    descriptionPage = objectDescriptionPage,
                 )
                 val cached = lastInspectPixels
                 if (cached != null && lastInspectState == state) return cached
@@ -11433,9 +11487,54 @@ class QuestVrActivity : Activity() {
         if (inspectOpen && keyboardField == null) {
             val inspectEntry = inspectObjectId?.let { objectInspect.entryFor(it) }
             val inspectPayPrice = inspectObjectId?.let { objectInspect.payPriceFor(it) }
-            when (ObjectInspectPanelLayout.hitAt(click.u, click.v, buyVisible(inspectEntry), payObjectVisible(inspectPayPrice), hideVisible = inspectEntry != null, takeVisible = takeVisible(inspectEntry, viewerSession?.agentUuid), takeCopyVisible = takeCopyVisible(inspectEntry, viewerSession?.agentUuid), deleteVisible = deleteVisible(inspectEntry, viewerSession?.agentUuid), returnVisible = returnVisible(inspectEntry, viewerSession?.agentUuid), contentsVisible = inspectEntry != null)) {
+            when (ObjectInspectPanelLayout.hitAt(click.u, click.v, buyVisible(inspectEntry), payObjectVisible(inspectPayPrice), hideVisible = inspectEntry != null, takeVisible = takeVisible(inspectEntry, viewerSession?.agentUuid), takeCopyVisible = takeCopyVisible(inspectEntry, viewerSession?.agentUuid), deleteVisible = deleteVisible(inspectEntry, viewerSession?.agentUuid), returnVisible = returnVisible(inspectEntry, viewerSession?.agentUuid), contentsVisible = inspectEntry != null, descriptionFilterVisible = inspectEntry != null)) {
                 null -> return
                 ObjectInspectPanelHit.Back -> closeInspectPanel()
+                ObjectInspectPanelHit.Filter -> {
+                    // FILTER (step 250): keyboard for a
+                    // description query, or clear the
+                    // standing one (page back to the
+                    // top).
+                    when (objectDescriptionFilterTap(objectDescriptionFilterQuery)) {
+                        ObjectDescriptionFilterTap.OpenKeyboard -> {
+                            objectDescriptionFilterDraft = ""
+                            objectDescriptionFilterCursor = 0
+                            this.keyboardField = LoginFormField.OBJECT_DESCRIPTION_FILTER
+                            keyboard.reset()
+                            inspectStatus = "TYPE TEXT"
+                            inspectStatusError = false
+                        }
+                        ObjectDescriptionFilterTap.Clear -> {
+                            clearObjectDescriptionFilter()
+                            inspectStatus = ""
+                            inspectStatusError = false
+                        }
+                    }
+                }
+                ObjectInspectPanelHit.Prev -> {
+                    if (objectDescriptionPage > 0) objectDescriptionPage--
+                }
+                ObjectInspectPanelHit.Next -> {
+                    // NEXT walks the FILTERED
+                    // description pages (step 250); no
+                    // entry is one page, so NEXT is a
+                    // no-op.
+                    val pages = inspectEntry?.let { entry ->
+                        objectDescriptionPageCount(
+                            objectDescriptionFilter(
+                                objectInspectDescriptionLines(
+                                    entry.description,
+                                    objectDescriptionMaxChars(
+                                        (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelWidth,
+                                        (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelHeight,
+                                    ),
+                                ),
+                                objectDescriptionFilterQuery,
+                            ),
+                        )
+                    } ?: 1
+                    if (objectDescriptionPage < pages - 1) objectDescriptionPage++
+                }
                 ObjectInspectPanelHit.Contents -> {
                     // M6 step 189 — the contents view: the
                     // scripts and notecards (and everything
@@ -19066,6 +19165,33 @@ class QuestVrActivity : Activity() {
                         )
                         groupInviteStatusError = false
                     }
+                    if (keyboardField == LoginFormField.OBJECT_DESCRIPTION_FILTER) {
+                        // DONE applies query (step 250): trimmed,
+                        // blank clears, page 0, status counts
+                        // against the inspected object's wrapped
+                        // description (0 OF 0 with no entry or
+                        // a blank description; the label
+                        // counts the same way).
+                        objectDescriptionFilterQuery =
+                            objectDescriptionFilterApply(objectDescriptionFilterDraft)
+                        objectDescriptionPage = 0
+                        val wrapped = inspectObjectId?.let { objectInspect.entryFor(it) }
+                            ?.let { entry ->
+                                objectInspectDescriptionLines(
+                                    entry.description,
+                                    objectDescriptionMaxChars(
+                                        (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelWidth,
+                                        (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelHeight,
+                                    ),
+                                )
+                            } ?: emptyList()
+                        inspectStatus = objectDescriptionFilterStatus(
+                            objectDescriptionFilterQuery,
+                            objectDescriptionFilter(wrapped, objectDescriptionFilterQuery).size,
+                            wrapped.size,
+                        )
+                        inspectStatusError = false
+                    }
                     if (keyboardField == LoginFormField.GROUP_MEMBERS_FILTER) {
                         // DONE applies query (step 220): trimmed,
                         // blank clears, page 0, status counts.
@@ -20308,6 +20434,16 @@ class QuestVrActivity : Activity() {
                             result.cursor.coerceAtMost(groupInviteMessageFilterDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.OBJECT_DESCRIPTION_FILTER) {
+                        val result = applyKeyboardEdit(
+                            objectDescriptionFilterDraft, objectDescriptionFilterCursor, edit,
+                        ) ?: return
+                        objectDescriptionFilterDraft =
+                            result.text.take(OBJECT_DESCRIPTION_FILTER_MAX_LENGTH)
+                        objectDescriptionFilterCursor =
+                            result.cursor.coerceAtMost(objectDescriptionFilterDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.GROUP_MEMBERS_FILTER) {
                         val result = applyKeyboardEdit(
                             groupMembersFilterDraft, groupMembersFilterCursor, edit,
@@ -21019,6 +21155,10 @@ class QuestVrActivity : Activity() {
                 // invite detail, never a form tap.
                 LoginFormField.FRIEND_MESSAGE_FILTER -> {}
                 LoginFormField.GROUP_INVITE_MESSAGE_FILTER -> {}
+                // OBJECT DESCRIPTION FILTER unreachable
+                // here too (M6 step 250): keyboard opens
+                // from the inspector, never a form tap.
+                LoginFormField.OBJECT_DESCRIPTION_FILTER -> {}
                 // GROUP MEMBERS FILTER unreachable here
                 // too (M6 step 220): keyboard opens from
                 // the members-list view, never a form tap.
@@ -23019,6 +23159,10 @@ class QuestVrActivity : Activity() {
         inspectOpen = true
         inspectStatus = ""
         inspectStatusError = false
+        // A fresh inspect starts whole (step 250):
+        // the description filter belonged to the
+        // object before it.
+        clearObjectDescriptionFilter()
         // M6 step 95 — a new object is a new arm: the buy
         // arm never carries a pending confirm into another
         // object's inspector.
@@ -24161,6 +24305,10 @@ class QuestVrActivity : Activity() {
         inspectOpen = false
         inspectObjectId = null
         inspectStatus = ""
+        // The description filter goes with the view
+        // too (step 250): the query belonged to this
+        // object.
+        clearObjectDescriptionFilter()
         // M6 step 95 — the buy arm goes with the view.
         buyArm = buyArm.disarm()
         // M6 step 167 — the take arm goes with the view.
@@ -25621,6 +25769,14 @@ class QuestVrActivity : Activity() {
     }
 
     /** Clears the role-description filter (step 246) — query, draft, cursor and description page together, wherever the role detail's rule says it goes. */
+    /** Clears the object-description filter (step 250) — query, draft, cursor and description page together, wherever the inspector's rule says it goes. */
+    private fun clearObjectDescriptionFilter() {
+        objectDescriptionFilterQuery = ""
+        objectDescriptionFilterDraft = ""
+        objectDescriptionFilterCursor = 0
+        objectDescriptionPage = 0
+    }
+
     private fun clearRoleDescriptionFilter() {
         roleDescriptionFilterQuery = ""
         roleDescriptionFilterDraft = ""
@@ -30063,6 +30219,8 @@ class QuestVrActivity : Activity() {
         inspectObjectId = null
         inspectOpenedPanel = false
         inspectStatus = ""
+        // The description filter too (step 250).
+        clearObjectDescriptionFilter()
         // M6 step 95 — the buy arm goes with the view (a
         // purchase in flight, already sent, is untouched —
         // its confirmation still lands on the flat status
@@ -33360,6 +33518,7 @@ class QuestVrActivity : Activity() {
                         inspectOpen = false
                         inspectObjectId = null
                         inspectOpenedPanel = false
+                        clearObjectDescriptionFilter()
                         objectInspect = VrObjectInspect.EMPTY
                         inspectStatus = ""
                         inspectStatusError = false

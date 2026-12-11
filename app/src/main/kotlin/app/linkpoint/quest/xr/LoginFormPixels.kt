@@ -989,6 +989,20 @@ enum class LoginFormField {
      * so the drafts never share state.
      */
     GROUP_INVITE_MESSAGE_FILTER,
+    /**
+     * The object-description filter (step 250 —
+     * docs/M6-OBJECT-DESCRIPTION-FILTER.md): the
+     * object inspector's FILTER keyboard, narrowing
+     * the inspected object's wrapped description
+     * lines. Same discipline as
+     * GROUP_INVITE_MESSAGE_FILTER: no form rect,
+     * opened from the inspector, never from a form
+     * tap. Distinct from OBJECTS_FILTER (the nearby
+     * objects list) and TASK_CONTENTS_FILTER (the
+     * contents sub-view, step 205), so the drafts
+     * never share state.
+     */
+    OBJECT_DESCRIPTION_FILTER,
 }
 
 /** A hover in panel UV (u left → right, v top → bottom), or null when no hand hovers. */
@@ -1168,6 +1182,7 @@ object LoginFormLayout {
         LoginFormField.TELEPORT_REQUEST_MESSAGE_FILTER -> "FILTER"
         LoginFormField.FRIEND_MESSAGE_FILTER -> "FILTER"
         LoginFormField.GROUP_INVITE_MESSAGE_FILTER -> "FILTER"
+        LoginFormField.OBJECT_DESCRIPTION_FILTER -> "FILTER"
     }
 
     /**
@@ -1249,6 +1264,7 @@ object LoginFormLayout {
                 it != LoginFormField.TELEPORT_REQUEST_MESSAGE_FILTER &&
                 it != LoginFormField.FRIEND_MESSAGE_FILTER &&
                 it != LoginFormField.GROUP_INVITE_MESSAGE_FILTER &&
+                it != LoginFormField.OBJECT_DESCRIPTION_FILTER &&
                 it != LoginFormField.PAY_AMOUNT &&
                 it != LoginFormField.PAY_MEMO &&
                 it != LoginFormField.GROUP_PAY_AMOUNT &&
@@ -1627,6 +1643,11 @@ object LoginFormLayout {
         // friend / invite detail, M6 step 248).
         LoginFormField.FRIEND_MESSAGE_FILTER -> PanelRect(0f, 0f, 0f, 0f)
         LoginFormField.GROUP_INVITE_MESSAGE_FILTER -> PanelRect(0f, 0f, 0f, 0f)
+        // OBJECT DESCRIPTION FILTER has no form rect
+        // either — same discipline as CHAT (the
+        // keyboard opens on it from the inspector,
+        // M6 step 250).
+        LoginFormField.OBJECT_DESCRIPTION_FILTER -> PanelRect(0f, 0f, 0f, 0f)
     }
 
     /**

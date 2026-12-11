@@ -169,12 +169,14 @@ enum class ChatScrollbackItem {
     /** One page older — a no-op on the oldest page. */
     NEXT,
     /**
-     * FILTER — narrows the nearby chat log by displayed
-     * text (M6 step 240 — docs/M6-CHAT-LOG-FILTER.md).
-     * Only the chat view offers it so far; the IM thread
-     * and group session views share this row without it
-     * (the named follow-on), so the hit is gated on the
-     * caller saying the view filters.
+     * FILTER — narrows the view's log by displayed text
+     * (M6 step 240 — docs/M6-CHAT-LOG-FILTER.md; the IM
+     * thread and group session views from step 241 —
+     * docs/M6-IM-GROUP-LOG-FILTER.md). All three
+     * conversation views offer it, each on its own
+     * query; the hit stays gated on the caller saying
+     * the view filters, so a caller that never offers
+     * it keeps the label band read, not pressed.
      */
     FILTER,
 }
@@ -314,8 +316,8 @@ object ChatPanelLayout {
      * 8 px clear of NEXT) — "(3/50) PAGE 1/1" at line
      * type is 180 px in a 216 px band. Same y/h as PREV
      * and NEXT. It draws only in a view that filters
-     * ([ChatPanelState.showLogFilter]); the IM thread
-     * and group session views keep the label centred.
+     * ([ChatPanelState.showLogFilter]) — all three
+     * conversation views since step 241.
      */
     val scrollFilterButton = PanelRect(0.2891f, 0.5313f, 0.2031f, 0.0547f)
 
@@ -328,8 +330,8 @@ object ChatPanelLayout {
      * matches fit one page ([filterStanding]) — otherwise
      * the lit FILTER that clears it would vanish exactly
      * when it narrowed the log to a page. [showFilter]
-     * says the view offers FILTER at all (the chat view;
-     * not yet the IM thread or group session views). A
+     * says the view offers FILTER at all (all three
+     * conversation views since step 241). A
      * non-finite UV is no hit, never a crash. Checked
      * before [itemAt]: the band sits inside the log area,
      * which [itemAt] would otherwise read as LOG.
@@ -452,11 +454,10 @@ data class ChatPanelState(
     val pageCount: Int = 1,
     val showScrollback: Boolean = false,
     /**
-     * The chat log filter (M6 step 240): [showLogFilter]
-     * says this view offers FILTER in the scrollback row
-     * (the nearby chat view; the IM thread and group
-     * session views leave it false — the named
-     * follow-on). [filterQuery] is the query standing —
+     * The log filter (M6 step 240; the IM thread and
+     * group session views from step 241): [showLogFilter]
+     * says this view offers FILTER in the scrollback row.
+     * [filterQuery] is the query standing —
      * blank is no filter, FILTER unlit; non-blank, the
      * row draws even at one page of matches, FILTER
      * draws lit, and the row's label counts

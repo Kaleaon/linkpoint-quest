@@ -41,8 +41,11 @@ package app.linkpoint.quest.xr
  * lines by their displayed text, the readers' shape
  * (steps 238-239) — a fifty-line log pages eight lines
  * at a time, and finding a line meant paging through all
- * of it. The IM thread and group session views do not
- * filter yet; they are the named follow-on.
+ * of it. Step 241 (docs/M6-IM-GROUP-LOG-FILTER.md) is
+ * that step's named follow-on: [imLogFilter] and
+ * [groupLogFilter] give the IM thread and group session
+ * views the same filter, each view its own query, so a
+ * query typed in one conversation never narrows another.
  *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
@@ -177,4 +180,118 @@ fun chatLogFilterApply(draft: String): String =
  * a blank query (the clear) reads empty.
  */
 fun chatLogFilterStatus(query: String, matched: Int, total: Int): String =
+    if (query.isBlank()) "" else "FILTER \"$query\": $matched OF $total"
+
+/** The longest IM-log-filter query the keyboard takes (step 241 — docs/M6-IM-GROUP-LOG-FILTER.md): the chat log's cap. */
+const val IM_LOG_FILTER_MAX_LENGTH: Int = 63
+
+/**
+ * The thread's lines narrowed to [query] (step 241):
+ * step 240's shape on the IM thread view — a blank
+ * query is the identity, otherwise the query is
+ * trimmed and matched case-insensitively as a substring
+ * of each line's displayed text ([ImLine.describe] —
+ * sender and text as the panel draws them). The peer's
+ * id is never a haystack (a line does not even carry
+ * it). Order preserved, newest last, so the scrollback
+ * pages the matches newest-first exactly as it pages
+ * the thread. Purely local: no wire, no re-fetch.
+ */
+fun imLogFilter(lines: List<ImLine>, query: String): List<ImLine> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return lines
+    return lines.filter { it.describe().contains(needle, ignoreCase = true) }
+}
+
+/** What a tap on the thread view's FILTER button means (step 241). */
+sealed interface ImLogFilterTap {
+    /** No query stands — open the keyboard for one. */
+    object OpenKeyboard : ImLogFilterTap
+    /** A query stands — the tap clears it, the arms' toggle shape: a lit FILTER tapped again stands down. */
+    object Clear : ImLogFilterTap
+}
+
+/**
+ * One FILTER tap, gated (step 241): with no query
+ * standing the keyboard opens (draft blank); with one
+ * standing the tap clears it and the whole thread
+ * returns. DONE on the keyboard with a blank draft
+ * clears the same way ([imLogFilterApply]).
+ */
+fun imLogFilterTap(query: String): ImLogFilterTap =
+    if (query.isBlank()) ImLogFilterTap.OpenKeyboard
+    else ImLogFilterTap.Clear
+
+/**
+ * The query a keyboard DONE applies (step 241): the
+ * draft trimmed, capped at [IM_LOG_FILTER_MAX_LENGTH]
+ * — a blank draft applies blank, which is the clear.
+ */
+fun imLogFilterApply(draft: String): String =
+    draft.trim().take(IM_LOG_FILTER_MAX_LENGTH)
+
+/**
+ * The status line when a filter applies (step 241) —
+ * the query and the match count against the whole
+ * thread; a blank query (the clear) reads empty.
+ */
+fun imLogFilterStatus(query: String, matched: Int, total: Int): String =
+    if (query.isBlank()) "" else "FILTER \"$query\": $matched OF $total"
+
+/** The longest group-log-filter query the keyboard takes (step 241 — docs/M6-IM-GROUP-LOG-FILTER.md): the chat log's cap. */
+const val GROUP_LOG_FILTER_MAX_LENGTH: Int = 63
+
+/**
+ * The session's lines narrowed to [query] (step 241):
+ * step 240's shape on the group session view — a blank
+ * query is the identity, otherwise the query is
+ * trimmed and matched case-insensitively as a substring
+ * of each line's displayed text ([GroupLine.describe]
+ * — sender and text as the panel draws them). The
+ * sender's agent id and the session / group ids are
+ * never haystacks, and neither is the group's name:
+ * only the lines as drawn. Order preserved, newest
+ * last, so the scrollback pages the matches
+ * newest-first exactly as it pages the session.
+ * Purely local: no wire, no re-fetch.
+ */
+fun groupLogFilter(lines: List<GroupLine>, query: String): List<GroupLine> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return lines
+    return lines.filter { it.describe().contains(needle, ignoreCase = true) }
+}
+
+/** What a tap on the session view's FILTER button means (step 241). */
+sealed interface GroupLogFilterTap {
+    /** No query stands — open the keyboard for one. */
+    object OpenKeyboard : GroupLogFilterTap
+    /** A query stands — the tap clears it, the arms' toggle shape: a lit FILTER tapped again stands down. */
+    object Clear : GroupLogFilterTap
+}
+
+/**
+ * One FILTER tap, gated (step 241): with no query
+ * standing the keyboard opens (draft blank); with one
+ * standing the tap clears it and the whole session
+ * returns. DONE on the keyboard with a blank draft
+ * clears the same way ([groupLogFilterApply]).
+ */
+fun groupLogFilterTap(query: String): GroupLogFilterTap =
+    if (query.isBlank()) GroupLogFilterTap.OpenKeyboard
+    else GroupLogFilterTap.Clear
+
+/**
+ * The query a keyboard DONE applies (step 241): the
+ * draft trimmed, capped at [GROUP_LOG_FILTER_MAX_LENGTH]
+ * — a blank draft applies blank, which is the clear.
+ */
+fun groupLogFilterApply(draft: String): String =
+    draft.trim().take(GROUP_LOG_FILTER_MAX_LENGTH)
+
+/**
+ * The status line when a filter applies (step 241) —
+ * the query and the match count against the whole
+ * session; a blank query (the clear) reads empty.
+ */
+fun groupLogFilterStatus(query: String, matched: Int, total: Int): String =
     if (query.isBlank()) "" else "FILTER \"$query\": $matched OF $total"

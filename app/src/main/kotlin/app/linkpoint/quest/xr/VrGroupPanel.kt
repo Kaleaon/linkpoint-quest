@@ -305,6 +305,25 @@ data class GroupPanelState(
     val listPage: Int = 0,
     /** How many pages the (filtered) list runs to (step 211) — at least one. */
     val listPageCount: Int = 1,
+    /**
+     * The session log filter query standing (step 241 —
+     * docs/M6-IM-GROUP-LOG-FILTER.md): blank is no
+     * filter — the whole session, FILTER unlit.
+     * Non-blank, [lines] / [page] / [pageCount] are the
+     * matches', the scrollback row draws even at one
+     * page of matches, FILTER draws lit, the row's
+     * label counts [logMatchedCount] against
+     * [logTotalCount], and an empty match reads "NO
+     * MATCHES", never the empty-session hint.
+     * Session-only, and named apart from [filterQuery],
+     * which is the list's (step 211): the two queries
+     * never share a value.
+     */
+    val logFilterQuery: String = "",
+    /** The session matches' count (step 241) — [lines] is one page of them. */
+    val logMatchedCount: Int = 0,
+    /** The whole session's line count (step 241). */
+    val logTotalCount: Int = 0,
 )
 
 /** The log lines this session view shows — the newest [GROUP_PANEL_VISIBLE_LINES], oldest first. */
@@ -436,6 +455,14 @@ fun renderGroupPanelPixels(
                 page = state.page,
                 pageCount = state.pageCount,
                 showScrollback = state.showScrollback,
+                // FILTER (M6 step 241): the session view
+                // offers the scrollback row's FILTER on
+                // its own query — the chat view's
+                // step-240 shape, passed straight through.
+                showLogFilter = true,
+                filterQuery = state.logFilterQuery,
+                matchedCount = state.logMatchedCount,
+                totalCount = state.logTotalCount,
                 // SAVE (M6 step 161): the session view's SAVE
                 // exports this session's log — dimmed while
                 // the session holds no lines.

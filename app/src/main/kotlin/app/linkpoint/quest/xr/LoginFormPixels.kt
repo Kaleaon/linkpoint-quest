@@ -844,6 +844,32 @@ enum class LoginFormField {
      * tap. Distinct from CHAT, the composer's field.
      */
     CHAT_LOG_FILTER,
+
+    /**
+     * The IM log filter (M6, step 241 —
+     * docs/M6-IM-GROUP-LOG-FILTER.md) — the VR
+     * keyboard's field when it types the line-text
+     * query narrowing the IM thread view's lines. Same
+     * discipline as CHAT_LOG_FILTER: no form rect,
+     * opened from the thread view's scrollback row,
+     * never from a form tap. Distinct from IM, the
+     * composer's field, and from IM_LIST_FILTER, the
+     * thread list's.
+     */
+    IM_LOG_FILTER,
+
+    /**
+     * The group log filter (M6, step 241 —
+     * docs/M6-IM-GROUP-LOG-FILTER.md) — the VR
+     * keyboard's field when it types the line-text
+     * query narrowing the group session view's lines.
+     * Same discipline as CHAT_LOG_FILTER: no form rect,
+     * opened from the session view's scrollback row,
+     * never from a form tap. Distinct from GROUP, the
+     * composer's field, and from GROUP_LIST_FILTER, the
+     * session list's.
+     */
+    GROUP_LOG_FILTER,
 }
 
 /** A hover in panel UV (u left → right, v top → bottom), or null when no hand hovers. */
@@ -1012,6 +1038,8 @@ object LoginFormLayout {
         LoginFormField.NOTECARD_FILTER -> "FILTER"
         LoginFormField.SCRIPT_FILTER -> "FILTER"
         LoginFormField.CHAT_LOG_FILTER -> "FILTER"
+        LoginFormField.IM_LOG_FILTER -> "FILTER"
+        LoginFormField.GROUP_LOG_FILTER -> "FILTER"
     }
 
     /**
@@ -1082,6 +1110,8 @@ object LoginFormLayout {
                 it != LoginFormField.NOTECARD_FILTER &&
                 it != LoginFormField.SCRIPT_FILTER &&
                 it != LoginFormField.CHAT_LOG_FILTER &&
+                it != LoginFormField.IM_LOG_FILTER &&
+                it != LoginFormField.GROUP_LOG_FILTER &&
                 it != LoginFormField.PAY_AMOUNT &&
                 it != LoginFormField.PAY_MEMO &&
                 it != LoginFormField.GROUP_PAY_AMOUNT &&
@@ -1414,6 +1444,16 @@ object LoginFormLayout {
         // keyboard opens on it from the chat
         // view's scrollback row, M6 step 240).
         LoginFormField.CHAT_LOG_FILTER -> PanelRect(0f, 0f, 0f, 0f)
+        // IM LOG FILTER has no form rect either —
+        // same discipline as CHAT (the keyboard opens
+        // on it from the IM thread view's scrollback
+        // row, M6 step 241).
+        LoginFormField.IM_LOG_FILTER -> PanelRect(0f, 0f, 0f, 0f)
+        // GROUP LOG FILTER has no form rect either —
+        // same discipline as CHAT (the keyboard opens
+        // on it from the group session view's
+        // scrollback row, M6 step 241).
+        LoginFormField.GROUP_LOG_FILTER -> PanelRect(0f, 0f, 0f, 0f)
     }
 
     /**

@@ -415,14 +415,26 @@ import app.linkpoint.quest.xr.CHAT_LOG_STORE_CAP
 import app.linkpoint.quest.xr.CHAT_MAX_LINES
 import app.linkpoint.quest.xr.CHAT_PANEL_VISIBLE_LINES
 import app.linkpoint.quest.xr.CHAT_LOG_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.GROUP_LOG_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.IM_LOG_FILTER_MAX_LENGTH
 import app.linkpoint.quest.xr.ChatKind
 import app.linkpoint.quest.xr.ChatLine
 import app.linkpoint.quest.xr.ChatLogFilterTap
+import app.linkpoint.quest.xr.GroupLogFilterTap
+import app.linkpoint.quest.xr.ImLogFilterTap
 import app.linkpoint.quest.xr.chatExportFileName
 import app.linkpoint.quest.xr.chatLogFilter
 import app.linkpoint.quest.xr.chatLogFilterApply
 import app.linkpoint.quest.xr.chatLogFilterStatus
 import app.linkpoint.quest.xr.chatLogFilterTap
+import app.linkpoint.quest.xr.groupLogFilter
+import app.linkpoint.quest.xr.groupLogFilterApply
+import app.linkpoint.quest.xr.groupLogFilterStatus
+import app.linkpoint.quest.xr.groupLogFilterTap
+import app.linkpoint.quest.xr.imLogFilter
+import app.linkpoint.quest.xr.imLogFilterApply
+import app.linkpoint.quest.xr.imLogFilterStatus
+import app.linkpoint.quest.xr.imLogFilterTap
 import app.linkpoint.quest.xr.chatScrollbackLabel
 import app.linkpoint.quest.xr.chatExportLines
 import app.linkpoint.quest.xr.formatChatLogExport
@@ -50604,6 +50616,239 @@ fun main(args: Array<String>) {
             ChatPanelState(
                 lines = lines, showScrollback = true,
                 showLogFilter = true, pageCount = 2,
+            ),
+            1024, 512,
+        )
+        !noMatch.contentEquals(unfilteredEmpty) &&
+            !match.contentEquals(unfiltered) &&
+            !match.contentEquals(noMatch)
+    }
+
+
+    // --- 295. M6, filter the IM thread and group
+    // session scrollback by their displayed lines,
+    // step 241 (docs/M6-IM-GROUP-LOG-FILTER.md): step
+    // 240's named follow-on. Each view filters on its
+    // own query in the same scrollback row, the lines
+    // narrow locally by their displayed text, a
+    // standing filter keeps the row drawn at one page
+    // of matches, and a query never leaks across
+    // correspondents or sessions — it clears on BACK,
+    // on every fresh open, wherever the panel closes,
+    // and on fresh login, standing across a profile
+    // visit, new lines and the keyboard round-trip.
+    check("IM log filter matches the displayed line, blank is identity, order kept") {
+        val lines = listOf(
+            ImLine("Pyn", "hello there", false),
+            ImLine("Me", "quiet now", true),
+            ImLine("Pyn", "HELLO again", false),
+            ImLine("Me", "waves", true),
+        )
+        imLogFilter(lines, "") == lines &&
+            imLogFilter(lines, "  ") == lines &&
+            imLogFilter(lines, "pyn") == listOf(lines[0], lines[2]) &&
+            imLogFilter(lines, " HELLO ") == listOf(lines[0], lines[2]) &&
+            imLogFilter(lines, "me: waves") == listOf(lines[3]) &&
+            imLogFilter(lines, "nowhere").isEmpty()
+    }
+    check("group log filter matches the displayed line, ids and group name never haystacks") {
+        val sender = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val lines = listOf(
+            GroupLine("Pyn", "hello there", false, senderId = sender),
+            GroupLine("Sen", "quiet now", false, senderId = sender),
+            GroupLine("Pyn", "HELLO again", false),
+        )
+        groupLogFilter(lines, "") == lines &&
+            groupLogFilter(lines, "  ") == lines &&
+            groupLogFilter(lines, "pyn") == listOf(lines[0], lines[2]) &&
+            groupLogFilter(lines, " HELLO ") == listOf(lines[0], lines[2]) &&
+            // The sender's agent id is not displayed
+            // text, so it matches nothing.
+            groupLogFilter(lines, "33333333").isEmpty() &&
+            groupLogFilter(lines, "nowhere").isEmpty()
+    }
+    check("IM and group log filter taps toggle, DONE trims and caps, status words") {
+        imLogFilterTap("") == ImLogFilterTap.OpenKeyboard &&
+            imLogFilterTap("pyn") == ImLogFilterTap.Clear &&
+            imLogFilterApply("  pyn  ") == "pyn" &&
+            imLogFilterApply("   ") == "" &&
+            imLogFilterApply("x".repeat(80)).length == IM_LOG_FILTER_MAX_LENGTH &&
+            IM_LOG_FILTER_MAX_LENGTH == 63 &&
+            imLogFilterStatus("pyn", 3, 50) == "FILTER \"pyn\": 3 OF 50" &&
+            imLogFilterStatus("", 50, 50) == "" &&
+            groupLogFilterTap("") == GroupLogFilterTap.OpenKeyboard &&
+            groupLogFilterTap("pyn") == GroupLogFilterTap.Clear &&
+            groupLogFilterApply("  pyn  ") == "pyn" &&
+            groupLogFilterApply("   ") == "" &&
+            groupLogFilterApply("x".repeat(80)).length == GROUP_LOG_FILTER_MAX_LENGTH &&
+            GROUP_LOG_FILTER_MAX_LENGTH == 63 &&
+            groupLogFilterStatus("pyn", 3, 50) == "FILTER \"pyn\": 3 OF 50" &&
+            groupLogFilterStatus("", 50, 50) == ""
+    }
+    check("the two log filters are independent: one view's query never narrows the other") {
+        val imLines = listOf(ImLine("Pyn", "hello", false), ImLine("Me", "bye", true))
+        val groupLines = listOf(
+            GroupLine("Pyn", "hello", false), GroupLine("Sen", "bye", false),
+        )
+        // Each filter reads only its own query; the
+        // panel states carry the queries apart from
+        // each other and from the lists' filterQuery.
+        imLogFilter(imLines, "hello").size == 1 &&
+            groupLogFilter(groupLines, "").size == 2 &&
+            ImPanelState(mode = ImPanelMode.THREAD).logFilterQuery == "" &&
+            GroupPanelState(mode = GroupPanelMode.SESSION).logFilterQuery == "" &&
+            ImPanelState(
+                mode = ImPanelMode.THREAD, logFilterQuery = "hello",
+            ).filterQuery == "" &&
+            GroupPanelState(
+                mode = GroupPanelMode.SESSION, logFilterQuery = "hello",
+            ).filterQuery == ""
+    }
+    check("FILTER hits in the shared row for both views, row stands while a filter stands") {
+        val filter = ChatPanelLayout.scrollFilterButton
+        val fx = filter.x + filter.w / 2f
+        val fy = filter.y + filter.h / 2f
+        filter == PanelRect(0.2891f, 0.5313f, 0.2031f, 0.0547f) &&
+            ChatPanelLayout.scrollbackItemAt(fx, fy, 6, showFilter = true) ==
+                ChatScrollbackItem.FILTER &&
+            // One page of matches, query standing: the
+            // row (and its lit FILTER, the clear) still
+            // hits, PREV and NEXT with it.
+            ChatPanelLayout.scrollbackItemAt(
+                fx, fy, 1, filterStanding = true, showFilter = true,
+            ) == ChatScrollbackItem.FILTER &&
+            ChatPanelLayout.scrollbackItemAt(
+                0.16f, fy, 1, filterStanding = true, showFilter = true,
+            ) == ChatScrollbackItem.PREV &&
+            ChatPanelLayout.scrollbackItemAt(
+                0.83f, fy, 1, filterStanding = true, showFilter = true,
+            ) == ChatScrollbackItem.NEXT &&
+            // One page, no query: no row at all.
+            ChatPanelLayout.scrollbackItemAt(fx, fy, 1, showFilter = true) == null
+    }
+    check("the IM and group log filter keyboard fields are zero-rect and labelled FILTER") {
+        LoginFormLayout.rect(LoginFormField.IM_LOG_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.IM_LOG_FILTER !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.IM_LOG_FILTER) == "FILTER" &&
+            LoginFormLayout.rect(LoginFormField.GROUP_LOG_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.GROUP_LOG_FILTER !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.GROUP_LOG_FILTER) == "FILTER"
+    }
+    check("filtered IM thread pages the matches newest-first, NEXT stops at the oldest match page") {
+        val lines = (1..20).map { i ->
+            ImLine(if (i % 2 == 0) "Pyn" else "Me", "line $i", i % 2 != 0)
+        }
+        val matched = imLogFilter(lines, "pyn")
+        matched.size == 10 &&
+            chatPageCount(matched.size) == 2 &&
+            chatPageRows(matched, 0).size == 8 &&
+            chatPageRows(matched, 0)[0].text == "line 6" &&
+            chatPageRows(matched, 0)[7].text == "line 20" &&
+            chatPageRows(matched, 1).map { it.text } == listOf("line 2", "line 4") &&
+            chatPageDown(0, matched.size) == 1 &&
+            chatPageDown(1, matched.size) == 1 &&
+            chatPageRows(matched, 99).map { it.text } == listOf("line 2", "line 4")
+    }
+    check("filtered group session pages the matches, line tap reads the filtered slice") {
+        val sender = UUID.fromString("33333333-3333-3333-3333-333333333333")
+        val lines = (1..20).map { i ->
+            GroupLine(
+                if (i % 2 == 0) "Pyn" else "Sen", "line $i", false,
+                senderId = sender,
+            )
+        }
+        val matched = groupLogFilter(lines, "pyn")
+        // The tap slice is the provider's own: the
+        // filtered page mapped through toChatLine, so
+        // the first drawn row is line 6 and its
+        // profile id rides along.
+        val slice = chatPageRows(matched, 0).map { it.toChatLine() }
+        val tapped = ChatPanelLayout.chatLineAt(0.5f, 0.11f, slice)
+        matched.size == 10 &&
+            chatPageCount(matched.size) == 2 &&
+            slice.size == 8 &&
+            slice[0].text == "line 6" &&
+            slice[7].text == "line 20" &&
+            chatPageRows(matched, 1).map { it.text } == listOf("line 2", "line 4") &&
+            chatPageDown(1, matched.size) == 1 &&
+            tapped?.text == "line 6" &&
+            tapped?.profileId == sender
+    }
+    check("the scrollback label counts IM and group matches while filtered") {
+        chatScrollbackLabel(0, 1, "hello", 2, 50) == "(2/50) PAGE 1/1" &&
+            chatScrollbackLabel(1, 2, "pyn", 10, 50) == "(10/50) PAGE 2/2" &&
+            chatScrollbackLabel(0, 1, "nowhere", 0, 50) == "(0/50) PAGE 1/1" &&
+            chatScrollbackLabel(0, 6) == "PAGE 1/6"
+    }
+    check("IM thread NO MATCHES draws, FILTER lit, empty hint stands unfiltered") {
+        val lines = listOf(ImLine("Pyn", "hello", false))
+        val noMatch = renderImPanelPixels(
+            ImPanelState(
+                mode = ImPanelMode.THREAD, peerName = "Pyn",
+                lines = emptyList(), showScrollback = true,
+                logFilterQuery = "nowhere",
+                logMatchedCount = 0, logTotalCount = 50,
+            ),
+            1024, 512,
+        )
+        val unfilteredEmpty = renderImPanelPixels(
+            ImPanelState(
+                mode = ImPanelMode.THREAD, peerName = "Pyn",
+                showScrollback = true,
+            ),
+            1024, 512,
+        )
+        val match = renderImPanelPixels(
+            ImPanelState(
+                mode = ImPanelMode.THREAD, peerName = "Pyn",
+                lines = lines, showScrollback = true,
+                logFilterQuery = "pyn",
+                logMatchedCount = 1, logTotalCount = 50,
+            ),
+            1024, 512,
+        )
+        val unfiltered = renderImPanelPixels(
+            ImPanelState(
+                mode = ImPanelMode.THREAD, peerName = "Pyn",
+                lines = lines, showScrollback = true, pageCount = 2,
+            ),
+            1024, 512,
+        )
+        !noMatch.contentEquals(unfilteredEmpty) &&
+            !match.contentEquals(unfiltered) &&
+            !match.contentEquals(noMatch)
+    }
+    check("group session NO MATCHES draws, FILTER lit, empty hint stands unfiltered") {
+        val lines = listOf(GroupLine("Pyn", "hello", false))
+        val noMatch = renderGroupPanelPixels(
+            GroupPanelState(
+                mode = GroupPanelMode.SESSION, groupName = "Titans",
+                lines = emptyList(), showScrollback = true,
+                logFilterQuery = "nowhere",
+                logMatchedCount = 0, logTotalCount = 50,
+            ),
+            1024, 512,
+        )
+        val unfilteredEmpty = renderGroupPanelPixels(
+            GroupPanelState(
+                mode = GroupPanelMode.SESSION, groupName = "Titans",
+                showScrollback = true,
+            ),
+            1024, 512,
+        )
+        val match = renderGroupPanelPixels(
+            GroupPanelState(
+                mode = GroupPanelMode.SESSION, groupName = "Titans",
+                lines = lines, showScrollback = true,
+                logFilterQuery = "pyn",
+                logMatchedCount = 1, logTotalCount = 50,
+            ),
+            1024, 512,
+        )
+        val unfiltered = renderGroupPanelPixels(
+            GroupPanelState(
+                mode = GroupPanelMode.SESSION, groupName = "Titans",
+                lines = lines, showScrollback = true, pageCount = 2,
             ),
             1024, 512,
         )

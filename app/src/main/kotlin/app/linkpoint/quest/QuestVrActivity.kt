@@ -963,9 +963,11 @@ import app.linkpoint.quest.xr.placeTeleportTarget
 import app.linkpoint.quest.xr.placeTeleportTimedOut
 import app.linkpoint.quest.xr.renderPlaceSearchPanelPixels
 import app.linkpoint.quest.xr.PEOPLE_SEARCH_NAME_MAX_LENGTH
+import app.linkpoint.quest.xr.PEOPLE_SEARCH_FILTER_MAX_LENGTH
 import app.linkpoint.quest.xr.PEOPLE_SEARCH_STATUS_NO_ANSWER
 import app.linkpoint.quest.xr.PEOPLE_SEARCH_STATUS_NO_PERSON_ID
 import app.linkpoint.quest.xr.PEOPLE_SEARCH_STATUS_SEARCHING
+import app.linkpoint.quest.xr.PeopleSearchFilterTap
 import app.linkpoint.quest.xr.PeopleSearchPanelHit
 import app.linkpoint.quest.xr.PeopleSearchPanelLayout
 import app.linkpoint.quest.xr.PeopleSearchPanelState
@@ -973,6 +975,10 @@ import app.linkpoint.quest.xr.PeopleSearchReply
 import app.linkpoint.quest.xr.PeopleSearchRow
 import app.linkpoint.quest.xr.PeopleSearchSearch
 import app.linkpoint.quest.xr.peopleSearchDisplayName
+import app.linkpoint.quest.xr.peopleSearchFilter
+import app.linkpoint.quest.xr.peopleSearchFilterApply
+import app.linkpoint.quest.xr.peopleSearchFilterStatus
+import app.linkpoint.quest.xr.peopleSearchFilterTap
 import app.linkpoint.quest.xr.peopleSearchNameValid
 import app.linkpoint.quest.xr.peopleSearchPageCount
 import app.linkpoint.quest.xr.peopleSearchPageRows
@@ -2397,6 +2403,21 @@ class QuestVrActivity : Activity() {
     private var peopleSearchPage: Int = 0
     private var peopleSearchStatus: String = ""
     private var peopleSearchStatusError: Boolean = false
+    /**
+     * The people-search filter query standing (step
+     * 237) — own query + draft + cursor on
+     * PEOPLE_SEARCH_FILTER, narrows the grid's answer
+     * by the displayed row, STANDS across a profile
+     * visit and while the reply is still out (a filter
+     * typed during SEARCHING applies to the answer
+     * when it lands), cleared on a new search and
+     * wherever the view closes through
+     * [clearPeopleSearch]. [peopleSearchPage] pages
+     * the matches.
+     */
+    private var peopleSearchFilterQuery: String = ""
+    private var peopleSearchFilterDraft: String = ""
+    private var peopleSearchFilterCursor: Int = 0
 
     /** The last search-view pixels and the last panel state rendered from them. */
     private var lastPeopleSearchPixels: ByteArray? = null
@@ -7402,6 +7423,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.PLACE_SEARCH_FILTER -> placeSearchFilterDraft
                     LoginFormField.EVENT_SEARCH_FILTER -> eventSearchFilterDraft
                     LoginFormField.GROUP_SEARCH_FILTER -> groupSearchFilterDraft
+                    LoginFormField.PEOPLE_SEARCH_FILTER -> peopleSearchFilterDraft
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteDraft
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameDraft
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerDraft
@@ -7474,6 +7496,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.PLACE_SEARCH_FILTER -> placeSearchFilterCursor
                     LoginFormField.EVENT_SEARCH_FILTER -> eventSearchFilterCursor
                     LoginFormField.GROUP_SEARCH_FILTER -> groupSearchFilterCursor
+                    LoginFormField.PEOPLE_SEARCH_FILTER -> peopleSearchFilterCursor
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteCursor
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameCursor
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerCursor
@@ -9106,7 +9129,12 @@ class QuestVrActivity : Activity() {
             // and BACK from it returns here.
             val search = peopleSearchSearch
             val searching = search != null
-            val rows = peopleSearchPageRows(peopleSearchResults, peopleSearchPage).map {
+            // Filtered (step 237), the rows, the page
+            // count and the clamp slice the matches;
+            // the profile still opens for the row the
+            // panel drew.
+            val matched = peopleSearchFilter(peopleSearchResults, peopleSearchFilterQuery)
+            val rows = peopleSearchPageRows(matched, peopleSearchPage).map {
                 PeopleSearchRow(
                     id = it.agentId,
                     displayName = peopleSearchDisplayName(it.fullName),
@@ -9116,12 +9144,15 @@ class QuestVrActivity : Activity() {
             }
             val state = PeopleSearchPanelState(
                 rows = rows,
-                page = peopleSearchPage.coerceIn(0, peopleSearchPageCount(peopleSearchResults) - 1),
-                pageCount = peopleSearchPageCount(peopleSearchResults),
+                page = peopleSearchPage.coerceIn(0, peopleSearchPageCount(matched) - 1),
+                pageCount = peopleSearchPageCount(matched),
                 hover = hover,
                 status = peopleSearchStatus,
                 statusError = peopleSearchStatusError,
                 searching = searching,
+                filterQuery = peopleSearchFilterQuery,
+                matchedCount = matched.size,
+                listedCount = peopleSearchResults.size,
             )
             val cached = lastPeopleSearchPixels
             if (cached != null && lastPeopleSearchState == state) return cached
@@ -14955,7 +14986,10 @@ class QuestVrActivity : Activity() {
             val hit = PeopleSearchPanelLayout.hitAt(click.u, click.v) ?: return
             when (hit) {
                 is PeopleSearchPanelHit.Row -> {
-                    val rows = peopleSearchPageRows(peopleSearchResults, peopleSearchPage)
+                    val rows = peopleSearchPageRows(
+                        peopleSearchFilter(peopleSearchResults, peopleSearchFilterQuery),
+                        peopleSearchPage,
+                    )
                     val row = rows.getOrNull(hit.index) ?: return
                     // M6 step 133 — a carried hit with no id
                     // refuses its profile: a profile for the
@@ -14978,7 +15012,31 @@ class QuestVrActivity : Activity() {
                 }
                 PeopleSearchPanelHit.Next -> {
                     peopleSearchPage = (peopleSearchPage + 1)
-                        .coerceAtMost(peopleSearchPageCount(peopleSearchResults) - 1)
+                        .coerceAtMost(
+                            peopleSearchPageCount(
+                                peopleSearchFilter(peopleSearchResults, peopleSearchFilterQuery),
+                            ) - 1,
+                        )
+                }
+                PeopleSearchPanelHit.Filter -> {
+                    // FILTER (step 237): keyboard for a
+                    // query, or clear the standing one.
+                    when (peopleSearchFilterTap(peopleSearchFilterQuery)) {
+                        PeopleSearchFilterTap.OpenKeyboard -> {
+                            peopleSearchFilterDraft = ""
+                            peopleSearchFilterCursor = 0
+                            this.keyboardField = LoginFormField.PEOPLE_SEARCH_FILTER
+                            keyboard.reset()
+                            peopleSearchStatus = "TYPE NAME"
+                            peopleSearchStatusError = false
+                        }
+                        PeopleSearchFilterTap.Clear -> {
+                            peopleSearchFilterQuery = ""
+                            peopleSearchPage = 0
+                            peopleSearchStatus = ""
+                            peopleSearchStatusError = false
+                        }
+                    }
                 }
                 PeopleSearchPanelHit.Back -> clearPeopleSearch()
             }
@@ -17855,6 +17913,21 @@ class QuestVrActivity : Activity() {
                         )
                         groupSearchStatusError = false
                     }
+                    if (keyboardField == LoginFormField.PEOPLE_SEARCH_FILTER) {
+                        // DONE applies query (step 237):
+                        // trimmed, blank clears, page 0,
+                        // status counts against the grid's
+                        // whole answer.
+                        peopleSearchFilterQuery =
+                            peopleSearchFilterApply(peopleSearchFilterDraft)
+                        peopleSearchPage = 0
+                        peopleSearchStatus = peopleSearchFilterStatus(
+                            peopleSearchFilterQuery,
+                            peopleSearchFilter(peopleSearchResults, peopleSearchFilterQuery).size,
+                            peopleSearchResults.size,
+                        )
+                        peopleSearchStatusError = false
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME ||
                         keyboardField == LoginFormField.AREA_SEARCH_OWNER ||
                         keyboardField == LoginFormField.AREA_SEARCH_DESCRIPTION
@@ -18753,6 +18826,16 @@ class QuestVrActivity : Activity() {
                             result.cursor.coerceAtMost(groupSearchFilterDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.PEOPLE_SEARCH_FILTER) {
+                        val result = applyKeyboardEdit(
+                            peopleSearchFilterDraft, peopleSearchFilterCursor, edit,
+                        ) ?: return
+                        peopleSearchFilterDraft =
+                            result.text.take(PEOPLE_SEARCH_FILTER_MAX_LENGTH)
+                        peopleSearchFilterCursor =
+                            result.cursor.coerceAtMost(peopleSearchFilterDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME) {
                         // The area-search-name draft is the same, on the
                         // AREA_SEARCH_NAME field (M6 step 143): the edit
@@ -19262,6 +19345,11 @@ class QuestVrActivity : Activity() {
                 // from the group-search view, never a
                 // form tap.
                 LoginFormField.GROUP_SEARCH_FILTER -> {}
+                // PEOPLE SEARCH FILTER unreachable here
+                // too (M6 step 237): keyboard opens
+                // from the people-search view, never a
+                // form tap.
+                LoginFormField.PEOPLE_SEARCH_FILTER -> {}
                 // AREA SEARCH NAME is unreachable here too — the same
                 // zero-rect discipline as CHAT (M6 step 143):
                 // the keyboard opens on it from the area search
@@ -23704,6 +23792,10 @@ class QuestVrActivity : Activity() {
         peopleSearchPage = 0
         peopleSearchStatus = ""
         peopleSearchStatusError = false
+        // M6 step 237 — the filter goes with the view.
+        peopleSearchFilterQuery = ""
+        peopleSearchFilterDraft = ""
+        peopleSearchFilterCursor = 0
     }
 
     /**
@@ -23837,6 +23929,10 @@ class QuestVrActivity : Activity() {
         peopleSearchOpen = true
         peopleSearchResults = emptyList()
         peopleSearchPage = 0
+        // Fresh answer, whole list (step 237).
+        peopleSearchFilterQuery = ""
+        peopleSearchFilterDraft = ""
+        peopleSearchFilterCursor = 0
         peopleSearchStatus = PEOPLE_SEARCH_STATUS_SEARCHING
         peopleSearchStatusError = false
     }

@@ -33,7 +33,11 @@ import kotlin.math.max
  * the answer falls back to nothing, never a dead profile.
  * The empty states are the search's own: "SEARCHING..."
  * while the reply is out, "NO PEOPLE FOUND" when the grid
- * answered with none.
+ * answered with none. The list filters locally (step
+ * 237 — docs/M6-PEOPLE-SEARCH-FILTER.md): FILTER takes the free
+ * band between the rows and the footer, narrows the
+ * grid's answer by the displayed row, and never re-asks
+ * the grid.
  *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
@@ -60,6 +64,12 @@ data class PeopleSearchPanelState(
     val statusError: Boolean = false,
     /** True while the grid's answer to the search is out — the rows area reads "SEARCHING...". */
     val searching: Boolean = false,
+    /** The standing filter query (step 237) — blank is no filter; lit FILTER while it stands. */
+    val filterQuery: String = "",
+    /** How many results the filter matched (step 237) — the title's count numerator. */
+    val matchedCount: Int = 0,
+    /** How many results the grid answered (step 237) — the title's count denominator. */
+    val listedCount: Int = 0,
 )
 
 /** One hit of the people-search list — a result row (by visible index) or a footer button. */
@@ -72,6 +82,8 @@ sealed interface PeopleSearchPanelHit {
     object Next : PeopleSearchPanelHit
     /** BACK — returns to the friends list. */
     object Back : PeopleSearchPanelHit
+    /** FILTER — keyboard for a row-text query, or clear the standing one (step 237). */
+    object Filter : PeopleSearchPanelHit
 }
 
 /**
@@ -91,6 +103,13 @@ object PeopleSearchPanelLayout {
     val backButton = ImPanelLayout.backButton
     /** NEXT — right of BACK in the footer band, the form's button rect. */
     val nextButton = PanelRect(0.7188f, 0.7656f, 0.2344f, 0.0859f)
+    /**
+     * FILTER — the list's filter (step 237), full width
+     * in the free band between the rows (ending y 300)
+     * and the footer (starting y 392): nothing else
+     * draws there while the list shows.
+     */
+    val filterButton = PanelRect(0.0469f, 0.6641f, 0.9062f, 0.0859f)
 
     /**
      * The list hit at a click's UV, or null when the click
@@ -100,6 +119,7 @@ object PeopleSearchPanelLayout {
      */
     fun hitAt(u: Float, v: Float): PeopleSearchPanelHit? {
         if (!u.isFinite() || !v.isFinite()) return null
+        if (filterButton.contains(u, v)) return PeopleSearchPanelHit.Filter
         if (backButton.contains(u, v)) return PeopleSearchPanelHit.Back
         if (prevButton.contains(u, v)) return PeopleSearchPanelHit.Prev
         if (nextButton.contains(u, v)) return PeopleSearchPanelHit.Next
@@ -149,11 +169,10 @@ fun renderPeopleSearchPanelPixels(
     // Title, centred — with the page when there is more
     // than one, because the status line belongs to the
     // profile result, not the paging.
-    val title = if (state.pageCount > 1) {
-        "SEARCH PEOPLE (${state.page + 1}/${state.pageCount})"
-    } else {
-        "SEARCH PEOPLE"
-    }
+    val title = peopleSearchTitle(
+        state.page, state.pageCount,
+        state.filterQuery, state.matchedCount, state.listedCount,
+    )
     val maxTitleChars = max(1, width / (6 * titleScale))
     drawTextCentred(
         pixels, width, height, title.take(maxTitleChars), titleScale,
@@ -176,8 +195,17 @@ fun renderPeopleSearchPanelPixels(
             lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
         )
     } else if (state.rows.isEmpty()) {
+        // An empty match reads NO MATCHES (step
+        // 237), never the grid's NO PEOPLE FOUND:
+        // the grid answered, the filter narrowed
+        // it to nothing.
+        val empty = if (state.filterQuery.isNotBlank() && state.listedCount > 0) {
+            "NO MATCHES"
+        } else {
+            "NO PEOPLE FOUND"
+        }
         drawTextCentred(
-            pixels, width, height, "NO PEOPLE FOUND", lineScale,
+            pixels, width, height, empty, lineScale,
             lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
         )
     } else {
@@ -205,7 +233,7 @@ fun renderPeopleSearchPanelPixels(
     // end draws dimmed ([BUTTON_FILL_BUSY], the offer
     // view's dimmed-button idiom); a hovered live button
     // wears the hover fill + outline.
-    fun drawFooterButton(rect: PanelRect, label: String, dimmed: Boolean) {
+    fun drawFooterButton(rect: PanelRect, label: String, dimmed: Boolean, lit: Boolean = false) {
         val (bx, by, bw, bh) = intArrayOf(
             (rect.x * width).toInt(),
             (rect.y * height).toInt(),
@@ -215,7 +243,7 @@ fun renderPeopleSearchPanelPixels(
         val hovered = !dimmed && state.hover?.let { rect.contains(it.u, it.v) } ?: false
         val fill = when {
             dimmed -> BUTTON_FILL_BUSY
-            hovered -> BUTTON_FILL_HOVER
+            hovered || lit -> BUTTON_FILL_HOVER
             else -> BUTTON_FILL
         }
         fillRect(pixels, width, height, bx, by, bw, bh, fill)
@@ -225,6 +253,13 @@ fun renderPeopleSearchPanelPixels(
         val labelY = by + (bh - 7 * valueScale) / 2
         drawTextCentred(pixels, width, height, label, valueScale, bx + bw / 2, labelY, BUTTON_TEXT)
     }
+    // FILTER in the free band (step 237), lit
+    // while a query stands — the hover fill held
+    // on, the other filters' idiom.
+    drawFooterButton(
+        PeopleSearchPanelLayout.filterButton, "FILTER", false,
+        lit = state.filterQuery.isNotBlank(),
+    )
     drawFooterButton(PeopleSearchPanelLayout.prevButton, "PREV", state.page <= 0)
     drawFooterButton(PeopleSearchPanelLayout.backButton, "BACK", false)
     drawFooterButton(PeopleSearchPanelLayout.nextButton, "NEXT", state.page >= state.pageCount - 1)

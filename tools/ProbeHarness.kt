@@ -1363,17 +1363,24 @@ import app.linkpoint.quest.xr.groupSearchRowText
 import app.linkpoint.quest.xr.groupSearchTimedOut
 import app.linkpoint.quest.xr.renderGroupSearchPanelPixels
 import app.linkpoint.quest.xr.PEOPLE_SEARCH_NAME_MAX_LENGTH
+import app.linkpoint.quest.xr.PEOPLE_SEARCH_FILTER_MAX_LENGTH
 import app.linkpoint.quest.xr.PEOPLE_SEARCH_PANEL_VISIBLE_ROWS
 import app.linkpoint.quest.xr.PEOPLE_SEARCH_STATUS_NO_ANSWER
 import app.linkpoint.quest.xr.PEOPLE_SEARCH_STATUS_NO_PERSON_ID
 import app.linkpoint.quest.xr.PEOPLE_SEARCH_STATUS_SEARCHING
 import app.linkpoint.quest.xr.PEOPLE_SEARCH_TIMEOUT_MS
+import app.linkpoint.quest.xr.PeopleSearchFilterTap
 import app.linkpoint.quest.xr.PeopleSearchPanelHit
 import app.linkpoint.quest.xr.PeopleSearchPanelLayout
 import app.linkpoint.quest.xr.PeopleSearchPanelState
 import app.linkpoint.quest.xr.PeopleSearchRow
 import app.linkpoint.quest.xr.PeopleSearchSearch
 import app.linkpoint.quest.xr.peopleSearchDisplayName
+import app.linkpoint.quest.xr.peopleSearchFilter
+import app.linkpoint.quest.xr.peopleSearchFilterApply
+import app.linkpoint.quest.xr.peopleSearchFilterStatus
+import app.linkpoint.quest.xr.peopleSearchFilterTap
+import app.linkpoint.quest.xr.peopleSearchTitle
 import app.linkpoint.quest.xr.peopleSearchNameValid
 import app.linkpoint.quest.xr.peopleSearchPageCount
 import app.linkpoint.quest.xr.peopleSearchPageRows
@@ -50106,6 +50113,126 @@ fun main(args: Array<String>) {
             matched.map { it.groupId } == listOf(ids[0], ids[2]) &&
             groupSearchPageRows(matched, 0)[1].groupId == ids[2] &&
             results.firstOrNull { it.groupId == ids[1] }?.groupName == "Harbor Lights"
+    }
+
+
+    // --- 291. M6, filter the people-search results
+    // by their displayed row, step 237
+    // (docs/M6-PEOPLE-SEARCH-FILTER.md): a directory answer
+    // pages nine at a time, so narrowing meant a new
+    // grid ask. FILTER takes the free band between
+    // the rows and the footer, narrows the answer
+    // locally by the displayed "NAME (online)" row,
+    // stands across a profile visit and while the
+    // reply is out, and clears on a new search and
+    // wherever the view closes.
+    check("people filter matches the displayed row, blank is identity, order kept") {
+        val ids = (1..5).map {
+            UUID.fromString("34343434-3434-3434-3434-3434343434%02d".format(it))
+        }
+        val results = listOf(
+            DirPeopleResult(ids[0], "Pyn", "Resident", true),
+            DirPeopleResult(ids[1], "Pyn", "Moon", false),
+            DirPeopleResult(ids[2], "", "", true),
+            DirPeopleResult(ids[3], "Sen", "Resident", false),
+            DirPeopleResult(ids[4], "Jorge", "Resident", true),
+        )
+        peopleSearchFilter(results, "") == results &&
+            peopleSearchFilter(results, "  ") == results &&
+            peopleSearchFilter(results, "pyn").map { it.agentId } == listOf(ids[0], ids[1]) &&
+            peopleSearchFilter(results, " RESIDENT ").map { it.agentId } == listOf(ids[0], ids[3], ids[4]) &&
+            peopleSearchFilter(results, "(online)").map { it.agentId } == listOf(ids[0], ids[2], ids[4]) &&
+            peopleSearchFilter(results, "(offline)").map { it.agentId } == listOf(ids[1], ids[3]) &&
+            peopleSearchFilter(results, "unnamed").map { it.agentId } == listOf(ids[2]) &&
+            peopleSearchFilter(results, "3434").isEmpty() &&
+            peopleSearchFilter(results, "nowhere").isEmpty()
+    }
+    check("people filter tap toggles, DONE trims and caps, status words") {
+        peopleSearchFilterTap("") == PeopleSearchFilterTap.OpenKeyboard &&
+            peopleSearchFilterTap("pyn") == PeopleSearchFilterTap.Clear &&
+            peopleSearchFilterApply("  pyn  ") == "pyn" &&
+            peopleSearchFilterApply("   ") == "" &&
+            peopleSearchFilterApply("x".repeat(80)).length == PEOPLE_SEARCH_FILTER_MAX_LENGTH &&
+            PEOPLE_SEARCH_FILTER_MAX_LENGTH == 63 &&
+            peopleSearchFilterStatus("pyn", 2, 20) == "FILTER \"pyn\": 2 OF 20" &&
+            peopleSearchFilterStatus("", 20, 20) == ""
+    }
+    check("FILTER takes the free band, nothing else moves") {
+        val filter = PeopleSearchPanelLayout.filterButton
+        filter == PanelRect(0.0469f, 0.6641f, 0.9062f, 0.0859f) &&
+            PeopleSearchPanelLayout.hitAt(0.5f, 0.71f) == PeopleSearchPanelHit.Filter &&
+            PeopleSearchPanelLayout.hitAt(0.5f, 0.12f) == PeopleSearchPanelHit.Row(0) &&
+            PeopleSearchPanelLayout.hitAt(0.16f, 0.81f) == PeopleSearchPanelHit.Prev &&
+            PeopleSearchPanelLayout.hitAt(0.5f, 0.81f) == PeopleSearchPanelHit.Back &&
+            PeopleSearchPanelLayout.hitAt(0.84f, 0.81f) == PeopleSearchPanelHit.Next &&
+            PeopleSearchPanelLayout.hitAt(0.5f, 0.03f) == null &&
+            PeopleSearchPanelLayout.hitAt(0.5f, 0.95f) == null
+    }
+    check("the people filter keyboard field is zero-rect and labelled FILTER") {
+        LoginFormLayout.rect(LoginFormField.PEOPLE_SEARCH_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.PEOPLE_SEARCH_FILTER !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.PEOPLE_SEARCH_FILTER) == "FILTER"
+    }
+    check("filtered people results page the matches, a tap lands on the match shown") {
+        val ids = (1..20).map {
+            UUID.fromString("56565656-5656-5656-5656-5656565656%02d".format(it))
+        }
+        val results = (1..20).map { i ->
+            DirPeopleResult(
+                ids[i - 1], if (i % 2 == 1) "Pyn$i" else "Sen$i", "Resident", i % 2 == 1,
+            )
+        }
+        val matched = peopleSearchFilter(results, "pyn")
+        val page0 = peopleSearchPageRows(matched, 0)
+        val page1 = peopleSearchPageRows(matched, 1)
+        matched.size == 10 &&
+            peopleSearchPageCount(matched) == 2 &&
+            page0.size == 9 && page0[0].agentId == ids[0] && page0[8].agentId == ids[16] &&
+            page1.size == 1 && page1[0].agentId == ids[18] &&
+            peopleSearchPageRows(matched, 99).map { it.agentId } == page1.map { it.agentId }
+    }
+    check("the filtered people title counts matches, unfiltered shape stands") {
+        peopleSearchTitle(0, 1) == "SEARCH PEOPLE" &&
+            peopleSearchTitle(1, 3) == "SEARCH PEOPLE (2/3)" &&
+            peopleSearchTitle(0, 1, "pyn", 2, 20) == "SEARCH PEOPLE (2/20)" &&
+            peopleSearchTitle(1, 2, "pyn", 10, 20) == "SEARCH PEOPLE (10/20) (2/2)" &&
+            peopleSearchTitle(0, 1, "nowhere", 0, 20) == "SEARCH PEOPLE (0/20)" &&
+            PeopleSearchPanelState().filterQuery == "" &&
+            PeopleSearchPanelState().matchedCount == 0 &&
+            PeopleSearchPanelState().listedCount == 0
+    }
+    check("NO MATCHES draws in the list, FILTER lit, the grid's empty line stands unfiltered") {
+        val id = UUID.fromString("78787878-7878-7878-7878-787878787801")
+        val noMatch = renderPeopleSearchPanelPixels(
+            PeopleSearchPanelState(
+                rows = emptyList(), filterQuery = "nowhere", matchedCount = 0, listedCount = 1,
+            ), 1024, 512,
+        )
+        val unfilteredEmpty = renderPeopleSearchPanelPixels(PeopleSearchPanelState(), 1024, 512)
+        val match = renderPeopleSearchPanelPixels(
+            PeopleSearchPanelState(
+                rows = listOf(PeopleSearchRow(id, "Pyn Resident", online = true)),
+                filterQuery = "pyn", matchedCount = 1, listedCount = 1,
+            ), 1024, 512,
+        )
+        !noMatch.contentEquals(unfilteredEmpty) &&
+            !match.contentEquals(unfilteredEmpty) &&
+            !match.contentEquals(noMatch)
+    }
+    check("the FRIEND mark is never a haystack, the profile target is the match shown") {
+        val ids = (1..3).map {
+            UUID.fromString("9a9a9a9a-9a9a-9a9a-9a9a-9a9a9a9a9a%02d".format(it))
+        }
+        val results = listOf(
+            DirPeopleResult(ids[0], "Pyn", "Resident", true),
+            DirPeopleResult(ids[1], "Sen", "Moon", false),
+            DirPeopleResult(ids[2], "Pyn", "Moon", true),
+        )
+        val matched = peopleSearchFilter(results, "pyn")
+        peopleSearchFilter(results, "(friend)").isEmpty() &&
+            matched.map { it.agentId } == listOf(ids[0], ids[2]) &&
+            peopleSearchPageRows(matched, 0)[1].agentId == ids[2] &&
+            results.firstOrNull { it.agentId == ids[1] }?.fullName == "Sen Moon"
     }
 
 

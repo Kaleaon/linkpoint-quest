@@ -69,6 +69,14 @@ import java.util.UUID
  *   rows at once, and a detail whose event left the answer
  *   falls back to the list, never a dead detail — the same
  *   fallback the member detail rides.
+ * - DETAIL FILTER (M6, step 252 — docs/M6-EVENT-
+ *   DETAIL-FILTER.md): the detail's four lines each
+ *   clipped to the detail area's width, so a long
+ *   event name (the grid's own text, unbounded here)
+ *   lost its tail with no way to read it. Now the
+ *   lines wrap whole, page eight at a time in the
+ *   detail area's free height and filter by their
+ *   displayed wrapped lines.
  * - The vendored `DirEventsReply` decode carried the reply's
  *   StatusData block (the base reads it for BANNED_WORD and
  *   the rest) since M6 step 126 (docs/M6-EVENT-STATUS.md) —
@@ -331,6 +339,146 @@ fun eventSearchDetailLines(
     "HOST: $hostName",
     "MATURITY: ${maturity ?: "-"}",
 )
+
+/**
+ * How many wrapped detail lines one detail page
+ * shows (step 252 — docs/M6-EVENT-DETAIL-
+ * FILTER.md): eight lines at the detail area's
+ * 28 px pitch fill y 48..272 at the default
+ * panel size, clear of the FILTER / PREV / NEXT
+ * band below them and the TELEPORT band under
+ * that — the free height the four clipped lines
+ * never used.
+ */
+const val EVENT_DETAIL_MAX_LINES: Int = 8
+
+/**
+ * The event detail's lines wrapped whole (step
+ * 252): each of [eventSearchDetailLines]' four
+ * lines word-wrapped ([wrapDialogMessage] — the
+ * dialog view's wrapper, so the views wrap
+ * alike), no clip — the panel pages them
+ * [EVENT_DETAIL_MAX_LINES] at a time, so a long
+ * event name is readable to its end. Explicit
+ * breaks in a field wrap as breaks.
+ */
+fun eventDetailLines(
+    name: String,
+    date: String,
+    hostName: String,
+    maturity: String?,
+    maxChars: Int,
+): List<String> = eventSearchDetailLines(name, date, hostName, maturity)
+    .flatMap { wrapDialogMessage(it, maxChars) }
+
+/**
+ * How many characters one detail line holds at
+ * this panel size (step 252) — the one definition
+ * the renderer draws with and the activity clamps
+ * / counts with, so the counted lines are the
+ * drawn lines. The lines keep the detail area's
+ * full width.
+ */
+fun eventDetailMaxChars(width: Int, height: Int): Int {
+    val lineScale = pxScale(2, height)
+    val lw = (EventSearchPanelLayout.detailArea.w * width).toInt()
+    return maxOf(1, lw / (6 * lineScale))
+}
+
+/**
+ * The longest event-detail-filter query the
+ * keyboard takes (step 252 — docs/M6-EVENT-
+ * DETAIL-FILTER.md): the readers' cap.
+ */
+const val EVENT_DETAIL_FILTER_MAX_LENGTH: Int = 63
+
+/**
+ * The wrapped detail lines narrowed to [query]
+ * (step 252): the notice-preview filter (step
+ * 251) over the event detail. A blank query is
+ * the identity — every wrapped line, order
+ * untouched. Otherwise the query is trimmed and
+ * matched case-insensitively as a substring of
+ * each displayed wrapped line alone, never
+ * concatenated, so a phrase split across a wrap
+ * boundary does not match. The event id and the
+ * owner id are not detail lines, never
+ * haystacks; the wrap never changes under a
+ * query. Purely local: no wire, no re-ask of
+ * the grid.
+ */
+fun eventDetailFilter(lines: List<String>, query: String): List<String> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return lines
+    return lines.filter { it.contains(needle, ignoreCase = true) }
+}
+
+/** What a tap on the detail's FILTER button means (step 252). */
+sealed interface EventDetailFilterTap {
+    /** No query stands — open the keyboard for one. */
+    object OpenKeyboard : EventDetailFilterTap
+    /** A query stands — the tap clears it, the readers' toggle shape. */
+    object Clear : EventDetailFilterTap
+}
+
+/** One FILTER tap, gated (step 252) — blank DONE clears the same way ([eventDetailFilterApply]). */
+fun eventDetailFilterTap(query: String): EventDetailFilterTap =
+    if (query.isBlank()) EventDetailFilterTap.OpenKeyboard
+    else EventDetailFilterTap.Clear
+
+/**
+ * The query a keyboard DONE applies (step 252):
+ * the draft trimmed, capped at
+ * [EVENT_DETAIL_FILTER_MAX_LENGTH] — a blank
+ * draft applies blank, which is the clear.
+ */
+fun eventDetailFilterApply(draft: String): String =
+    draft.trim().take(EVENT_DETAIL_FILTER_MAX_LENGTH)
+
+/**
+ * The status line when a filter applies (step
+ * 252) — the query and the match count against
+ * the whole wrapped detail; a blank query reads
+ * empty.
+ */
+fun eventDetailFilterStatus(query: String, matched: Int, total: Int): String =
+    if (query.isBlank()) "" else "FILTER \"$query\": $matched OF $total"
+
+/**
+ * How many pages a wrapped detail runs to, at
+ * [EVENT_DETAIL_MAX_LINES] lines a page — at
+ * least one, so a short detail is one page.
+ */
+fun eventDetailPageCount(lines: List<String>): Int =
+    maxOf(1, (lines.size + EVENT_DETAIL_MAX_LINES - 1) / EVENT_DETAIL_MAX_LINES)
+
+/** The detail lines one page shows — clamped to the first / last page. */
+fun eventDetailPageLines(lines: List<String>, page: Int): List<String> {
+    val pages = eventDetailPageCount(lines)
+    val p = page.coerceIn(0, pages - 1)
+    return lines.drop(p * EVENT_DETAIL_MAX_LINES).take(EVENT_DETAIL_MAX_LINES)
+}
+
+/**
+ * The DETAIL label (step 252): "DETAIL:" with
+ * the match counts "(m/t)" first while a query
+ * stands, then the detail page "(p/n)" when the
+ * text pages — the readers' title shape, on the
+ * button band, the space the band leaves left
+ * of the FILTER button.
+ */
+fun eventDetailLabel(
+    query: String,
+    matched: Int,
+    total: Int,
+    page: Int,
+    pageCount: Int,
+): String {
+    val pages = maxOf(1, pageCount)
+    val counts = if (query.isNotBlank()) " ($matched/$total)" else ""
+    val paging = if (pages > 1) " (${page.coerceIn(0, pages - 1) + 1}/$pages)" else ""
+    return "DETAIL:$counts$paging"
+}
 
 /** How many pages the search results need — the list paged at nine rows, the list layout's nine. */
 fun eventSearchPageCount(results: List<DirEventResult>): Int {

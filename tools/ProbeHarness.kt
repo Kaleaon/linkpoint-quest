@@ -1449,6 +1449,18 @@ import app.linkpoint.quest.xr.renderPeopleSearchPanelPixels
 import app.linkpoint.quest.xr.DIR_FIND_FLAGS_EVENTS
 import app.linkpoint.quest.xr.EVENT_SEARCH_TEXT_MAX_LENGTH
 import app.linkpoint.quest.xr.EVENT_SEARCH_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.EVENT_DETAIL_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.EVENT_DETAIL_MAX_LINES
+import app.linkpoint.quest.xr.EventDetailFilterTap
+import app.linkpoint.quest.xr.eventDetailFilter
+import app.linkpoint.quest.xr.eventDetailFilterApply
+import app.linkpoint.quest.xr.eventDetailFilterStatus
+import app.linkpoint.quest.xr.eventDetailFilterTap
+import app.linkpoint.quest.xr.eventDetailLabel
+import app.linkpoint.quest.xr.eventDetailLines
+import app.linkpoint.quest.xr.eventDetailMaxChars
+import app.linkpoint.quest.xr.eventDetailPageCount
+import app.linkpoint.quest.xr.eventDetailPageLines
 import app.linkpoint.quest.xr.EVENT_SEARCH_PANEL_VISIBLE_ROWS
 import app.linkpoint.quest.xr.EVENT_SEARCH_STATUS_BROWSING
 import app.linkpoint.quest.xr.EVENT_SEARCH_STATUS_NO_ANSWER
@@ -52428,6 +52440,129 @@ fun main(args: Array<String>) {
         )
         val filterOffset = ((0.44f * 512).toInt() * 1024 + (0.405f * 1024).toInt()) * 4
         val prevOffset = ((0.44f * 512).toInt() * 1024 + (0.545f * 1024).toInt()) * 4
+        !lit.copyOfRange(filterOffset, filterOffset + 4)
+            .contentEquals(plain.copyOfRange(filterOffset, filterOffset + 4)) &&
+            !page2.copyOfRange(prevOffset, prevOffset + 4)
+                .contentEquals(plain.copyOfRange(prevOffset, prevOffset + 4)) &&
+            !page2.contentEquals(plain)
+    }
+
+    // --- 306. M6, page and filter an event
+    // detail by its displayed wrapped lines,
+    // step 252 (docs/M6-EVENT-DETAIL-FILTER.md).
+    // Survey: the detail's four lines clipped to
+    // the detail area's width, so a long event
+    // name lost its tail; group powers /
+    // script-question pick stay passed over. Now
+    // the lines wrap whole, page eight at a time
+    // over the FILTER / PREV / NEXT band; one
+    // query for one open detail, distinct from
+    // EVENT_SEARCH_FILTER and EVENT_SEARCH_NAME.
+    check("event detail filter matches wrapped lines, blank is identity, order kept") {
+        val lines = listOf("NAME: Dance night", "chair rental terms", "CHAIR setup at 7", "HOST: Pyn")
+        eventDetailFilter(lines, "") == lines &&
+            eventDetailFilter(lines, "  ") == lines &&
+            eventDetailFilter(lines, " chair ") == listOf(lines[1], lines[2]) &&
+            eventDetailFilter(lines, "DANCE") == listOf(lines[0]) &&
+            eventDetailFilter(lines, "nowhere").isEmpty()
+    }
+    check("event detail filter never matches across a wrap boundary") {
+        val lines = listOf("NAME: the red", "chair waits")
+        eventDetailFilter(lines, "redchair").isEmpty() &&
+            eventDetailFilter(lines, "red chair").isEmpty() &&
+            eventDetailFilter(lines, "chair") == listOf(lines[1])
+    }
+    check("event detail filter tap toggles, DONE trims and caps, status words") {
+        eventDetailFilterTap("") == EventDetailFilterTap.OpenKeyboard &&
+            eventDetailFilterTap("chair") == EventDetailFilterTap.Clear &&
+            eventDetailFilterApply("  chair  ") == "chair" &&
+            eventDetailFilterApply("   ") == "" &&
+            eventDetailFilterApply("x".repeat(80)).length == EVENT_DETAIL_FILTER_MAX_LENGTH &&
+            EVENT_DETAIL_FILTER_MAX_LENGTH == 63 &&
+            eventDetailFilterStatus("chair", 2, 4) == "FILTER \"chair\": 2 OF 4" &&
+            eventDetailFilterStatus("", 4, 4) == ""
+    }
+    check("event detail labels count matches, then the page") {
+        eventDetailLabel("", 4, 4, 0, 1) == "DETAIL:" &&
+            eventDetailLabel("", 9, 9, 1, 2) == "DETAIL: (2/2)" &&
+            eventDetailLabel("chair", 2, 4, 0, 1) == "DETAIL: (2/4)" &&
+            eventDetailLabel("chair", 9, 12, 1, 2) == "DETAIL: (9/12) (2/2)" &&
+            eventDetailLabel("nowhere", 0, 4, 0, 1) == "DETAIL: (0/4)"
+    }
+    check("event detail FILTER/PREV/NEXT band, no hit collisions, gated on a detail") {
+        EventSearchPanelLayout.detailFilterButton == PanelRect(0.3945f, 0.5469f, 0.1172f, 0.0625f) &&
+            EventSearchPanelLayout.detailPrevButton == PanelRect(0.5352f, 0.5469f, 0.1172f, 0.0625f) &&
+            EventSearchPanelLayout.detailNextButton == PanelRect(0.6758f, 0.5469f, 0.1172f, 0.0625f) &&
+            EventSearchPanelLayout.hitAt(0.4531f, 0.5781f, detailOpen = true) == EventSearchPanelHit.DetailFilter &&
+            EventSearchPanelLayout.hitAt(0.5938f, 0.5781f, detailOpen = true) == EventSearchPanelHit.DetailPrev &&
+            EventSearchPanelLayout.hitAt(0.7344f, 0.5781f, detailOpen = true) == EventSearchPanelHit.DetailNext &&
+            EventSearchPanelLayout.hitAt(0.4531f, 0.5781f) != EventSearchPanelHit.DetailFilter &&
+            EventSearchPanelLayout.hitAt(0.5f, 0.7070f, detailOpen = true) == EventSearchPanelHit.Teleport &&
+            EventSearchPanelLayout.hitAt(0.5f, 0.8086f, detailOpen = true) == EventSearchPanelHit.Back &&
+            EventSearchPanelLayout.hitAt(0.10f, 0.5781f, detailOpen = true) == null
+    }
+    check("EVENT_DETAIL_FILTER is a zero-rect FILTER field outside the form") {
+        LoginFormLayout.rect(LoginFormField.EVENT_DETAIL_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.EVENT_DETAIL_FILTER !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.EVENT_DETAIL_FILTER) == "FILTER" &&
+            LoginFormField.EVENT_DETAIL_FILTER != LoginFormField.EVENT_SEARCH_FILTER &&
+            LoginFormField.EVENT_DETAIL_FILTER != LoginFormField.EVENT_SEARCH_NAME
+    }
+    check("event detail pages whole past the old width clip, explicit breaks included") {
+        val name = (1..5).joinToString("\n") { "line $it of the event name" }
+        val wrapped = eventDetailLines(name, "Dec 8", "Pyn", "PG", 77)
+        wrapped.size == 8 &&
+            wrapped[0] == "NAME: line 1 of the event name" &&
+            wrapped[5] == "DATE: Dec 8" &&
+            eventDetailPageCount(wrapped) == 1 &&
+            eventDetailPageLines(wrapped, 0).size == EVENT_DETAIL_MAX_LINES &&
+            eventDetailPageLines(wrapped + "extra", 1) == listOf("extra") &&
+            eventDetailPageLines(wrapped + "extra", 99) == listOf("extra") &&
+            eventDetailMaxChars(1024, 512) > 0
+    }
+    check("filtered event detail lines page the matches, wrap unchanged") {
+        val lines = (1..12).map { if (it % 2 == 0) "chair $it" else "table $it" }
+        val matched = eventDetailFilter(lines, "chair")
+        matched.size == 6 &&
+            eventDetailPageCount(matched) == 1 &&
+            eventDetailPageLines(matched, 0).size == 6 &&
+            eventDetailFilter(lines, "") == lines &&
+            eventDetailPageCount(lines) == 2
+    }
+    check("event detail render NO MATCHES differs from unfiltered and match") {
+        fun rendered(query: String) =
+            renderEventSearchPanelPixels(
+                EventSearchPanelState(
+                    detail = EventSearchDetail(
+                        "Dance night", "Dec 8, 7:00 PM", "Pyn", "PG",
+                    ),
+                    detailFilterQuery = query,
+                ),
+                1024, 512,
+            )
+        val plain = rendered("")
+        val match = rendered("dance")
+        val noMatch = rendered("nowhere")
+        !match.contentEquals(plain) &&
+            !noMatch.contentEquals(plain) &&
+            !noMatch.contentEquals(match)
+    }
+    check("event detail FILTER draws lit under a query, PREV dimmed on the first detail page") {
+        val name = (1..9).joinToString("\n") { "line $it of the event name" }
+        fun rendered(query: String, page: Int) =
+            renderEventSearchPanelPixels(
+                EventSearchPanelState(
+                    detail = EventSearchDetail(name, "Dec 8", "Pyn", "PG"),
+                    detailFilterQuery = query,
+                    detailPage = page,
+                ),
+                1024, 512,
+            )
+        val plain = rendered("", 0)
+        val lit = rendered("line", 0)
+        val page2 = rendered("", 1)
+        val filterOffset = ((0.55f * 512).toInt() * 1024 + (0.405f * 1024).toInt()) * 4
+        val prevOffset = ((0.55f * 512).toInt() * 1024 + (0.545f * 1024).toInt()) * 4
         !lit.copyOfRange(filterOffset, filterOffset + 4)
             .contentEquals(plain.copyOfRange(filterOffset, filterOffset + 4)) &&
             !page2.copyOfRange(prevOffset, prevOffset + 4)

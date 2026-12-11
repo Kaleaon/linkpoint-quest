@@ -44,7 +44,11 @@ import kotlin.math.max
  * takes the free band the detail's TELEPORT uses,
  * narrows the grid's answer by the displayed row, and
  * never re-asks the grid — a browse answers unfiltered,
- * and the filter is how that answer narrows.
+ * and the filter is how that answer narrows. The
+ * detail's lines wrap whole, page and filter
+ * (step 252 — docs/M6-EVENT-DETAIL-FILTER.md):
+ * they used to clip to the detail area's width,
+ * so a long event name lost its tail.
  *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
@@ -95,6 +99,10 @@ data class EventSearchPanelState(
     val matchedCount: Int = 0,
     /** How many results the grid answered (step 235) — the title's count denominator. */
     val listedCount: Int = 0,
+    /** The standing detail-filter query (step 252) — blank is no filter; lit FILTER while it stands. */
+    val detailFilterQuery: String = "",
+    /** The detail page showing (step 252) — clamped against the matched lines when drawn. */
+    val detailPage: Int = 0,
 )
 
 /** One hit of the event-search list — a result row (by visible index) or a footer button. */
@@ -111,6 +119,12 @@ sealed interface EventSearchPanelHit {
     object Teleport : EventSearchPanelHit
     /** FILTER — keyboard for a row-text query, or clear the standing one (step 235). */
     object Filter : EventSearchPanelHit
+    /** Detail FILTER — keyboard for a detail-line query, or clear the standing one (step 252). */
+    object DetailFilter : EventSearchPanelHit
+    /** Detail PREV — one detail page back (a no-op on the first page, step 252). */
+    object DetailPrev : EventSearchPanelHit
+    /** Detail NEXT — one detail page forward (a no-op on the last page, step 252). */
+    object DetailNext : EventSearchPanelHit
 }
 
 /**
@@ -149,8 +163,28 @@ object EventSearchPanelLayout {
      * never draw together.
      */
     val filterButton = teleportButton
-    /** The event details' area — four lines at 28 px pitch, the member detail's area. */
+    /** The event details' area — the member detail's area; eight wrapped lines at 28 px pitch page in its free height (step 252). */
     val detailArea = PanelRect(0.0469f, 0.0938f, 0.9062f, 0.4922f)
+    /**
+     * FILTER / PREV / NEXT — the detail paging
+     * band (step 252 — docs/M6-EVENT-DETAIL-
+     * FILTER.md): y 280..312 at the default panel
+     * size, between the eight detail lines' end
+     * (y 272) and the TELEPORT band's start (y
+     * 340), so no button covers a line, the
+     * teleport or BACK. FILTER x 404..524, PREV x
+     * 548..668, NEXT x 692..812 — the label
+     * bands' x geometry (step 245); the DETAIL
+     * label with its counts keeps x 48..380 left
+     * of FILTER. They draw only while a detail
+     * stands; FILTER lit while a query stands,
+     * PREV / NEXT dimmed past either end.
+     */
+    val detailFilterButton = PanelRect(0.3945f, 0.5469f, 0.1172f, 0.0625f)
+    /** PREV — one detail page back (step 252), the band's middle button. */
+    val detailPrevButton = PanelRect(0.5352f, 0.5469f, 0.1172f, 0.0625f)
+    /** NEXT — one detail page forward (step 252), the band's right button. */
+    val detailNextButton = PanelRect(0.6758f, 0.5469f, 0.1172f, 0.0625f)
 
     /**
      * The list hit at a click's UV, or null when the click
@@ -166,6 +200,9 @@ object EventSearchPanelLayout {
         if (!u.isFinite() || !v.isFinite()) return null
         if (backButton.contains(u, v)) return EventSearchPanelHit.Back
         if (detailOpen) {
+            if (detailFilterButton.contains(u, v)) return EventSearchPanelHit.DetailFilter
+            if (detailPrevButton.contains(u, v)) return EventSearchPanelHit.DetailPrev
+            if (detailNextButton.contains(u, v)) return EventSearchPanelHit.DetailNext
             if (teleportButton.contains(u, v)) return EventSearchPanelHit.Teleport
             return null
         }
@@ -197,8 +234,11 @@ object EventSearchPanelLayout {
  * than the panel clips to its centred prefix.
  *
  * The detail: the event's NAME / DATE / HOST / MATURITY,
- * one line each in the detail area, with TELEPORT in the free
- * band between the detail and the footer — dimmed while the
+ * wrapped whole and paged eight lines at a time in the
+ * detail area, filtered by the standing detail query
+ * (step 252), with FILTER / PREV / NEXT on the band
+ * under the lines, TELEPORT in the free band between
+ * the detail and the footer — dimmed while the
  * event-info ask is out — and BACK in the footer.
  */
 fun renderEventSearchPanelPixels(
@@ -226,18 +266,33 @@ fun renderEventSearchPanelPixels(
             width / 2, (0.039f * height).toInt(), TITLE_TEXT,
         )
 
-        // The details: NAME, DATE, HOST, MATURITY — one line
-        // each in the detail area, the member detail's shape.
+        // The details: NAME, DATE, HOST, MATURITY —
+        // wrapped whole, paged and filtered (step
+        // 252 — docs/M6-EVENT-DETAIL-FILTER.md; the
+        // four lines used to clip to the area's
+        // width and a long name lost its tail). NO
+        // MATCHES only while a query stands with no
+        // matching line.
         val (lx, ly, lw) = intArrayOf(
             (EventSearchPanelLayout.detailArea.x * width).toInt(),
             (EventSearchPanelLayout.detailArea.y * height).toInt(),
             (EventSearchPanelLayout.detailArea.w * width).toInt(),
         )
         val linePitch = pxScale(14, height) * 2
-        val maxChars = max(1, lw / (6 * lineScale))
-        val lines = eventSearchDetailLines(
-            detail.name, detail.date, detail.hostName, detail.maturity,
+        val maxChars = eventDetailMaxChars(width, height)
+        val wrapped = eventDetailLines(
+            detail.name, detail.date, detail.hostName, detail.maturity, maxChars,
         )
+        val matched = eventDetailFilter(wrapped, state.detailFilterQuery)
+        val detailPages = eventDetailPageCount(matched)
+        val clampedDetailPage = state.detailPage.coerceIn(0, detailPages - 1)
+        val lines = if (
+            state.detailFilterQuery.isNotBlank() && matched.isEmpty()
+        ) {
+            listOf("NO MATCHES")
+        } else {
+            eventDetailPageLines(matched, state.detailPage)
+        }
         lines.forEachIndexed { i, line ->
             val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
             drawText(
@@ -245,6 +300,43 @@ fun renderEventSearchPanelPixels(
                 lineScale, lx, y, VALUE_TEXT,
             )
         }
+        // The DETAIL label with its counts, left of
+        // FILTER on the button band, capped so the
+        // counts never run under the button.
+        val detailLabel = eventDetailLabel(
+            state.detailFilterQuery, matched.size, wrapped.size,
+            state.detailPage, detailPages,
+        )
+        val detailLabelMaxChars = max(
+            1,
+            ((EventSearchPanelLayout.detailFilterButton.x * width).toInt() - lx) /
+                (6 * lineScale),
+        )
+        val detailBandY = (EventSearchPanelLayout.detailFilterButton.y * height).toInt()
+        val detailBandH = (EventSearchPanelLayout.detailFilterButton.h * height).toInt()
+        drawText(
+            pixels, width, height, detailLabel.take(detailLabelMaxChars),
+            lineScale, lx,
+            detailBandY + (detailBandH - 7 * lineScale) / 2, VALUE_TEXT,
+        )
+        // FILTER / PREV / NEXT — the detail band's
+        // buttons (step 252), drawn while a detail
+        // stands: FILTER lit while a query stands,
+        // PREV / NEXT dimmed past either end of
+        // the matched pages, the list footer's
+        // idiom.
+        drawFooterButton(
+            state, pixels, width, height, EventSearchPanelLayout.detailFilterButton,
+            "FILTER", false, lit = state.detailFilterQuery.isNotBlank(),
+        )
+        drawFooterButton(
+            state, pixels, width, height, EventSearchPanelLayout.detailPrevButton,
+            "PREV", clampedDetailPage <= 0,
+        )
+        drawFooterButton(
+            state, pixels, width, height, EventSearchPanelLayout.detailNextButton,
+            "NEXT", clampedDetailPage >= detailPages - 1,
+        )
 
         // TELEPORT in the free band between the detail and
         // the footer (M6, step 121) — dimmed while the

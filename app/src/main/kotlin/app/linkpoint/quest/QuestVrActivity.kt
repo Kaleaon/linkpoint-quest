@@ -978,6 +978,8 @@ import app.linkpoint.quest.xr.groupSearchTimedOut
 import app.linkpoint.quest.xr.renderGroupSearchPanelPixels
 import app.linkpoint.quest.xr.EVENT_SEARCH_TEXT_MAX_LENGTH
 import app.linkpoint.quest.xr.EVENT_SEARCH_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.EVENT_DETAIL_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.EventDetailFilterTap
 import app.linkpoint.quest.xr.EVENT_SEARCH_STATUS_BROWSING
 import app.linkpoint.quest.xr.EVENT_SEARCH_STATUS_NO_ANSWER
 import app.linkpoint.quest.xr.EVENT_SEARCH_STATUS_SEARCHING
@@ -989,6 +991,13 @@ import app.linkpoint.quest.xr.EventSearchPanelState
 import app.linkpoint.quest.xr.EventSearchReply
 import app.linkpoint.quest.xr.EventSearchRow
 import app.linkpoint.quest.xr.EventSearchSearch
+import app.linkpoint.quest.xr.eventDetailFilter
+import app.linkpoint.quest.xr.eventDetailFilterApply
+import app.linkpoint.quest.xr.eventDetailFilterStatus
+import app.linkpoint.quest.xr.eventDetailFilterTap
+import app.linkpoint.quest.xr.eventDetailLines
+import app.linkpoint.quest.xr.eventDetailMaxChars
+import app.linkpoint.quest.xr.eventDetailPageCount
 import app.linkpoint.quest.xr.eventMaturityWord
 import app.linkpoint.quest.xr.eventSearchDisplayName
 import app.linkpoint.quest.xr.eventSearchFilter
@@ -2589,6 +2598,26 @@ class QuestVrActivity : Activity() {
     private var eventSearchFilterQuery: String = ""
     private var eventSearchFilterDraft: String = ""
     private var eventSearchFilterCursor: Int = 0
+    /**
+     * The event-detail filter query standing (step
+     * 252) — own query + draft + cursor on
+     * EVENT_DETAIL_FILTER, narrows the open
+     * detail's wrapped lines. One query for one
+     * open detail: STANDS across the keyboard
+     * round-trip, detail paging, a reply landing
+     * and the host name resolving; CLEARS on BACK
+     * to the list, a fresh detail open (the same
+     * event starts whole), the detail's event
+     * leaving the answer, a new search and
+     * wherever the view closes through
+     * [clearEventSearch] — so a query typed on one
+     * event never narrows another's detail.
+     * [eventDetailPage] pages the matches.
+     */
+    private var eventDetailFilterQuery: String = ""
+    private var eventDetailFilterDraft: String = ""
+    private var eventDetailFilterCursor: Int = 0
+    private var eventDetailPage: Int = 0
 
     /** The last search-view pixels and the last panel state rendered from them. */
     private var lastEventSearchPixels: ByteArray? = null
@@ -7848,6 +7877,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.RADAR_FILTER -> radarFilterDraft
                     LoginFormField.PLACE_SEARCH_FILTER -> placeSearchFilterDraft
                     LoginFormField.EVENT_SEARCH_FILTER -> eventSearchFilterDraft
+                    LoginFormField.EVENT_DETAIL_FILTER -> eventDetailFilterDraft
                     LoginFormField.GROUP_SEARCH_FILTER -> groupSearchFilterDraft
                     LoginFormField.PEOPLE_SEARCH_FILTER -> peopleSearchFilterDraft
                     LoginFormField.NOTECARD_FILTER -> notecardFilterDraft
@@ -7937,6 +7967,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.RADAR_FILTER -> radarFilterCursor
                     LoginFormField.PLACE_SEARCH_FILTER -> placeSearchFilterCursor
                     LoginFormField.EVENT_SEARCH_FILTER -> eventSearchFilterCursor
+                    LoginFormField.EVENT_DETAIL_FILTER -> eventDetailFilterCursor
                     LoginFormField.GROUP_SEARCH_FILTER -> groupSearchFilterCursor
                     LoginFormField.PEOPLE_SEARCH_FILTER -> peopleSearchFilterCursor
                     LoginFormField.NOTECARD_FILTER -> notecardFilterCursor
@@ -10896,6 +10927,30 @@ class QuestVrActivity : Activity() {
                     maturity = eventMaturityWord(it.eventFlags),
                 )
             }
+            // Detail page clamp against the live
+            // matches writes back (step 252); a
+            // detail whose event left the answer
+            // clears its query with it, so the next
+            // detail starts whole.
+            if (detail != null) {
+                val detailPages = eventDetailPageCount(
+                    eventDetailFilter(
+                        eventDetailLines(
+                            detail.name, detail.date, detail.hostName, detail.maturity,
+                            eventDetailMaxChars(
+                                panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+                            ),
+                        ),
+                        eventDetailFilterQuery,
+                    ),
+                )
+                eventDetailPage = eventDetailPage.coerceIn(0, detailPages - 1)
+            } else if (eventSearchDetailId != null) {
+                eventDetailFilterQuery = ""
+                eventDetailFilterDraft = ""
+                eventDetailFilterCursor = 0
+                eventDetailPage = 0
+            }
             val state = EventSearchPanelState(
                 rows = rows,
                 page = eventSearchPage.coerceIn(0, eventSearchPageCount(matched) - 1),
@@ -10910,6 +10965,8 @@ class QuestVrActivity : Activity() {
                 filterQuery = eventSearchFilterQuery,
                 matchedCount = matched.size,
                 listedCount = eventSearchResults.size,
+                detailFilterQuery = eventDetailFilterQuery,
+                detailPage = eventDetailPage,
             )
             val cached = lastEventSearchPixels
             if (cached != null && lastEventSearchState == state) return cached
@@ -17373,6 +17430,11 @@ class QuestVrActivity : Activity() {
                     )
                     val row = rows.getOrNull(hit.index) ?: return
                     eventSearchDetailId = row.eventId
+                    // Fresh detail, whole lines (step 252).
+                    eventDetailFilterQuery = ""
+                    eventDetailFilterDraft = ""
+                    eventDetailFilterCursor = 0
+                    eventDetailPage = 0
                     if (row.ownerId != UUID(0, 0)) {
                         regionScope.launch { regionConnect?.resolveDisplayNames(setOf(row.ownerId)) }
                     }
@@ -17410,9 +17472,69 @@ class QuestVrActivity : Activity() {
                         }
                     }
                 }
+                EventSearchPanelHit.DetailFilter -> {
+                    // Detail FILTER (step 252): keyboard
+                    // for a detail-line query, or clear
+                    // the standing one (page back to
+                    // the top).
+                    when (eventDetailFilterTap(eventDetailFilterQuery)) {
+                        EventDetailFilterTap.OpenKeyboard -> {
+                            eventDetailFilterDraft = ""
+                            eventDetailFilterCursor = 0
+                            this.keyboardField = LoginFormField.EVENT_DETAIL_FILTER
+                            keyboard.reset()
+                            eventSearchStatus = "TYPE TEXT"
+                            eventSearchStatusError = false
+                        }
+                        EventDetailFilterTap.Clear -> {
+                            eventDetailFilterQuery = ""
+                            eventDetailPage = 0
+                            eventSearchStatus = ""
+                            eventSearchStatusError = false
+                        }
+                    }
+                }
+                EventSearchPanelHit.DetailPrev -> {
+                    if (eventDetailPage > 0) eventDetailPage--
+                }
+                EventSearchPanelHit.DetailNext -> {
+                    // NEXT walks the FILTERED detail
+                    // pages (step 252); no detail is
+                    // one page, so NEXT is a no-op.
+                    val detailHit = eventSearchDetailId?.let { id ->
+                        eventSearchResults.firstOrNull { it.eventId == id }
+                    }
+                    val pages = if (detailHit == null) {
+                        1
+                    } else {
+                        eventDetailPageCount(
+                            eventDetailFilter(
+                                eventDetailLines(
+                                    eventSearchDisplayName(detailHit.name),
+                                    detailHit.date,
+                                    regionConnect?.displayNames?.names?.get(detailHit.ownerId)
+                                        ?: "Resident",
+                                    eventMaturityWord(detailHit.eventFlags),
+                                    eventDetailMaxChars(
+                                        (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelWidth,
+                                        (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelHeight,
+                                    ),
+                                ),
+                                eventDetailFilterQuery,
+                            ),
+                        )
+                    }
+                    if (eventDetailPage < pages - 1) eventDetailPage++
+                }
                 EventSearchPanelHit.Back -> {
                     if (detailOpen) {
                         eventSearchDetailId = null
+                        // The detail query goes with the
+                        // detail (step 252).
+                        eventDetailFilterQuery = ""
+                        eventDetailFilterDraft = ""
+                        eventDetailFilterCursor = 0
+                        eventDetailPage = 0
                         eventTeleportFetch = null
                         eventInfoReply = null
                     } else {
@@ -19588,6 +19710,40 @@ class QuestVrActivity : Activity() {
                         )
                         eventSearchStatusError = false
                     }
+                    if (keyboardField == LoginFormField.EVENT_DETAIL_FILTER) {
+                        // DONE applies query (step 252):
+                        // trimmed, blank clears, page 0,
+                        // status counts against the open
+                        // detail's wrapped lines (0 OF 0
+                        // with no detail standing).
+                        eventDetailFilterQuery =
+                            eventDetailFilterApply(eventDetailFilterDraft)
+                        eventDetailPage = 0
+                        val detailHit = eventSearchDetailId?.let { id ->
+                            eventSearchResults.firstOrNull { it.eventId == id }
+                        }
+                        val wrapped = if (detailHit == null) {
+                            emptyList()
+                        } else {
+                            eventDetailLines(
+                                eventSearchDisplayName(detailHit.name),
+                                detailHit.date,
+                                regionConnect?.displayNames?.names?.get(detailHit.ownerId)
+                                    ?: "Resident",
+                                eventMaturityWord(detailHit.eventFlags),
+                                eventDetailMaxChars(
+                                    (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelWidth,
+                                    (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelHeight,
+                                ),
+                            )
+                        }
+                        eventSearchStatus = eventDetailFilterStatus(
+                            eventDetailFilterQuery,
+                            eventDetailFilter(wrapped, eventDetailFilterQuery).size,
+                            wrapped.size,
+                        )
+                        eventSearchStatusError = false
+                    }
                     if (keyboardField == LoginFormField.GROUP_SEARCH_FILTER) {
                         // DONE applies query (step 236):
                         // trimmed, blank clears, page 0,
@@ -20506,6 +20662,16 @@ class QuestVrActivity : Activity() {
                             result.cursor.coerceAtMost(noticePreviewFilterDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.EVENT_DETAIL_FILTER) {
+                        val result = applyKeyboardEdit(
+                            eventDetailFilterDraft, eventDetailFilterCursor, edit,
+                        ) ?: return
+                        eventDetailFilterDraft =
+                            result.text.take(EVENT_DETAIL_FILTER_MAX_LENGTH)
+                        eventDetailFilterCursor =
+                            result.cursor.coerceAtMost(eventDetailFilterDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.PROFILE_ABOUT_FILTER) {
                         val result = applyKeyboardEdit(
                             profileAboutFilterDraft, profileAboutFilterCursor, edit,
@@ -21271,6 +21437,10 @@ class QuestVrActivity : Activity() {
                 // too (M6 step 251): keyboard opens from
                 // the composer, never a form tap.
                 LoginFormField.NOTICE_PREVIEW_FILTER -> {}
+                // EVENT DETAIL FILTER unreachable here
+                // too (M6 step 252): keyboard opens from
+                // the event detail, never a form tap.
+                LoginFormField.EVENT_DETAIL_FILTER -> {}
                 // PROFILE ABOUT FILTER unreachable here
                 // too (M6 step 245): keyboard opens from
                 // the profile view, never a form tap.
@@ -24257,6 +24427,12 @@ class QuestVrActivity : Activity() {
                 val detailId = eventSearchDetailId
                 if (detailId != null && reply.results.none { it.eventId == detailId }) {
                     eventSearchDetailId = null
+                    // The detail query goes with the
+                    // detail (step 252).
+                    eventDetailFilterQuery = ""
+                    eventDetailFilterDraft = ""
+                    eventDetailFilterCursor = 0
+                    eventDetailPage = 0
                 }
                 // The grid's status note names the line when the
                 // reply carried one (M6 step 126); a bare
@@ -26130,6 +26306,11 @@ class QuestVrActivity : Activity() {
         eventSearchFilterQuery = ""
         eventSearchFilterDraft = ""
         eventSearchFilterCursor = 0
+        // M6 step 252 — the detail filter too.
+        eventDetailFilterQuery = ""
+        eventDetailFilterDraft = ""
+        eventDetailFilterCursor = 0
+        eventDetailPage = 0
         // M6 step 121 — the teleport ask goes with the view:
         // a standing fetch or a stashed reply can never fire
         // after the view closed.
@@ -26183,6 +26364,11 @@ class QuestVrActivity : Activity() {
         eventSearchFilterQuery = ""
         eventSearchFilterDraft = ""
         eventSearchFilterCursor = 0
+        // Fresh answer, no detail (step 252).
+        eventDetailFilterQuery = ""
+        eventDetailFilterDraft = ""
+        eventDetailFilterCursor = 0
+        eventDetailPage = 0
         eventSearchStatus = if (browse) EVENT_SEARCH_STATUS_BROWSING else EVENT_SEARCH_STATUS_SEARCHING
         eventSearchStatusError = false
     }

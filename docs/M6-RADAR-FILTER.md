@@ -82,7 +82,7 @@ exit 0, "M2 verify OK" (~37.3 min under heavy VM load),
 all eight PASS. UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
-Next: the radar pages and filters; next M6 piece is the
-next run's call, survey first. Still owed: first run on a
-Quest; the Asset Blacklist, per-account and persisted,
-only if Joe wants it.
+Next: the radar pages and filters. Step 234 followed
+with the place-search filter (docs/M6-PLACE-FILTER.md).
+Still owed: first run on a Quest; the Asset Blacklist,
+per-account and persisted, only if Joe wants it.

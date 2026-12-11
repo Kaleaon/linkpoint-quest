@@ -36,6 +36,14 @@ package app.linkpoint.quest.xr
  * the newest. No new wire rides this step: the lines are
  * already in the logs.
  *
+ * Step 240 (docs/M6-CHAT-LOG-FILTER.md) adds the nearby
+ * chat log's filter: [chatLogFilter] narrows the log's
+ * lines by their displayed text, the readers' shape
+ * (steps 238-239) — a fifty-line log pages eight lines
+ * at a time, and finding a line meant paging through all
+ * of it. The IM thread and group session views do not
+ * filter yet; they are the named follow-on.
+ *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
 
@@ -90,3 +98,83 @@ fun chatPageLabel(page: Int, pageCount: Int): String {
     val clamped = page.coerceIn(0, count - 1)
     return "PAGE ${clamped + 1}/$count"
 }
+
+/**
+ * The scrollback row's label (step 240): [chatPageLabel],
+ * with the filter's match count against the whole log —
+ * "(3/50) PAGE 1/1", even at zero matches — standing
+ * before it while a query stands, so a filtered log
+ * never reads as the whole log. The counts ride this
+ * label, not the title: the chat title row is full
+ * (GROUPS / OFFERS / SAVE / FRIENDS / IMS around the
+ * centred "CHAT"), where the row's label band is not.
+ */
+fun chatScrollbackLabel(
+    page: Int,
+    pageCount: Int,
+    filterQuery: String = "",
+    matchedCount: Int = 0,
+    totalCount: Int = 0,
+): String {
+    val matches = if (filterQuery.isNotBlank()) "($matchedCount/$totalCount) " else ""
+    return "$matches${chatPageLabel(page, pageCount)}"
+}
+
+/** The longest chat-log-filter query the keyboard takes (step 240 — docs/M6-CHAT-LOG-FILTER.md): the readers' cap. */
+const val CHAT_LOG_FILTER_MAX_LENGTH: Int = 63
+
+/**
+ * The log's lines narrowed to [query] (step 240): a
+ * blank query is the identity — the whole log, order
+ * untouched. Otherwise the query is trimmed and matched
+ * case-insensitively as a substring of each line's
+ * displayed text ([ChatLine.describe] — sender, kind
+ * word and text as the panel draws them), so a name or
+ * a word narrows to the lines carrying it. The sender's
+ * id is never a haystack. Order preserved, newest last
+ * as the log holds them, so the scrollback pages the
+ * matches newest-first exactly as it pages the log.
+ * Purely local: no wire, no re-fetch — a fifty-line log
+ * pages eight lines at a time, and this is how the
+ * wearer finds a line without paging through all of it.
+ */
+fun chatLogFilter(lines: List<ChatLine>, query: String): List<ChatLine> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return lines
+    return lines.filter { it.describe().contains(needle, ignoreCase = true) }
+}
+
+/** What a tap on the FILTER button means (step 240). */
+sealed interface ChatLogFilterTap {
+    /** No query stands — open the keyboard for one. */
+    object OpenKeyboard : ChatLogFilterTap
+    /** A query stands — the tap clears it, the arms' toggle shape: a lit FILTER tapped again stands down. */
+    object Clear : ChatLogFilterTap
+}
+
+/**
+ * One FILTER tap, gated (step 240): with no query
+ * standing the keyboard opens (draft blank); with one
+ * standing the tap clears it and the whole log returns.
+ * DONE on the keyboard with a blank draft clears the
+ * same way ([chatLogFilterApply]).
+ */
+fun chatLogFilterTap(query: String): ChatLogFilterTap =
+    if (query.isBlank()) ChatLogFilterTap.OpenKeyboard
+    else ChatLogFilterTap.Clear
+
+/**
+ * The query a keyboard DONE applies (step 240): the
+ * draft trimmed, capped at [CHAT_LOG_FILTER_MAX_LENGTH]
+ * — a blank draft applies blank, which is the clear.
+ */
+fun chatLogFilterApply(draft: String): String =
+    draft.trim().take(CHAT_LOG_FILTER_MAX_LENGTH)
+
+/**
+ * The status line when a filter applies (step 240) —
+ * the query and the match count against the whole log;
+ * a blank query (the clear) reads empty.
+ */
+fun chatLogFilterStatus(query: String, matched: Int, total: Int): String =
+    if (query.isBlank()) "" else "FILTER \"$query\": $matched OF $total"

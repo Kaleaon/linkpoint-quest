@@ -194,14 +194,20 @@ import app.linkpoint.quest.xr.playableParcelMedia
 import app.linkpoint.quest.xr.CaptureSettingsItem
 import app.linkpoint.quest.xr.CaptureSettingsLayout
 import app.linkpoint.quest.xr.CaptureSettingsState
+import app.linkpoint.quest.xr.CHAT_LOG_FILTER_MAX_LENGTH
 import app.linkpoint.quest.xr.ChatKind
 import app.linkpoint.quest.xr.ChatLine
+import app.linkpoint.quest.xr.ChatLogFilterTap
 import app.linkpoint.quest.xr.ChatPanelItem
 import app.linkpoint.quest.xr.ChatPanelLayout
 import app.linkpoint.quest.xr.ChatPanelState
 import app.linkpoint.quest.xr.ChatScrollbackItem
 import app.linkpoint.quest.xr.ChatSend
 import app.linkpoint.quest.xr.chatExportFileName
+import app.linkpoint.quest.xr.chatLogFilter
+import app.linkpoint.quest.xr.chatLogFilterApply
+import app.linkpoint.quest.xr.chatLogFilterStatus
+import app.linkpoint.quest.xr.chatLogFilterTap
 import app.linkpoint.quest.xr.chatPageCount
 import app.linkpoint.quest.xr.chatPageDown
 import app.linkpoint.quest.xr.chatPageRows
@@ -3172,6 +3178,19 @@ class QuestVrActivity : Activity() {
      * Loop-thread only, like the view flag above.
      */
     private var chatPage: Int = 0
+
+    /**
+     * The chat log filter query standing (step 240) —
+     * own query + draft + cursor on CHAT_LOG_FILTER,
+     * narrows the nearby log by displayed text, STANDS
+     * across sub-views (IMS / GROUPS / a profile visit)
+     * and as new lines arrive, cleared wherever the
+     * chat view closes, on every fresh open, and on a
+     * fresh login. [chatPage] pages the matches.
+     */
+    private var chatLogFilterQuery: String = ""
+    private var chatLogFilterDraft: String = ""
+    private var chatLogFilterCursor: Int = 0
 
     /**
      * The IM thread view's scrollback page (M6 step 157) —
@@ -7466,6 +7485,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.PEOPLE_SEARCH_FILTER -> peopleSearchFilterDraft
                     LoginFormField.NOTECARD_FILTER -> notecardFilterDraft
                     LoginFormField.SCRIPT_FILTER -> scriptFilterDraft
+                    LoginFormField.CHAT_LOG_FILTER -> chatLogFilterDraft
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteDraft
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameDraft
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerDraft
@@ -7541,6 +7561,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.PEOPLE_SEARCH_FILTER -> peopleSearchFilterCursor
                     LoginFormField.NOTECARD_FILTER -> notecardFilterCursor
                     LoginFormField.SCRIPT_FILTER -> scriptFilterCursor
+                    LoginFormField.CHAT_LOG_FILTER -> chatLogFilterCursor
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteCursor
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameCursor
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerCursor
@@ -10591,11 +10612,15 @@ class QuestVrActivity : Activity() {
             // The scrollback page rides the live log (M6 step
             // 156): a page that outlived its lines clamps to
             // the oldest page before the slice, the same guard
-            // the ledger's provider carries.
-            val pageCount = chatPageCount(chatLog.lines.size)
+            // the ledger's provider carries. Filtered (step
+            // 240), the matches are the list paged and the
+            // clamp writes back against them, so PREV / NEXT
+            // step from the page drawn as new lines arrive.
+            val matchedLines = chatLogFilter(chatLog.lines, chatLogFilterQuery)
+            val pageCount = chatPageCount(matchedLines.size)
             if (chatPage >= pageCount) chatPage = pageCount - 1
             val state = ChatPanelState(
-                lines = chatPageRows(chatLog.lines, chatPage),
+                lines = chatPageRows(matchedLines, chatPage),
                 draft = chatDraft,
                 cursor = chatCursor,
                 hover = hover,
@@ -10610,6 +10635,10 @@ class QuestVrActivity : Activity() {
                 page = chatPage,
                 pageCount = pageCount,
                 showScrollback = true,
+                showLogFilter = true,
+                filterQuery = chatLogFilterQuery,
+                matchedCount = matchedLines.size,
+                totalCount = chatLog.lines.size,
             )
             val cached = lastChatPixels
             if (cached != null && lastChatState == state) return cached
@@ -14787,6 +14816,11 @@ class QuestVrActivity : Activity() {
                     when (scroll) {
                         ChatScrollbackItem.PREV -> groupPage = chatPageUp(groupPage)
                         ChatScrollbackItem.NEXT -> groupPage = chatPageDown(groupPage, sessionLineCount)
+                        // FILTER is not offered in the
+                        // session view yet (step 240) —
+                        // scrollbackItemAt never returns
+                        // it without showFilter.
+                        ChatScrollbackItem.FILTER -> {}
                     }
                     return
                 }
@@ -15415,6 +15449,11 @@ class QuestVrActivity : Activity() {
                     when (scroll) {
                         ChatScrollbackItem.PREV -> imPage = chatPageUp(imPage)
                         ChatScrollbackItem.NEXT -> imPage = chatPageDown(imPage, threadLineCount)
+                        // FILTER is not offered in the
+                        // thread view yet (step 240) —
+                        // scrollbackItemAt never returns
+                        // it without showFilter.
+                        ChatScrollbackItem.FILTER -> {}
                     }
                     return
                 }
@@ -16745,10 +16784,38 @@ class QuestVrActivity : Activity() {
             // the log area, and the log is read, not
             // pressed). PREV goes one page newer, NEXT one
             // page older; either is a no-op past its end.
-            ChatPanelLayout.scrollbackItemAt(click.u, click.v, chatPageCount(chatLog.lines.size))?.let { scroll ->
+            ChatPanelLayout.scrollbackItemAt(
+                click.u, click.v,
+                chatPageCount(chatLogFilter(chatLog.lines, chatLogFilterQuery).size),
+                filterStanding = chatLogFilterQuery.isNotBlank(),
+                showFilter = true,
+            )?.let { scroll ->
                 when (scroll) {
                     ChatScrollbackItem.PREV -> chatPage = chatPageUp(chatPage)
-                    ChatScrollbackItem.NEXT -> chatPage = chatPageDown(chatPage, chatLog.lines.size)
+                    ChatScrollbackItem.NEXT -> chatPage = chatPageDown(
+                        chatPage,
+                        chatLogFilter(chatLog.lines, chatLogFilterQuery).size,
+                    )
+                    ChatScrollbackItem.FILTER -> {
+                        // FILTER (step 240): keyboard for a
+                        // query, or clear the standing one.
+                        when (chatLogFilterTap(chatLogFilterQuery)) {
+                            ChatLogFilterTap.OpenKeyboard -> {
+                                chatLogFilterDraft = ""
+                                chatLogFilterCursor = 0
+                                this.keyboardField = LoginFormField.CHAT_LOG_FILTER
+                                keyboard.reset()
+                                chatStatus = "TYPE TEXT"
+                                chatStatusError = false
+                            }
+                            ChatLogFilterTap.Clear -> {
+                                chatLogFilterQuery = ""
+                                chatPage = 0
+                                chatStatus = ""
+                                chatStatusError = false
+                            }
+                        }
+                    }
                 }
                 return
             }
@@ -16765,7 +16832,8 @@ class QuestVrActivity : Activity() {
             // own, so the tap always lands on the line the
             // wearer sees.
             val tappedLine = ChatPanelLayout.chatLineAt(
-                click.u, click.v, chatPageRows(chatLog.lines, chatPage),
+                click.u, click.v,
+                chatPageRows(chatLogFilter(chatLog.lines, chatLogFilterQuery), chatPage),
             )
             if (tappedLine != null) {
                 tappedLine.profileId?.let { openProfile(it) }
@@ -18103,6 +18171,21 @@ class QuestVrActivity : Activity() {
                         )
                         scriptStatusError = false
                     }
+                    if (keyboardField == LoginFormField.CHAT_LOG_FILTER) {
+                        // DONE applies query (step 240):
+                        // trimmed, blank clears, page 0
+                        // (the newest matches), status
+                        // counts against the whole log.
+                        chatLogFilterQuery =
+                            chatLogFilterApply(chatLogFilterDraft)
+                        chatPage = 0
+                        chatStatus = chatLogFilterStatus(
+                            chatLogFilterQuery,
+                            chatLogFilter(chatLog.lines, chatLogFilterQuery).size,
+                            chatLog.lines.size,
+                        )
+                        chatStatusError = false
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME ||
                         keyboardField == LoginFormField.AREA_SEARCH_OWNER ||
                         keyboardField == LoginFormField.AREA_SEARCH_DESCRIPTION
@@ -19031,6 +19114,16 @@ class QuestVrActivity : Activity() {
                             result.cursor.coerceAtMost(scriptFilterDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.CHAT_LOG_FILTER) {
+                        val result = applyKeyboardEdit(
+                            chatLogFilterDraft, chatLogFilterCursor, edit,
+                        ) ?: return
+                        chatLogFilterDraft =
+                            result.text.take(CHAT_LOG_FILTER_MAX_LENGTH)
+                        chatLogFilterCursor =
+                            result.cursor.coerceAtMost(chatLogFilterDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME) {
                         // The area-search-name draft is the same, on the
                         // AREA_SEARCH_NAME field (M6 step 143): the edit
@@ -19555,6 +19648,11 @@ class QuestVrActivity : Activity() {
                 // from the script reader, never a
                 // form tap.
                 LoginFormField.SCRIPT_FILTER -> {}
+                // CHAT LOG FILTER unreachable here
+                // too (M6 step 240): keyboard opens
+                // from the chat view's scrollback
+                // row, never a form tap.
+                LoginFormField.CHAT_LOG_FILTER -> {}
                 // AREA SEARCH NAME is unreachable here too — the same
                 // zero-rect discipline as CHAT (M6 step 143):
                 // the keyboard opens on it from the area search
@@ -28184,6 +28282,10 @@ class QuestVrActivity : Activity() {
         // login's log, not the log, so it resets with the
         // view — the next open starts on the newest page.
         chatPage = 0
+        // The chat log filter too (step 240).
+        chatLogFilterQuery = ""
+        chatLogFilterDraft = ""
+        chatLogFilterCursor = 0
         // The thread's and the session's pages go with it
         // too (M6 step 157): the same rule, against their
         // own logs — the next open starts on the newest page.
@@ -28830,6 +28932,11 @@ class QuestVrActivity : Activity() {
             // newest page, never the page the wearer left
             // behind on the last open.
             chatPage = 0
+            // The chat log filter too (step 240): a
+            // fresh open starts on the whole log.
+            chatLogFilterQuery = ""
+            chatLogFilterDraft = ""
+            chatLogFilterCursor = 0
             panelController?.show()
             runOnUiThread { renderStatus() }
         }
@@ -30676,6 +30783,10 @@ class QuestVrActivity : Activity() {
                         // conversation's history, and the view
                         // opens on its newest page.
                         chatPage = 0
+                        // The chat log filter too (step 240).
+                        chatLogFilterQuery = ""
+                        chatLogFilterDraft = ""
+                        chatLogFilterCursor = 0
                         // The thread's and the session's pages go
                         // with their logs too (M6 step 157): the
                         // same rule, against their own restored
@@ -31409,6 +31520,10 @@ class QuestVrActivity : Activity() {
                         // with the log, and the page clears with
                         // the view.
                         chatPage = 0
+                        // The chat log filter too (step 240).
+                        chatLogFilterQuery = ""
+                        chatLogFilterDraft = ""
+                        chatLogFilterCursor = 0
                         // The thread's and the session's pages go
                         // with the view too (M6 step 157): the
                         // same rule, against their own logs.

@@ -833,6 +833,17 @@ enum class LoginFormField {
      * from a form tap.
      */
     SCRIPT_FILTER,
+
+    /**
+     * The chat log filter (M6, step 240 —
+     * docs/M6-CHAT-LOG-FILTER.md) — the VR keyboard's
+     * field when it types the line-text query
+     * narrowing the nearby chat log. Same discipline
+     * as SCRIPT_FILTER: no form rect, opened from the
+     * chat view's scrollback row, never from a form
+     * tap. Distinct from CHAT, the composer's field.
+     */
+    CHAT_LOG_FILTER,
 }
 
 /** A hover in panel UV (u left → right, v top → bottom), or null when no hand hovers. */
@@ -1000,6 +1011,7 @@ object LoginFormLayout {
         LoginFormField.PEOPLE_SEARCH_FILTER -> "FILTER"
         LoginFormField.NOTECARD_FILTER -> "FILTER"
         LoginFormField.SCRIPT_FILTER -> "FILTER"
+        LoginFormField.CHAT_LOG_FILTER -> "FILTER"
     }
 
     /**
@@ -1069,6 +1081,7 @@ object LoginFormLayout {
                 it != LoginFormField.PEOPLE_SEARCH_FILTER &&
                 it != LoginFormField.NOTECARD_FILTER &&
                 it != LoginFormField.SCRIPT_FILTER &&
+                it != LoginFormField.CHAT_LOG_FILTER &&
                 it != LoginFormField.PAY_AMOUNT &&
                 it != LoginFormField.PAY_MEMO &&
                 it != LoginFormField.GROUP_PAY_AMOUNT &&
@@ -1396,6 +1409,11 @@ object LoginFormLayout {
         // keyboard opens on it from the
         // script reader, M6 step 239).
         LoginFormField.SCRIPT_FILTER -> PanelRect(0f, 0f, 0f, 0f)
+        // CHAT LOG FILTER has no form rect
+        // either — same discipline as CHAT (the
+        // keyboard opens on it from the chat
+        // view's scrollback row, M6 step 240).
+        LoginFormField.CHAT_LOG_FILTER -> PanelRect(0f, 0f, 0f, 0f)
     }
 
     /**

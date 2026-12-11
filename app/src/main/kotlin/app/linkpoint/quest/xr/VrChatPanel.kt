@@ -168,6 +168,15 @@ enum class ChatScrollbackItem {
     PREV,
     /** One page older — a no-op on the oldest page. */
     NEXT,
+    /**
+     * FILTER — narrows the nearby chat log by displayed
+     * text (M6 step 240 — docs/M6-CHAT-LOG-FILTER.md).
+     * Only the chat view offers it so far; the IM thread
+     * and group session views share this row without it
+     * (the named follow-on), so the hit is gated on the
+     * caller saying the view filters.
+     */
+    FILTER,
 }
 
 /**
@@ -294,21 +303,49 @@ object ChatPanelLayout {
      * PREV, right-aligned with the TELEPORT button.
      */
     val scrollNextButton = PanelRect(0.7188f, 0.5313f, 0.2344f, 0.0547f)
+    /**
+     * FILTER — the scrollback row's centre-left button
+     * (M6 step 240): narrows the nearby chat log by
+     * displayed text. The row's centre band between PREV
+     * (ends x 288 at 1024 wide) and NEXT (starts x 736)
+     * held only the centred page label, so FILTER takes
+     * its left half (x 296..504, 8 px clear of PREV) and
+     * the label centres in the right half (x 512..728,
+     * 8 px clear of NEXT) — "(3/50) PAGE 1/1" at line
+     * type is 180 px in a 216 px band. Same y/h as PREV
+     * and NEXT. It draws only in a view that filters
+     * ([ChatPanelState.showLogFilter]); the IM thread
+     * and group session views keep the label centred.
+     */
+    val scrollFilterButton = PanelRect(0.2891f, 0.5313f, 0.2031f, 0.0547f)
 
     /**
      * The scrollback paging hit at a click's UV, or null —
      * the row draws only while the log spans more than one
      * page ([pageCount] > 1), so a one-page log reads the
-     * band as the log (read, not pressed). A non-finite UV
-     * is no hit, never a crash. Checked before [itemAt]:
-     * the band sits inside the log area, which [itemAt]
-     * would otherwise read as LOG.
+     * band as the log (read, not pressed). Step 240: a
+     * standing filter keeps the row drawn even when the
+     * matches fit one page ([filterStanding]) — otherwise
+     * the lit FILTER that clears it would vanish exactly
+     * when it narrowed the log to a page. [showFilter]
+     * says the view offers FILTER at all (the chat view;
+     * not yet the IM thread or group session views). A
+     * non-finite UV is no hit, never a crash. Checked
+     * before [itemAt]: the band sits inside the log area,
+     * which [itemAt] would otherwise read as LOG.
      */
-    fun scrollbackItemAt(u: Float, v: Float, pageCount: Int): ChatScrollbackItem? {
+    fun scrollbackItemAt(
+        u: Float,
+        v: Float,
+        pageCount: Int,
+        filterStanding: Boolean = false,
+        showFilter: Boolean = false,
+    ): ChatScrollbackItem? {
         if (!u.isFinite() || !v.isFinite()) return null
-        if (pageCount <= 1) return null
+        if (pageCount <= 1 && !filterStanding) return null
         if (scrollPrevButton.contains(u, v)) return ChatScrollbackItem.PREV
         if (scrollNextButton.contains(u, v)) return ChatScrollbackItem.NEXT
+        if (showFilter && scrollFilterButton.contains(u, v)) return ChatScrollbackItem.FILTER
         return null
     }
 
@@ -414,6 +451,22 @@ data class ChatPanelState(
     val page: Int = 0,
     val pageCount: Int = 1,
     val showScrollback: Boolean = false,
+    /**
+     * The chat log filter (M6 step 240): [showLogFilter]
+     * says this view offers FILTER in the scrollback row
+     * (the nearby chat view; the IM thread and group
+     * session views leave it false — the named
+     * follow-on). [filterQuery] is the query standing —
+     * blank is no filter, FILTER unlit; non-blank, the
+     * row draws even at one page of matches, FILTER
+     * draws lit, and the row's label counts
+     * [matchedCount] against [totalCount]. [lines] /
+     * [page] / [pageCount] are already the matches'.
+     */
+    val showLogFilter: Boolean = false,
+    val filterQuery: String = "",
+    val matchedCount: Int = 0,
+    val totalCount: Int = 0,
 )
 
 /** The log lines this view shows — the newest [CHAT_PANEL_VISIBLE_LINES], oldest first. */
@@ -928,8 +981,14 @@ fun renderChatPanelPixels(
     )
     val linePitch = pxScale(14, height) * 2
     if (state.lines.isEmpty()) {
+        // Filtered to nothing (step 240) reads NO
+        // MATCHES, never NO CHAT YET — the log holds
+        // lines, the query just names none of them.
+        val emptyLabel =
+            if (state.filterQuery.isNotBlank() && state.totalCount > 0) "NO MATCHES"
+            else "NO CHAT YET"
         drawTextCentred(
-            pixels, width, height, "NO CHAT YET", lineScale,
+            pixels, width, height, emptyLabel, lineScale,
             lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
         )
     } else {
@@ -953,8 +1012,13 @@ fun renderChatPanelPixels(
     // the centred label names the page, 1-based, so the
     // wearer always knows where in the log they are. The
     // row is drawn, never hit-tested, here — the layout's
-    // scrollbackItemAt owns the hits.
-    if (state.showScrollback && state.pageCount > 1) {
+    // scrollbackItemAt owns the hits. Step 240: a standing
+    // filter keeps the row drawn at one page of matches,
+    // FILTER lit in the centre band's left half and the
+    // label — counts and page — centred in its right
+    // half; a view that does not filter keeps the label
+    // centred in the whole band, exactly as before.
+    if (state.showScrollback && (state.pageCount > 1 || state.filterQuery.isNotBlank())) {
         val page = state.page.coerceIn(0, state.pageCount - 1)
         val (pvx, pvy, pvw, pvh) = intArrayOf(
             (ChatPanelLayout.scrollPrevButton.x * width).toInt(),
@@ -994,10 +1058,41 @@ fun renderChatPanelPixels(
         val nextY = nvy + (nvh - 7 * lineScale) / 2
         drawTextCentred(pixels, width, height, "NEXT", lineScale, nvx + nvw / 2, nextY, BUTTON_TEXT)
 
+        if (state.showLogFilter) {
+            val (fvx, fvy, fvw, fvh) = intArrayOf(
+                (ChatPanelLayout.scrollFilterButton.x * width).toInt(),
+                (ChatPanelLayout.scrollFilterButton.y * height).toInt(),
+                (ChatPanelLayout.scrollFilterButton.w * width).toInt(),
+                (ChatPanelLayout.scrollFilterButton.h * height).toInt(),
+            )
+            val filterHovered = state.hover?.let { ChatPanelLayout.scrollFilterButton.contains(it.u, it.v) } ?: false
+            // Lit while a query stands (step 240), the
+            // other filters' rule.
+            val filterFill = when {
+                state.filterQuery.isNotBlank() -> BUTTON_FILL_HOVER
+                filterHovered -> BUTTON_FILL_HOVER
+                else -> BUTTON_FILL
+            }
+            fillRect(pixels, width, height, fvx, fvy, fvw, fvh, filterFill)
+            if (filterHovered) {
+                drawRectOutline(pixels, width, height, fvx, fvy, fvw, fvh, pxScale(2, height), HOVER_OUTLINE)
+            }
+            val filterY = fvy + (fvh - 7 * lineScale) / 2
+            drawTextCentred(pixels, width, height, "FILTER", lineScale, fvx + fvw / 2, filterY, BUTTON_TEXT)
+        }
+
         val labelY = pvy + (pvh - 7 * lineScale) / 2
+        // With FILTER in the band the label centres in
+        // the band's right half (x 512..728 at 1024
+        // wide); without it, centred as before.
+        val labelX = if (state.showLogFilter) (0.6055f * width).toInt() else width / 2
         drawTextCentred(
-            pixels, width, height, chatPageLabel(page, state.pageCount),
-            lineScale, width / 2, labelY, LABEL_TEXT,
+            pixels, width, height,
+            chatScrollbackLabel(
+                page, state.pageCount,
+                state.filterQuery, state.matchedCount, state.totalCount,
+            ),
+            lineScale, labelX, labelY, LABEL_TEXT,
         )
     }
 

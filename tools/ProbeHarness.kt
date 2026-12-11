@@ -414,9 +414,16 @@ import app.linkpoint.quest.xr.toggleFace
 import app.linkpoint.quest.xr.CHAT_LOG_STORE_CAP
 import app.linkpoint.quest.xr.CHAT_MAX_LINES
 import app.linkpoint.quest.xr.CHAT_PANEL_VISIBLE_LINES
+import app.linkpoint.quest.xr.CHAT_LOG_FILTER_MAX_LENGTH
 import app.linkpoint.quest.xr.ChatKind
 import app.linkpoint.quest.xr.ChatLine
+import app.linkpoint.quest.xr.ChatLogFilterTap
 import app.linkpoint.quest.xr.chatExportFileName
+import app.linkpoint.quest.xr.chatLogFilter
+import app.linkpoint.quest.xr.chatLogFilterApply
+import app.linkpoint.quest.xr.chatLogFilterStatus
+import app.linkpoint.quest.xr.chatLogFilterTap
+import app.linkpoint.quest.xr.chatScrollbackLabel
 import app.linkpoint.quest.xr.chatExportLines
 import app.linkpoint.quest.xr.formatChatLogExport
 import app.linkpoint.quest.xr.formatFriendLogExport
@@ -50459,6 +50466,146 @@ fun main(args: Array<String>) {
         )
         val unfiltered = renderScriptPanelPixels(
             ScriptPanelState(title = "Door", text = "state_entry"), 1024, 512,
+        )
+        !noMatch.contentEquals(unfilteredEmpty) &&
+            !match.contentEquals(unfiltered) &&
+            !match.contentEquals(noMatch)
+    }
+
+    // --- 294. M6, filter the nearby chat log by its
+    // displayed lines, step 240
+    // (docs/M6-CHAT-LOG-FILTER.md): a fifty-line log
+    // pages eight lines at a time, so finding a line
+    // meant paging through all of it. FILTER stands in
+    // the scrollback row's centre band left half, the
+    // label (counts + page) in its right half, the
+    // lines narrow locally by their displayed text, a
+    // standing filter keeps the row drawn at one page
+    // of matches, and the query stands across
+    // sub-views and new lines, clearing wherever the
+    // chat view closes, on open, and on fresh login.
+    // The IM thread and group session views do not
+    // filter yet — the named follow-on.
+    check("chat log filter matches the displayed line, blank is identity, order kept") {
+        val lines = listOf(
+            ChatLine("Pyn", "hello there", ChatKind.SAY, false),
+            ChatLine("Sen", "quiet now", ChatKind.WHISPER, false),
+            ChatLine("Pyn", "waves", ChatKind.EMOTE, false),
+            ChatLine("Door", "HELLO again", ChatKind.SHOUT, false),
+        )
+        chatLogFilter(lines, "") == lines &&
+            chatLogFilter(lines, "  ") == lines &&
+            chatLogFilter(lines, "pyn") == listOf(lines[0], lines[2]) &&
+            chatLogFilter(lines, " HELLO ") == listOf(lines[0], lines[3]) &&
+            chatLogFilter(lines, "(whisper)") == listOf(lines[1]) &&
+            chatLogFilter(lines, "nowhere").isEmpty()
+    }
+    check("chat log filter tap toggles, DONE trims and caps, status words") {
+        chatLogFilterTap("") == ChatLogFilterTap.OpenKeyboard &&
+            chatLogFilterTap("pyn") == ChatLogFilterTap.Clear &&
+            chatLogFilterApply("  pyn  ") == "pyn" &&
+            chatLogFilterApply("   ") == "" &&
+            chatLogFilterApply("x".repeat(80)).length == CHAT_LOG_FILTER_MAX_LENGTH &&
+            CHAT_LOG_FILTER_MAX_LENGTH == 63 &&
+            chatLogFilterStatus("pyn", 3, 50) == "FILTER \"pyn\": 3 OF 50" &&
+            chatLogFilterStatus("", 50, 50) == ""
+    }
+    check("FILTER in the scrollback band's left half, clear of PREV, NEXT and the label band") {
+        val filter = ChatPanelLayout.scrollFilterButton
+        val prev = ChatPanelLayout.scrollPrevButton
+        val next = ChatPanelLayout.scrollNextButton
+        filter == PanelRect(0.2891f, 0.5313f, 0.2031f, 0.0547f) &&
+            filter.y == prev.y && filter.h == prev.h &&
+            filter.y == next.y && filter.h == next.h &&
+            prev.x + prev.w < filter.x &&
+            filter.x + filter.w < next.x &&
+            // 8 px gaps at 1024 wide; the label band
+            // (x 512..728) sits between FILTER's end
+            // (504) and NEXT's start (736).
+            filter.x - (prev.x + prev.w) > 0.007f &&
+            0.5f - (filter.x + filter.w) > 0.007f &&
+            next.x - 0.7109f > 0.007f
+    }
+    check("scrollback hits: FILTER only where offered, row stands while a filter stands") {
+        val filter = ChatPanelLayout.scrollFilterButton
+        val fx = filter.x + filter.w / 2f
+        val fy = filter.y + filter.h / 2f
+        // Offered and paging: FILTER hits.
+        ChatPanelLayout.scrollbackItemAt(fx, fy, 6, showFilter = true) ==
+            ChatScrollbackItem.FILTER &&
+            // Not offered (IM / group views): no hit,
+            // the label band stays read, not pressed.
+            ChatPanelLayout.scrollbackItemAt(fx, fy, 6) == null &&
+            // One page of matches, query standing: the
+            // row (and its lit FILTER) still hits.
+            ChatPanelLayout.scrollbackItemAt(
+                fx, fy, 1, filterStanding = true, showFilter = true,
+            ) == ChatScrollbackItem.FILTER &&
+            ChatPanelLayout.scrollbackItemAt(
+                0.16f, fy, 1, filterStanding = true, showFilter = true,
+            ) == ChatScrollbackItem.PREV &&
+            // One page, no query: no row at all.
+            ChatPanelLayout.scrollbackItemAt(fx, fy, 1, showFilter = true) == null &&
+            ChatPanelLayout.scrollbackItemAt(Float.NaN, fy, 6, showFilter = true) == null
+    }
+    check("the chat log filter keyboard field is zero-rect and labelled FILTER") {
+        LoginFormLayout.rect(LoginFormField.CHAT_LOG_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.CHAT_LOG_FILTER !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.CHAT_LOG_FILTER) == "FILTER"
+    }
+    check("filtered chat log pages the matches newest-first, NEXT stops at the oldest match page") {
+        val lines = (1..20).map { i ->
+            ChatLine(
+                if (i % 2 == 0) "Pyn" else "Sen",
+                "line $i", ChatKind.SAY, false,
+            )
+        }
+        val matched = chatLogFilter(lines, "pyn")
+        matched.size == 10 &&
+            chatPageCount(matched.size) == 2 &&
+            chatPageRows(matched, 0).size == 8 &&
+            chatPageRows(matched, 0)[0].text == "line 6" &&
+            chatPageRows(matched, 0)[7].text == "line 20" &&
+            chatPageRows(matched, 1).map { it.text } == listOf("line 2", "line 4") &&
+            chatPageDown(0, matched.size) == 1 &&
+            chatPageDown(1, matched.size) == 1 &&
+            chatPageRows(matched, 99).map { it.text } == listOf("line 2", "line 4")
+    }
+    check("the scrollback label counts matches while filtered, plain page stands unfiltered") {
+        chatScrollbackLabel(0, 6) == "PAGE 1/6" &&
+            chatScrollbackLabel(1, 2, "pyn", 10, 50) == "(10/50) PAGE 2/2" &&
+            chatScrollbackLabel(0, 1, "nowhere", 0, 50) == "(0/50) PAGE 1/1" &&
+            ChatPanelState().filterQuery == "" &&
+            !ChatPanelState().showLogFilter
+    }
+    check("NO MATCHES draws in the log, FILTER lit, NO CHAT YET stands unfiltered") {
+        val lines = listOf(ChatLine("Pyn", "hello", ChatKind.SAY, false))
+        val noMatch = renderChatPanelPixels(
+            ChatPanelState(
+                lines = emptyList(), showScrollback = true,
+                showLogFilter = true, filterQuery = "nowhere",
+                matchedCount = 0, totalCount = 50,
+            ),
+            1024, 512,
+        )
+        val unfilteredEmpty = renderChatPanelPixels(
+            ChatPanelState(showScrollback = true, showLogFilter = true),
+            1024, 512,
+        )
+        val match = renderChatPanelPixels(
+            ChatPanelState(
+                lines = lines, showScrollback = true,
+                showLogFilter = true, filterQuery = "pyn",
+                matchedCount = 1, totalCount = 50,
+            ),
+            1024, 512,
+        )
+        val unfiltered = renderChatPanelPixels(
+            ChatPanelState(
+                lines = lines, showScrollback = true,
+                showLogFilter = true, pageCount = 2,
+            ),
+            1024, 512,
         )
         !noMatch.contentEquals(unfilteredEmpty) &&
             !match.contentEquals(unfiltered) &&

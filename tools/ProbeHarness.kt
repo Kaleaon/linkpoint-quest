@@ -568,12 +568,18 @@ import app.linkpoint.quest.xr.notecardPageUp
 import app.linkpoint.quest.xr.notecardTitle
 import app.linkpoint.quest.xr.renderNotecardPanelPixels
 import app.linkpoint.quest.xr.SCRIPT_ASSET_TYPE
+import app.linkpoint.quest.xr.SCRIPT_FILTER_MAX_LENGTH
 import app.linkpoint.quest.xr.SCRIPT_PAGE_LINES
+import app.linkpoint.quest.xr.ScriptFilterTap
 import app.linkpoint.quest.xr.ScriptPanelHit
 import app.linkpoint.quest.xr.ScriptPanelLayout
 import app.linkpoint.quest.xr.ScriptPanelState
 import app.linkpoint.quest.xr.isScriptItem
 import app.linkpoint.quest.xr.renderScriptPanelPixels
+import app.linkpoint.quest.xr.scriptFilter
+import app.linkpoint.quest.xr.scriptFilterApply
+import app.linkpoint.quest.xr.scriptFilterStatus
+import app.linkpoint.quest.xr.scriptFilterTap
 import app.linkpoint.quest.xr.scriptLines
 import app.linkpoint.quest.xr.scriptMaxChars
 import app.linkpoint.quest.xr.scriptPageCount
@@ -44596,9 +44602,11 @@ fun main(args: Array<String>) {
             ),
             1024, 512,
         )
-        // The badge band: y 0.66 * 512 = 337, 7 * labelScale 14.
-        formCount(pixels, 1024, 48, 337, 927, 14, 235, 240, 245) > 0 &&
-            formCount(pixels, 1024, 48, 337, 927, 14, 203, 213, 225) == 0
+        // The badge gap (step 239 moved it above the
+        // run band, where FILTER now stands):
+        // y 0.60 * 512 = 307, 7 * labelScale 14.
+        formCount(pixels, 1024, 48, 307, 927, 14, 235, 240, 245) > 0 &&
+            formCount(pixels, 1024, 48, 307, 927, 14, 203, 213, 225) == 0
     }
     check("the reader draws the badge dim while the script is stopped") {
         val pixels = renderScriptPanelPixels(
@@ -44608,16 +44616,16 @@ fun main(args: Array<String>) {
             ),
             1024, 512,
         )
-        formCount(pixels, 1024, 48, 337, 927, 14, 203, 213, 225) > 0 &&
-            formCount(pixels, 1024, 48, 337, 927, 14, 235, 240, 245) == 0
+        formCount(pixels, 1024, 48, 307, 927, 14, 203, 213, 225) > 0 &&
+            formCount(pixels, 1024, 48, 307, 927, 14, 235, 240, 245) == 0
     }
     check("the reader draws no badge while no answer stands") {
         val pixels = renderScriptPanelPixels(
             ScriptPanelState(title = "Greeter", text = "default"),
             1024, 512,
         )
-        formCount(pixels, 1024, 48, 337, 927, 14, 235, 240, 245) == 0 &&
-            formCount(pixels, 1024, 48, 337, 927, 14, 203, 213, 225) == 0
+        formCount(pixels, 1024, 48, 307, 927, 14, 235, 240, 245) == 0 &&
+            formCount(pixels, 1024, 48, 307, 927, 14, 203, 213, 225) == 0
     }
     check("the badge draws on a failed fetch too — the running answer is independent of the source") {
         val pixels = renderScriptPanelPixels(
@@ -44627,7 +44635,7 @@ fun main(args: Array<String>) {
             ),
             1024, 512,
         )
-        formCount(pixels, 1024, 48, 337, 927, 14, 235, 240, 245) > 0
+        formCount(pixels, 1024, 48, 307, 927, 14, 235, 240, 245) > 0
     }
 
     // --- 245. M6, start / stop a script from the reader,
@@ -50333,6 +50341,124 @@ fun main(args: Array<String>) {
         )
         val unfiltered = renderNotecardPanelPixels(
             NotecardPanelState(title = "Rules", text = "club rules"), 1024, 512,
+        )
+        !noMatch.contentEquals(unfilteredEmpty) &&
+            !match.contentEquals(unfiltered) &&
+            !match.contentEquals(noMatch)
+    }
+
+
+    // --- 293. M6, filter the script reader by its
+    // displayed wrapped lines, step 239
+    // (docs/M6-SCRIPT-FILTER.md): a long script pages
+    // nine lines at a time, so finding a line meant
+    // paging through all of it. FILTER stands centred
+    // in the run band between RESET and START/STOP,
+    // the badge moved up into the gap above the band,
+    // the wrapped lines narrow locally by their
+    // displayed text, the query stands while the fetch
+    // is out, and clears wherever the reader closes
+    // and on every open.
+    check("script filter matches the displayed wrapped line, blank is identity, order kept") {
+        val lines = listOf(
+            "default",
+            "    state_entry()",
+            "    {",
+            "        llSay(0, \"hi\");",
+            "    }",
+            "}",
+        )
+        scriptFilter(lines, "") == lines &&
+            scriptFilter(lines, "  ") == lines &&
+            scriptFilter(lines, "state") == listOf(lines[1]) &&
+            scriptFilter(lines, " LLSAY ") == listOf(lines[3]) &&
+            scriptFilter(lines, "}").size == 2 &&
+            scriptFilter(lines, "nowhere").isEmpty()
+    }
+    check("a phrase split across a wrap does not match, the displayed line is the haystack") {
+        val wrapped = scriptLines("alpha beta gamma delta", 11)
+        wrapped == listOf("alpha beta", "gamma delta") &&
+            scriptFilter(wrapped, "beta gamma").isEmpty() &&
+            scriptFilter(wrapped, "beta") == listOf("alpha beta")
+    }
+    check("script filter tap toggles, DONE trims and caps, status words") {
+        scriptFilterTap("") == ScriptFilterTap.OpenKeyboard &&
+            scriptFilterTap("state") == ScriptFilterTap.Clear &&
+            scriptFilterApply("  state  ") == "state" &&
+            scriptFilterApply("   ") == "" &&
+            scriptFilterApply("x".repeat(80)).length == SCRIPT_FILTER_MAX_LENGTH &&
+            SCRIPT_FILTER_MAX_LENGTH == 63 &&
+            scriptFilterStatus("state", 2, 40) == "FILTER \"state\": 2 OF 40" &&
+            scriptFilterStatus("", 40, 40) == ""
+    }
+    check("FILTER centred in the run band, clear of RESET, toggle and badge") {
+        val filter = ScriptPanelLayout.filterButton
+        val reset = ScriptPanelLayout.runResetButton
+        val toggle = ScriptPanelLayout.runToggleButton
+        val running = ScriptRunStatus(UUID(0, 1), UUID(0, 2), true, false)
+        filter == PanelRect(0.2891f, 0.6406f, 0.4219f, 0.0625f) &&
+            filter.y == reset.y && filter.h == reset.h &&
+            filter.y == toggle.y && filter.h == toggle.h &&
+            reset.x + reset.w < filter.x &&
+            filter.x + filter.w < toggle.x &&
+            // 8 px gaps at 1024 wide, badge line
+            // (y 0.60, 14 px at 512) clear above the
+            // band and below the last row (y 300).
+            filter.x - (reset.x + reset.w) > 0.007f &&
+            toggle.x - (filter.x + filter.w) > 0.007f &&
+            0.60f > 300f / 512f &&
+            0.60f + 14f / 512f < filter.y &&
+            ScriptPanelLayout.hitAt(0.5f, 0.6719f) == ScriptPanelHit.Filter &&
+            ScriptPanelLayout.hitAt(0.5f, 0.6719f, running, true) == ScriptPanelHit.Filter &&
+            ScriptPanelLayout.hitAt(0.16f, 0.6719f, running, true) == ScriptPanelHit.RunReset &&
+            ScriptPanelLayout.hitAt(0.84f, 0.6719f, running, true) == ScriptPanelHit.RunToggle &&
+            ScriptPanelLayout.hitAt(0.16f, 0.6719f, null, false) == null &&
+            ScriptPanelLayout.hitAt(0.84f, 0.6719f, null, false) == null &&
+            ScriptPanelLayout.hitAt(0.5f, 0.61f, running, true) == null &&
+            ScriptPanelLayout.hitAt(0.16f, 0.81f) == ScriptPanelHit.Prev &&
+            ScriptPanelLayout.hitAt(0.5f, 0.81f) == ScriptPanelHit.Back &&
+            ScriptPanelLayout.hitAt(0.84f, 0.81f) == ScriptPanelHit.Next
+    }
+    check("the script filter keyboard field is zero-rect and labelled FILTER") {
+        LoginFormLayout.rect(LoginFormField.SCRIPT_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.SCRIPT_FILTER !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.SCRIPT_FILTER) == "FILTER"
+    }
+    check("filtered lines page the matches, NEXT stops at the last match page") {
+        val lines = (1..20).map { if (it % 2 == 1) "state line $it" else "other line $it" }
+        val matched = scriptFilter(lines, "state")
+        matched.size == 10 &&
+            scriptPageCount(matched.size) == 2 &&
+            scriptPageRows(matched, 0).size == 9 &&
+            scriptPageRows(matched, 0)[0] == "state line 1" &&
+            scriptPageRows(matched, 0)[8] == "state line 17" &&
+            scriptPageRows(matched, 1) == listOf("state line 19") &&
+            scriptPageDown(0, matched.size) == 1 &&
+            scriptPageDown(1, matched.size) == 1 &&
+            scriptPageRows(matched, 99) == listOf("state line 19")
+    }
+    check("the filtered script title counts matches, unfiltered shape stands") {
+        scriptTitle("Door", 0, 1) == "Door" &&
+            scriptTitle("Door", 1, 3) == "Door (2/3)" &&
+            scriptTitle("Door", 0, 1, "state", 2, 40) == "Door (2/40)" &&
+            scriptTitle("Door", 1, 2, "state", 10, 40) == "Door (10/40) (2/2)" &&
+            scriptTitle("Door", 0, 1, "nowhere", 0, 40) == "Door (0/40)" &&
+            ScriptPanelState().filterQuery == ""
+    }
+    check("NO MATCHES draws in the lines, FILTER lit, EMPTY SCRIPT stands unfiltered") {
+        val noMatch = renderScriptPanelPixels(
+            ScriptPanelState(title = "Door", text = "state_entry", filterQuery = "nowhere"),
+            1024, 512,
+        )
+        val unfilteredEmpty = renderScriptPanelPixels(
+            ScriptPanelState(title = "Door", text = ""), 1024, 512,
+        )
+        val match = renderScriptPanelPixels(
+            ScriptPanelState(title = "Door", text = "state_entry", filterQuery = "state"),
+            1024, 512,
+        )
+        val unfiltered = renderScriptPanelPixels(
+            ScriptPanelState(title = "Door", text = "state_entry"), 1024, 512,
         )
         !noMatch.contentEquals(unfilteredEmpty) &&
             !match.contentEquals(unfiltered) &&

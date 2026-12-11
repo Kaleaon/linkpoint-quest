@@ -39,8 +39,10 @@ import kotlin.math.max
  * Step 190 (docs/M6-SCRIPT-RUNNING.md) adds the badge: a
  * script opened from an object's contents carries the
  * grid's running answer for it, and the panel draws it as
- * one centred line in the empty band between the text rows
- * and the footer — the sit view's hint band — bright while
+ * one centred line between the text rows and the run
+ * band — since step 239 the clear gap above the band
+ * (rows end y 300, band starts y 328 at 512), so the
+ * badge never shares the band with FILTER — bright while
  * the script runs, dim while it is stopped. A script from
  * our inventory carries no object, so no answer is ever
  * asked for and no badge draws: unknown is never shown as
@@ -48,11 +50,11 @@ import kotlin.math.max
  * does nothing, the text's rule.
  *
  * Step 191 (docs/M6-SCRIPT-TOGGLE.md) adds the toggle:
- * the START / STOP button beside the badge, in the same
- * band, riding the same answer — the editor chunk's first
- * piece. It draws only once the grid has answered; with
- * no answer there is no button to tap, never a guess at
- * which way to flip.
+ * the START / STOP button at the right end of the band
+ * below the badge, riding the same answer — the editor
+ * chunk's first piece. It draws only once the grid has
+ * answered; with no answer there is no button to tap,
+ * never a guess at which way to flip.
  *
  * Step 192 (docs/M6-SCRIPT-RESET.md) adds the reset:
  * the RESET button at the left end of the same band,
@@ -60,6 +62,13 @@ import kotlin.math.max
  * second piece. It draws as soon as the script's object
  * stands, before the running answer lands: a reset needs
  * no known state, so there is nothing to guess at.
+ *
+ * Step 239 (docs/M6-SCRIPT-FILTER.md) adds the filter:
+ * FILTER centred in the same band between RESET and the
+ * toggle, narrowing the wrapped lines by their displayed
+ * text, the notecard filter's shape (step 238) — and
+ * the badge moved up into the gap above the band, so
+ * badge, FILTER and the run buttons never overlap.
  *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
@@ -96,6 +105,8 @@ data class ScriptPanelState(
     val statusError: Boolean = false,
     val runStatus: ScriptRunStatus? = null,
     val hasObject: Boolean = false,
+    /** The standing filter query (step 239) — blank is no filter; lit FILTER while it stands. The renderer derives the match counts from the wrap it owns. */
+    val filterQuery: String = "",
 )
 
 /** One hit of the script reader — PREV, NEXT, BACK, the run toggle, or the reset. The text itself is never a hit. */
@@ -122,6 +133,8 @@ sealed interface ScriptPanelHit {
      * lands too.
      */
     object RunReset : ScriptPanelHit
+    /** FILTER — keyboard for a line-text query, or clear the standing one (step 239). */
+    object Filter : ScriptPanelHit
 }
 
 /**
@@ -150,22 +163,34 @@ object ScriptPanelLayout {
     val nextButton = PanelRect(0.7188f, 0.7656f, 0.2344f, 0.0859f)
     /**
      * The run toggle — START / STOP (M6 step 191): the
-     * NEXT rect's width, in the badge band at the right
-     * end (y 0.6406, 32 px at 512) — clear of the centred
-     * badge line beside it, of the last text row above it,
-     * and of the footer below it.
+     * NEXT rect's width, in the run band at the right
+     * end (y 0.6406, 32 px at 512) — clear of FILTER
+     * beside it (step 239), of the badge line above the
+     * band, of the last text row, and of the footer
+     * below it.
      */
     val runToggleButton = PanelRect(0.7188f, 0.6406f, 0.2344f, 0.0625f)
     /**
      * The reset — RESET (M6 step 192): the PREV rect's
-     * width, in the badge band at the left end (y 0.6406,
+     * width, in the run band at the left end (y 0.6406,
      * 32 px at 512), mirroring the toggle at the right —
-     * clear of the centred badge line beside it (the
-     * longest badge, "STOPPED (MONO)", spans u 0.418..
-     * 0.582 at 1024 wide), of the last text row above it,
-     * and of the footer below it.
+     * clear of FILTER beside it (step 239), of the badge
+     * line above the band, of the last text row, and of
+     * the footer below it.
      */
     val runResetButton = PanelRect(0.0469f, 0.6406f, 0.2344f, 0.0625f)
+    /**
+     * FILTER — the reader's filter (step 239), centred
+     * in the run band between RESET (ending x 288 at
+     * 1024) and the toggle (starting x 736), 8 px gaps
+     * each side, same y/h as the run buttons. The badge
+     * text moved up into the clear gap between the last
+     * text row (ending y 300 at 512) and the band
+     * (starting y 328), so badge and FILTER never
+     * overlap — the band's centre was the badge's, and
+     * the gap above holds its one line exactly.
+     */
+    val filterButton = PanelRect(0.2891f, 0.6406f, 0.4219f, 0.0625f)
 
     /**
      * The reader hit at a click's UV, or null when the click
@@ -186,6 +211,7 @@ object ScriptPanelLayout {
         if (nextButton.contains(u, v)) return ScriptPanelHit.Next
         if (runStatus != null && runToggleButton.contains(u, v)) return ScriptPanelHit.RunToggle
         if (hasObject && runResetButton.contains(u, v)) return ScriptPanelHit.RunReset
+        if (filterButton.contains(u, v)) return ScriptPanelHit.Filter
         return null
     }
 }
@@ -238,14 +264,22 @@ fun renderScriptPanelPixels(
     val linePitch = pxScale(14, height) * 2
     val maxChars = scriptMaxChars(width, height)
     val wrapped = state.text?.let { scriptLines(it, maxChars) } ?: emptyList()
-    val pageCount = scriptPageCount(wrapped.size)
-    val rows = scriptPageRows(wrapped, state.page)
+    // Filtered (step 239), the page count, the rows and
+    // the title counts slice the matches; the wrap the
+    // renderer owns is the haystack, so the counts can
+    // never drift from the lines drawn.
+    val matched = scriptFilter(wrapped, state.filterQuery)
+    val pageCount = scriptPageCount(matched.size)
+    val rows = scriptPageRows(matched, state.page)
 
     // Title, centred — the script's name, with the page
     // when there is more than one, clipped to the panel
     // like the status line, so a long name never draws
     // off the panel's edge.
-    val title = scriptTitle(state.title, state.page, pageCount)
+    val title = scriptTitle(
+        state.title, state.page, pageCount,
+        state.filterQuery, matched.size, wrapped.size,
+    )
     val maxTitleChars = max(1, width / (6 * titleScale))
     drawTextCentred(
         pixels, width, height, title.take(maxTitleChars), titleScale,
@@ -271,8 +305,17 @@ fun renderScriptPanelPixels(
             )
         }
         rows.isEmpty() -> {
+            // An empty match reads NO MATCHES (step
+            // 239), never the script's EMPTY SCRIPT:
+            // the script has lines, the filter
+            // narrowed them to nothing.
+            val empty = if (state.filterQuery.isNotBlank() && wrapped.isNotEmpty()) {
+                "NO MATCHES"
+            } else {
+                "EMPTY SCRIPT"
+            }
             drawText(
-                pixels, width, height, "EMPTY SCRIPT", lineScale,
+                pixels, width, height, empty, lineScale,
                 lx, ly + (linePitch - 7 * lineScale) / 2, LABEL_TEXT,
             )
         }
@@ -288,21 +331,23 @@ fun renderScriptPanelPixels(
     }
 
     // The running-state badge (M6 step 190): one centred
-    // line in the empty band between the text rows and the
-    // footer — the sit view's hint band, clear of the last
-    // row above it and the footer below it — bright while
-    // the script runs, dim while it is stopped. It draws
-    // whatever the fetch state is: the running answer is
-    // independent of the source, so a script that failed to
-    // load still says whether it runs. No badge while no
-    // answer stands — the line is simply absent, never a
-    // guess. The badge line itself is never a hit — only
-    // the toggle button beside it is (M6 step 191).
+    // line in the clear gap between the last text row
+    // (ending y 300 at 512) and the run band (starting
+    // y 328) — moved up from the band's centre at step
+    // 239, where FILTER now stands, so badge and FILTER
+    // never overlap — bright while the script runs, dim
+    // while it is stopped. It draws whatever the fetch
+    // state is: the running answer is independent of the
+    // source, so a script that failed to load still says
+    // whether it runs. No badge while no answer stands —
+    // the line is simply absent, never a guess. The
+    // badge line itself is never a hit — only the
+    // buttons in the band below it are.
     val badge = scriptRunBadge(state.runStatus)
     if (badge != null) {
         drawTextCentred(
             pixels, width, height, badge, labelScale,
-            width / 2, (0.66f * height).toInt(),
+            width / 2, (0.60f * height).toInt(),
             if (state.runStatus?.running == true) VALUE_TEXT else LABEL_TEXT,
         )
     }
@@ -311,7 +356,7 @@ fun renderScriptPanelPixels(
     // draws dimmed ([BUTTON_FILL_BUSY], the offer view's
     // dimmed-button idiom); a hovered live button wears the
     // hover fill + outline.
-    fun drawFooterButton(rect: PanelRect, label: String, dimmed: Boolean) {
+    fun drawFooterButton(rect: PanelRect, label: String, dimmed: Boolean, lit: Boolean = false) {
         val (bx, by, bw, bh) = intArrayOf(
             (rect.x * width).toInt(),
             (rect.y * height).toInt(),
@@ -321,7 +366,7 @@ fun renderScriptPanelPixels(
         val hovered = !dimmed && state.hover?.let { rect.contains(it.u, it.v) } ?: false
         val fill = when {
             dimmed -> BUTTON_FILL_BUSY
-            hovered -> BUTTON_FILL_HOVER
+            hovered || lit -> BUTTON_FILL_HOVER
             else -> BUTTON_FILL
         }
         fillRect(pixels, width, height, bx, by, bw, bh, fill)
@@ -335,8 +380,18 @@ fun renderScriptPanelPixels(
     drawFooterButton(ScriptPanelLayout.backButton, "BACK", false)
     drawFooterButton(ScriptPanelLayout.nextButton, "NEXT", state.page >= pageCount - 1)
 
-    // The run toggle (M6 step 191): START / STOP beside
-    // the badge, in the same band — the footer's button
+    // FILTER centred in the run band (step 239), lit
+    // while a query stands — the hover fill held on,
+    // the other filters' idiom. It draws whatever the
+    // fetch state is: a filter typed while LOADING
+    // applies to the script when it lands.
+    drawFooterButton(
+        ScriptPanelLayout.filterButton, "FILTER", false,
+        lit = state.filterQuery.isNotBlank(),
+    )
+
+    // The run toggle (M6 step 191): START / STOP at the
+    // band's right end — the footer's button
     // shape, so it reads as a button, not as text. It
     // draws only once the grid has answered; with no
     // answer there is no button, never a guess at which way

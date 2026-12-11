@@ -51,6 +51,12 @@ import java.util.UUID
  * the running answer lands; the re-asked running answer
  * is the confirmation, never the send.
  *
+ * Step 239 (docs/M6-SCRIPT-FILTER.md) adds the filter:
+ * [scriptFilter] narrows the wrapped lines by their
+ * displayed text, the notecard filter's shape (step
+ * 238) — a long script pages nine lines at a time, and
+ * finding a line meant paging through all of it.
+ *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
 
@@ -204,8 +210,80 @@ fun scriptPageLabel(page: Int, pageCount: Int): String {
  * nearest real page, and a page count below one reads as
  * one.
  */
-fun scriptTitle(name: String, page: Int, pageCount: Int): String {
+fun scriptTitle(
+    name: String,
+    page: Int,
+    pageCount: Int,
+    filterQuery: String = "",
+    matchedCount: Int = 0,
+    listedCount: Int = 0,
+): String {
     val count = maxOf(1, pageCount)
     val clamped = page.coerceIn(0, count - 1)
-    return if (count > 1) "$name (${clamped + 1}/$count)" else name
+    // Filtered (step 239), the match count against the
+    // script's wrapped lines — "(3/40)", even at zero
+    // matches — stands before the page, so a filtered
+    // script never reads as the whole script.
+    val matches = if (filterQuery.isNotBlank()) " ($matchedCount/$listedCount)" else ""
+    val pagePart = if (count > 1) " (${clamped + 1}/$count)" else ""
+    return "$name$matches$pagePart"
 }
+
+/** The longest script-filter query the keyboard takes (step 239 — docs/M6-SCRIPT-FILTER.md): the notecard filter's cap. */
+const val SCRIPT_FILTER_MAX_LENGTH: Int = 63
+
+/**
+ * The wrapped lines narrowed to [query] (step 239): a
+ * blank query is the identity — the whole script, order
+ * untouched. Otherwise the query is trimmed and matched
+ * case-insensitively as a substring of each displayed
+ * wrapped line, so a word narrows to the lines carrying
+ * it. The haystack is the wrapped line the panel draws,
+ * not the script's logical line: a phrase split across
+ * a wrap boundary does not match, the displayed-row
+ * rule the other filters keep. Order preserved. Purely
+ * local: no wire, no re-fetch of the script — a long
+ * script pages nine lines at a time, and this is how
+ * the wearer finds a line without paging through all
+ * of it.
+ */
+fun scriptFilter(lines: List<String>, query: String): List<String> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return lines
+    return lines.filter { it.contains(needle, ignoreCase = true) }
+}
+
+/** What a tap on the FILTER button means (step 239). */
+sealed interface ScriptFilterTap {
+    /** No query stands — open the keyboard for one. */
+    object OpenKeyboard : ScriptFilterTap
+    /** A query stands — the tap clears it, the arms' toggle shape: a lit FILTER tapped again stands down. */
+    object Clear : ScriptFilterTap
+}
+
+/**
+ * One FILTER tap, gated (step 239): with no query
+ * standing the keyboard opens (draft blank); with one
+ * standing the tap clears it and the whole script
+ * returns. DONE on the keyboard with a blank draft
+ * clears the same way ([scriptFilterApply]).
+ */
+fun scriptFilterTap(query: String): ScriptFilterTap =
+    if (query.isBlank()) ScriptFilterTap.OpenKeyboard
+    else ScriptFilterTap.Clear
+
+/**
+ * The query a keyboard DONE applies (step 239): the
+ * draft trimmed, capped at [SCRIPT_FILTER_MAX_LENGTH]
+ * — a blank draft applies blank, which is the clear.
+ */
+fun scriptFilterApply(draft: String): String =
+    draft.trim().take(SCRIPT_FILTER_MAX_LENGTH)
+
+/**
+ * The status line when a filter applies (step 239) —
+ * the query and the match count against the script's
+ * wrapped lines; a blank query (the clear) reads empty.
+ */
+fun scriptFilterStatus(query: String, matched: Int, total: Int): String =
+    if (query.isBlank()) "" else "FILTER \"$query\": $matched OF $total"

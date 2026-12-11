@@ -369,11 +369,17 @@ import app.linkpoint.quest.xr.notecardPageDown
 import app.linkpoint.quest.xr.notecardPageRows
 import app.linkpoint.quest.xr.notecardPageUp
 import app.linkpoint.quest.xr.renderNotecardPanelPixels
+import app.linkpoint.quest.xr.SCRIPT_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.ScriptFilterTap
 import app.linkpoint.quest.xr.ScriptPanelHit
 import app.linkpoint.quest.xr.ScriptPanelLayout
 import app.linkpoint.quest.xr.ScriptPanelState
 import app.linkpoint.quest.xr.isScriptItem
 import app.linkpoint.quest.xr.renderScriptPanelPixels
+import app.linkpoint.quest.xr.scriptFilter
+import app.linkpoint.quest.xr.scriptFilterApply
+import app.linkpoint.quest.xr.scriptFilterStatus
+import app.linkpoint.quest.xr.scriptFilterTap
 import app.linkpoint.quest.xr.scriptLines
 import app.linkpoint.quest.xr.scriptMaxChars
 import app.linkpoint.quest.xr.scriptPageCount
@@ -4645,6 +4651,20 @@ class QuestVrActivity : Activity() {
     private var scriptStatusError: Boolean = false
 
     /**
+     * The script filter query standing (step 239) —
+     * own query + draft + cursor on SCRIPT_FILTER,
+     * narrows the script's wrapped lines by their
+     * displayed text, STANDS while the fetch is still
+     * out (a filter typed during LOADING applies to
+     * the script when it lands), cleared wherever the
+     * reader closes and on every fresh open.
+     * [scriptPage] pages the matches.
+     */
+    private var scriptFilterQuery: String = ""
+    private var scriptFilterDraft: String = ""
+    private var scriptFilterCursor: Int = 0
+
+    /**
      * The last script pixels rendered for the panel + the
      * state they were rendered from (M6 step 177) —
      * loop-thread only, the script half of the
@@ -7445,6 +7465,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.GROUP_SEARCH_FILTER -> groupSearchFilterDraft
                     LoginFormField.PEOPLE_SEARCH_FILTER -> peopleSearchFilterDraft
                     LoginFormField.NOTECARD_FILTER -> notecardFilterDraft
+                    LoginFormField.SCRIPT_FILTER -> scriptFilterDraft
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteDraft
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameDraft
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerDraft
@@ -7519,6 +7540,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.GROUP_SEARCH_FILTER -> groupSearchFilterCursor
                     LoginFormField.PEOPLE_SEARCH_FILTER -> peopleSearchFilterCursor
                     LoginFormField.NOTECARD_FILTER -> notecardFilterCursor
+                    LoginFormField.SCRIPT_FILTER -> scriptFilterCursor
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteCursor
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameCursor
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerCursor
@@ -9609,6 +9631,21 @@ class QuestVrActivity : Activity() {
             // view is open reads "COULD NOT LOAD" at once.
             // A blank name reads "SCRIPT", never a blank
             // title.
+            // Filtered (step 239), the page clamps
+            // against the live matches and the clamp
+            // writes back, so PREV / NEXT step from
+            // the page drawn — a filter typed while
+            // the fetch was out meets the script here.
+            val matchedLines = scriptText?.let {
+                scriptFilter(
+                    scriptLines(
+                        it,
+                        scriptMaxChars(panel.geometry.pixelWidth, panel.geometry.pixelHeight),
+                    ),
+                    scriptFilterQuery,
+                ).size
+            } ?: 0
+            scriptPage = scriptPage.coerceIn(0, scriptPageCount(matchedLines) - 1)
             val state = ScriptPanelState(
                 title = scriptItem?.name?.ifBlank { "Script" } ?: "SCRIPT",
                 text = scriptText,
@@ -9620,6 +9657,7 @@ class QuestVrActivity : Activity() {
                 statusError = scriptStatusError,
                 runStatus = scriptRunStatus,
                 hasObject = scriptResetAvailable(scriptObjectId),
+                filterQuery = scriptFilterQuery,
             )
             val cached = lastScriptPixels
             if (cached != null && lastScriptState == state) return cached
@@ -11932,8 +11970,9 @@ class QuestVrActivity : Activity() {
             // never counts lines the draw wraps differently.
             // A tap on the text itself is no hit, never a
             // page turn: the reader's hit test claims only
-            // the footer and the run toggle (M6 step 191)
-            // and the reset (M6 step 192).
+            // the footer, the run toggle (M6 step 191),
+            // the reset (M6 step 192) and FILTER (step
+            // 239, centred between them).
             when (val hit = ScriptPanelLayout.hitAt(click.u, click.v, scriptRunStatus, scriptResetAvailable(scriptObjectId))) {
                 null -> return
                 ScriptPanelHit.Prev -> {
@@ -11942,12 +11981,35 @@ class QuestVrActivity : Activity() {
                 ScriptPanelHit.Next -> {
                     val geometry = panelController?.geometry ?: VrPanelGeometry.DEFAULT
                     val total = scriptText?.let {
-                        scriptLines(
-                            it,
-                            scriptMaxChars(geometry.pixelWidth, geometry.pixelHeight),
+                        scriptFilter(
+                            scriptLines(
+                                it,
+                                scriptMaxChars(geometry.pixelWidth, geometry.pixelHeight),
+                            ),
+                            scriptFilterQuery,
                         ).size
                     } ?: 0
                     scriptPage = scriptPageDown(scriptPage, total)
+                }
+                ScriptPanelHit.Filter -> {
+                    // FILTER (step 239): keyboard for a
+                    // query, or clear the standing one.
+                    when (scriptFilterTap(scriptFilterQuery)) {
+                        ScriptFilterTap.OpenKeyboard -> {
+                            scriptFilterDraft = ""
+                            scriptFilterCursor = 0
+                            this.keyboardField = LoginFormField.SCRIPT_FILTER
+                            keyboard.reset()
+                            scriptStatus = "TYPE TEXT"
+                            scriptStatusError = false
+                        }
+                        ScriptFilterTap.Clear -> {
+                            scriptFilterQuery = ""
+                            scriptPage = 0
+                            scriptStatus = ""
+                            scriptStatusError = false
+                        }
+                    }
                 }
                 ScriptPanelHit.RunToggle -> {
                     toggleScriptRunning()
@@ -11966,6 +12028,10 @@ class QuestVrActivity : Activity() {
                     scriptPage = 0
                     scriptStatus = ""
                     scriptStatusError = false
+                    // M6 step 239 — the filter goes with the reader.
+                    scriptFilterQuery = ""
+                    scriptFilterDraft = ""
+                    scriptFilterCursor = 0
                 }
             }
             return
@@ -18015,6 +18081,28 @@ class QuestVrActivity : Activity() {
                         )
                         notecardStatusError = false
                     }
+                    if (keyboardField == LoginFormField.SCRIPT_FILTER) {
+                        // DONE applies query (step 239):
+                        // trimmed, blank clears, page 0,
+                        // status counts against the
+                        // script's wrapped lines.
+                        scriptFilterQuery =
+                            scriptFilterApply(scriptFilterDraft)
+                        scriptPage = 0
+                        val geometry = panelController?.geometry ?: VrPanelGeometry.DEFAULT
+                        val wrapped = scriptText?.let {
+                            scriptLines(
+                                it,
+                                scriptMaxChars(geometry.pixelWidth, geometry.pixelHeight),
+                            )
+                        } ?: emptyList()
+                        scriptStatus = scriptFilterStatus(
+                            scriptFilterQuery,
+                            scriptFilter(wrapped, scriptFilterQuery).size,
+                            wrapped.size,
+                        )
+                        scriptStatusError = false
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME ||
                         keyboardField == LoginFormField.AREA_SEARCH_OWNER ||
                         keyboardField == LoginFormField.AREA_SEARCH_DESCRIPTION
@@ -18933,6 +19021,16 @@ class QuestVrActivity : Activity() {
                             result.cursor.coerceAtMost(notecardFilterDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.SCRIPT_FILTER) {
+                        val result = applyKeyboardEdit(
+                            scriptFilterDraft, scriptFilterCursor, edit,
+                        ) ?: return
+                        scriptFilterDraft =
+                            result.text.take(SCRIPT_FILTER_MAX_LENGTH)
+                        scriptFilterCursor =
+                            result.cursor.coerceAtMost(scriptFilterDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME) {
                         // The area-search-name draft is the same, on the
                         // AREA_SEARCH_NAME field (M6 step 143): the edit
@@ -19452,6 +19550,11 @@ class QuestVrActivity : Activity() {
                 // from the notecard reader, never a
                 // form tap.
                 LoginFormField.NOTECARD_FILTER -> {}
+                // SCRIPT FILTER unreachable here
+                // too (M6 step 239): keyboard opens
+                // from the script reader, never a
+                // form tap.
+                LoginFormField.SCRIPT_FILTER -> {}
                 // AREA SEARCH NAME is unreachable here too — the same
                 // zero-rect discipline as CHAT (M6 step 143):
                 // the keyboard opens on it from the area search
@@ -25196,6 +25299,11 @@ class QuestVrActivity : Activity() {
         notecardFilterQuery = ""
         notecardFilterDraft = ""
         notecardFilterCursor = 0
+        // M6 step 239 — the script filter goes too: the
+        // notecard opener stands over the script reader.
+        scriptFilterQuery = ""
+        scriptFilterDraft = ""
+        scriptFilterCursor = 0
         val assetId = item.assetId
         if (assetId == null) {
             notecardLoading = false
@@ -25297,6 +25405,10 @@ class QuestVrActivity : Activity() {
         scriptPage = 0
         scriptStatus = ""
         scriptStatusError = false
+        // M6 step 239 — the filter goes with the reader.
+        scriptFilterQuery = ""
+        scriptFilterDraft = ""
+        scriptFilterCursor = 0
         val assetId = item.assetId
         if (assetId == null) {
             scriptLoading = false
@@ -25490,6 +25602,10 @@ class QuestVrActivity : Activity() {
         scriptPage = 0
         scriptStatus = ""
         scriptStatusError = false
+        // M6 step 239 — the filter goes with the reader.
+        scriptFilterQuery = ""
+        scriptFilterDraft = ""
+        scriptFilterCursor = 0
         // The snapshot preview closes with it too (M6,
         // step 187): the same shape, the same reason —
         // the texture's picture and the snapshot's
@@ -25579,6 +25695,10 @@ class QuestVrActivity : Activity() {
         scriptPage = 0
         scriptStatus = ""
         scriptStatusError = false
+        // M6 step 239 — the filter goes with the reader.
+        scriptFilterQuery = ""
+        scriptFilterDraft = ""
+        scriptFilterCursor = 0
         // The texture preview closes with it too (M6,
         // step 187): the same shape, the same reason —
         // the snapshot's picture and the texture's
@@ -28404,6 +28524,10 @@ class QuestVrActivity : Activity() {
         scriptPage = 0
         scriptStatus = ""
         scriptStatusError = false
+        // M6 step 239 — the filter goes with the reader.
+        scriptFilterQuery = ""
+        scriptFilterDraft = ""
+        scriptFilterCursor = 0
         // The texture preview goes with it too (M6, step
         // 180) — the notecard reader's rule, the same
         // shape: a sub-view of the inventory view, closing
@@ -31046,6 +31170,10 @@ class QuestVrActivity : Activity() {
                         scriptPage = 0
                         scriptStatus = ""
                         scriptStatusError = false
+                        // M6 step 239 — the filter goes with the reader.
+                        scriptFilterQuery = ""
+                        scriptFilterDraft = ""
+                        scriptFilterCursor = 0
                         // The texture preview goes with it (M6,
                         // step 180): the picture belongs to the old
                         // login's inventory — a fresh login starts

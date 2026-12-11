@@ -822,6 +822,17 @@ enum class LoginFormField {
      * from a form tap.
      */
     NOTECARD_FILTER,
+
+    /**
+     * The script filter (M6, step 239 —
+     * docs/M6-SCRIPT-FILTER.md) — the VR keyboard's
+     * field when it types the line-text query
+     * narrowing the script reader's wrapped lines.
+     * Same discipline as NOTECARD_FILTER: no form
+     * rect, opened from the script reader, never
+     * from a form tap.
+     */
+    SCRIPT_FILTER,
 }
 
 /** A hover in panel UV (u left → right, v top → bottom), or null when no hand hovers. */
@@ -988,6 +999,7 @@ object LoginFormLayout {
         LoginFormField.GROUP_SEARCH_FILTER -> "FILTER"
         LoginFormField.PEOPLE_SEARCH_FILTER -> "FILTER"
         LoginFormField.NOTECARD_FILTER -> "FILTER"
+        LoginFormField.SCRIPT_FILTER -> "FILTER"
     }
 
     /**
@@ -1056,6 +1068,7 @@ object LoginFormLayout {
                 it != LoginFormField.GROUP_SEARCH_FILTER &&
                 it != LoginFormField.PEOPLE_SEARCH_FILTER &&
                 it != LoginFormField.NOTECARD_FILTER &&
+                it != LoginFormField.SCRIPT_FILTER &&
                 it != LoginFormField.PAY_AMOUNT &&
                 it != LoginFormField.PAY_MEMO &&
                 it != LoginFormField.GROUP_PAY_AMOUNT &&
@@ -1378,6 +1391,11 @@ object LoginFormLayout {
         // keyboard opens on it from the
         // notecard reader, M6 step 238).
         LoginFormField.NOTECARD_FILTER -> PanelRect(0f, 0f, 0f, 0f)
+        // SCRIPT FILTER has no form rect
+        // either — same discipline as CHAT (the
+        // keyboard opens on it from the
+        // script reader, M6 step 239).
+        LoginFormField.SCRIPT_FILTER -> PanelRect(0f, 0f, 0f, 0f)
     }
 
     /**

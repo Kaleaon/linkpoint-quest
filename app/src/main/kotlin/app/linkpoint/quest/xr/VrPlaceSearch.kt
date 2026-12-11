@@ -337,3 +337,89 @@ fun placeSearchPageRows(results: List<DirPlaceResult>, page: Int): List<DirPlace
     if (from >= results.size) return emptyList()
     return results.subList(from, to)
 }
+
+/**
+ * The place-search list title (step 234): "SEARCH
+ * PLACES" / "BROWSE PLACES", with the page when there
+ * is more than one — the panel's standing idiom.
+ * Filtered, the count is matches against the results
+ * the grid answered — "(3/40)", even at zero matches —
+ * before the page, so a filtered list never reads as
+ * the whole answer.
+ */
+fun placeSearchTitle(
+    browsing: Boolean,
+    page: Int,
+    pageCount: Int,
+    filterQuery: String = "",
+    matchedCount: Int = 0,
+    listedCount: Int = 0,
+): String {
+    val verb = if (browsing) "BROWSE PLACES" else "SEARCH PLACES"
+    val count = if (filterQuery.isNotBlank()) " ($matchedCount/$listedCount)" else ""
+    val pagePart = if (pageCount > 1) " (${page + 1}/$pageCount)" else ""
+    return "$verb$count$pagePart"
+}
+
+/** The longest place-filter query the keyboard takes (step 234 — docs/M6-PLACE-FILTER.md): the radar filter's cap. */
+const val PLACE_SEARCH_FILTER_MAX_LENGTH: Int = 63
+
+/**
+ * The results narrowed to [query] (step 234): a blank
+ * query is the identity — the grid's whole answer,
+ * dwell order untouched. Otherwise the query is
+ * trimmed and matched case-insensitively as a
+ * substring of exactly what the row displays
+ * ([placeSearchRowText] over the display name — the
+ * name or "UNNAMED", and the dwell), so a name
+ * narrows and "dwell 12" narrows too. The parcel id
+ * is never a haystack. Order preserved. Purely
+ * local: no wire, no re-ask of the grid — a browse
+ * (step 129) answers unfiltered, and this is how the
+ * wearer narrows that answer without a new search.
+ */
+fun placeSearchFilter(results: List<DirPlaceResult>, query: String): List<DirPlaceResult> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return results
+    return results.filter { result ->
+        placeSearchRowText(placeSearchDisplayName(result.name), result.dwell)
+            .contains(needle, ignoreCase = true)
+    }
+}
+
+/** What a tap on the FILTER button means (step 234). */
+sealed interface PlaceSearchFilterTap {
+    /** No query stands — open the keyboard for one. */
+    object OpenKeyboard : PlaceSearchFilterTap
+    /** A query stands — the tap clears it, the arms' toggle shape: a lit FILTER tapped again stands down. */
+    object Clear : PlaceSearchFilterTap
+}
+
+/**
+ * One FILTER tap, gated (step 234): with no query
+ * standing the keyboard opens (draft blank); with one
+ * standing the tap clears it and the whole answer
+ * returns. DONE on the keyboard with a blank draft
+ * clears the same way ([placeSearchFilterApply]).
+ */
+fun placeSearchFilterTap(query: String): PlaceSearchFilterTap =
+    if (query.isBlank()) PlaceSearchFilterTap.OpenKeyboard
+    else PlaceSearchFilterTap.Clear
+
+/**
+ * The query a keyboard DONE applies (step 234): the
+ * draft trimmed, capped at
+ * [PLACE_SEARCH_FILTER_MAX_LENGTH] — a blank draft
+ * applies blank, which is the clear.
+ */
+fun placeSearchFilterApply(draft: String): String =
+    draft.trim().take(PLACE_SEARCH_FILTER_MAX_LENGTH)
+
+/**
+ * The status line when a filter applies (step 234) —
+ * the query and the match count against the results
+ * the grid answered; a blank query (the clear) reads
+ * empty.
+ */
+fun placeSearchFilterStatus(query: String, matched: Int, total: Int): String =
+    if (query.isBlank()) "" else "FILTER \"$query\": $matched OF $total"

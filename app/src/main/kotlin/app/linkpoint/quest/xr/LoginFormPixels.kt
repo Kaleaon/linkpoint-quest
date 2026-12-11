@@ -767,6 +767,17 @@ enum class LoginFormField {
      * from the radar view, never from a form tap.
      */
     RADAR_FILTER,
+
+    /**
+     * The place-search filter (M6, step 234 —
+     * docs/M6-PLACE-FILTER.md) — the VR keyboard's
+     * field when it types the row-text query
+     * narrowing the place-search results. Same
+     * discipline as RADAR_FILTER: no form rect,
+     * opened from the place-search view, never
+     * from a form tap.
+     */
+    PLACE_SEARCH_FILTER,
 }
 
 /** A hover in panel UV (u left → right, v top → bottom), or null when no hand hovers. */
@@ -928,6 +939,7 @@ object LoginFormLayout {
         LoginFormField.FIRST_LIFE_PICTURE_FILTER -> "FILTER"
         LoginFormField.TRANSACTIONS_FILTER -> "FILTER"
         LoginFormField.RADAR_FILTER -> "FILTER"
+        LoginFormField.PLACE_SEARCH_FILTER -> "FILTER"
     }
 
     /**
@@ -991,6 +1003,7 @@ object LoginFormLayout {
                 it != LoginFormField.FIRST_LIFE_PICTURE_FILTER &&
                 it != LoginFormField.TRANSACTIONS_FILTER &&
                 it != LoginFormField.RADAR_FILTER &&
+                it != LoginFormField.PLACE_SEARCH_FILTER &&
                 it != LoginFormField.PAY_AMOUNT &&
                 it != LoginFormField.PAY_MEMO &&
                 it != LoginFormField.GROUP_PAY_AMOUNT &&
@@ -1288,6 +1301,11 @@ object LoginFormLayout {
         // discipline as CHAT (the keyboard opens on it
         // from the radar view, M6 step 233).
         LoginFormField.RADAR_FILTER -> PanelRect(0f, 0f, 0f, 0f)
+        // PLACE SEARCH FILTER has no form rect
+        // either — same discipline as CHAT (the
+        // keyboard opens on it from the
+        // place-search view, M6 step 234).
+        LoginFormField.PLACE_SEARCH_FILTER -> PanelRect(0f, 0f, 0f, 0f)
     }
 
     /**

@@ -1423,7 +1423,9 @@ import app.linkpoint.quest.xr.PLACE_TELEPORT_STATUS_NO_ANSWER
 import app.linkpoint.quest.xr.PLACE_TELEPORT_STATUS_NO_PLACE_ID
 import app.linkpoint.quest.xr.PLACE_TELEPORT_STATUS_NO_POSITION
 import app.linkpoint.quest.xr.PLACE_TELEPORT_TIMEOUT_MS
+import app.linkpoint.quest.xr.PLACE_SEARCH_FILTER_MAX_LENGTH
 import app.linkpoint.quest.xr.PlaceSearchDetail
+import app.linkpoint.quest.xr.PlaceSearchFilterTap
 import app.linkpoint.quest.xr.PlaceSearchPanelHit
 import app.linkpoint.quest.xr.PlaceSearchPanelLayout
 import app.linkpoint.quest.xr.PlaceSearchPanelState
@@ -1434,6 +1436,11 @@ import app.linkpoint.quest.xr.PlaceTeleportFetch
 import app.linkpoint.quest.xr.formatDwell
 import app.linkpoint.quest.xr.isPlaceSearchBrowse
 import app.linkpoint.quest.xr.placeSearchDetailLines
+import app.linkpoint.quest.xr.placeSearchFilter
+import app.linkpoint.quest.xr.placeSearchFilterApply
+import app.linkpoint.quest.xr.placeSearchFilterStatus
+import app.linkpoint.quest.xr.placeSearchFilterTap
+import app.linkpoint.quest.xr.placeSearchTitle
 import app.linkpoint.quest.xr.placeSearchDisplayName
 import app.linkpoint.quest.xr.placeSearchPageCount
 import app.linkpoint.quest.xr.placeSearchPageRows
@@ -34011,7 +34018,7 @@ fun main(args: Array<String>) {
             PlaceSearchPanelLayout.hitAt(0.84f, 0.81f, detailOpen = true) == null &&
             PlaceSearchPanelLayout.hitAt(0.5f, 0.81f, detailOpen = true) == PlaceSearchPanelHit.Back &&
             PlaceSearchPanelLayout.hitAt(0.5f, 0.71f, detailOpen = true) == PlaceSearchPanelHit.Teleport &&
-            PlaceSearchPanelLayout.hitAt(0.5f, 0.71f, detailOpen = false) == null
+            PlaceSearchPanelLayout.hitAt(0.5f, 0.71f, detailOpen = false) == PlaceSearchPanelHit.Filter
     }
     check("place search render shows SEARCHING... while searching and NO PLACES FOUND when empty") {
         val searching = renderPlaceSearchPanelPixels(
@@ -49733,6 +49740,122 @@ fun main(args: Array<String>) {
             plot.residents.size == 20 &&
             rows.size == 1 && rows[0].agentId == ids[19] &&
             radarFilter(plot.residents, "pyn").size == 1
+    }
+
+    // --- 288. M6, filter the place-search results
+    // by their displayed row, step 234
+    // (docs/M6-PLACE-FILTER.md): a browse answers
+    // unfiltered and a search answer pages nine at
+    // a time, so narrowing meant a new grid ask.
+    // FILTER takes the free band the detail's
+    // TELEPORT uses, narrows the answer locally by
+    // the displayed "NAME (DWELL n)" row, stands
+    // across a detail visit, and clears on a new
+    // search and wherever the view closes.
+    check("place filter matches the displayed row, blank is identity, order kept") {
+        val ids = (1..5).map {
+            UUID.fromString("12121212-1212-1212-1212-1212121212%02d".format(it))
+        }
+        val results = listOf(
+            DirPlaceResult(ids[0], "Sunny Park", false, false, 12.5f),
+            DirPlaceResult(ids[1], "Moon Park", true, false, 12f),
+            DirPlaceResult(ids[2], "", false, true, 3f),
+            DirPlaceResult(ids[3], "Sunnyvale", false, false, 30f),
+            DirPlaceResult(ids[4], "Harbor", false, false, 8f),
+        )
+        placeSearchFilter(results, "") == results &&
+            placeSearchFilter(results, "  ") == results &&
+            placeSearchFilter(results, "sunny").map { it.parcelId } == listOf(ids[0], ids[3]) &&
+            placeSearchFilter(results, " PARK ").map { it.parcelId } == listOf(ids[0], ids[1]) &&
+            placeSearchFilter(results, "dwell 12").map { it.parcelId } == listOf(ids[0], ids[1]) &&
+            placeSearchFilter(results, "unnamed").map { it.parcelId } == listOf(ids[2]) &&
+            placeSearchFilter(results, "1212").isEmpty() &&
+            placeSearchFilter(results, "nowhere").isEmpty()
+    }
+    check("place filter tap toggles, DONE trims and caps, status words") {
+        placeSearchFilterTap("") == PlaceSearchFilterTap.OpenKeyboard &&
+            placeSearchFilterTap("park") == PlaceSearchFilterTap.Clear &&
+            placeSearchFilterApply("  park  ") == "park" &&
+            placeSearchFilterApply("   ") == "" &&
+            placeSearchFilterApply("x".repeat(80)).length == PLACE_SEARCH_FILTER_MAX_LENGTH &&
+            PLACE_SEARCH_FILTER_MAX_LENGTH == 63 &&
+            placeSearchFilterStatus("park", 2, 20) == "FILTER \"park\": 2 OF 20" &&
+            placeSearchFilterStatus("", 20, 20) == ""
+    }
+    check("FILTER takes the free band, TELEPORT keeps it in detail, nothing else moves") {
+        val filter = PlaceSearchPanelLayout.filterButton
+        filter == PanelRect(0.0469f, 0.6641f, 0.9062f, 0.0859f) &&
+            filter == PlaceSearchPanelLayout.teleportButton &&
+            PlaceSearchPanelLayout.hitAt(0.5f, 0.71f) == PlaceSearchPanelHit.Filter &&
+            PlaceSearchPanelLayout.hitAt(0.5f, 0.71f, detailOpen = true) == PlaceSearchPanelHit.Teleport &&
+            PlaceSearchPanelLayout.hitAt(0.5f, 0.12f) == PlaceSearchPanelHit.Row(0) &&
+            PlaceSearchPanelLayout.hitAt(0.16f, 0.81f) == PlaceSearchPanelHit.Prev &&
+            PlaceSearchPanelLayout.hitAt(0.5f, 0.81f) == PlaceSearchPanelHit.Back &&
+            PlaceSearchPanelLayout.hitAt(0.84f, 0.81f) == PlaceSearchPanelHit.Next
+    }
+    check("the place filter keyboard field is zero-rect and labelled FILTER") {
+        LoginFormLayout.rect(LoginFormField.PLACE_SEARCH_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.PLACE_SEARCH_FILTER !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.PLACE_SEARCH_FILTER) == "FILTER"
+    }
+    check("filtered place results page the matches, a tap lands on the match shown") {
+        val ids = (1..20).map {
+            UUID.fromString("34343434-3434-3434-3434-3434343434%02d".format(it))
+        }
+        val results = ids.mapIndexed { i, id ->
+            DirPlaceResult(id, if (i % 2 == 0) "Park${i + 1}" else "Shop${i + 1}", false, false, i.toFloat())
+        }
+        val matched = placeSearchFilter(results, "park")
+        val page0 = placeSearchPageRows(matched, 0)
+        val page1 = placeSearchPageRows(matched, 1)
+        matched.size == 10 &&
+            placeSearchPageCount(matched) == 2 &&
+            page0.size == 9 && page0[0].parcelId == ids[0] && page0[8].parcelId == ids[16] &&
+            page1.size == 1 && page1[0].parcelId == ids[18] &&
+            placeSearchPageRows(matched, 99).map { it.parcelId } == page1.map { it.parcelId }
+    }
+    check("the filtered place title counts matches, unfiltered shape stands") {
+        placeSearchTitle(false, 0, 1) == "SEARCH PLACES" &&
+            placeSearchTitle(true, 0, 1) == "BROWSE PLACES" &&
+            placeSearchTitle(false, 1, 3) == "SEARCH PLACES (2/3)" &&
+            placeSearchTitle(true, 0, 1, "park", 2, 20) == "BROWSE PLACES (2/20)" &&
+            placeSearchTitle(false, 1, 2, "park", 10, 20) == "SEARCH PLACES (10/20) (2/2)" &&
+            placeSearchTitle(false, 0, 1, "nowhere", 0, 20) == "SEARCH PLACES (0/20)" &&
+            PlaceSearchPanelState().filterQuery == "" &&
+            PlaceSearchPanelState().matchedCount == 0 &&
+            PlaceSearchPanelState().listedCount == 0
+    }
+    check("NO MATCHES draws in the list, FILTER lit, the grid's empty line stands unfiltered") {
+        val id = UUID.fromString("56565656-5656-5656-5656-565656565601")
+        val noMatch = renderPlaceSearchPanelPixels(
+            PlaceSearchPanelState(
+                rows = emptyList(), filterQuery = "nowhere", matchedCount = 0, listedCount = 1,
+            ), 1024, 512,
+        )
+        val unfilteredEmpty = renderPlaceSearchPanelPixels(PlaceSearchPanelState(), 1024, 512)
+        val match = renderPlaceSearchPanelPixels(
+            PlaceSearchPanelState(
+                rows = listOf(PlaceSearchRow(id, "Sunny Park", 12.5f)),
+                filterQuery = "park", matchedCount = 1, listedCount = 1,
+            ), 1024, 512,
+        )
+        !noMatch.contentEquals(unfilteredEmpty) &&
+            !match.contentEquals(unfilteredEmpty) &&
+            !match.contentEquals(noMatch)
+    }
+    check("the detail still resolves against the whole answer while the list narrows") {
+        val ids = (1..3).map {
+            UUID.fromString("78787878-7878-7878-7878-7878787878%02d".format(it))
+        }
+        val results = listOf(
+            DirPlaceResult(ids[0], "Sunny Park", false, false, 12.5f),
+            DirPlaceResult(ids[1], "Harbor", true, false, 8f),
+            DirPlaceResult(ids[2], "Moon Park", false, false, 3f),
+        )
+        val matched = placeSearchFilter(results, "park")
+        matched.map { it.parcelId } == listOf(ids[0], ids[2]) &&
+            results.firstOrNull { it.parcelId == ids[1] }?.name == "Harbor" &&
+            placeSearchPageRows(matched, 0).none { it.parcelId == ids[1] }
     }
 
 

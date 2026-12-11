@@ -923,7 +923,9 @@ import app.linkpoint.quest.xr.PLACE_SEARCH_STATUS_SEARCHING
 import app.linkpoint.quest.xr.PLACE_TELEPORT_STATUS_FINDING
 import app.linkpoint.quest.xr.PLACE_TELEPORT_STATUS_NO_ANSWER
 import app.linkpoint.quest.xr.PLACE_TELEPORT_STATUS_NO_POSITION
+import app.linkpoint.quest.xr.PLACE_SEARCH_FILTER_MAX_LENGTH
 import app.linkpoint.quest.xr.PlaceSearchDetail
+import app.linkpoint.quest.xr.PlaceSearchFilterTap
 import app.linkpoint.quest.xr.PlaceSearchPanelHit
 import app.linkpoint.quest.xr.PlaceSearchPanelLayout
 import app.linkpoint.quest.xr.PlaceSearchPanelState
@@ -933,6 +935,10 @@ import app.linkpoint.quest.xr.PlaceSearchSearch
 import app.linkpoint.quest.xr.PlaceTeleportFetch
 import app.linkpoint.quest.xr.isPlaceSearchBrowse
 import app.linkpoint.quest.xr.placeSearchDetailLines
+import app.linkpoint.quest.xr.placeSearchFilter
+import app.linkpoint.quest.xr.placeSearchFilterApply
+import app.linkpoint.quest.xr.placeSearchFilterStatus
+import app.linkpoint.quest.xr.placeSearchFilterTap
 import app.linkpoint.quest.xr.placeSearchDisplayName
 import app.linkpoint.quest.xr.placeSearchPageCount
 import app.linkpoint.quest.xr.placeSearchPageRows
@@ -2464,6 +2470,20 @@ class QuestVrActivity : Activity() {
     private var placeSearchStatus: String = ""
     private var placeSearchStatusError: Boolean = false
     private var placeSearchDetailId: UUID? = null
+    /**
+     * The place-search filter query standing (step
+     * 234) — own query + draft + cursor on
+     * PLACE_SEARCH_FILTER, narrows the grid's answer
+     * by the displayed row, STANDS across a detail
+     * visit (BACK returns to the filtered list) and
+     * while the reply is still out, cleared on a new
+     * search and wherever the view closes through
+     * [clearPlaceSearch]. [placeSearchPage] pages
+     * the matches.
+     */
+    private var placeSearchFilterQuery: String = ""
+    private var placeSearchFilterDraft: String = ""
+    private var placeSearchFilterCursor: Int = 0
     /**
      * The parcel-info ask in flight for the open detail's
      * teleport (M6, step 120 — docs/M6-PLACE-TELEPORT.md), or
@@ -7338,6 +7358,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.FIRST_LIFE_PICTURE_FILTER -> firstLifePictureFilterDraft
                     LoginFormField.TRANSACTIONS_FILTER -> transactionsFilterDraft
                     LoginFormField.RADAR_FILTER -> radarFilterDraft
+                    LoginFormField.PLACE_SEARCH_FILTER -> placeSearchFilterDraft
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteDraft
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameDraft
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerDraft
@@ -7407,6 +7428,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.FIRST_LIFE_PICTURE_FILTER -> firstLifePictureFilterCursor
                     LoginFormField.TRANSACTIONS_FILTER -> transactionsFilterCursor
                     LoginFormField.RADAR_FILTER -> radarFilterCursor
+                    LoginFormField.PLACE_SEARCH_FILTER -> placeSearchFilterCursor
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteCursor
                     LoginFormField.AREA_SEARCH_NAME -> areaSearchNameCursor
                     LoginFormField.AREA_SEARCH_OWNER -> areaSearchOwnerCursor
@@ -9982,7 +10004,12 @@ class QuestVrActivity : Activity() {
             // names it.
             val search = placeSearchSearch
             val searching = search != null
-            val rows = placeSearchPageRows(placeSearchResults, placeSearchPage).map {
+            // Filtered (step 234), the rows, the page
+            // count and the clamp slice the matches;
+            // the detail still resolves against the
+            // whole answer below.
+            val matched = placeSearchFilter(placeSearchResults, placeSearchFilterQuery)
+            val rows = placeSearchPageRows(matched, placeSearchPage).map {
                 PlaceSearchRow(
                     parcelId = it.parcelId,
                     // A place the grid answered without a name
@@ -10006,8 +10033,8 @@ class QuestVrActivity : Activity() {
             }
             val state = PlaceSearchPanelState(
                 rows = rows,
-                page = placeSearchPage.coerceIn(0, placeSearchPageCount(placeSearchResults) - 1),
-                pageCount = placeSearchPageCount(placeSearchResults),
+                page = placeSearchPage.coerceIn(0, placeSearchPageCount(matched) - 1),
+                pageCount = placeSearchPageCount(matched),
                 hover = hover,
                 status = placeSearchStatus,
                 statusError = placeSearchStatusError,
@@ -10022,6 +10049,9 @@ class QuestVrActivity : Activity() {
                 // zero UUID. No detail open reads as available
                 // — the button draws only with a detail.
                 teleportAvailable = detailHit == null || detailHit.parcelId != UUID(0, 0),
+                filterQuery = placeSearchFilterQuery,
+                matchedCount = matched.size,
+                listedCount = placeSearchResults.size,
             )
             val cached = lastPlaceSearchPixels
             if (cached != null && lastPlaceSearchState == state) return cached
@@ -15753,7 +15783,10 @@ class QuestVrActivity : Activity() {
             val hit = PlaceSearchPanelLayout.hitAt(click.u, click.v, detailOpen) ?: return
             when (hit) {
                 is PlaceSearchPanelHit.Row -> {
-                    val rows = placeSearchPageRows(placeSearchResults, placeSearchPage)
+                    val rows = placeSearchPageRows(
+                        placeSearchFilter(placeSearchResults, placeSearchFilterQuery),
+                        placeSearchPage,
+                    )
                     val row = rows.getOrNull(hit.index) ?: return
                     placeSearchDetailId = row.parcelId
                     placeSearchStatus = ""
@@ -15764,7 +15797,31 @@ class QuestVrActivity : Activity() {
                 }
                 PlaceSearchPanelHit.Next -> {
                     placeSearchPage = (placeSearchPage + 1)
-                        .coerceAtMost(placeSearchPageCount(placeSearchResults) - 1)
+                        .coerceAtMost(
+                            placeSearchPageCount(
+                                placeSearchFilter(placeSearchResults, placeSearchFilterQuery),
+                            ) - 1,
+                        )
+                }
+                PlaceSearchPanelHit.Filter -> {
+                    // FILTER (step 234): keyboard for a
+                    // query, or clear the standing one.
+                    when (placeSearchFilterTap(placeSearchFilterQuery)) {
+                        PlaceSearchFilterTap.OpenKeyboard -> {
+                            placeSearchFilterDraft = ""
+                            placeSearchFilterCursor = 0
+                            this.keyboardField = LoginFormField.PLACE_SEARCH_FILTER
+                            keyboard.reset()
+                            placeSearchStatus = "TYPE NAME"
+                            placeSearchStatusError = false
+                        }
+                        PlaceSearchFilterTap.Clear -> {
+                            placeSearchFilterQuery = ""
+                            placeSearchPage = 0
+                            placeSearchStatus = ""
+                            placeSearchStatusError = false
+                        }
+                    }
                 }
                 PlaceSearchPanelHit.Back -> {
                     if (detailOpen) {
@@ -17636,6 +17693,21 @@ class QuestVrActivity : Activity() {
                         )
                         radarStatusError = false
                     }
+                    if (keyboardField == LoginFormField.PLACE_SEARCH_FILTER) {
+                        // DONE applies query (step 234):
+                        // trimmed, blank clears, page 0,
+                        // status counts against the
+                        // grid's whole answer.
+                        placeSearchFilterQuery =
+                            placeSearchFilterApply(placeSearchFilterDraft)
+                        placeSearchPage = 0
+                        placeSearchStatus = placeSearchFilterStatus(
+                            placeSearchFilterQuery,
+                            placeSearchFilter(placeSearchResults, placeSearchFilterQuery).size,
+                            placeSearchResults.size,
+                        )
+                        placeSearchStatusError = false
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME ||
                         keyboardField == LoginFormField.AREA_SEARCH_OWNER ||
                         keyboardField == LoginFormField.AREA_SEARCH_DESCRIPTION
@@ -18504,6 +18576,16 @@ class QuestVrActivity : Activity() {
                             result.cursor.coerceAtMost(radarFilterDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.PLACE_SEARCH_FILTER) {
+                        val result = applyKeyboardEdit(
+                            placeSearchFilterDraft, placeSearchFilterCursor, edit,
+                        ) ?: return
+                        placeSearchFilterDraft =
+                            result.text.take(PLACE_SEARCH_FILTER_MAX_LENGTH)
+                        placeSearchFilterCursor =
+                            result.cursor.coerceAtMost(placeSearchFilterDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.AREA_SEARCH_NAME) {
                         // The area-search-name draft is the same, on the
                         // AREA_SEARCH_NAME field (M6 step 143): the edit
@@ -18998,6 +19080,11 @@ class QuestVrActivity : Activity() {
                 // (M6 step 233): keyboard opens from
                 // the radar view, never a form tap.
                 LoginFormField.RADAR_FILTER -> {}
+                // PLACE SEARCH FILTER unreachable here
+                // too (M6 step 234): keyboard opens
+                // from the place-search view, never a
+                // form tap.
+                LoginFormField.PLACE_SEARCH_FILTER -> {}
                 // AREA SEARCH NAME is unreachable here too — the same
                 // zero-rect discipline as CHAT (M6 step 143):
                 // the keyboard opens on it from the area search
@@ -23667,6 +23754,10 @@ class QuestVrActivity : Activity() {
         placeSearchStatus = ""
         placeSearchStatusError = false
         placeSearchDetailId = null
+        // M6 step 234 — the filter goes with the view.
+        placeSearchFilterQuery = ""
+        placeSearchFilterDraft = ""
+        placeSearchFilterCursor = 0
         // M6 step 120 — the teleport ask goes with the view:
         // a standing fetch or a stashed reply can never fire
         // after the view closed.
@@ -23717,6 +23808,10 @@ class QuestVrActivity : Activity() {
         placeSearchResults = emptyList()
         placeSearchPage = 0
         placeSearchDetailId = null
+        // Fresh answer, whole list (step 234).
+        placeSearchFilterQuery = ""
+        placeSearchFilterDraft = ""
+        placeSearchFilterCursor = 0
         placeSearchStatus = if (browse) PLACE_SEARCH_STATUS_BROWSING else PLACE_SEARCH_STATUS_SEARCHING
         placeSearchStatusError = false
     }

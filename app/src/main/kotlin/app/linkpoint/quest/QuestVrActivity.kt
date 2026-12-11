@@ -349,6 +349,7 @@ import app.linkpoint.quest.xr.dialogFilterTap
 import app.linkpoint.quest.xr.dialogMessageFilter
 import app.linkpoint.quest.xr.dialogMessagePageCount
 import app.linkpoint.quest.xr.dialogMessagePageDown
+import app.linkpoint.quest.xr.dialogMessagePageSize
 import app.linkpoint.quest.xr.dialogMessagePageUp
 import app.linkpoint.quest.xr.dialogMessageWrapped
 import app.linkpoint.quest.xr.ScriptDialogPanelState
@@ -4430,9 +4431,10 @@ class QuestVrActivity : Activity() {
     private var dialogCursor: Int = 0
 
     /**
-     * The button dialog's message page (M6 step 137,
-     * docs/M6-DIALOG-MESSAGE-SCROLL.md) — which five lines
-     * of the wrapped message the panel shows — and the seq
+     * The dialog's message page (M6 step 137,
+     * docs/M6-DIALOG-MESSAGE-SCROLL.md; textbox step 249)
+     * — which page of the wrapped message the panel
+     * shows (five lines button, eight textbox) — and the seq
      * of the dialog it belongs to: a new dialog resets the
      * page to 0, so the wearer always starts at the top of
      * a prompt they have not read. Loop-thread only, like
@@ -4442,10 +4444,12 @@ class QuestVrActivity : Activity() {
     private var dialogMessagePageSeq: Long = -1
 
     /**
-     * The button dialog's message filter query standing
-     * (step 243) — blank is no filter. It belongs to
-     * ONE dialog: STANDS across the keyboard round-trip
-     * and message paging; CLEARS when the dialog
+     * The dialog's message filter query standing
+     * (step 243, textbox step 249) — blank is no
+     * filter. It belongs to ONE dialog: STANDS across
+     * the keyboard round-trip (the textbox composer's
+     * own keyboard included — a different field) and
+     * message paging; CLEARS when the dialog
      * changes (answered / ignored / muted / sent, the
      * next queued prompt starts whole), at chat-panel
      * close (incl. Exit VR), and on fresh login. Never
@@ -7933,13 +7937,14 @@ class QuestVrActivity : Activity() {
                     // dialog before it.
                     clearDialogFilter()
                 }
-                val pages = if (entry.isTextBox) 1 else dialogMessagePageCount(
+                val pages = dialogMessagePageCount(
                     dialogMessageFilter(
                         dialogMessageWrapped(
                             entry, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
                         ),
                         dialogFilterQuery,
                     ),
+                    dialogMessagePageSize(entry),
                 )
                 dialogMessagePage = dialogMessagePage.coerceIn(0, pages - 1)
                 val state = ScriptDialogPanelState(
@@ -11253,8 +11258,8 @@ class QuestVrActivity : Activity() {
         // falls back to whatever was open before the dialog
         // arrived), and MUTE (M6 step 35) mutes the dialog's
         // object and drops its queued dialogs. UP / DOWN (M6
-        // step 137) page a button dialog's message while it
-        // runs past the five lines the grid leaves room for.
+        // step 137) page a dialog's message while it runs
+        // past one page (five lines button, eight textbox).
         // The dialog is a layer over the other views,
         // so its branch runs first: while a dialog is up, no
         // click reaches the view underneath it. An answer tap
@@ -11270,12 +11275,13 @@ class QuestVrActivity : Activity() {
             } else {
                 val geometry = panelController?.geometry ?: VrPanelGeometry.DEFAULT
                 // UP / DOWN page the FILTERED lines
-                // (step 243); a textbox never pages.
-                val pages = if (entry.isTextBox) 1 else dialogMessagePageCount(
+                // (step 243, textbox step 249).
+                val pages = dialogMessagePageCount(
                     dialogMessageFilter(
                         dialogMessageWrapped(entry, geometry.pixelWidth, geometry.pixelHeight),
                         dialogFilterQuery,
                     ),
+                    dialogMessagePageSize(entry),
                 )
                 when (val hit = ScriptDialogPanelLayout.hitAt(click.u, click.v, entry, pages)) {
                     null -> return

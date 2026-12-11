@@ -36,14 +36,16 @@ import kotlin.math.max
  * thing being answered, so its tail matters. A button dialog
  * shows the first five message lines (the grid below them
  * needs the room); a textbox dialog shows the first eight
- * (its composer is one row, not a grid). llDialog caps a
- * message at 512 bytes, so eight lines at the panel's width
- * covers it — and a button dialog's longer tail scrolls now
- * (M6 step 137, docs/M6-DIALOG-MESSAGE-SCROLL.md): UP /
- * DOWN buttons in the message area's right gutter page the
- * five visible lines through the wrapped message, so the
- * whole 512 bytes read without the grid moving. A textbox
- * dialog never pages: its eight lines already cover the cap.
+ * (its composer is one row, not a grid). A button dialog's
+ * longer tail scrolls (M6 step 137,
+ * docs/M6-DIALOG-MESSAGE-SCROLL.md): UP / DOWN buttons in
+ * the message area's right gutter page the visible lines
+ * through the wrapped message, so the whole message reads
+ * without the grid moving. A textbox dialog pages the same
+ * way now (M6 step 249, docs/M6-TEXTBOX-DIALOG-FILTER.md):
+ * 512 bytes at full width fits eight lines only while the
+ * script sends no short lines — explicit breaks (a list, a
+ * menu) ran past eight and the rest was unreachable.
  *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
@@ -72,9 +74,10 @@ const val DIALOG_FILTER_MAX_LENGTH: Int = 63
  * — the displayed-row rule the other filters keep. The
  * object/owner FROM line, the button labels, the
  * channel and the object id are not message lines,
- * never haystacks. A textbox dialog never filters: its
- * eight lines already show the whole cap. Purely
- * local: no wire, the answer buttons untouched.
+ * never haystacks. A textbox dialog filters the same
+ * way since step 249 (its composer draft is a different
+ * field and never a haystack either). Purely local: no
+ * wire, the answer buttons / SEND untouched.
  */
 fun dialogMessageFilter(lines: List<String>, query: String): List<String> {
     val needle = query.trim()
@@ -119,22 +122,46 @@ fun dialogFilterStatus(query: String, matched: Int, total: Int): String =
     if (query.isBlank()) "" else "FILTER \"$query\": $matched OF $total"
 
 /**
- * How many pages a button dialog's wrapped message runs
- * to, at five lines a page — at least one, so a short
- * message is one page and never a scroll.
+ * How many message lines one page shows for [entry] —
+ * five for a button dialog (the grid below needs the
+ * room), eight for a textbox dialog (its composer is
+ * one row, step 249). The one page-size definition the
+ * renderer, the hit test's caller and the activity's
+ * clamp share, so counted pages are drawn pages.
  */
-fun dialogMessagePageCount(wrapped: List<String>): Int =
-    max(1, (wrapped.size + SCRIPT_DIALOG_BUTTON_MESSAGE_LINES - 1) / SCRIPT_DIALOG_BUTTON_MESSAGE_LINES)
+fun dialogMessagePageSize(entry: ScriptDialogEntry): Int =
+    if (entry.isTextBox) SCRIPT_DIALOG_TEXT_MESSAGE_LINES
+    else SCRIPT_DIALOG_BUTTON_MESSAGE_LINES
 
 /**
- * The wrapped lines the page shows — five lines, clamped
- * to the first / last page, so a stale page past the end
- * still reads the tail instead of an empty panel.
+ * How many pages a dialog's wrapped message runs to, at
+ * [pageSize] lines a page (five by default, the button
+ * dialog's) — at least one, so a short message is one
+ * page and never a scroll.
  */
-fun dialogMessagePageLines(wrapped: List<String>, page: Int): List<String> {
-    val pages = dialogMessagePageCount(wrapped)
+fun dialogMessagePageCount(
+    wrapped: List<String>,
+    pageSize: Int = SCRIPT_DIALOG_BUTTON_MESSAGE_LINES,
+): Int {
+    val size = max(1, pageSize)
+    return max(1, (wrapped.size + size - 1) / size)
+}
+
+/**
+ * The wrapped lines the page shows — [pageSize] lines
+ * (five by default), clamped to the first / last page,
+ * so a stale page past the end still reads the tail
+ * instead of an empty panel.
+ */
+fun dialogMessagePageLines(
+    wrapped: List<String>,
+    page: Int,
+    pageSize: Int = SCRIPT_DIALOG_BUTTON_MESSAGE_LINES,
+): List<String> {
+    val size = max(1, pageSize)
+    val pages = dialogMessagePageCount(wrapped, size)
     val p = page.coerceIn(0, pages - 1)
-    return wrapped.drop(p * SCRIPT_DIALOG_BUTTON_MESSAGE_LINES).take(SCRIPT_DIALOG_BUTTON_MESSAGE_LINES)
+    return wrapped.drop(p * size).take(size)
 }
 
 /** One page up — a no-op on the first page (the titles picker's rule). */
@@ -170,14 +197,14 @@ fun dialogFilterTitle(matched: Int, total: Int, page: Int, pageCount: Int): Stri
 
 /**
  * The message's wrapped lines for one dialog at this panel
- * size — the full-width wrap first; when a button dialog's
- * runs past the five lines the grid leaves room for, the
- * wrap narrows by the scroll gutter and re-wraps, so no
- * text ever runs under the UP / DOWN buttons. Narrowing
- * can only add lines, never remove them, so a message that
- * fits five lines at full width never pages. A textbox
- * dialog never narrows: its eight lines already show the
- * whole 512-byte message and it has no scroll buttons.
+ * size — the full-width wrap first; when it runs past the
+ * lines one page leaves room for (five button, eight
+ * textbox since step 249), the wrap narrows by the scroll
+ * gutter and re-wraps, so no text ever runs under the
+ * UP / DOWN buttons. Narrowing can only add lines, never
+ * remove them, so a message that fits one page at full
+ * width never pages. The wrap never changes under a
+ * filter query: it is a function of the message alone.
  */
 fun dialogMessageWrapped(entry: ScriptDialogEntry, width: Int, height: Int): List<String> {
     val lineScale = pxScale(2, height)
@@ -186,7 +213,7 @@ fun dialogMessageWrapped(entry: ScriptDialogEntry, width: Int, height: Int): Lis
         (ScriptDialogPanelLayout.messageArea.w * width).toInt() / (6 * lineScale),
     )
     val full = wrapDialogMessage(entry.message, fullChars)
-    if (entry.isTextBox || full.size <= SCRIPT_DIALOG_BUTTON_MESSAGE_LINES) return full
+    if (full.size <= dialogMessagePageSize(entry)) return full
     val narrowChars = max(
         1,
         ((ScriptDialogPanelLayout.scrollUpButton.x - ScriptDialogPanelLayout.messageArea.x) * width).toInt() / (6 * lineScale),
@@ -196,17 +223,17 @@ fun dialogMessageWrapped(entry: ScriptDialogEntry, width: Int, height: Int): Lis
 
 /**
  * How many message pages a dialog has at this panel size —
- * one for a textbox dialog (its eight lines cover the cap)
- * and one for a button dialog whose message fits the five
- * lines the grid leaves room for, more when it runs past.
- * The single source of truth for the hit test and the
+ * one while the message fits its page (five lines button,
+ * eight textbox), more when it runs past (step 249). The
+ * single source of truth for the hit test and the
  * activity's page clamp, so the drawn page and the
  * clickable page can never disagree.
  */
-fun dialogMessagePages(entry: ScriptDialogEntry, width: Int, height: Int): Int {
-    if (entry.isTextBox) return 1
-    return dialogMessagePageCount(dialogMessageWrapped(entry, width, height))
-}
+fun dialogMessagePages(entry: ScriptDialogEntry, width: Int, height: Int): Int =
+    dialogMessagePageCount(
+        dialogMessageWrapped(entry, width, height),
+        dialogMessagePageSize(entry),
+    )
 
 /**
  * One snapshot of the script dialog view, as the panel draws
@@ -217,9 +244,9 @@ fun dialogMessagePages(entry: ScriptDialogEntry, width: Int, height: Int): Int {
  * before the first character, [draft].length is after the
  * last; out of range clamps in the rasterizer) — ignored for
  * a button dialog, which has no composer. [messagePage] is
- * the button dialog's message page (M6 step 137) — which
- * five lines of the wrapped message show; 0 for a textbox
- * dialog, which never pages. [hover] is the loop
+ * the dialog's message page (M6 step 137, textbox step
+ * 249) — which page of the wrapped message shows.
+ * [hover] is the loop
  * thread's live hover. [status] is the one-line confirmation
  * / refusal shown at the bottom.
  */
@@ -230,8 +257,8 @@ data class ScriptDialogPanelState(
     val messagePage: Int = 0,
     /**
      * The message filter query standing (step 243 —
-     * docs/M6-DIALOG-FILTER.md): blank is no filter.
-     * Button dialogs only; a textbox dialog ignores it.
+     * docs/M6-DIALOG-FILTER.md; textbox dialogs step
+     * 249): blank is no filter.
      */
     val filterQuery: String = "",
     val hover: LoginFormHover? = null,
@@ -250,13 +277,13 @@ sealed interface ScriptDialogPanelHit {
     /** Dismisses the dialog — sends nothing, shows the next queued dialog or falls back. */
     object Ignore : ScriptDialogPanelHit
     /**
-     * Pages the button dialog's message one page up (M6 step
+     * Pages the dialog's message one page up (M6 step
      * 137, docs/M6-DIALOG-MESSAGE-SCROLL.md) — a no-op on
      * the first page.
      */
     object ScrollUp : ScriptDialogPanelHit
     /**
-     * Pages the button dialog's message one page down (M6 step
+     * Pages the dialog's message one page down (M6 step
      * 137) — a no-op on the last page.
      */
     object ScrollDown : ScriptDialogPanelHit
@@ -268,7 +295,7 @@ sealed interface ScriptDialogPanelHit {
      */
     object Mute : ScriptDialogPanelHit
     /**
-     * FILTER — narrows a button dialog's message to
+     * FILTER — narrows a dialog's message to
      * the wrapped lines matching a typed query (step
      * 243), or clears the standing query. Sends
      * nothing; the buttons answer exactly as before.
@@ -301,7 +328,8 @@ object ScriptDialogPanelLayout {
      * 243): the top row's left end is free (the title
      * centres, MUTE/IGNORE hold the right), so the
      * button sits clear of the title, the FROM line
-     * below it and the message. Button dialogs only.
+     * below it and the message. Both dialog shapes
+     * since step 249.
      */
     val filterButton = PanelRect(0.0469f, 0.0234f, 0.1172f, 0.0625f)
     /**
@@ -317,8 +345,7 @@ object ScriptDialogPanelLayout {
      * area's right gutter, beside the first two visible
      * lines, 72×48 px at the default size — the grid
      * cells' height, the tap-target floor. Drawn only
-     * while a button dialog's message runs past the five
-     * lines the grid leaves room for.
+     * while a dialog's message runs past one page.
      */
     val scrollUpButton = PanelRect(0.8828f, 0.1484f, 0.0703f, 0.0938f)
     /**
@@ -342,7 +369,7 @@ object ScriptDialogPanelLayout {
     /**
      * The dialog hit at a click's UV, or null when the click
      * lands on no hit (title, message, gaps, status line).
-     * [messagePages] is the button dialog's page count at
+     * [messagePages] is the dialog's page count at
      * this panel size ([dialogMessagePages]) — the scroll
      * buttons exist only while the message runs past one
      * page, so a tap in the gutter on a short message is no
@@ -355,8 +382,8 @@ object ScriptDialogPanelLayout {
         if (!u.isFinite() || !v.isFinite()) return null
         if (muteButton.contains(u, v)) return ScriptDialogPanelHit.Mute
         if (ignoreButton.contains(u, v)) return ScriptDialogPanelHit.Ignore
-        if (!entry.isTextBox && filterButton.contains(u, v)) return ScriptDialogPanelHit.Filter
-        if (!entry.isTextBox && messagePages > 1) {
+        if (filterButton.contains(u, v)) return ScriptDialogPanelHit.Filter
+        if (messagePages > 1) {
             if (scrollUpButton.contains(u, v)) return ScriptDialogPanelHit.ScrollUp
             if (scrollDownButton.contains(u, v)) return ScriptDialogPanelHit.ScrollDown
         }
@@ -383,13 +410,14 @@ object ScriptDialogPanelLayout {
  * the layout is fractional, the font scales with the height.
  *
  * The title names the view ("SCRIPT DIALOG", with the page
- * while a button dialog's message runs past one page); the
+ * while a dialog's message runs past one page); the
  * FROM line names the object (plus its owner when the grid
  * sent one); the message wraps to the panel's width — five
- * lines for a button dialog, eight for a textbox — and a
- * button dialog's longer tail pages through UP / DOWN in the
- * message area's right gutter (M6 step 137), so the whole
- * 512-byte message reads without the grid moving; a blank
+ * lines a page for a button dialog, eight for a textbox —
+ * and a longer tail pages through UP / DOWN in the
+ * message area's right gutter (M6 step 137, textbox step
+ * 249), so the whole message reads without the grid or
+ * composer moving; a blank
  * message reads "—", never an empty panel. A button dialog draws its
  * buttons in the three-column grid, teal with a hover outline,
  * the label as the script wrote it; an empty cell draws
@@ -418,17 +446,17 @@ fun renderScriptDialogPanelPixels(
     // The shared background: gradient + accent border.
     drawPanelBackground(pixels, width, height)
 
-    // Title, centred — with the page while a button dialog's
-    // message runs past one page (M6 step 137), so a long
-    // message never reads as one page.
+    // Title, centred — with the page while a dialog's
+    // message runs past one page (M6 step 137, textbox
+    // step 249), so a long message never reads as one page.
     val titleEntry = state.entry
-    val titleWrapped = if (titleEntry == null || titleEntry.isTextBox) emptyList()
+    val titleWrapped = if (titleEntry == null) emptyList()
         else dialogMessageWrapped(titleEntry, width, height)
     val titleMatched = dialogMessageFilter(titleWrapped, state.filterQuery)
-    val titlePages = if (titleEntry == null || titleEntry.isTextBox) 1
-        else dialogMessagePageCount(titleMatched)
+    val titlePages = if (titleEntry == null) 1
+        else dialogMessagePageCount(titleMatched, dialogMessagePageSize(titleEntry))
     val title = when {
-        titleEntry == null || titleEntry.isTextBox -> "SCRIPT DIALOG"
+        titleEntry == null -> "SCRIPT DIALOG"
         state.filterQuery.isNotBlank() -> dialogFilterTitle(
             titleMatched.size, titleWrapped.size, state.messagePage, titlePages,
         )
@@ -470,11 +498,10 @@ fun renderScriptDialogPanelPixels(
     val muteY = my0 + (mh0 - 7 * lineScale) / 2
     drawTextCentred(pixels, width, height, "MUTE", lineScale, mx0 + mw0 / 2, muteY, BUTTON_TEXT)
 
-    // FILTER: teal, top-left — narrows a button
-    // dialog's message (step 243), lit while a query
-    // stands. A textbox dialog draws none: its eight
-    // lines already show the whole message.
-    if (state.entry != null && !state.entry.isTextBox) {
+    // FILTER: teal, top-left — narrows a dialog's
+    // message (step 243, textbox step 249), lit while
+    // a query stands.
+    if (state.entry != null) {
         val (gx, gy, gw, gh) = intArrayOf(
             (ScriptDialogPanelLayout.filterButton.x * width).toInt(),
             (ScriptDialogPanelLayout.filterButton.y * height).toInt(),
@@ -519,12 +546,12 @@ fun renderScriptDialogPanelPixels(
         )
 
         // The message, wrapped to the panel's width — five
-        // lines under the grid, eight under the composer. A
-        // button dialog's longer tail pages (M6 step 137):
-        // the wrap narrows by the scroll gutter when it runs
-        // past five lines, and the page shows five lines of
-        // it — so the whole 512-byte message reads without
-        // the grid moving.
+        // lines a page under the grid, eight under the
+        // composer. A longer tail pages (M6 step 137,
+        // textbox step 249): the wrap narrows by the scroll
+        // gutter when it runs past one page, and the page
+        // shows its lines — so the whole message reads
+        // without the grid or composer moving.
         val (mx, my) = intArrayOf(
             (ScriptDialogPanelLayout.messageArea.x * width).toInt(),
             (ScriptDialogPanelLayout.messageArea.y * height).toInt(),
@@ -534,17 +561,16 @@ fun renderScriptDialogPanelPixels(
         // 243); the wrap itself never changes under a
         // query, so a line reads exactly as drawn
         // unfiltered. Pages count the matches.
-        val matched = if (entry.isTextBox) wrapped
-            else dialogMessageFilter(wrapped, state.filterQuery)
-        val pages = if (entry.isTextBox) 1 else dialogMessagePageCount(matched)
-        val shown = if (entry.isTextBox) wrapped.take(SCRIPT_DIALOG_TEXT_MESSAGE_LINES)
-            else dialogMessagePageLines(matched, state.messagePage)
+        val matched = dialogMessageFilter(wrapped, state.filterQuery)
+        val pageSize = dialogMessagePageSize(entry)
+        val pages = dialogMessagePageCount(matched, pageSize)
+        val shown = dialogMessagePageLines(matched, state.messagePage, pageSize)
         val linePitch = pxScale(14, height) * 2
         val shownOrDash = when {
             // NO MATCHES only while a query stands over
             // a message with lines to match; a blank
             // message keeps its dash.
-            !entry.isTextBox && state.filterQuery.isNotBlank() &&
+            state.filterQuery.isNotBlank() &&
                 matched.isEmpty() && wrapped.any { it.isNotEmpty() } -> listOf("NO MATCHES")
             shown.isEmpty() || shown.all { it.isEmpty() } -> listOf("—")
             else -> shown
@@ -555,7 +581,7 @@ fun renderScriptDialogPanelPixels(
         }
 
         // UP / DOWN — the message scroll (M6 step 137): only
-        // while a button dialog's message runs past one page.
+        // while a dialog's message runs past one page.
         // A button past its end draws dimmed (BUTTON_FILL_BUSY,
         // the offer view's dimmed-button idiom); a hovered live
         // button wears the hover fill + outline.
@@ -579,7 +605,7 @@ fun renderScriptDialogPanelPixels(
             val labelY = by + (bh - 7 * lineScale) / 2
             drawTextCentred(pixels, width, height, label, lineScale, bx + bw / 2, labelY, BUTTON_TEXT)
         }
-        if (!entry.isTextBox && pages > 1) {
+        if (pages > 1) {
             drawScrollButton(ScriptDialogPanelLayout.scrollUpButton, "UP", state.messagePage <= 0)
             drawScrollButton(ScriptDialogPanelLayout.scrollDownButton, "DOWN", state.messagePage >= pages - 1)
         }

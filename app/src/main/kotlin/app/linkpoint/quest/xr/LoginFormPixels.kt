@@ -889,9 +889,10 @@ enum class LoginFormField {
 
     /**
      * The script-dialog message filter (M6, step 243
-     * — docs/M6-DIALOG-FILTER.md) — the VR keyboard's
-     * field when it types the line-text query
-     * narrowing a button dialog's wrapped message.
+     * — docs/M6-DIALOG-FILTER.md; textbox dialogs step
+     * 249) — the VR keyboard's field when it types the
+     * line-text query narrowing a dialog's wrapped
+     * message.
      * Same discipline as NOTECARD_FILTER: no form
      * rect, opened from the dialog view, never from a
      * form tap. Distinct from DIALOG, the textbox

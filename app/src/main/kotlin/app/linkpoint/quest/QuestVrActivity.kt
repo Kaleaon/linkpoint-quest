@@ -313,6 +313,15 @@ import app.linkpoint.quest.xr.offerPageCount
 import app.linkpoint.quest.xr.offerPageDown
 import app.linkpoint.quest.xr.offerPageRows
 import app.linkpoint.quest.xr.offerPageUp
+import app.linkpoint.quest.xr.OFFER_DETAIL_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.OfferDetailFilterTap
+import app.linkpoint.quest.xr.offerDetailFilter
+import app.linkpoint.quest.xr.offerDetailFilterApply
+import app.linkpoint.quest.xr.offerDetailFilterStatus
+import app.linkpoint.quest.xr.offerDetailFilterTap
+import app.linkpoint.quest.xr.offerDetailLines
+import app.linkpoint.quest.xr.offerDetailMaxChars
+import app.linkpoint.quest.xr.offerDetailPageCount
 import app.linkpoint.quest.xr.FRIEND_REQUEST_FILTER_MAX_LENGTH
 import app.linkpoint.quest.xr.FriendFilterTap
 import app.linkpoint.quest.xr.friendFilter
@@ -4393,6 +4402,29 @@ class QuestVrActivity : Activity() {
     private var offerListPage: Int = 0
 
     /**
+     * The offer-detail filter query standing (step
+     * 255) — own query + draft + cursor on
+     * OFFER_DETAIL_FILTER, narrows the open
+     * offer's wrapped detail lines. One query for
+     * one open offer: STANDS across the keyboard
+     * round-trip, detail paging and an answer
+     * landing (the STATUS line re-wraps under the
+     * same query); CLEARS on BACK to the list, a
+     * fresh offer open (the same offer starts
+     * whole), the offer leaving the log (mute,
+     * cap, restore — the pixels provider's
+     * fallback), the list's BACK, a fresh list
+     * open, chat-panel close incl. Exit VR and
+     * fresh login — so a query typed on one offer
+     * never narrows another's detail.
+     * [offerDetailPage] pages the matches.
+     */
+    private var offerDetailFilterQuery: String = ""
+    private var offerDetailFilterDraft: String = ""
+    private var offerDetailFilterCursor: Int = 0
+    private var offerDetailPage: Int = 0
+
+    /**
      * The last object touch's send result (M6 step 23) —
      * "TOUCHED <localId> face <n>" or "NOT CONNECTED" — shown
      * on the status line's touch line; cleared on a fresh login.
@@ -7909,6 +7941,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.IM_LIST_FILTER -> imListFilterDraft
                     LoginFormField.GROUP_LIST_FILTER -> groupListFilterDraft
                     LoginFormField.OFFER_LIST_FILTER -> offerListFilterDraft
+                    LoginFormField.OFFER_DETAIL_FILTER -> offerDetailFilterDraft
                     LoginFormField.FRIEND_REQUEST_FILTER -> friendRequestFilterDraft
                     LoginFormField.GROUP_INVITE_FILTER -> groupInviteFilterDraft
                     LoginFormField.LANDMARK_LIST_FILTER -> landmarkFilterDraft
@@ -8001,6 +8034,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.IM_LIST_FILTER -> imListFilterCursor
                     LoginFormField.GROUP_LIST_FILTER -> groupListFilterCursor
                     LoginFormField.OFFER_LIST_FILTER -> offerListFilterCursor
+                    LoginFormField.OFFER_DETAIL_FILTER -> offerDetailFilterCursor
                     LoginFormField.FRIEND_REQUEST_FILTER -> friendRequestFilterCursor
                     LoginFormField.GROUP_INVITE_FILTER -> groupInviteFilterCursor
                     LoginFormField.LANDMARK_LIST_FILTER -> landmarkFilterCursor
@@ -8376,6 +8410,27 @@ class QuestVrActivity : Activity() {
             // list, never a dead view.
             val sessionId = offerSessionId
             val entry = sessionId?.let { offerLog.entry(it) }
+            // Detail page clamp against the live
+            // matches writes back (step 255); a
+            // detail whose offer left the log clears
+            // its query with it, so the next detail
+            // starts whole.
+            if (entry != null) {
+                val detailPages = offerDetailPageCount(
+                    offerDetailFilter(
+                        offerDetailLines(
+                            entry,
+                            offerDetailMaxChars(
+                                panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+                            ),
+                        ),
+                        offerDetailFilterQuery,
+                    ),
+                )
+                offerDetailPage = offerDetailPage.coerceIn(0, detailPages - 1)
+            } else if (sessionId != null) {
+                clearOfferDetailFilter()
+            }
             val state = if (entry != null) {
                 OfferPanelState(
                     mode = OfferPanelMode.OFFER,
@@ -8383,6 +8438,8 @@ class QuestVrActivity : Activity() {
                     hover = hover,
                     status = offerStatus,
                     statusError = offerStatusError,
+                    detailFilterQuery = offerDetailFilterQuery,
+                    detailPage = offerDetailPage,
                 )
             } else {
                 // The filter (step 212) narrows the list
@@ -11866,8 +11923,8 @@ class QuestVrActivity : Activity() {
         // The offer view (M6 step 9): the offer list, or one
         // offer's ACCEPT / DECLINE — the click goes to its
         // hits instead, and to the keyboard only from the
-        // list's FILTER button (step 212; the detail has no
-        // composer, so no keyboard ever opens from it). A row
+        // list's FILTER button (step 212) or the detail's
+        // FILTER band (step 255). A row
         // opens that offer; BACK returns to the chat
         // view from the list or to the list from an offer; an
         // answer tap sends the answer and marks the entry only
@@ -11877,13 +11934,66 @@ class QuestVrActivity : Activity() {
         if (offerOpen && keyboardField == null) {
             val sessionId = offerSessionId
             if (sessionId != null) {
-                // One offer: ACCEPT, DECLINE, BACK.
+                // One offer: ACCEPT, DECLINE, BACK, and
+                // the detail FILTER / PREV / NEXT band
+                // (step 255).
                 when (OfferDetailLayout.hitAt(click.u, click.v)) {
                     null -> return
+                    OfferDetailHit.DetailFilter -> {
+                        // Detail FILTER (step 255): keyboard
+                        // for a detail-line query, or clear
+                        // the standing one (page back to
+                        // the top).
+                        when (offerDetailFilterTap(offerDetailFilterQuery)) {
+                            OfferDetailFilterTap.OpenKeyboard -> {
+                                offerDetailFilterDraft = ""
+                                offerDetailFilterCursor = 0
+                                this.keyboardField = LoginFormField.OFFER_DETAIL_FILTER
+                                keyboard.reset()
+                                offerStatus = "TYPE TEXT"
+                                offerStatusError = false
+                            }
+                            OfferDetailFilterTap.Clear -> {
+                                offerDetailFilterQuery = ""
+                                offerDetailPage = 0
+                                offerStatus = ""
+                                offerStatusError = false
+                            }
+                        }
+                    }
+                    OfferDetailHit.DetailPrev -> {
+                        if (offerDetailPage > 0) offerDetailPage--
+                    }
+                    OfferDetailHit.DetailNext -> {
+                        // NEXT walks the FILTERED detail
+                        // pages (step 255); no offer is
+                        // one page, so NEXT is a no-op.
+                        val openOffer = offerLog.entry(sessionId)
+                        val pages = if (openOffer == null) {
+                            1
+                        } else {
+                            offerDetailPageCount(
+                                offerDetailFilter(
+                                    offerDetailLines(
+                                        openOffer,
+                                        offerDetailMaxChars(
+                                            (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelWidth,
+                                            (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelHeight,
+                                        ),
+                                    ),
+                                    offerDetailFilterQuery,
+                                ),
+                            )
+                        }
+                        if (offerDetailPage < pages - 1) offerDetailPage++
+                    }
                     OfferDetailHit.Back -> {
                         // BACK to the offer list — the status
-                        // clears with the view.
+                        // clears with the view, and the
+                        // detail query with the detail
+                        // (step 255).
                         offerSessionId = null
+                        clearOfferDetailFilter()
                         offerStatus = ""
                     }
                     OfferDetailHit.Accept -> answerOffer(sessionId, true)
@@ -11968,6 +12078,8 @@ class QuestVrActivity : Activity() {
                     offerListFilterDraft = ""
                     offerListFilterCursor = 0
                     offerListPage = 0
+                    // The detail filter too (step 255).
+                    clearOfferDetailFilter()
                 }
                 is OfferPanelHit.OfferRow -> {
                     // Resolve against the FILTERED page
@@ -11988,8 +12100,10 @@ class QuestVrActivity : Activity() {
                     val offer = offers.getOrNull(hit.index) ?: return
                     // Opening an offer marks nothing — only an
                     // answer clears the unanswered count, offer
-                    // by offer.
+                    // by offer. A fresh detail starts whole
+                    // (step 255).
                     offerSessionId = offer.sessionId
+                    clearOfferDetailFilter()
                     offerStatus = ""
                 }
             }
@@ -18507,6 +18621,8 @@ class QuestVrActivity : Activity() {
                     offerListFilterDraft = ""
                     offerListFilterCursor = 0
                     offerListPage = 0
+                    // The detail filter too (step 255).
+                    clearOfferDetailFilter()
                 }
                 ChatPanelItem.FRIENDS -> {
                     // The friend-request list (M6 step 11) — the
@@ -19336,6 +19452,34 @@ class QuestVrActivity : Activity() {
                             offerListFilterQuery,
                             offerFilter(all, offerListFilterQuery).size,
                             all.size,
+                        )
+                        offerStatusError = false
+                    }
+                    if (keyboardField == LoginFormField.OFFER_DETAIL_FILTER) {
+                        // DONE applies query (step 255):
+                        // trimmed, blank clears, page 0,
+                        // status counts against the open
+                        // offer's wrapped lines (0 OF 0
+                        // with no offer standing).
+                        offerDetailFilterQuery =
+                            offerDetailFilterApply(offerDetailFilterDraft)
+                        offerDetailPage = 0
+                        val openOffer = offerSessionId?.let { offerLog.entry(it) }
+                        val wrapped = if (openOffer == null) {
+                            emptyList()
+                        } else {
+                            offerDetailLines(
+                                openOffer,
+                                offerDetailMaxChars(
+                                    (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelWidth,
+                                    (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelHeight,
+                                ),
+                            )
+                        }
+                        offerStatus = offerDetailFilterStatus(
+                            offerDetailFilterQuery,
+                            offerDetailFilter(wrapped, offerDetailFilterQuery).size,
+                            wrapped.size,
                         )
                         offerStatusError = false
                     }
@@ -20900,6 +21044,16 @@ class QuestVrActivity : Activity() {
                         offerListFilterCursor = result.cursor.coerceAtMost(offerListFilterDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.OFFER_DETAIL_FILTER) {
+                        val result = applyKeyboardEdit(
+                            offerDetailFilterDraft, offerDetailFilterCursor, edit,
+                        ) ?: return
+                        offerDetailFilterDraft =
+                            result.text.take(OFFER_DETAIL_FILTER_MAX_LENGTH)
+                        offerDetailFilterCursor =
+                            result.cursor.coerceAtMost(offerDetailFilterDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.FRIEND_REQUEST_FILTER) {
                         val result = applyKeyboardEdit(friendRequestFilterDraft, friendRequestFilterCursor, edit) ?: return
                         friendRequestFilterDraft = result.text.take(FRIEND_REQUEST_FILTER_MAX_LENGTH)
@@ -21729,6 +21883,10 @@ class QuestVrActivity : Activity() {
                 // from the offer-list view, never from a
                 // form tap.
                 LoginFormField.OFFER_LIST_FILTER -> {}
+                // OFFER DETAIL FILTER unreachable here too
+                // (M6 step 255): keyboard opens from the
+                // offer detail, never a form tap.
+                LoginFormField.OFFER_DETAIL_FILTER -> {}
                 // FRIEND REQUEST FILTER unreachable here too
                 // (M6 step 213): keyboard opens from the
                 // friend-request-list view, never a form tap.
@@ -26456,6 +26614,14 @@ class QuestVrActivity : Activity() {
         memberDetailPage = 0
     }
 
+    /** Clears the offer-detail filter (step 255) — query, draft, cursor and detail page together, wherever the offer detail's rule says it goes. */
+    private fun clearOfferDetailFilter() {
+        offerDetailFilterQuery = ""
+        offerDetailFilterDraft = ""
+        offerDetailFilterCursor = 0
+        offerDetailPage = 0
+    }
+
     /** Clears the lure-message filter (step 247) — query, draft, cursor and message page together, wherever the lure detail's rule says it goes. */
     private fun clearLureMessageFilter() {
         lureMessageFilterQuery = ""
@@ -30778,6 +30944,8 @@ class QuestVrActivity : Activity() {
         groupSessionId = null
         offerOpen = false
         offerSessionId = null
+        // The offer-detail filter too (step 255).
+        clearOfferDetailFilter()
         friendOpen = false
         friendSessionId = null
         // The friend-message filter too (step 248).
@@ -34424,6 +34592,9 @@ class QuestVrActivity : Activity() {
                         // with the region anyway.
                         offerOpen = false
                         offerSessionId = null
+                        // The offer-detail filter too
+                        // (step 255).
+                        clearOfferDetailFilter()
                         offerStatus = ""
                         offerStatusError = false
                         // The friend view goes with it too (M6

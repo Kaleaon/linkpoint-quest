@@ -1056,6 +1056,18 @@ enum class LoginFormField {
      * the drafts never share state.
      */
     MEMBER_DETAIL_FILTER,
+    /**
+     * The offer-detail filter (step 255 —
+     * docs/M6-OFFER-DETAIL-FILTER.md): the offer
+     * detail's FILTER keyboard, narrowing the
+     * detail's wrapped lines. Same discipline as
+     * MEMBER_DETAIL_FILTER: no form rect, opened
+     * from the detail, never from a form tap.
+     * Distinct from OFFER_LIST_FILTER (the offer
+     * list, step 212), so the drafts never share
+     * state.
+     */
+    OFFER_DETAIL_FILTER,
 }
 
 /** A hover in panel UV (u left → right, v top → bottom), or null when no hand hovers. */
@@ -1240,6 +1252,7 @@ object LoginFormLayout {
         LoginFormField.EVENT_DETAIL_FILTER -> "FILTER"
         LoginFormField.PLACE_DETAIL_FILTER -> "FILTER"
         LoginFormField.MEMBER_DETAIL_FILTER -> "FILTER"
+        LoginFormField.OFFER_DETAIL_FILTER -> "FILTER"
     }
 
     /**
@@ -1326,6 +1339,7 @@ object LoginFormLayout {
                 it != LoginFormField.EVENT_DETAIL_FILTER &&
                 it != LoginFormField.PLACE_DETAIL_FILTER &&
                 it != LoginFormField.MEMBER_DETAIL_FILTER &&
+                it != LoginFormField.OFFER_DETAIL_FILTER &&
                 it != LoginFormField.PAY_AMOUNT &&
                 it != LoginFormField.PAY_MEMO &&
                 it != LoginFormField.GROUP_PAY_AMOUNT &&
@@ -1729,6 +1743,11 @@ object LoginFormLayout {
         // keyboard opens on it from the member
         // detail, M6 step 254).
         LoginFormField.MEMBER_DETAIL_FILTER -> PanelRect(0f, 0f, 0f, 0f)
+        // OFFER DETAIL FILTER has no form rect
+        // either — same discipline as CHAT (the
+        // keyboard opens on it from the offer
+        // detail, M6 step 255).
+        LoginFormField.OFFER_DETAIL_FILTER -> PanelRect(0f, 0f, 0f, 0f)
     }
 
     /**

@@ -204,6 +204,154 @@ fun offerTitle(
     return "OFFERS$count$paging"
 }
 
+/**
+ * The offer detail's four lines, unwrapped (step
+ * 255): FROM, ITEM, TYPE (the asset-type label,
+ * with " — TASK" for an object offer), STATUS —
+ * the lines the detail used to clip one by one.
+ * The session / sender / item ids are not lines,
+ * never haystacks.
+ */
+fun offerDetailTextLines(offer: InventoryOfferEntry): List<String> = listOf(
+    "FROM: ${offer.fromName}",
+    "ITEM: ${offer.displayText()}",
+    "TYPE: ${offer.assetTypeLabel}" + if (offer.isTaskOffer) " — TASK" else "",
+    "STATUS: ${offer.answer}",
+)
+
+/**
+ * How many wrapped detail lines one detail page
+ * shows (step 255 — docs/M6-OFFER-DETAIL-
+ * FILTER.md): eight lines at the detail area's
+ * 28 px pitch fill y 48..272 at the default
+ * panel size, clear of the FILTER / PREV / NEXT
+ * band below them and the ACCEPT / DECLINE row
+ * under that — the free height the four clipped
+ * lines never used.
+ */
+const val OFFER_DETAIL_MAX_LINES: Int = 8
+
+/**
+ * The offer detail's lines wrapped whole (step
+ * 255): each of [offerDetailTextLines]' four
+ * lines word-wrapped ([wrapDialogMessage] — the
+ * dialog view's wrapper, so the views wrap
+ * alike), no clip — the panel pages them
+ * [OFFER_DETAIL_MAX_LINES] at a time, so a long
+ * sender or item name is readable to its end.
+ * Explicit breaks in a field wrap as breaks.
+ */
+fun offerDetailLines(offer: InventoryOfferEntry, maxChars: Int): List<String> =
+    offerDetailTextLines(offer).flatMap { wrapDialogMessage(it, maxChars) }
+
+/**
+ * How many characters one detail line holds at
+ * this panel size (step 255) — the one definition
+ * the renderer draws with and the activity clamps
+ * / counts with, so the counted lines are the
+ * drawn lines. The lines keep the detail area's
+ * full width.
+ */
+fun offerDetailMaxChars(width: Int, height: Int): Int {
+    val lineScale = pxScale(2, height)
+    val lw = (OfferDetailLayout.detailArea.w * width).toInt()
+    return maxOf(1, lw / (6 * lineScale))
+}
+
+/**
+ * The longest offer-detail-filter query the
+ * keyboard takes (step 255 — docs/M6-OFFER-
+ * DETAIL-FILTER.md): the readers' cap.
+ */
+const val OFFER_DETAIL_FILTER_MAX_LENGTH: Int = 63
+
+/**
+ * The wrapped detail lines narrowed to [query]
+ * (step 255): the member-detail filter (step
+ * 254) over the offer detail. A blank query is
+ * the identity — every wrapped line, order
+ * untouched. Otherwise the query is trimmed and
+ * matched case-insensitively as a substring of
+ * each displayed wrapped line alone, never
+ * concatenated, so a phrase split across a wrap
+ * boundary does not match. The ids are not
+ * detail lines, never haystacks; the wrap never
+ * changes under a query. Purely local: no wire,
+ * no re-ask of the grid.
+ */
+fun offerDetailFilter(lines: List<String>, query: String): List<String> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return lines
+    return lines.filter { it.contains(needle, ignoreCase = true) }
+}
+
+/** What a tap on the detail's FILTER button means (step 255). */
+sealed interface OfferDetailFilterTap {
+    /** No query stands — open the keyboard for one. */
+    object OpenKeyboard : OfferDetailFilterTap
+    /** A query stands — the tap clears it, the readers' toggle shape. */
+    object Clear : OfferDetailFilterTap
+}
+
+/** One FILTER tap, gated (step 255) — blank DONE clears the same way ([offerDetailFilterApply]). */
+fun offerDetailFilterTap(query: String): OfferDetailFilterTap =
+    if (query.isBlank()) OfferDetailFilterTap.OpenKeyboard
+    else OfferDetailFilterTap.Clear
+
+/**
+ * The query a keyboard DONE applies (step 255):
+ * the draft trimmed, capped at
+ * [OFFER_DETAIL_FILTER_MAX_LENGTH] — a blank
+ * draft applies blank, which is the clear.
+ */
+fun offerDetailFilterApply(draft: String): String =
+    draft.trim().take(OFFER_DETAIL_FILTER_MAX_LENGTH)
+
+/**
+ * The status line when a filter applies (step
+ * 255) — the query and the match count against
+ * the whole wrapped detail; a blank query reads
+ * empty.
+ */
+fun offerDetailFilterStatus(query: String, matched: Int, total: Int): String =
+    if (query.isBlank()) "" else "FILTER \"$query\": $matched OF $total"
+
+/**
+ * How many pages a wrapped detail runs to, at
+ * [OFFER_DETAIL_MAX_LINES] lines a page — at
+ * least one, so a short detail is one page.
+ */
+fun offerDetailPageCount(lines: List<String>): Int =
+    maxOf(1, (lines.size + OFFER_DETAIL_MAX_LINES - 1) / OFFER_DETAIL_MAX_LINES)
+
+/** The detail lines one page shows — clamped to the first / last page. */
+fun offerDetailPageLines(lines: List<String>, page: Int): List<String> {
+    val pages = offerDetailPageCount(lines)
+    val p = page.coerceIn(0, pages - 1)
+    return lines.drop(p * OFFER_DETAIL_MAX_LINES).take(OFFER_DETAIL_MAX_LINES)
+}
+
+/**
+ * The DETAIL label (step 255): "DETAIL:" with
+ * the match counts "(m/t)" first while a query
+ * stands, then the detail page "(p/n)" when the
+ * text pages — the readers' title shape, on the
+ * button band, the space the band leaves left
+ * of the FILTER button.
+ */
+fun offerDetailLabel(
+    query: String,
+    matched: Int,
+    total: Int,
+    page: Int,
+    pageCount: Int,
+): String {
+    val pages = maxOf(1, pageCount)
+    val counts = if (query.isNotBlank()) " ($matched/$total)" else ""
+    val paging = if (pages > 1) " (${page.coerceIn(0, pages - 1) + 1}/$pages)" else ""
+    return "DETAIL:$counts$paging"
+}
+
 /** Which offer view the panel shows — the offer list, or one offer. */
 enum class OfferPanelMode {
     LIST,
@@ -247,6 +395,10 @@ data class OfferPanelState(
     val listPage: Int = 0,
     /** How many pages the (filtered) list runs to (step 212) — at least one. */
     val listPageCount: Int = 1,
+    /** The standing detail-filter query (step 255) — blank is no filter; lit FILTER while it stands. Detail-only: the list never passes it. */
+    val detailFilterQuery: String = "",
+    /** The detail page showing (step 255) — clamped against the matched lines when drawn. */
+    val detailPage: Int = 0,
 )
 
 /**
@@ -320,12 +472,18 @@ object OfferPanelLayout {
     }
 }
 
-/** One hit of the offer detail — ACCEPT, DECLINE, or BACK. */
+/** One hit of the offer detail — ACCEPT, DECLINE, BACK, or the detail FILTER / PREV / NEXT band (step 255). */
 sealed interface OfferDetailHit {
     /** ACCEPT — answers the open offer yes (inert once answered). */
     object Accept : OfferDetailHit
     /** DECLINE — answers the open offer no (inert once answered). */
     object Decline : OfferDetailHit
+    /** Detail FILTER — keyboard for a detail-line query, or clear the standing one (step 255). */
+    object DetailFilter : OfferDetailHit
+    /** Detail PREV — one detail page back (a no-op on the first page, step 255). */
+    object DetailPrev : OfferDetailHit
+    /** Detail NEXT — one detail page forward (a no-op on the last page, step 255). */
+    object DetailNext : OfferDetailHit
     /** BACK — returns to the offer list. */
     object Back : OfferDetailHit
 }
@@ -341,8 +499,28 @@ sealed interface OfferDetailHit {
  * 478), so the layout survives any panel size.
  */
 object OfferDetailLayout {
-    /** The offer details' area — four lines at 28 px pitch, 14 px type. */
+    /** The offer details' area — eight wrapped lines at 28 px pitch page in its free height (step 255). */
     val detailArea = PanelRect(0.0469f, 0.0938f, 0.9062f, 0.4922f)
+    /**
+     * FILTER / PREV / NEXT — the detail paging
+     * band (step 255 — docs/M6-OFFER-DETAIL-
+     * FILTER.md): y 280..312 at the default panel
+     * size, between the eight detail lines' end
+     * (y 272) and the ACCEPT / DECLINE row's start
+     * (y 320), so no button covers a line, the
+     * answer row or BACK. FILTER x 404..524, PREV
+     * x 548..668, NEXT x 692..812 — the member
+     * detail band's x geometry (step 254); the
+     * DETAIL label with its counts keeps x 48..380
+     * left of FILTER. They draw only while an
+     * offer stands; FILTER lit while a query
+     * stands, PREV / NEXT dimmed past either end.
+     */
+    val detailFilterButton = PanelRect(0.3945f, 0.5469f, 0.1172f, 0.0625f)
+    /** PREV — one detail page back (step 255), the band's middle button. */
+    val detailPrevButton = PanelRect(0.5352f, 0.5469f, 0.1172f, 0.0625f)
+    /** NEXT — one detail page forward (step 255), the band's right button. */
+    val detailNextButton = PanelRect(0.6758f, 0.5469f, 0.1172f, 0.0625f)
     /** ACCEPT — left half of the composer row. */
     val acceptButton = PanelRect(0.0469f, 0.625f, 0.4297f, 0.1016f)
     /** DECLINE — right half of the composer row. */
@@ -359,6 +537,9 @@ object OfferDetailLayout {
      */
     fun hitAt(u: Float, v: Float): OfferDetailHit? {
         if (!u.isFinite() || !v.isFinite()) return null
+        if (detailFilterButton.contains(u, v)) return OfferDetailHit.DetailFilter
+        if (detailPrevButton.contains(u, v)) return OfferDetailHit.DetailPrev
+        if (detailNextButton.contains(u, v)) return OfferDetailHit.DetailNext
         if (backButton.contains(u, v)) return OfferDetailHit.Back
         if (acceptButton.contains(u, v)) return OfferDetailHit.Accept
         if (declineButton.contains(u, v)) return OfferDetailHit.Decline
@@ -415,26 +596,35 @@ fun renderOfferPanelPixels(
             width / 2, (0.039f * height).toInt(), TITLE_TEXT,
         )
         if (offer != null) {
-            // The details: FROM, ITEM, TYPE, STATUS — one line
-            // each in the log's area. The item name is the
-            // grid's own text (or the asset-type label when the
-            // grid sent none); a task offer says so, so the
-            // wearer knows an object, not a resident, is asking.
-            val (lx, ly, lw) = intArrayOf(
+            // The details: FROM, ITEM, TYPE, STATUS —
+            // wrapped whole, paged and filtered (step
+            // 255 — docs/M6-OFFER-DETAIL-FILTER.md;
+            // the four lines used to clip to the
+            // area's width and a long sender or item
+            // name lost its tail). The item name is
+            // the grid's own text (or the asset-type
+            // label when the grid sent none); a task
+            // offer says so, so the wearer knows an
+            // object, not a resident, is asking. NO
+            // MATCHES only while a query stands with
+            // no matching line.
+            val (lx, ly) = intArrayOf(
                 (OfferDetailLayout.detailArea.x * width).toInt(),
                 (OfferDetailLayout.detailArea.y * height).toInt(),
-                (OfferDetailLayout.detailArea.w * width).toInt(),
             )
             val linePitch = pxScale(14, height) * 2
-            val maxChars = max(1, lw / (6 * lineScale))
-            val typeLine = "TYPE: ${offer.assetTypeLabel}" +
-                if (offer.isTaskOffer) " — TASK" else ""
-            val lines = listOf(
-                "FROM: ${offer.fromName}",
-                "ITEM: ${offer.displayText()}",
-                typeLine,
-                "STATUS: ${offer.answer}",
-            )
+            val maxChars = offerDetailMaxChars(width, height)
+            val wrapped = offerDetailLines(offer, maxChars)
+            val matched = offerDetailFilter(wrapped, state.detailFilterQuery)
+            val detailPages = offerDetailPageCount(matched)
+            val clampedDetailPage = state.detailPage.coerceIn(0, detailPages - 1)
+            val lines = if (
+                state.detailFilterQuery.isNotBlank() && matched.isEmpty()
+            ) {
+                listOf("NO MATCHES")
+            } else {
+                offerDetailPageLines(matched, state.detailPage)
+            }
             lines.forEachIndexed { i, line ->
                 val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
                 drawText(
@@ -442,6 +632,62 @@ fun renderOfferPanelPixels(
                     lineScale, lx, y, VALUE_TEXT,
                 )
             }
+            // The DETAIL label with its counts, left
+            // of FILTER on the button band, capped so
+            // the counts never run under the button.
+            val detailLabel = offerDetailLabel(
+                state.detailFilterQuery, matched.size, wrapped.size,
+                state.detailPage, detailPages,
+            )
+            val detailLabelMaxChars = max(
+                1,
+                ((OfferDetailLayout.detailFilterButton.x * width).toInt() - lx) /
+                    (6 * lineScale),
+            )
+            val detailBandY = (OfferDetailLayout.detailFilterButton.y * height).toInt()
+            val detailBandH = (OfferDetailLayout.detailFilterButton.h * height).toInt()
+            drawText(
+                pixels, width, height, detailLabel.take(detailLabelMaxChars),
+                lineScale, lx,
+                detailBandY + (detailBandH - 7 * lineScale) / 2, VALUE_TEXT,
+            )
+            // FILTER / PREV / NEXT — the detail
+            // band's buttons (step 255), drawn while
+            // an offer stands: FILTER lit while a
+            // query stands, PREV / NEXT dimmed past
+            // either end of the matched pages.
+            fun drawDetailBandButton(rect: PanelRect, label: String, lit: Boolean, dimmed: Boolean) {
+                val (tx, ty, tw, th) = intArrayOf(
+                    (rect.x * width).toInt(),
+                    (rect.y * height).toInt(),
+                    (rect.w * width).toInt(),
+                    (rect.h * height).toInt(),
+                )
+                val hovered = !dimmed && state.hover?.let { rect.contains(it.u, it.v) } ?: false
+                val fill = when {
+                    dimmed -> BUTTON_FILL_BUSY
+                    lit || hovered -> BUTTON_FILL_HOVER
+                    else -> BUTTON_FILL
+                }
+                fillRect(pixels, width, height, tx, ty, tw, th, fill)
+                if (hovered) {
+                    drawRectOutline(pixels, width, height, tx, ty, tw, th, pxScale(2, height), HOVER_OUTLINE)
+                }
+                val labelY = ty + (th - 7 * valueScale) / 2
+                drawTextCentred(pixels, width, height, label, valueScale, tx + tw / 2, labelY, BUTTON_TEXT)
+            }
+            drawDetailBandButton(
+                OfferDetailLayout.detailFilterButton, "FILTER",
+                lit = state.detailFilterQuery.isNotBlank(), dimmed = false,
+            )
+            drawDetailBandButton(
+                OfferDetailLayout.detailPrevButton, "PREV",
+                lit = false, dimmed = clampedDetailPage <= 0,
+            )
+            drawDetailBandButton(
+                OfferDetailLayout.detailNextButton, "NEXT",
+                lit = false, dimmed = clampedDetailPage >= detailPages - 1,
+            )
             // ACCEPT / DECLINE: teal while the offer waits for
             // an answer, dimmed once it is answered — an
             // answered offer never reads as answerable, and the

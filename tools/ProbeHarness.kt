@@ -676,6 +676,19 @@ import app.linkpoint.quest.xr.offerPageDown
 import app.linkpoint.quest.xr.offerPageRows
 import app.linkpoint.quest.xr.offerPageUp
 import app.linkpoint.quest.xr.offerTitle
+import app.linkpoint.quest.xr.OFFER_DETAIL_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.OFFER_DETAIL_MAX_LINES
+import app.linkpoint.quest.xr.OfferDetailFilterTap
+import app.linkpoint.quest.xr.offerDetailFilter
+import app.linkpoint.quest.xr.offerDetailFilterApply
+import app.linkpoint.quest.xr.offerDetailFilterStatus
+import app.linkpoint.quest.xr.offerDetailFilterTap
+import app.linkpoint.quest.xr.offerDetailLabel
+import app.linkpoint.quest.xr.offerDetailLines
+import app.linkpoint.quest.xr.offerDetailMaxChars
+import app.linkpoint.quest.xr.offerDetailPageCount
+import app.linkpoint.quest.xr.offerDetailPageLines
+import app.linkpoint.quest.xr.offerDetailTextLines
 import app.linkpoint.quest.xr.TELEPORT_COORD_MAX_XY
 import app.linkpoint.quest.xr.TELEPORT_COORD_MAX_Z
 import app.linkpoint.quest.xr.TELEPORT_HISTORY_CAP
@@ -52833,6 +52846,142 @@ fun main(args: Array<String>) {
                 GroupMembersPanelState(
                     mode = GroupMembersPanelMode.MEMBER,
                     member = GroupMemberRow(UUID(0L, 254L), "Pyn", true, title, false, 100),
+                    detailFilterQuery = query,
+                    detailPage = page,
+                ),
+                1024, 512,
+            )
+        val plain = rendered("", 0)
+        val lit = rendered("line", 0)
+        val page2 = rendered("", 1)
+        val filterOffset = ((0.55f * 512).toInt() * 1024 + (0.405f * 1024).toInt()) * 4
+        val prevOffset = ((0.55f * 512).toInt() * 1024 + (0.545f * 1024).toInt()) * 4
+        !lit.copyOfRange(filterOffset, filterOffset + 4)
+            .contentEquals(plain.copyOfRange(filterOffset, filterOffset + 4)) &&
+            !page2.copyOfRange(prevOffset, prevOffset + 4)
+                .contentEquals(plain.copyOfRange(prevOffset, prevOffset + 4)) &&
+            !page2.contentEquals(plain)
+    }
+
+    // --- 309. M6, page and filter an inventory-
+    // offer detail by its displayed wrapped lines,
+    // step 255 (docs/M6-OFFER-DETAIL-FILTER.md).
+    // Survey: the detail's four lines clipped to
+    // the detail area's width, so a long sender or
+    // item name lost its tail; group powers /
+    // script-question pick stay passed over. Now
+    // the lines wrap whole, page eight at a time
+    // over the FILTER / PREV / NEXT band; one
+    // query for one open offer, distinct from
+    // OFFER_LIST_FILTER.
+    check("offer detail filter matches wrapped lines, blank is identity, order kept") {
+        val lines = listOf("FROM: Sunny Park", "chair rental terms", "CHAIR setup at 7", "STATUS: PENDING")
+        offerDetailFilter(lines, "") == lines &&
+            offerDetailFilter(lines, "  ") == lines &&
+            offerDetailFilter(lines, " chair ") == listOf(lines[1], lines[2]) &&
+            offerDetailFilter(lines, "SUNNY") == listOf(lines[0]) &&
+            offerDetailFilter(lines, "nowhere").isEmpty()
+    }
+    check("offer detail filter never matches across a wrap boundary") {
+        val lines = listOf("ITEM: the red", "chair waits")
+        offerDetailFilter(lines, "redchair").isEmpty() &&
+            offerDetailFilter(lines, "red chair").isEmpty() &&
+            offerDetailFilter(lines, "chair") == listOf(lines[1])
+    }
+    check("offer detail filter tap toggles, DONE trims and caps, status words") {
+        offerDetailFilterTap("") == OfferDetailFilterTap.OpenKeyboard &&
+            offerDetailFilterTap("chair") == OfferDetailFilterTap.Clear &&
+            offerDetailFilterApply("  chair  ") == "chair" &&
+            offerDetailFilterApply("   ") == "" &&
+            offerDetailFilterApply("x".repeat(80)).length == OFFER_DETAIL_FILTER_MAX_LENGTH &&
+            OFFER_DETAIL_FILTER_MAX_LENGTH == 63 &&
+            offerDetailFilterStatus("chair", 2, 5) == "FILTER \"chair\": 2 OF 5" &&
+            offerDetailFilterStatus("", 5, 5) == ""
+    }
+    check("offer detail labels count matches, then the page") {
+        offerDetailLabel("", 5, 5, 0, 1) == "DETAIL:" &&
+            offerDetailLabel("", 9, 9, 1, 2) == "DETAIL: (2/2)" &&
+            offerDetailLabel("chair", 2, 5, 0, 1) == "DETAIL: (2/5)" &&
+            offerDetailLabel("chair", 9, 12, 1, 2) == "DETAIL: (9/12) (2/2)" &&
+            offerDetailLabel("nowhere", 0, 5, 0, 1) == "DETAIL: (0/5)"
+    }
+    check("offer detail FILTER/PREV/NEXT band, no hit collisions") {
+        OfferDetailLayout.detailFilterButton == PanelRect(0.3945f, 0.5469f, 0.1172f, 0.0625f) &&
+            OfferDetailLayout.detailPrevButton == PanelRect(0.5352f, 0.5469f, 0.1172f, 0.0625f) &&
+            OfferDetailLayout.detailNextButton == PanelRect(0.6758f, 0.5469f, 0.1172f, 0.0625f) &&
+            OfferDetailLayout.hitAt(0.4531f, 0.5781f) == OfferDetailHit.DetailFilter &&
+            OfferDetailLayout.hitAt(0.5938f, 0.5781f) == OfferDetailHit.DetailPrev &&
+            OfferDetailLayout.hitAt(0.7344f, 0.5781f) == OfferDetailHit.DetailNext &&
+            OfferDetailLayout.hitAt(0.2618f, 0.6758f) == OfferDetailHit.Accept &&
+            OfferDetailLayout.hitAt(0.7383f, 0.6758f) == OfferDetailHit.Decline &&
+            OfferDetailLayout.hitAt(0.5f, 0.8085f) == OfferDetailHit.Back &&
+            OfferDetailLayout.hitAt(0.10f, 0.5781f) == null
+    }
+    check("OFFER_DETAIL_FILTER is a zero-rect FILTER field outside the form") {
+        LoginFormLayout.rect(LoginFormField.OFFER_DETAIL_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.OFFER_DETAIL_FILTER !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.OFFER_DETAIL_FILTER) == "FILTER" &&
+            LoginFormField.OFFER_DETAIL_FILTER != LoginFormField.OFFER_LIST_FILTER &&
+            LoginFormField.OFFER_DETAIL_FILTER != LoginFormField.MEMBER_DETAIL_FILTER
+    }
+    check("offer detail pages whole past the old width clip, explicit breaks included") {
+        val item = (1..5).joinToString("\n") { "line $it of the item" }
+        val offer = InventoryOfferEntry(
+            UUID(0L, 255L), UUID(0L, 355L), "Pyn", item,
+            6, UUID(0L, 455L), false, ByteArray(0),
+        )
+        val wrapped = offerDetailLines(offer, 77)
+        offerDetailTextLines(offer).size == 4 &&
+            wrapped.size == 8 &&
+            wrapped[0] == "FROM: Pyn" &&
+            wrapped[1] == "ITEM: line 1 of the item" &&
+            wrapped[6] == "TYPE: Object" &&
+            wrapped[7] == "STATUS: PENDING" &&
+            offerDetailPageCount(wrapped) == 1 &&
+            offerDetailPageLines(wrapped, 0).size == OFFER_DETAIL_MAX_LINES &&
+            offerDetailPageLines(wrapped + "extra", 1) == listOf("extra") &&
+            offerDetailPageLines(wrapped + "extra", 99) == listOf("extra") &&
+            offerDetailMaxChars(1024, 512) > 0
+    }
+    check("filtered offer detail lines page the matches, wrap unchanged") {
+        val lines = (1..12).map { if (it % 2 == 0) "chair $it" else "table $it" }
+        val matched = offerDetailFilter(lines, "chair")
+        matched.size == 6 &&
+            offerDetailPageCount(matched) == 1 &&
+            offerDetailPageLines(matched, 0).size == 6 &&
+            offerDetailFilter(lines, "") == lines &&
+            offerDetailPageCount(lines) == 2
+    }
+    check("offer detail render NO MATCHES differs from unfiltered and match") {
+        fun rendered(query: String) =
+            renderOfferPanelPixels(
+                OfferPanelState(
+                    mode = OfferPanelMode.OFFER,
+                    offer = InventoryOfferEntry(
+                        UUID(0L, 255L), UUID(0L, 355L), "Sunny Park", "a gift",
+                        6, UUID(0L, 455L), false, ByteArray(0),
+                    ),
+                    detailFilterQuery = query,
+                ),
+                1024, 512,
+            )
+        val plain = rendered("")
+        val match = rendered("sunny")
+        val noMatch = rendered("nowhere")
+        !match.contentEquals(plain) &&
+            !noMatch.contentEquals(plain) &&
+            !noMatch.contentEquals(match)
+    }
+    check("offer detail FILTER draws lit under a query, PREV dimmed on the first detail page") {
+        val item = (1..8).joinToString("\n") { "line $it of the item" }
+        fun rendered(query: String, page: Int) =
+            renderOfferPanelPixels(
+                OfferPanelState(
+                    mode = OfferPanelMode.OFFER,
+                    offer = InventoryOfferEntry(
+                        UUID(0L, 255L), UUID(0L, 355L), "Pyn", item,
+                        6, UUID(0L, 455L), false, ByteArray(0),
+                    ),
                     detailFilterQuery = query,
                     detailPage = page,
                 ),

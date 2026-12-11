@@ -70,8 +70,9 @@ drawn. verify.sh run 1 exit 0, "M2 verify OK"
 (~21.3 min). UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
-Next: the radar list now pages; a radar filter is the
-remaining radar piece if a crowd ever needs one, next
-run's call, survey first. Still owed: first run on a
+Next: the radar list now pages; the radar filter LANDED
+Dec 10, 2026 as M6 step 233 (docs/M6-RADAR-FILTER.md):
+FILTER halves the RANGE band and narrows the list by its
+displayed row, dots unfiltered. Still owed: first run on a
 Quest; the Asset Blacklist, per-account and persisted,
 only if Joe wants it.

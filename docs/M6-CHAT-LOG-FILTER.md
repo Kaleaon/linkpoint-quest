@@ -98,7 +98,8 @@ both). Warnings pre-existing.
 UNVERIFIED-ON-DEVICE until a real Quest runs it.
 
 Next: the IM thread and group session scrollback
-filter, the same row shape with each view's own query
-— the named follow-on. Still owed: first run on a
-Quest; the Asset Blacklist, per-account and persisted,
-only if Joe wants it.
+filter landed as step 241
+(docs/M6-IM-GROUP-LOG-FILTER.md) — all three
+conversation views filter now. Still owed: first run
+on a Quest; the Asset Blacklist, per-account and
+persisted, only if Joe wants it.

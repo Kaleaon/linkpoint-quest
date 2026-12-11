@@ -1612,7 +1612,17 @@ import app.linkpoint.quest.xr.noticeAttachmentDestination
 import app.linkpoint.quest.xr.noticeAttachmentDisplayName
 import app.linkpoint.quest.xr.noticeAttachmentRows
 import app.linkpoint.quest.xr.noticeDate
-import app.linkpoint.quest.xr.noticeBodyLines
+import app.linkpoint.quest.xr.NOTICE_PREVIEW_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.NoticePreviewFilterTap
+import app.linkpoint.quest.xr.noticePreviewFilter
+import app.linkpoint.quest.xr.noticePreviewFilterApply
+import app.linkpoint.quest.xr.noticePreviewFilterStatus
+import app.linkpoint.quest.xr.noticePreviewFilterTap
+import app.linkpoint.quest.xr.noticePreviewLabel
+import app.linkpoint.quest.xr.noticePreviewLines
+import app.linkpoint.quest.xr.noticePreviewMaxChars
+import app.linkpoint.quest.xr.noticePreviewPageCount
+import app.linkpoint.quest.xr.noticePreviewPageLines
 import app.linkpoint.quest.xr.noticeSendRefusal
 import app.linkpoint.quest.xr.noticeSendText
 import app.linkpoint.quest.xr.noticesPageCount
@@ -24567,14 +24577,15 @@ fun main(args: Array<String>) {
             noticesPageCount(emptyList()) == 1 &&
             noticesPageRows(emptyList(), 0).isEmpty()
     }
-    check("noticeBodyLines wraps to five lines with ... on the cut, and a blank body reads as -") {
+    check("noticeBodyWrapped wraps whole past the old five-line cut, and a blank body reads as -") {
         val long = "word ".repeat(60).trim()
-        val lines = noticeBodyLines(long, 40)
-        val short = noticeBodyLines("Hello", 40)
-        lines.size == GROUP_NOTICE_BODY_MAX_LINES && lines.last().endsWith("...") &&
+        val lines = noticeBodyWrapped(long, 40)
+        val short = noticeBodyWrapped("Hello", 40)
+        lines.size > GROUP_NOTICE_BODY_MAX_LINES &&
+            lines.none { it.endsWith("...") } &&
             lines.all { it.length <= 40 } &&
             short == listOf("Hello") &&
-            noticeBodyLines("   ", 40) == listOf("-")
+            noticeBodyWrapped("   ", 40) == listOf("-")
     }
     check("groupNoticesListRequest is reliable Low 58 with agent, session, group in order") {
         val agent = UUID.fromString("11111111-1111-1111-1111-111111111111")
@@ -25301,12 +25312,13 @@ fun main(args: Array<String>) {
         )
         !named.contentEquals(unnamed)
     }
-    check("noticeBodyLines cuts to three lines for the composer preview, and still five by default") {
+    check("noticePreviewLines wraps the packed notice whole past the old three-line cut") {
         val long = "alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar papa quebec romeo"
-        noticeBodyLines(long, 20, GROUP_NOTICE_SEND_PREVIEW_MAX_LINES).size == 3 &&
-            noticeBodyLines(long, 20, GROUP_NOTICE_SEND_PREVIEW_MAX_LINES).last().endsWith("...") &&
-            noticeBodyLines(long, 20).size == GROUP_NOTICE_BODY_MAX_LINES &&
-            noticeBodyLines("short", 20, GROUP_NOTICE_SEND_PREVIEW_MAX_LINES) == listOf("short")
+        val lines = noticePreviewLines("Subject", long, 20)
+        lines.size > GROUP_NOTICE_SEND_PREVIEW_MAX_LINES &&
+            lines.none { it.endsWith("...") } &&
+            noticePreviewLines("", "", 20).isEmpty() &&
+            noticePreviewLines("short", "", 20) == listOf("short|")
     }
     check("NOTICE_SUBJECT and NOTICE_BODY have no form rect and their labels read SUBJECT / MESSAGE") {
         LoginFormLayout.rect(LoginFormField.NOTICE_SUBJECT) == PanelRect(0f, 0f, 0f, 0f) &&
@@ -51293,7 +51305,7 @@ fun main(args: Array<String>) {
             LoginFormField.NOTICE_BODY_FILTER != LoginFormField.GROUP_NOTICES_FILTER &&
             LoginFormField.NOTICE_BODY_FILTER != LoginFormField.NOTICE_BODY
     }
-    check("notice body pages whole past the old five-line cut, composer cut kept") {
+    check("notice body pages whole past the old five-line cut, composer pages too") {
         val body = (1..12).joinToString("\n") { "line $it of the notice" }
         val wrapped = noticeBodyWrapped(body, 77)
         wrapped.size == 12 &&
@@ -51302,7 +51314,7 @@ fun main(args: Array<String>) {
             noticeBodyPageLines(wrapped, 2) == listOf("line 11 of the notice", "line 12 of the notice") &&
             noticeBodyPageLines(wrapped, 99) == noticeBodyPageLines(wrapped, 2) &&
             noticeBodyWrapped("  ", 77) == listOf("-") &&
-            noticeBodyLines(body, 77).size == 5 &&
+            noticePreviewLines("Subject", body, 77).size > GROUP_NOTICE_SEND_PREVIEW_MAX_LINES &&
             noticeBodyMaxChars(1024, 512) > 0
     }
     check("filtered notice body lines page the matches") {
@@ -52285,6 +52297,137 @@ fun main(args: Array<String>) {
         )
         val filterOffset = ((0.16f * 512).toInt() * 1024 + (0.405f * 1024).toInt()) * 4
         val prevOffset = ((0.16f * 512).toInt() * 1024 + (0.545f * 1024).toInt()) * 4
+        !lit.copyOfRange(filterOffset, filterOffset + 4)
+            .contentEquals(plain.copyOfRange(filterOffset, filterOffset + 4)) &&
+            !page2.copyOfRange(prevOffset, prevOffset + 4)
+                .contentEquals(plain.copyOfRange(prevOffset, prevOffset + 4)) &&
+            !page2.contentEquals(plain)
+    }
+
+    // --- 305. M6, page and filter a notice
+    // composer preview by its displayed wrapped
+    // lines, step 251 (docs/M6-NOTICE-PREVIEW-
+    // FILTER.md). Survey: the composer's preview
+    // cut the packed notice at three wrapped lines
+    // with "..." and the rest was unreachable
+    // before sending — the last "..." cut in the
+    // shell; group powers / script-question pick
+    // stay passed over. Now it wraps whole under
+    // its label, FILTER / PREV / NEXT on the label
+    // band; one query for the composer's draft,
+    // distinct from NOTICE_BODY_FILTER,
+    // NOTICE_SUBJECT and NOTICE_BODY.
+    check("notice preview filter matches wrapped lines, blank is identity, order kept") {
+        val lines = listOf("Dance night|Friday", "chair rental terms", "CHAIR setup at 7", "Lamp")
+        noticePreviewFilter(lines, "") == lines &&
+            noticePreviewFilter(lines, "  ") == lines &&
+            noticePreviewFilter(lines, " chair ") == listOf(lines[1], lines[2]) &&
+            noticePreviewFilter(lines, "FRIDAY") == listOf(lines[0]) &&
+            noticePreviewFilter(lines, "nowhere").isEmpty()
+    }
+    check("notice preview filter never matches across a wrap boundary") {
+        val lines = listOf("the red", "chair waits")
+        noticePreviewFilter(lines, "redchair").isEmpty() &&
+            noticePreviewFilter(lines, "red chair").isEmpty() &&
+            noticePreviewFilter(lines, "chair") == listOf(lines[1])
+    }
+    check("notice preview filter tap toggles, DONE trims and caps, status words") {
+        noticePreviewFilterTap("") == NoticePreviewFilterTap.OpenKeyboard &&
+            noticePreviewFilterTap("chair") == NoticePreviewFilterTap.Clear &&
+            noticePreviewFilterApply("  chair  ") == "chair" &&
+            noticePreviewFilterApply("   ") == "" &&
+            noticePreviewFilterApply("x".repeat(80)).length == NOTICE_PREVIEW_FILTER_MAX_LENGTH &&
+            NOTICE_PREVIEW_FILTER_MAX_LENGTH == 63 &&
+            noticePreviewFilterStatus("chair", 2, 4) == "FILTER \"chair\": 2 OF 4" &&
+            noticePreviewFilterStatus("", 4, 4) == ""
+    }
+    check("notice preview labels count matches, then the page") {
+        noticePreviewLabel("", 2, 2, 0, 1) == "PREVIEW:" &&
+            noticePreviewLabel("", 5, 5, 1, 3) == "PREVIEW: (2/3)" &&
+            noticePreviewLabel("chair", 2, 4, 0, 1) == "PREVIEW: (2/4)" &&
+            noticePreviewLabel("chair", 3, 4, 1, 2) == "PREVIEW: (3/4) (2/2)" &&
+            noticePreviewLabel("nowhere", 0, 4, 0, 1) == "PREVIEW: (0/4)"
+    }
+    check("notice FILTER/PREV/NEXT label band, no hit collisions, gated on a preview") {
+        GroupNoticeSendLayout.previewFilterButton == PanelRect(0.3945f, 0.4375f, 0.1172f, 0.0547f) &&
+            GroupNoticeSendLayout.previewPrevButton == PanelRect(0.5352f, 0.4375f, 0.1172f, 0.0547f) &&
+            GroupNoticeSendLayout.previewNextButton == PanelRect(0.6758f, 0.4375f, 0.1172f, 0.0547f) &&
+            GroupNoticeSendLayout.hitAt(0.4531f, 0.4648f, previewVisible = true) == GroupNoticeSendHit.Filter &&
+            GroupNoticeSendLayout.hitAt(0.5938f, 0.4648f, previewVisible = true) == GroupNoticeSendHit.Prev &&
+            GroupNoticeSendLayout.hitAt(0.7344f, 0.4648f, previewVisible = true) == GroupNoticeSendHit.Next &&
+            GroupNoticeSendLayout.hitAt(0.4531f, 0.4648f) == null &&
+            GroupNoticeSendLayout.hitAt(0.5f, 0.3477f, previewVisible = true) == GroupNoticeSendHit.Message &&
+            GroupNoticeSendLayout.hitAt(0.2618f, 0.6758f, previewVisible = true) == GroupNoticeSendHit.Send &&
+            GroupNoticeSendLayout.hitAt(0.10f, 0.4648f, previewVisible = true) == null &&
+            GroupNoticeSendLayout.previewFilterButton.y ==
+                GroupNoticeSendLayout.previewLabelRow.y
+    }
+    check("NOTICE_PREVIEW_FILTER is a zero-rect FILTER field outside the form") {
+        LoginFormLayout.rect(LoginFormField.NOTICE_PREVIEW_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.NOTICE_PREVIEW_FILTER !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.NOTICE_PREVIEW_FILTER) == "FILTER" &&
+            LoginFormField.NOTICE_PREVIEW_FILTER != LoginFormField.NOTICE_BODY_FILTER &&
+            LoginFormField.NOTICE_PREVIEW_FILTER != LoginFormField.NOTICE_SUBJECT &&
+            LoginFormField.NOTICE_PREVIEW_FILTER != LoginFormField.NOTICE_BODY
+    }
+    check("notice preview pages whole past the old three-line cut, explicit breaks included") {
+        val body = (1..5).joinToString("\n") { "line $it of the notice" }
+        val wrapped = noticePreviewLines("Subject", body, 77)
+        wrapped.size == 5 &&
+            wrapped[0] == "Subject|line 1 of the notice" &&
+            noticePreviewPageCount(wrapped) == 3 &&
+            noticePreviewPageLines(wrapped, 0).size == GROUP_NOTICE_SEND_PREVIEW_MAX_LINES &&
+            noticePreviewPageLines(wrapped, 2) == listOf("line 5 of the notice") &&
+            noticePreviewPageLines(wrapped, 99) == noticePreviewPageLines(wrapped, 2) &&
+            noticePreviewLines("", "", 77).isEmpty() &&
+            noticePreviewLines("  ", " ", 77).isEmpty() &&
+            noticePreviewMaxChars(1024, 512) > 0
+    }
+    check("filtered notice preview lines page the matches, wrap unchanged") {
+        val lines = (1..6).map { if (it % 2 == 0) "chair $it" else "table $it" }
+        val matched = noticePreviewFilter(lines, "chair")
+        matched.size == 3 &&
+            noticePreviewPageCount(matched) == 2 &&
+            noticePreviewPageLines(matched, 0).size == 2 &&
+            noticePreviewPageLines(matched, 1) == listOf("chair 6") &&
+            noticePreviewFilter(lines, "") == lines
+    }
+    check("notice preview render NO MATCHES differs from unfiltered, match and blank") {
+        fun rendered(subject: String, body: String, query: String) =
+            renderGroupNoticeSendPanelPixels(
+                GroupNoticeSendPanelState(
+                    subject = subject, body = body, previewFilterQuery = query,
+                ),
+                1024, 512,
+            )
+        val plain = rendered("Dance", "Pick a chair or a table for the hall.", "")
+        val match = rendered("Dance", "Pick a chair or a table for the hall.", "chair")
+        val noMatch = rendered("Dance", "Pick a chair or a table for the hall.", "nowhere")
+        val blank = rendered("", "", "nowhere")
+        val blankPlain = rendered("", "", "")
+        !match.contentEquals(plain) &&
+            !noMatch.contentEquals(plain) &&
+            !noMatch.contentEquals(match) &&
+            !blank.contentEquals(noMatch) &&
+            !blankPlain.contentEquals(blank)
+    }
+    check("notice FILTER draws lit under a query, PREV dimmed on the first preview page") {
+        val body = (1..5).joinToString("\n") { "line $it of the notice" }
+        val plain = renderGroupNoticeSendPanelPixels(
+            GroupNoticeSendPanelState(subject = "Subject", body = body), 1024, 512,
+        )
+        val lit = renderGroupNoticeSendPanelPixels(
+            GroupNoticeSendPanelState(
+                subject = "Subject", body = body, previewFilterQuery = "line",
+            ),
+            1024, 512,
+        )
+        val page2 = renderGroupNoticeSendPanelPixels(
+            GroupNoticeSendPanelState(subject = "Subject", body = body, previewPage = 1),
+            1024, 512,
+        )
+        val filterOffset = ((0.44f * 512).toInt() * 1024 + (0.405f * 1024).toInt()) * 4
+        val prevOffset = ((0.44f * 512).toInt() * 1024 + (0.545f * 1024).toInt()) * 4
         !lit.copyOfRange(filterOffset, filterOffset + 4)
             .contentEquals(plain.copyOfRange(filterOffset, filterOffset + 4)) &&
             !page2.copyOfRange(prevOffset, prevOffset + 4)

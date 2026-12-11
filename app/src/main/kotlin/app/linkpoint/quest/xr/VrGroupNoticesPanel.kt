@@ -169,7 +169,8 @@ const val NOTICE_BODY_FILTER_MAX_LENGTH: Int = 63
  * the detail pages it five lines at a time under the
  * four header lines. A blank body reads as one "-"
  * line, never an empty detail. The composer preview
- * keeps its cut ([noticeBodyLines]).
+ * kept its cut then; step 251 (docs/M6-NOTICE-
+ * PREVIEW-FILTER.md) pages and filters it too.
  */
 fun noticeBodyWrapped(body: String, maxChars: Int): List<String> =
     if (body.isBlank()) listOf("-") else wrapDialogMessage(body, maxChars)
@@ -484,29 +485,6 @@ object GroupNoticesDetailLayout {
 }
 
 /**
- * The notice body's lines for the detail view: the body
- * wrapped to [maxChars] and cut to [maxLines] lines with
- * "..." on the cut, the profile ABOUT shape — a long body
- * reads as cut, never as a panel overflow. A blank body
- * reads as one "-" line, never an empty detail. The
- * composer (M6, step 61) previews its packed notice
- * through the same cut, at three lines.
- */
-fun noticeBodyLines(body: String, maxChars: Int, maxLines: Int = GROUP_NOTICE_BODY_MAX_LINES): List<String> {
-    if (body.isBlank()) return listOf("-")
-    val wrapped = wrapDialogMessage(body, maxChars)
-    if (wrapped.size <= maxLines) return wrapped
-    val shown = wrapped.take(maxLines).toMutableList()
-    val last = shown.last()
-    shown[shown.lastIndex] = when {
-        last.length + 3 <= maxChars -> "$last..."
-        maxChars > 3 -> last.dropLast(3) + "..."
-        else -> last
-    }
-    return shown
-}
-
-/**
  * Renders the group-notices view into RGBA8 pixels, top row
  * first — the same convention as the form, the keyboard,
  * the capture view, the chat view, the IM view, the group
@@ -524,7 +502,8 @@ fun noticeBodyLines(body: String, maxChars: Int, maxLines: Int = GROUP_NOTICE_BO
  * empty, never as a broken panel. The title carries the
  * page ("NOTICES (2/3)") when there is more than one.
  * NOTICE: the notice's details — SUBJECT, FROM, DATE,
- * ATTACHMENT, then the body wrapped ([noticeBodyLines]) —
+ * ATTACHMENT, then the body wrapped whole and paged
+ * (step 244) —
  * or "LOADING..." while the body is still on its way, so a
  * slow answer never reads as an empty notice. A row longer
  * than the list area clips to its prefix; a status longer

@@ -26,8 +26,11 @@ import kotlin.math.min
  * field (NOTICE_SUBJECT / NOTICE_BODY) when tapped, DONE
  * returning to the composer with the draft standing. Under
  * them the packed notice previews as the grid will receive
- * it — `subject|body`, wrapped to three lines with "..."
- * on the cut, the detail's `noticeBodyLines` shape — so
+ * it — `subject|body`, wrapped whole under its PREVIEW
+ * label, paged two lines at a time and filtered by its
+ * displayed wrapped lines (step 251 — docs/M6-NOTICE-
+ * PREVIEW-FILTER.md; it used to cut at three lines with
+ * "..." and the rest was unreachable before sending) — so
  * the wearer sees the send before sending it. SEND sits
  * beside BACK on the offer detail's answer row: teal while
  * the draft can send, dimmed while the subject or the
@@ -50,8 +53,8 @@ import kotlin.math.min
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
 
-/** How many wrapped preview lines the composer shows — the packed notice, cut with "...". */
-const val GROUP_NOTICE_SEND_PREVIEW_MAX_LINES: Int = 3
+/** How many wrapped preview lines one composer page shows (step 251): the preview used to cap the packed notice at three lines with "..." and the rest was unreachable; now it pages whole, two lines a page under its label, and filters. */
+const val GROUP_NOTICE_SEND_PREVIEW_MAX_LINES: Int = 2
 
 /**
  * One snapshot of the group-notice composer, as the panel
@@ -76,9 +79,20 @@ data class GroupNoticeSendPanelState(
     val hover: LoginFormHover? = null,
     val status: String = "",
     val statusError: Boolean = false,
+    /**
+     * The notice-preview filter query standing
+     * (step 251 — docs/M6-NOTICE-PREVIEW-
+     * FILTER.md): blank is no filter. One query
+     * for the composer's draft — it stands and
+     * clears with the draft itself, so it never
+     * narrows another notice's preview.
+     */
+    val previewFilterQuery: String = "",
+    /** The preview page standing (step 251) — clamped in the renderer and written back by the activity. */
+    val previewPage: Int = 0,
 )
 
-/** One hit of the notice composer — a field box, SEND, BACK, or the ATTACH band. */
+/** One hit of the notice composer — a field box, SEND, BACK, the ATTACH band, or FILTER, PREV or NEXT (step 251). */
 sealed interface GroupNoticeSendHit {
     /** SUBJECT — opens the VR keyboard on NOTICE_SUBJECT. */
     object Subject : GroupNoticeSendHit
@@ -92,6 +106,21 @@ sealed interface GroupNoticeSendHit {
     object Attach : GroupNoticeSendHit
     /** CLEAR — drops the picked attachment, the draft standing (M6, step 62). */
     object ClearAttachment : GroupNoticeSendHit
+    /**
+     * FILTER — opens the keyboard for a preview
+     * query, or clears the standing one (step
+     * 251): the object inspector's FILTER (step
+     * 250) on the PREVIEW label band, narrowing
+     * the packed notice's wrapped lines. It draws
+     * only while a preview stands (a draft, or a
+     * query over a blanked draft), and the hit
+     * lands only then too.
+     */
+    object Filter : GroupNoticeSendHit
+    /** PREV — one preview page back (a no-op on the first page, step 251). */
+    object Prev : GroupNoticeSendHit
+    /** NEXT — one preview page forward (a no-op on the last page, step 251). */
+    object Next : GroupNoticeSendHit
 }
 
 /**
@@ -100,7 +129,8 @@ sealed interface GroupNoticeSendHit {
  * The panel is 1024×512 by default (VrPanelGeometry.DEFAULT);
  * the fractions are the 1024×512 pixel layout (the subject
  * box at y 64..116, the message box at y 152..204, the
- * preview at y 224..308, SEND / BACK at y 320..372, the
+ * preview label band at y 224..252 and its lines at
+ * y 252..308 (step 251), SEND / BACK at y 320..372, the
  * offer detail's answer row, the ATTACH band at y 384..436,
  * the status line at y 478), so the layout survives any panel size.
  */
@@ -109,8 +139,35 @@ object GroupNoticeSendLayout {
     val subjectBox = PanelRect(0.0469f, 0.1250f, 0.9062f, 0.1016f)
     /** MESSAGE — the full-width value box, under the subject. */
     val messageBox = PanelRect(0.0469f, 0.2969f, 0.9062f, 0.1016f)
-    /** The preview area — three wrapped lines of the packed notice. */
+    /** The preview area — the label band and the wrapped lines of the packed notice. */
     val previewArea = PanelRect(0.0469f, 0.4375f, 0.9062f, 0.1641f)
+    /** PREVIEW — the label row (step 251); the wrapped lines live below it. */
+    val previewLabelRow = PanelRect(0.0469f, 0.4375f, 0.9062f, 0.0547f)
+    /** The wrapped PREVIEW lines — two lines at 28 px pitch (step 251). */
+    val previewLinesArea = PanelRect(0.0469f, 0.4922f, 0.9062f, 0.1094f)
+    /**
+     * FILTER / PREV / NEXT — the preview paging
+     * band (step 251 — docs/M6-NOTICE-PREVIEW-
+     * FILTER.md): every lower band is spoken for
+     * (SEND / BACK, ATTACH, the status line), so
+     * the three ride the PREVIEW label band itself
+     * — y 224..252 at the default panel size, the
+     * row between the message box (ending y 204,
+     * a 20 px gap) and the preview lines
+     * (starting y 252), 28 px tall, the row's own
+     * pitch. FILTER x 404..524, PREV x 548..668,
+     * NEXT x 692..812 — the role label band's x
+     * geometry (step 246), and the label with its
+     * counts keeps x 48..380 left of FILTER. They
+     * draw only while a preview stands; FILTER lit
+     * while a query stands, PREV / NEXT dimmed
+     * past either end.
+     */
+    val previewFilterButton = PanelRect(0.3945f, 0.4375f, 0.1172f, 0.0547f)
+    /** PREV — one preview page back (step 251), the label band's middle button. */
+    val previewPrevButton = PanelRect(0.5352f, 0.4375f, 0.1172f, 0.0547f)
+    /** NEXT — one preview page forward (step 251), the label band's right button. */
+    val previewNextButton = PanelRect(0.6758f, 0.4375f, 0.1172f, 0.0547f)
     /** SEND — left half of the answer row, the offer detail's shape. */
     val sendButton = PanelRect(0.0469f, 0.625f, 0.4297f, 0.1016f)
     /** BACK — right half of the answer row, the offer detail's shape. */
@@ -124,16 +181,27 @@ object GroupNoticeSendLayout {
 
     /**
      * The composer hit at a click's UV, or null when the click
-     * lands on no hit (title, preview, gaps, status line).
-     * SEND wins over BACK — the rects do not overlap, so the
-     * order is only a guard. [hasAttachment] splits the ATTACH
-     * band: without one the whole band opens the picker, with
-     * one the right third clears it and the left two-thirds
-     * re-open the picker to change it. A non-finite UV is no
+     * lands on no hit (title, preview lines, gaps, status
+     * line). SEND wins over BACK — the rects do not overlap,
+     * so the order is only a guard. [hasAttachment] splits
+     * the ATTACH band: without one the whole band opens the
+     * picker, with one the right third clears it and the
+     * left two-thirds re-open the picker to change it.
+     * [previewVisible] gates FILTER / PREV / NEXT on a
+     * preview standing (step 251). A non-finite UV is no
      * hit, never a crash.
      */
-    fun hitAt(u: Float, v: Float, hasAttachment: Boolean = false): GroupNoticeSendHit? {
+    fun hitAt(u: Float, v: Float, hasAttachment: Boolean = false, previewVisible: Boolean = false): GroupNoticeSendHit? {
         if (!u.isFinite() || !v.isFinite()) return null
+        // FILTER / PREV / NEXT (step 251): the label
+        // band's buttons, live exactly while a
+        // preview stands — the rects touch no other
+        // hit (the message box ends above them, the
+        // preview lines start where they end), so
+        // the order is only a guard.
+        if (previewVisible && previewFilterButton.contains(u, v)) return GroupNoticeSendHit.Filter
+        if (previewVisible && previewPrevButton.contains(u, v)) return GroupNoticeSendHit.Prev
+        if (previewVisible && previewNextButton.contains(u, v)) return GroupNoticeSendHit.Next
         if (sendButton.contains(u, v)) return GroupNoticeSendHit.Send
         if (backButton.contains(u, v)) return GroupNoticeSendHit.Back
         if (hasAttachment) {
@@ -165,10 +233,14 @@ object GroupNoticeSendLayout {
  * to the cursor with the caret (the chat composer's shape),
  * or its hint while empty ("SUBJECT - TAP TO TYPE" /
  * "MESSAGE - TAP TO TYPE"). The preview draws the packed
- * notice as the grid will receive it, dim, three lines at
- * most — nothing while both fields are blank, so an empty
- * composer reads as empty, never as a notice that says
- * "|". SEND draws teal while the draft can send, dimmed
+ * notice as the grid will receive it, dim, wrapped whole
+ * and paged two lines at a time under its PREVIEW label
+ * with FILTER / PREV / NEXT on the label band (step 251)
+ * — nothing while both fields are blank and no query
+ * stands, so an empty composer reads as empty, never as
+ * a notice that says "|"; under a query a blanked draft
+ * reads NO MATCHES like any preview with no matching
+ * line. SEND draws teal while the draft can send, dimmed
  * while the subject or the body is blank; BACK draws teal.
  * The ATTACH band under the answer row reads "ATTACH ITEM"
  * while no attachment is picked; with one it reads
@@ -253,26 +325,99 @@ fun renderGroupNoticeSendPanelPixels(
         "MESSAGE - TAP TO TYPE",
     )
 
-    // The preview: the packed notice as the grid will receive
-    // it, dim, three lines at most — nothing while both fields
-    // are blank, so an empty composer never previews "|".
-    if (state.subject.isNotBlank() || state.body.isNotBlank()) {
-        val (px, py, pw) = intArrayOf(
-            (GroupNoticeSendLayout.previewArea.x * width).toInt(),
-            (GroupNoticeSendLayout.previewArea.y * height).toInt(),
-            (GroupNoticeSendLayout.previewArea.w * width).toInt(),
-        )
+    // The preview: the packed notice as the grid will
+    // receive it, dim, wrapped whole and paged two
+    // lines at a time under the standing filter (step
+    // 251 — docs/M6-NOTICE-PREVIEW-FILTER.md; the view
+    // used to cut at three lines with "..." and the
+    // rest was unreachable). Nothing while both fields
+    // are blank and no query stands, so an empty
+    // composer never previews "|"; under a query a
+    // blanked draft reads NO MATCHES. The label
+    // carries the match counts "(m/t)" while a query
+    // stands and the page "(p/n)" while the text
+    // pages, capped to the label space left of FILTER
+    // so counts never run under the button.
+    if (state.subject.isNotBlank() || state.body.isNotBlank() ||
+        state.previewFilterQuery.isNotBlank()
+    ) {
         val linePitch = pxScale(14, height) * 2
-        val maxChars = max(1, pw / (6 * lineScale))
-        val packed = noticeSendText(state.subject, state.body)
-        noticeBodyLines(packed, maxChars, GROUP_NOTICE_SEND_PREVIEW_MAX_LINES)
-            .forEachIndexed { i, line ->
-                val y = py + i * linePitch + (linePitch - 7 * lineScale) / 2
-                drawText(
-                    pixels, width, height, line.take(maxChars),
-                    lineScale, px, y, LABEL_TEXT,
-                )
+        val previewMaxChars = noticePreviewMaxChars(width, height)
+        val previewWrapped = noticePreviewLines(
+            state.subject, state.body, previewMaxChars,
+        )
+        val previewMatched = noticePreviewFilter(
+            previewWrapped, state.previewFilterQuery,
+        )
+        val previewPages = noticePreviewPageCount(previewMatched)
+        val previewLabel = noticePreviewLabel(
+            state.previewFilterQuery,
+            previewMatched.size, previewWrapped.size,
+            state.previewPage, previewPages,
+        )
+        val lx = (GroupNoticeSendLayout.previewArea.x * width).toInt()
+        val previewLabelMaxChars = max(
+            1,
+            ((GroupNoticeSendLayout.previewFilterButton.x * width).toInt() - lx) /
+                (6 * lineScale),
+        )
+        val previewLabelY = (GroupNoticeSendLayout.previewLabelRow.y * height).toInt() +
+            (linePitch - 7 * lineScale) / 2
+        drawText(
+            pixels, width, height,
+            previewLabel.take(previewLabelMaxChars),
+            lineScale, lx, previewLabelY, LABEL_TEXT,
+        )
+        val previewLines = when {
+            state.previewFilterQuery.isNotBlank() &&
+                previewMatched.isEmpty() -> listOf("NO MATCHES")
+            else -> noticePreviewPageLines(previewMatched, state.previewPage)
+        }
+        val previewY = (GroupNoticeSendLayout.previewLinesArea.y * height).toInt()
+        previewLines.forEachIndexed { i, line ->
+            val y = previewY + i * linePitch + (linePitch - 7 * lineScale) / 2
+            drawText(
+                pixels, width, height, line.take(previewMaxChars),
+                lineScale, lx, y, LABEL_TEXT,
+            )
+        }
+        // FILTER / PREV / NEXT — the label band's
+        // buttons (step 251), drawn while a preview
+        // stands: FILTER lit while a query stands,
+        // PREV / NEXT dimmed past either end of the
+        // matched pages, the list footer's idiom.
+        fun drawPreviewButton(rect: PanelRect, label: String, lit: Boolean, dimmed: Boolean) {
+            val (gx, gy, gw, gh) = intArrayOf(
+                (rect.x * width).toInt(), (rect.y * height).toInt(),
+                (rect.w * width).toInt(), (rect.h * height).toInt(),
+            )
+            val hovered = !dimmed &&
+                (state.hover?.let { rect.contains(it.u, it.v) } ?: false)
+            val fill = when {
+                dimmed -> BUTTON_FILL_BUSY
+                lit || hovered -> BUTTON_FILL_HOVER
+                else -> BUTTON_FILL
             }
+            fillRect(pixels, width, height, gx, gy, gw, gh, fill)
+            if (hovered) {
+                drawRectOutline(pixels, width, height, gx, gy, gw, gh, pxScale(2, height), HOVER_OUTLINE)
+            }
+            val labelY = gy + (gh - 7 * valueScale) / 2
+            drawTextCentred(pixels, width, height, label, valueScale, gx + gw / 2, labelY, BUTTON_TEXT)
+        }
+        val clampedPreviewPage = state.previewPage.coerceIn(0, previewPages - 1)
+        drawPreviewButton(
+            GroupNoticeSendLayout.previewFilterButton, "FILTER",
+            lit = state.previewFilterQuery.isNotBlank(), dimmed = false,
+        )
+        drawPreviewButton(
+            GroupNoticeSendLayout.previewPrevButton, "PREV",
+            lit = false, dimmed = clampedPreviewPage <= 0,
+        )
+        drawPreviewButton(
+            GroupNoticeSendLayout.previewNextButton, "NEXT",
+            lit = false, dimmed = clampedPreviewPage >= previewPages - 1,
+        )
     }
 
     // SEND / BACK — the offer detail's answer row. SEND is

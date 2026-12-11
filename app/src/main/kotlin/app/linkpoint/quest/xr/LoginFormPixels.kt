@@ -1003,6 +1003,20 @@ enum class LoginFormField {
      * never share state.
      */
     OBJECT_DESCRIPTION_FILTER,
+    /**
+     * The notice-preview filter (step 251 —
+     * docs/M6-NOTICE-PREVIEW-FILTER.md): the
+     * notice composer's FILTER keyboard,
+     * narrowing the packed notice's wrapped
+     * preview lines. Same discipline as
+     * OBJECT_DESCRIPTION_FILTER: no form rect,
+     * opened from the composer, never from a form
+     * tap. Distinct from NOTICE_BODY_FILTER (the
+     * notice detail, step 244), NOTICE_SUBJECT and
+     * NOTICE_BODY (the composer drafts, step 61),
+     * so the drafts never share state.
+     */
+    NOTICE_PREVIEW_FILTER,
 }
 
 /** A hover in panel UV (u left → right, v top → bottom), or null when no hand hovers. */
@@ -1183,6 +1197,7 @@ object LoginFormLayout {
         LoginFormField.FRIEND_MESSAGE_FILTER -> "FILTER"
         LoginFormField.GROUP_INVITE_MESSAGE_FILTER -> "FILTER"
         LoginFormField.OBJECT_DESCRIPTION_FILTER -> "FILTER"
+        LoginFormField.NOTICE_PREVIEW_FILTER -> "FILTER"
     }
 
     /**
@@ -1265,6 +1280,7 @@ object LoginFormLayout {
                 it != LoginFormField.FRIEND_MESSAGE_FILTER &&
                 it != LoginFormField.GROUP_INVITE_MESSAGE_FILTER &&
                 it != LoginFormField.OBJECT_DESCRIPTION_FILTER &&
+                it != LoginFormField.NOTICE_PREVIEW_FILTER &&
                 it != LoginFormField.PAY_AMOUNT &&
                 it != LoginFormField.PAY_MEMO &&
                 it != LoginFormField.GROUP_PAY_AMOUNT &&
@@ -1648,6 +1664,11 @@ object LoginFormLayout {
         // keyboard opens on it from the inspector,
         // M6 step 250).
         LoginFormField.OBJECT_DESCRIPTION_FILTER -> PanelRect(0f, 0f, 0f, 0f)
+        // NOTICE PREVIEW FILTER has no form rect
+        // either — same discipline as CHAT (the
+        // keyboard opens on it from the composer,
+        // M6 step 251).
+        LoginFormField.NOTICE_PREVIEW_FILTER -> PanelRect(0f, 0f, 0f, 0f)
     }
 
     /**

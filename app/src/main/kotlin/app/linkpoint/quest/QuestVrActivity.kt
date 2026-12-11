@@ -1192,6 +1192,15 @@ import app.linkpoint.quest.xr.noticeBodyPageCount
 import app.linkpoint.quest.xr.noticeBodyWrapped
 import app.linkpoint.quest.xr.renderGroupNoticesPanelPixels
 import app.linkpoint.quest.xr.renderGroupNoticeSendPanelPixels
+import app.linkpoint.quest.xr.NOTICE_PREVIEW_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.NoticePreviewFilterTap
+import app.linkpoint.quest.xr.noticePreviewFilter
+import app.linkpoint.quest.xr.noticePreviewFilterApply
+import app.linkpoint.quest.xr.noticePreviewFilterStatus
+import app.linkpoint.quest.xr.noticePreviewFilterTap
+import app.linkpoint.quest.xr.noticePreviewLines
+import app.linkpoint.quest.xr.noticePreviewMaxChars
+import app.linkpoint.quest.xr.noticePreviewPageCount
 import app.linkpoint.quest.xr.VrOfferLog
 import app.linkpoint.quest.xr.VrOutfit
 import app.linkpoint.quest.xr.COF_FOLDER_TYPE
@@ -5978,6 +5987,31 @@ class QuestVrActivity : Activity() {
     private var noticeBodyPage: Int = 0
 
     /**
+     * The notice-preview filter query standing
+     * (step 251) — blank is no filter. It belongs
+     * to the composer's draft, so it STANDS and
+     * CLEARS with the draft itself: stands across
+     * the keyboard round-trips (subject, body and
+     * filter), preview paging, draft edits, the
+     * attachment-picker visit, BACK to the list,
+     * chat-panel close and Exit VR; clears on a
+     * successful send, the group leaving and
+     * fresh login — wherever the draft clears, so
+     * a query typed on one notice never narrows
+     * another's preview. [noticePreviewPage] pages
+     * the wrapped preview (the matches while a
+     * query stands). Draft + cursor on
+     * NOTICE_PREVIEW_FILTER — not
+     * NOTICE_BODY_FILTER (the notice detail, step
+     * 244), NOTICE_SUBJECT or NOTICE_BODY (the
+     * composer drafts, step 61).
+     */
+    private var noticePreviewFilterQuery: String = ""
+    private var noticePreviewFilterDraft: String = ""
+    private var noticePreviewFilterCursor: Int = 0
+    private var noticePreviewPage: Int = 0
+
+    /**
      * The notice composer, open over the notices list (M6,
      * step 61) — a sub-view of the notices view, like the
      * membership view over the group view: the list stays
@@ -7824,6 +7858,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.AREA_SEARCH_FILTER -> areaSearchFilterDraft
                     LoginFormField.DIALOG_FILTER -> dialogFilterDraft
                     LoginFormField.NOTICE_BODY_FILTER -> noticeBodyFilterDraft
+                    LoginFormField.NOTICE_PREVIEW_FILTER -> noticePreviewFilterDraft
                     LoginFormField.PROFILE_ABOUT_FILTER -> profileAboutFilterDraft
                     LoginFormField.ROLE_DESCRIPTION_FILTER -> roleDescriptionFilterDraft
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteDraft
@@ -7912,6 +7947,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.AREA_SEARCH_FILTER -> areaSearchFilterCursor
                     LoginFormField.DIALOG_FILTER -> dialogFilterCursor
                     LoginFormField.NOTICE_BODY_FILTER -> noticeBodyFilterCursor
+                    LoginFormField.NOTICE_PREVIEW_FILTER -> noticePreviewFilterCursor
                     LoginFormField.PROFILE_ABOUT_FILTER -> profileAboutFilterCursor
                     LoginFormField.ROLE_DESCRIPTION_FILTER -> roleDescriptionFilterCursor
                     LoginFormField.GROUP_INVITE_NAME -> groupInviteCursor
@@ -8462,6 +8498,8 @@ class QuestVrActivity : Activity() {
                 noticeSubjectCursor = 0
                 noticeBodyDraft = ""
                 noticeBodyCursor = 0
+                // The preview filter too (step 251): it belonged to this draft.
+                clearNoticePreviewFilter()
                 noticeComposeStatus = ""
                 noticeComposeStatusError = false
                 // The picked attachment goes with it too (M6,
@@ -8541,6 +8579,21 @@ class QuestVrActivity : Activity() {
                     lastNoticeAttachState = state
                     return pixels
                 }
+                // Preview page clamped against the live
+                // matches and written back (step 251) —
+                // the renderer's own wrap width.
+                val previewPages = noticePreviewPageCount(
+                    noticePreviewFilter(
+                        noticePreviewLines(
+                            noticeSubjectDraft, noticeBodyDraft,
+                            noticePreviewMaxChars(
+                                panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+                            ),
+                        ),
+                        noticePreviewFilterQuery,
+                    ),
+                )
+                noticePreviewPage = noticePreviewPage.coerceIn(0, previewPages - 1)
                 // The notice composer (M6, step 61): the
                 // drafts read from the live state each frame,
                 // so a key press shows the next frame — and
@@ -8557,6 +8610,8 @@ class QuestVrActivity : Activity() {
                     hover = hover,
                     status = noticeComposeStatus,
                     statusError = noticeComposeStatusError,
+                    previewFilterQuery = noticePreviewFilterQuery,
+                    previewPage = noticePreviewPage,
                 )
                 val cached = lastNoticeComposePixels
                 if (cached != null && lastNoticeComposeState == state) return cached
@@ -13864,6 +13919,8 @@ class QuestVrActivity : Activity() {
                 noticeSubjectCursor = 0
                 noticeBodyDraft = ""
                 noticeBodyCursor = 0
+                // The preview filter too (step 251): it belonged to this draft.
+                clearNoticePreviewFilter()
                 noticeComposeStatus = ""
                 noticeComposeStatusError = false
                 // The picked attachment goes with it too (M6,
@@ -13984,7 +14041,7 @@ class QuestVrActivity : Activity() {
                     // (M6, step 62) opens the item picker; CLEAR
                     // drops the picked attachment, the draft
                     // standing.
-                    when (GroupNoticeSendLayout.hitAt(click.u, click.v, noticeAttachment != null)) {
+                    when (GroupNoticeSendLayout.hitAt(click.u, click.v, noticeAttachment != null, previewVisible = noticeSubjectDraft.isNotBlank() || noticeBodyDraft.isNotBlank() || noticePreviewFilterQuery.isNotBlank())) {
                         null -> return
                         GroupNoticeSendHit.Subject -> {
                             this.keyboardField = LoginFormField.NOTICE_SUBJECT
@@ -14027,6 +14084,48 @@ class QuestVrActivity : Activity() {
                             noticeAttachment = null
                             noticeComposeStatus = "ATTACHMENT REMOVED"
                             noticeComposeStatusError = false
+                        }
+                        GroupNoticeSendHit.Filter -> {
+                            // FILTER (step 251): keyboard for a
+                            // preview query, or clear the
+                            // standing one (page back to the
+                            // top).
+                            when (noticePreviewFilterTap(noticePreviewFilterQuery)) {
+                                NoticePreviewFilterTap.OpenKeyboard -> {
+                                    noticePreviewFilterDraft = ""
+                                    noticePreviewFilterCursor = 0
+                                    this.keyboardField = LoginFormField.NOTICE_PREVIEW_FILTER
+                                    keyboard.reset()
+                                    noticeComposeStatus = "TYPE TEXT"
+                                    noticeComposeStatusError = false
+                                }
+                                NoticePreviewFilterTap.Clear -> {
+                                    clearNoticePreviewFilter()
+                                    noticeComposeStatus = ""
+                                    noticeComposeStatusError = false
+                                }
+                            }
+                        }
+                        GroupNoticeSendHit.Prev -> {
+                            if (noticePreviewPage > 0) noticePreviewPage--
+                        }
+                        GroupNoticeSendHit.Next -> {
+                            // NEXT walks the FILTERED preview
+                            // pages (step 251); a blank draft
+                            // is one page, so NEXT is a no-op.
+                            val pages = noticePreviewPageCount(
+                                noticePreviewFilter(
+                                    noticePreviewLines(
+                                        noticeSubjectDraft, noticeBodyDraft,
+                                        noticePreviewMaxChars(
+                                            (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelWidth,
+                                            (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelHeight,
+                                        ),
+                                    ),
+                                    noticePreviewFilterQuery,
+                                ),
+                            )
+                            if (noticePreviewPage < pages - 1) noticePreviewPage++
                         }
                     }
                 }
@@ -18999,6 +19098,29 @@ class QuestVrActivity : Activity() {
                         )
                         noticesStatusError = false
                     }
+                    if (keyboardField == LoginFormField.NOTICE_PREVIEW_FILTER) {
+                        // DONE applies query (step 251): trimmed,
+                        // blank clears, page 0, status counts
+                        // against the packed notice's wrapped
+                        // preview (0 OF 0 with a blank draft;
+                        // the label counts the same way).
+                        noticePreviewFilterQuery =
+                            noticePreviewFilterApply(noticePreviewFilterDraft)
+                        noticePreviewPage = 0
+                        val wrapped = noticePreviewLines(
+                            noticeSubjectDraft, noticeBodyDraft,
+                            noticePreviewMaxChars(
+                                (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelWidth,
+                                (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelHeight,
+                            ),
+                        )
+                        noticeComposeStatus = noticePreviewFilterStatus(
+                            noticePreviewFilterQuery,
+                            noticePreviewFilter(wrapped, noticePreviewFilterQuery).size,
+                            wrapped.size,
+                        )
+                        noticeComposeStatusError = false
+                    }
                     if (keyboardField == LoginFormField.PROFILE_ABOUT_FILTER) {
                         // DONE applies query (step 245): trimmed,
                         // blank clears, page 0, status counts
@@ -20374,6 +20496,16 @@ class QuestVrActivity : Activity() {
                             result.cursor.coerceAtMost(noticeBodyFilterDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.NOTICE_PREVIEW_FILTER) {
+                        val result = applyKeyboardEdit(
+                            noticePreviewFilterDraft, noticePreviewFilterCursor, edit,
+                        ) ?: return
+                        noticePreviewFilterDraft =
+                            result.text.take(NOTICE_PREVIEW_FILTER_MAX_LENGTH)
+                        noticePreviewFilterCursor =
+                            result.cursor.coerceAtMost(noticePreviewFilterDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.PROFILE_ABOUT_FILTER) {
                         val result = applyKeyboardEdit(
                             profileAboutFilterDraft, profileAboutFilterCursor, edit,
@@ -21135,6 +21267,10 @@ class QuestVrActivity : Activity() {
                 // (M6 step 244): keyboard opens from the
                 // notice detail, never a form tap.
                 LoginFormField.NOTICE_BODY_FILTER -> {}
+                // NOTICE PREVIEW FILTER unreachable here
+                // too (M6 step 251): keyboard opens from
+                // the composer, never a form tap.
+                LoginFormField.NOTICE_PREVIEW_FILTER -> {}
                 // PROFILE ABOUT FILTER unreachable here
                 // too (M6 step 245): keyboard opens from
                 // the profile view, never a form tap.
@@ -25760,6 +25896,14 @@ class QuestVrActivity : Activity() {
         noticeBodyPage = 0
     }
 
+    /** Clears the notice-preview filter (step 251) — query, draft, cursor and preview page together, wherever the composer's draft clears. */
+    private fun clearNoticePreviewFilter() {
+        noticePreviewFilterQuery = ""
+        noticePreviewFilterDraft = ""
+        noticePreviewFilterCursor = 0
+        noticePreviewPage = 0
+    }
+
     /** Clears the profile-about filter (step 245) — query, draft, cursor and about page together, wherever the profile view's rule says it goes. */
     private fun clearProfileAboutFilter() {
         profileAboutFilterQuery = ""
@@ -28223,6 +28367,8 @@ class QuestVrActivity : Activity() {
         noticeSubjectCursor = 0
         noticeBodyDraft = ""
         noticeBodyCursor = 0
+        // The preview filter too (step 251): it belonged to this draft.
+        clearNoticePreviewFilter()
         noticeComposeStatus = ""
         noticeComposeStatusError = false
         // The attachment goes with the send (M6, step 62):
@@ -32968,6 +33114,8 @@ class QuestVrActivity : Activity() {
                         noticeSubjectCursor = 0
                         noticeBodyDraft = ""
                         noticeBodyCursor = 0
+                        // The preview filter too (step 251): it belonged to this draft.
+                        clearNoticePreviewFilter()
                         noticeComposeStatus = ""
                         noticeComposeStatusError = false
                         // The picked attachment goes with it too
@@ -34652,6 +34800,8 @@ class QuestVrActivity : Activity() {
                                                 noticeSubjectCursor = 0
                                                 noticeBodyDraft = ""
                                                 noticeBodyCursor = 0
+                                                // The preview filter too (step 251): it belonged to this draft.
+                                                clearNoticePreviewFilter()
                                                 noticeComposeStatus = ""
                                                 noticeComposeStatusError = false
                                                 // The picked attachment goes with

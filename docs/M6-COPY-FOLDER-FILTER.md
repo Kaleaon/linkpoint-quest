@@ -120,20 +120,15 @@ earlier geometry check broke — the shared hit
 test did not change. UNVERIFIED-ON-DEVICE until
 a real Quest runs it.
 
-Next: the copy-folder picker now filters and
-pages. The remaining unfiltered paging pickers
-all share the move-folder shape: the task
-move/copy destination picker (step 200, one
-picker titled MOVE TO or COPY TO by the pending
-verb) is next — nine rows a page, PREV / BACK /
-NEXT footer, band y 0.6641 wholly free —
-narrowing by the displayed folder label; it can
-ride the same `showFilter` gate (its own query,
-draft and hit wrapper) with the
+Next: the task move/copy destination picker
+this doc named landed as step 228
+(docs/M6-TASK-DESTINATION-FILTER.md) — FILTER
+in the same free band, riding the same
+`showFilter` gate behind its own wrapper, the
 notice-attachment and picture modes staying
 exact. The notice-attachment and picture
-pickers navigate into folders (a sub-visit), so
-their query-stands reasoning differs and wants
-surveying first. Still owed: first run on a
-Quest; the Asset Blacklist, per-account and
-persisted, only if Joe wants it.
+pickers navigate into folders (a sub-visit),
+so their query-stands reasoning differs and
+wants surveying first. Still owed: first run
+on a Quest; the Asset Blacklist, per-account
+and persisted, only if Joe wants it.

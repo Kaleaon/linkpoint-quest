@@ -1,7 +1,7 @@
 # M6 step 281 — group-notices row fits whole
 
-Landed Dec 12, 2026. Remote: (filled in by the docs
-follow-up commit).
+Landed Dec 12, 2026. Remote: f04049f5
+(step), docs follow-up on top.
 
 ## Why this step
 

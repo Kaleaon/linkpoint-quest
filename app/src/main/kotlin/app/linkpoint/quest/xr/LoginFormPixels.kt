@@ -1858,6 +1858,42 @@ object LoginFormLayout {
 }
 
 /**
+ * How many wrapped status lines the login form draws
+ * (step 262 — docs/M6-LOGIN-STATUS-WRAP.md): the status
+ * row under the LOG IN button plus the free row under
+ * it, at the other views' status height, clear of the
+ * panel's bottom edge. Lines past the second are not
+ * drawn.
+ */
+const val LOGIN_STATUS_MAX_LINES: Int = 2
+
+/**
+ * The form's status wrapped whole (step 262): the
+ * readers' wrapper ([wrapDialogMessage] — own line
+ * breaks stand, a long word hard-splits) over the
+ * uppercased status, a blank status wrapping to no
+ * lines at all. The form used to clip the status to
+ * its centred prefix, so a long grid login-failure
+ * reason's tail was unreachable on the very form that
+ * must explain the failure.
+ */
+fun loginStatusLines(status: String, maxChars: Int): List<String> =
+    if (status.isBlank()) emptyList()
+    else wrapDialogMessage(status.uppercase(), maxChars)
+
+/**
+ * The status row's width in characters at this panel
+ * size (step 262) — the renderer's own status math,
+ * shared so the wrap never breaks at a different
+ * width than the draw (the pay name's shape, step
+ * 261).
+ */
+fun loginStatusMaxChars(width: Int, height: Int): Int {
+    val statusScale = pxScale(2, height)
+    return max(1, width / (6 * statusScale))
+}
+
+/**
  * Renders the live login form into RGBA8 pixels, top row first —
  * the same convention as the native placeholder pixels, so the
  * upload swizzles R↔B for a BGRA runtime exactly like the copy
@@ -1868,7 +1904,10 @@ object LoginFormLayout {
  * the carets since M4 step 7, but this renderer clipped to the
  * prefix and drew no caret, so a long value's tail was
  * unreachable on the form itself); a status longer than the
- * panel clips to its centred prefix.
+ * panel wraps whole over the status row and the free row
+ * under it (M6 step 262 — it used to clip to its centred
+ * prefix, hiding a long login-failure reason's tail), at
+ * most [LOGIN_STATUS_MAX_LINES] lines drawn.
  */
 fun renderLoginFormPixels(
     state: LoginFormState,
@@ -1918,16 +1957,27 @@ fun renderLoginFormPixels(
     // sound-settings view — on/off + volume.
     drawSoundButton(pixels, width, height, state, labelScale)
 
-    // The status line, centred at the bottom — red when it is an error.
-    if (state.status.isNotEmpty()) {
-        val maxChars = max(1, width / (6 * statusScale))
-        val shown = state.status.uppercase().take(maxChars)
-        drawTextCentred(
-            pixels, width, height, shown, statusScale,
-            width / 2, (0.8867f * height).toInt(),
-            if (state.statusError) STATUS_ERROR else STATUS_TEXT,
-        )
-    }
+    // The status, centred at the bottom — red when it is
+    // an error — wrapped whole over its row and the free
+    // row under it (step 262 — the form used to clip it
+    // to its centred prefix, so a long login-failure
+    // reason's tail was unreachable). At most
+    // LOGIN_STATUS_MAX_LINES lines draw, the second at
+    // the other views' status height, clear of the LOG
+    // IN button above and the panel's bottom edge; a
+    // short status draws exactly as before, on the
+    // status row alone.
+    loginStatusLines(state.status, loginStatusMaxChars(width, height))
+        .take(LOGIN_STATUS_MAX_LINES)
+        .forEachIndexed { i, line ->
+            if (line.isEmpty()) return@forEachIndexed
+            drawTextCentred(
+                pixels, width, height, line, statusScale,
+                width / 2,
+                ((if (i == 0) 0.8867f else 0.935f) * height).toInt(),
+                if (state.statusError) STATUS_ERROR else STATUS_TEXT,
+            )
+        }
     return pixels
 }
 

@@ -358,6 +358,9 @@ import app.linkpoint.quest.xr.prefillUsernameFor
 import app.linkpoint.quest.xr.renderLoginFormPixels
 import app.linkpoint.quest.xr.LoginFieldWindow
 import app.linkpoint.quest.xr.loginFieldWindow
+import app.linkpoint.quest.xr.LOGIN_STATUS_MAX_LINES
+import app.linkpoint.quest.xr.loginStatusLines
+import app.linkpoint.quest.xr.loginStatusMaxChars
 import app.linkpoint.quest.xr.SAVED_ACCOUNTS_CAP
 import app.linkpoint.quest.xr.SAVED_ACCOUNTS_KEY
 import app.linkpoint.quest.xr.savedAccountLabel
@@ -53844,6 +53847,117 @@ fun main(args: Array<String>) {
                 ObjectPayPanelState(payPrice(50, listOf(10, 25)), "word ".repeat(20) + "tailmark"),
                 512, 256,
             ).size == 512 * 256 * 4
+    }
+
+    // --- 316. M6, login status wraps whole, step 262
+    // (docs/M6-LOGIN-STATUS-WRAP.md). Survey: steps
+    // 254-261 exhausted detail page-and-filter, the
+    // list filters, the login field window, the
+    // conversation log wrap and the object pay name
+    // wrap; group powers / script-question pick stay
+    // passed over, Asset Blacklist waits on Joe. The
+    // login form's status clipped to its centred
+    // 85-char prefix though the panel's bottom is free
+    // under it — a long grid login-failure reason's
+    // tail unreachable on the form that must explain
+    // the failure. Now it wraps whole over the status
+    // row and the free row under it. No new state to
+    // clear: lines derive from the state at render; no
+    // wire/trunk/SEAM change. Status bands at 1024x512:
+    // first row y448..467, second y472..495; STATUS_TEXT
+    // is 203,213,225, STATUS_ERROR 248,113,113.
+    check("login status lines are identity for a short status") {
+        loginStatusLines("Ready", 85) == listOf("READY") &&
+            loginStatusLines("", 85) == emptyList<String>() &&
+            loginStatusLines("  ", 85) == emptyList<String>()
+    }
+    check("login status lines carry a long reason whole past the old 85 clip") {
+        val status = "word ".repeat(20) + "tailmark"
+        val lines = loginStatusLines(status, 85)
+        status.length == 108 && lines.size == 2 &&
+            lines.first().length == 84 &&
+            lines.last() == "WORD WORD WORD TAILMARK"
+    }
+    check("login status lines break at spaces and hard-split a long word") {
+        loginStatusLines("aaaa bbbb cccc", 9) ==
+            listOf("AAAA BBBB", "CCCC") &&
+            loginStatusLines("x".repeat(20), 9) ==
+                listOf("X".repeat(9), "X".repeat(9), "XX")
+    }
+    check("login status lines keep own line breaks, width clamps") {
+        loginStatusLines("ab\ncd", 85) == listOf("AB", "CD") &&
+            loginStatusLines("ab", 0).all { it.length <= 1 } &&
+            loginStatusLines("ab", 0).joinToString("") == "AB"
+    }
+    check("login status max chars is the renderer's row width at both panel sizes") {
+        loginStatusMaxChars(1024, 512) == 85 &&
+            loginStatusMaxChars(512, 256) == 85 &&
+            LOGIN_STATUS_MAX_LINES == 2 &&
+            loginStatusLines("x".repeat(85), loginStatusMaxChars(1024, 512)) ==
+                listOf("X".repeat(85)) &&
+            loginStatusLines("x".repeat(86), loginStatusMaxChars(1024, 512)).size == 2
+    }
+    check("login form render draws a long status's tail past char 85") {
+        val long = renderLoginFormPixels(
+            LoginFormState(status = "v".repeat(80) + "tailmark"), 1024, 512,
+        )
+        val clipped = renderLoginFormPixels(
+            LoginFormState(status = "v".repeat(80) + "tailm"), 1024, 512,
+        )
+        !long.contentEquals(clipped) &&
+            formCount(long, 1024, 0, 472, 1024, 24, 203, 213, 225) > 0 &&
+            formCount(clipped, 1024, 0, 472, 1024, 24, 203, 213, 225) == 0
+    }
+    check("login form render wraps a long error onto the free row") {
+        val wrapped = renderLoginFormPixels(
+            LoginFormState(
+                status = "word ".repeat(20) + "tailmark", statusError = true,
+            ),
+            1024, 512,
+        )
+        val short = renderLoginFormPixels(
+            LoginFormState(status = "denied", statusError = true), 1024, 512,
+        )
+        formCount(wrapped, 1024, 0, 472, 1024, 24, 248, 113, 113) > 0 &&
+            formCount(short, 1024, 0, 448, 1024, 20, 248, 113, 113) > 0 &&
+            formCount(short, 1024, 0, 472, 1024, 24, 248, 113, 113) == 0
+    }
+    check("login form render of a short status is unchanged, blank draws nothing") {
+        val lower = renderLoginFormPixels(LoginFormState(status = "ready"), 1024, 512)
+        val upper = renderLoginFormPixels(LoginFormState(status = "READY"), 1024, 512)
+        val blank = renderLoginFormPixels(LoginFormState(status = ""), 1024, 512)
+        val spaces = renderLoginFormPixels(LoginFormState(status = "   "), 1024, 512)
+        lower.contentEquals(upper) &&
+            formCount(lower, 1024, 0, 448, 1024, 20, 203, 213, 225) > 0 &&
+            formCount(lower, 1024, 0, 472, 1024, 24, 203, 213, 225) == 0 &&
+            blank.contentEquals(renderLoginFormPixels(LoginFormState(), 1024, 512)) &&
+            spaces.contentEquals(blank)
+    }
+    check("login wrapped status clears the login button, third line not drawn") {
+        val status = "word ".repeat(60) + "tailmark"
+        val wrapped = renderLoginFormPixels(LoginFormState(status = status), 1024, 512)
+        val twoLines = renderLoginFormPixels(
+            LoginFormState(
+                status = loginStatusLines(status, loginStatusMaxChars(1024, 512))
+                    .take(LOGIN_STATUS_MAX_LINES).joinToString("\n"),
+            ),
+            1024, 512,
+        )
+        val blank = renderLoginFormPixels(LoginFormState(), 1024, 512)
+        val (bx, by, bw, bh) = formRectPx(LoginFormLayout.loginButton, 1024, 512)
+        loginStatusLines(status, loginStatusMaxChars(1024, 512)).size > 2 &&
+            wrapped.contentEquals(twoLines) &&
+            formCount(wrapped, 1024, bx, by, bw, bh, 45, 212, 191) ==
+                formCount(blank, 1024, bx, by, bw, bh, 45, 212, 191) &&
+            formCount(wrapped, 1024, bx, by, bw, bh, 45, 212, 191) > 0
+    }
+    check("login status lines fit the row width at the half panel too") {
+        val status = "word ".repeat(20) + "tailmark"
+        val lines = loginStatusLines(status, loginStatusMaxChars(512, 256))
+        val half = renderLoginFormPixels(LoginFormState(status = status), 512, 256)
+        lines.all { it.length <= 85 } && lines.last().contains("TAILMARK") &&
+            half.size == 512 * 256 * 4 &&
+            formCount(half, 512, 0, 234, 512, 16, 203, 213, 225) > 0
     }
 
     println()

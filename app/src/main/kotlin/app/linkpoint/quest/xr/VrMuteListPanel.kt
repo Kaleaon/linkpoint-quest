@@ -216,6 +216,157 @@ fun muteListTitle(
     return "MUTED$count$paging"
 }
 
+/**
+ * The mute detail's four lines, unwrapped (step
+ * 256): NAME, TYPE, ID (the full UUID), STATUS —
+ * the lines the detail used to clip one by one.
+ * The id line is displayed for telling same-named
+ * entries apart, but never a filter haystack
+ * ([muteDetailFilter]).
+ */
+fun muteDetailTextLines(row: MutedObjectRow): List<String> = listOf(
+    "NAME: ${row.displayName}",
+    "TYPE: ${muteKindLabel(row.kind)}",
+    "ID: ${row.id}",
+    if (row.synced) "STATUS: MUTED"
+    else "STATUS: MUTED — THIS VIEWER ONLY",
+)
+
+/**
+ * How many wrapped detail lines one detail page
+ * shows (step 256 — docs/M6-MUTE-DETAIL-
+ * FILTER.md): eight lines at the detail area's
+ * 28 px pitch fill y 48..272 at the default
+ * panel size, clear of the FILTER / PREV / NEXT
+ * band below them and the UNMUTE row under
+ * that — the free height the four clipped
+ * lines never used.
+ */
+const val MUTE_DETAIL_MAX_LINES: Int = 8
+
+/**
+ * The mute detail's lines wrapped whole (step
+ * 256): each of [muteDetailTextLines]' four
+ * lines word-wrapped ([wrapDialogMessage] — the
+ * dialog view's wrapper, so the views wrap
+ * alike), no clip — the panel pages them
+ * [MUTE_DETAIL_MAX_LINES] at a time, so a long
+ * name is readable to its end. Explicit breaks
+ * in a field wrap as breaks.
+ */
+fun muteDetailLines(row: MutedObjectRow, maxChars: Int): List<String> =
+    muteDetailTextLines(row).flatMap { wrapDialogMessage(it, maxChars) }
+
+/**
+ * How many characters one detail line holds at
+ * this panel size (step 256) — the one definition
+ * the renderer draws with and the activity clamps
+ * / counts with, so the counted lines are the
+ * drawn lines. The lines keep the detail area's
+ * full width.
+ */
+fun muteDetailMaxChars(width: Int, height: Int): Int {
+    val lineScale = pxScale(2, height)
+    val lw = (MuteListDetailLayout.detailArea.w * width).toInt()
+    return maxOf(1, lw / (6 * lineScale))
+}
+
+/**
+ * The longest mute-detail-filter query the
+ * keyboard takes (step 256 — docs/M6-MUTE-
+ * DETAIL-FILTER.md): the readers' cap.
+ */
+const val MUTE_DETAIL_FILTER_MAX_LENGTH: Int = 63
+
+/**
+ * The wrapped detail lines narrowed to [query]
+ * (step 256): the offer-detail filter (step
+ * 255) over the mute detail. A blank query is
+ * the identity — every wrapped line, order
+ * untouched. Otherwise the query is trimmed and
+ * matched case-insensitively as a substring of
+ * each displayed wrapped line alone, never
+ * concatenated, so a phrase split across a wrap
+ * boundary does not match. The ID line is never
+ * a haystack — ids are not searched, even
+ * displayed; the wrap never changes under a
+ * query. Purely local: no wire, no re-ask.
+ */
+fun muteDetailFilter(lines: List<String>, query: String): List<String> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return lines
+    return lines.filter {
+        !it.startsWith("ID: ") && it.contains(needle, ignoreCase = true)
+    }
+}
+
+/** What a tap on the detail's FILTER button means (step 256). */
+sealed interface MuteDetailFilterTap {
+    /** No query stands — open the keyboard for one. */
+    object OpenKeyboard : MuteDetailFilterTap
+    /** A query stands — the tap clears it, the readers' toggle shape. */
+    object Clear : MuteDetailFilterTap
+}
+
+/** One FILTER tap, gated (step 256) — blank DONE clears the same way ([muteDetailFilterApply]). */
+fun muteDetailFilterTap(query: String): MuteDetailFilterTap =
+    if (query.isBlank()) MuteDetailFilterTap.OpenKeyboard
+    else MuteDetailFilterTap.Clear
+
+/**
+ * The query a keyboard DONE applies (step 256):
+ * the draft trimmed, capped at
+ * [MUTE_DETAIL_FILTER_MAX_LENGTH] — a blank
+ * draft applies blank, which is the clear.
+ */
+fun muteDetailFilterApply(draft: String): String =
+    draft.trim().take(MUTE_DETAIL_FILTER_MAX_LENGTH)
+
+/**
+ * The status line when a filter applies (step
+ * 256) — the query and the match count against
+ * the whole wrapped detail; a blank query reads
+ * empty.
+ */
+fun muteDetailFilterStatus(query: String, matched: Int, total: Int): String =
+    if (query.isBlank()) "" else "FILTER \"$query\": $matched OF $total"
+
+/**
+ * How many pages a wrapped detail runs to, at
+ * [MUTE_DETAIL_MAX_LINES] lines a page — at
+ * least one, so a short detail is one page.
+ */
+fun muteDetailPageCount(lines: List<String>): Int =
+    maxOf(1, (lines.size + MUTE_DETAIL_MAX_LINES - 1) / MUTE_DETAIL_MAX_LINES)
+
+/** The detail lines one page shows — clamped to the first / last page. */
+fun muteDetailPageLines(lines: List<String>, page: Int): List<String> {
+    val pages = muteDetailPageCount(lines)
+    val p = page.coerceIn(0, pages - 1)
+    return lines.drop(p * MUTE_DETAIL_MAX_LINES).take(MUTE_DETAIL_MAX_LINES)
+}
+
+/**
+ * The DETAIL label (step 256): "DETAIL:" with
+ * the match counts "(m/t)" first while a query
+ * stands, then the detail page "(p/n)" when the
+ * text pages — the readers' title shape, on the
+ * button band, the space the band leaves left
+ * of the FILTER button.
+ */
+fun muteDetailLabel(
+    query: String,
+    matched: Int,
+    total: Int,
+    page: Int,
+    pageCount: Int,
+): String {
+    val pages = maxOf(1, pageCount)
+    val counts = if (query.isNotBlank()) " ($matched/$total)" else ""
+    val paging = if (pages > 1) " (${page.coerceIn(0, pages - 1) + 1}/$pages)" else ""
+    return "DETAIL:$counts$paging"
+}
+
 /** Which mute-list view the panel shows — the muted list, or one entry's detail. */
 enum class MuteListPanelMode {
     LIST,
@@ -258,6 +409,10 @@ data class MuteListPanelState(
     val page: Int = 0,
     /** How many pages the (filtered) list runs to (step 207) — at least one. */
     val pageCount: Int = 1,
+    /** The standing detail-filter query (step 256) — blank is no filter; lit FILTER while it stands. Detail-only: the list never passes it. */
+    val detailFilterQuery: String = "",
+    /** The detail page showing (step 256) — clamped against the matched lines when drawn. */
+    val detailPage: Int = 0,
 )
 
 /** One hit of the mute list — a muted row (by visible index), FILTER, PREV, NEXT, or BACK. */
@@ -324,10 +479,16 @@ object MuteListPanelLayout {
     }
 }
 
-/** One hit of the mute detail — UNMUTE, or BACK. */
+/** One hit of the mute detail — UNMUTE, BACK, or the detail FILTER / PREV / NEXT band (step 256). */
 sealed interface MuteListDetailHit {
     /** UNMUTE — removes the open object from the mute set (and the grid's list). */
     object Unmute : MuteListDetailHit
+    /** Detail FILTER — keyboard for a detail-line query, or clear the standing one (step 256). */
+    object DetailFilter : MuteListDetailHit
+    /** Detail PREV — one detail page back (a no-op on the first page, step 256). */
+    object DetailPrev : MuteListDetailHit
+    /** Detail NEXT — one detail page forward (a no-op on the last page, step 256). */
+    object DetailNext : MuteListDetailHit
     /** BACK — returns to the mute list. */
     object Back : MuteListDetailHit
 }
@@ -343,8 +504,28 @@ sealed interface MuteListDetailHit {
  * 478), so the layout survives any panel size.
  */
 object MuteListDetailLayout {
-    /** The mute details' area — three lines at 28 px pitch, 14 px type. */
+    /** The mute details' area — eight wrapped lines at 28 px pitch page in its free height (step 256). */
     val detailArea = PanelRect(0.0469f, 0.0938f, 0.9062f, 0.4922f)
+    /**
+     * FILTER / PREV / NEXT — the detail paging
+     * band (step 256 — docs/M6-MUTE-DETAIL-
+     * FILTER.md): y 280..312 at the default panel
+     * size, between the eight detail lines' end
+     * (y 272) and the UNMUTE row's start (y 320),
+     * so no button covers a line, UNMUTE or BACK.
+     * FILTER x 404..524, PREV x 548..668, NEXT x
+     * 692..812 — the offer detail band's x
+     * geometry (step 255); the DETAIL label with
+     * its counts keeps x 48..380 left of FILTER.
+     * They draw only while an entry stands;
+     * FILTER lit while a query stands, PREV /
+     * NEXT dimmed past either end.
+     */
+    val detailFilterButton = PanelRect(0.3945f, 0.5469f, 0.1172f, 0.0625f)
+    /** PREV — one detail page back (step 256), the band's middle button. */
+    val detailPrevButton = PanelRect(0.5352f, 0.5469f, 0.1172f, 0.0625f)
+    /** NEXT — one detail page forward (step 256), the band's right button. */
+    val detailNextButton = PanelRect(0.6758f, 0.5469f, 0.1172f, 0.0625f)
     /** UNMUTE — centred on the composer row, the form's button rect. */
     val unmuteButton = PanelRect(0.3828f, 0.625f, 0.2344f, 0.1016f)
     /** BACK — centred under UNMUTE, the form's button rect. */
@@ -359,6 +540,9 @@ object MuteListDetailLayout {
      */
     fun hitAt(u: Float, v: Float): MuteListDetailHit? {
         if (!u.isFinite() || !v.isFinite()) return null
+        if (detailFilterButton.contains(u, v)) return MuteListDetailHit.DetailFilter
+        if (detailPrevButton.contains(u, v)) return MuteListDetailHit.DetailPrev
+        if (detailNextButton.contains(u, v)) return MuteListDetailHit.DetailNext
         if (backButton.contains(u, v)) return MuteListDetailHit.Back
         if (unmuteButton.contains(u, v)) return MuteListDetailHit.Unmute
         return null
@@ -427,21 +611,23 @@ fun renderMuteListPanelPixels(
             // same-named entries stay distinct; the status
             // names a local-only mute, so a mute the grid does
             // not have never reads as held.
-            val (lx, ly, lw) = intArrayOf(
+            val (lx, ly) = intArrayOf(
                 (MuteListDetailLayout.detailArea.x * width).toInt(),
                 (MuteListDetailLayout.detailArea.y * height).toInt(),
-                (MuteListDetailLayout.detailArea.w * width).toInt(),
             )
             val linePitch = pxScale(14, height) * 2
-            val maxChars = max(1, lw / (6 * lineScale))
-            val statusLine = if (row.synced) "STATUS: MUTED"
-                else "STATUS: MUTED — THIS VIEWER ONLY"
-            val lines = listOf(
-                "NAME: ${row.displayName}",
-                "TYPE: ${muteKindLabel(row.kind)}",
-                "ID: ${row.id}",
-                statusLine,
-            )
+            val maxChars = muteDetailMaxChars(width, height)
+            val wrapped = muteDetailLines(row, maxChars)
+            val matched = muteDetailFilter(wrapped, state.detailFilterQuery)
+            val detailPages = muteDetailPageCount(matched)
+            val clampedDetailPage = state.detailPage.coerceIn(0, detailPages - 1)
+            val lines = if (
+                state.detailFilterQuery.isNotBlank() && matched.isEmpty()
+            ) {
+                listOf("NO MATCHES")
+            } else {
+                muteDetailPageLines(matched, state.detailPage)
+            }
             lines.forEachIndexed { i, line ->
                 val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
                 drawText(
@@ -449,6 +635,62 @@ fun renderMuteListPanelPixels(
                     lineScale, lx, y, VALUE_TEXT,
                 )
             }
+            // The DETAIL label with its counts, left
+            // of FILTER on the button band, capped so
+            // the counts never run under the button.
+            val detailLabel = muteDetailLabel(
+                state.detailFilterQuery, matched.size, wrapped.size,
+                state.detailPage, detailPages,
+            )
+            val detailLabelMaxChars = max(
+                1,
+                ((MuteListDetailLayout.detailFilterButton.x * width).toInt() - lx) /
+                    (6 * lineScale),
+            )
+            val detailBandY = (MuteListDetailLayout.detailFilterButton.y * height).toInt()
+            val detailBandH = (MuteListDetailLayout.detailFilterButton.h * height).toInt()
+            drawText(
+                pixels, width, height, detailLabel.take(detailLabelMaxChars),
+                lineScale, lx,
+                detailBandY + (detailBandH - 7 * lineScale) / 2, VALUE_TEXT,
+            )
+            // FILTER / PREV / NEXT — the detail
+            // band's buttons (step 256), drawn while
+            // an entry stands: FILTER lit while a
+            // query stands, PREV / NEXT dimmed past
+            // either end of the matched pages.
+            fun drawDetailBandButton(rect: PanelRect, label: String, lit: Boolean, dimmed: Boolean) {
+                val (tx, ty, tw, th) = intArrayOf(
+                    (rect.x * width).toInt(),
+                    (rect.y * height).toInt(),
+                    (rect.w * width).toInt(),
+                    (rect.h * height).toInt(),
+                )
+                val hovered = !dimmed && state.hover?.let { rect.contains(it.u, it.v) } ?: false
+                val fill = when {
+                    dimmed -> BUTTON_FILL_BUSY
+                    lit || hovered -> BUTTON_FILL_HOVER
+                    else -> BUTTON_FILL
+                }
+                fillRect(pixels, width, height, tx, ty, tw, th, fill)
+                if (hovered) {
+                    drawRectOutline(pixels, width, height, tx, ty, tw, th, pxScale(2, height), HOVER_OUTLINE)
+                }
+                val labelY = ty + (th - 7 * valueScale) / 2
+                drawTextCentred(pixels, width, height, label, valueScale, tx + tw / 2, labelY, BUTTON_TEXT)
+            }
+            drawDetailBandButton(
+                MuteListDetailLayout.detailFilterButton, "FILTER",
+                lit = state.detailFilterQuery.isNotBlank(), dimmed = false,
+            )
+            drawDetailBandButton(
+                MuteListDetailLayout.detailPrevButton, "PREV",
+                lit = false, dimmed = clampedDetailPage <= 0,
+            )
+            drawDetailBandButton(
+                MuteListDetailLayout.detailNextButton, "NEXT",
+                lit = false, dimmed = clampedDetailPage >= detailPages - 1,
+            )
             // UNMUTE: teal, centred on the composer row.
             val (ux, uy, uw, uh) = intArrayOf(
                 (MuteListDetailLayout.unmuteButton.x * width).toInt(),

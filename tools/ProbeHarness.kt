@@ -773,6 +773,19 @@ import app.linkpoint.quest.xr.muteListPageDown
 import app.linkpoint.quest.xr.muteListPageRows
 import app.linkpoint.quest.xr.muteListPageUp
 import app.linkpoint.quest.xr.muteListTitle
+import app.linkpoint.quest.xr.MUTE_DETAIL_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.MUTE_DETAIL_MAX_LINES
+import app.linkpoint.quest.xr.MuteDetailFilterTap
+import app.linkpoint.quest.xr.muteDetailFilter
+import app.linkpoint.quest.xr.muteDetailFilterApply
+import app.linkpoint.quest.xr.muteDetailFilterStatus
+import app.linkpoint.quest.xr.muteDetailFilterTap
+import app.linkpoint.quest.xr.muteDetailLabel
+import app.linkpoint.quest.xr.muteDetailLines
+import app.linkpoint.quest.xr.muteDetailMaxChars
+import app.linkpoint.quest.xr.muteDetailPageCount
+import app.linkpoint.quest.xr.muteDetailPageLines
+import app.linkpoint.quest.xr.muteDetailTextLines
 import app.linkpoint.quest.xr.FRIEND_LIST_PANEL_VISIBLE_ROWS
 import app.linkpoint.quest.xr.FriendEntry
 import app.linkpoint.quest.xr.FriendListPanelHit
@@ -20563,7 +20576,8 @@ fun main(args: Array<String>) {
     check("mute detail layout: UNMUTE hits, BACK hits, the gap misses") {
         MuteListDetailLayout.hitAt(0.5f, 0.6758f) == MuteListDetailHit.Unmute &&
             MuteListDetailLayout.hitAt(0.5f, 0.8086f) == MuteListDetailHit.Back &&
-            MuteListDetailLayout.hitAt(0.5f, 0.6f) == null &&
+            MuteListDetailLayout.hitAt(0.5f, 0.6f) == MuteListDetailHit.DetailFilter &&
+            MuteListDetailLayout.hitAt(0.1f, 0.6f) == null &&
             MuteListDetailLayout.hitAt(Float.NaN, 0.5f) == null
     }
     check("inventory layout: MUTED hits bottom-left, BACK and rows still hit") {
@@ -52982,6 +52996,137 @@ fun main(args: Array<String>) {
                         UUID(0L, 255L), UUID(0L, 355L), "Pyn", item,
                         6, UUID(0L, 455L), false, ByteArray(0),
                     ),
+                    detailFilterQuery = query,
+                    detailPage = page,
+                ),
+                1024, 512,
+            )
+        val plain = rendered("", 0)
+        val lit = rendered("line", 0)
+        val page2 = rendered("", 1)
+        val filterOffset = ((0.55f * 512).toInt() * 1024 + (0.405f * 1024).toInt()) * 4
+        val prevOffset = ((0.55f * 512).toInt() * 1024 + (0.545f * 1024).toInt()) * 4
+        !lit.copyOfRange(filterOffset, filterOffset + 4)
+            .contentEquals(plain.copyOfRange(filterOffset, filterOffset + 4)) &&
+            !page2.copyOfRange(prevOffset, prevOffset + 4)
+                .contentEquals(plain.copyOfRange(prevOffset, prevOffset + 4)) &&
+            !page2.contentEquals(plain)
+    }
+
+
+    // --- 310. M6, page and filter a mute detail
+    // by its displayed wrapped lines, step 256
+    // (docs/M6-MUTE-DETAIL-FILTER.md). Survey:
+    // the detail's four lines clipped to the
+    // detail area's width, so a long name lost
+    // its tail; notice header/body already page
+    // and filter, membership buttons fill the
+    // free band, group powers / script-question
+    // pick stay passed over. Now the lines wrap
+    // whole, page eight at a time over the
+    // FILTER / PREV / NEXT band; one query for
+    // one open entry, distinct from
+    // MUTE_LIST_FILTER; the ID line is never a
+    // haystack.
+    check("mute detail filter matches wrapped lines, blank is identity, order kept, id never a haystack") {
+        val lines = listOf("NAME: Sunny Park", "chair rental terms", "CHAIR setup at 7", "ID: 00000000-0000-0000-0000-0000000000ff", "STATUS: MUTED")
+        muteDetailFilter(lines, "") == lines &&
+            muteDetailFilter(lines, "  ") == lines &&
+            muteDetailFilter(lines, " chair ") == listOf(lines[1], lines[2]) &&
+            muteDetailFilter(lines, "SUNNY") == listOf(lines[0]) &&
+            muteDetailFilter(lines, "000000ff").isEmpty() &&
+            muteDetailFilter(lines, "nowhere").isEmpty()
+    }
+    check("mute detail filter never matches across a wrap boundary") {
+        val lines = listOf("NAME: the red", "chair waits")
+        muteDetailFilter(lines, "redchair").isEmpty() &&
+            muteDetailFilter(lines, "red chair").isEmpty() &&
+            muteDetailFilter(lines, "chair") == listOf(lines[1])
+    }
+    check("mute detail filter tap toggles, DONE trims and caps, status words") {
+        muteDetailFilterTap("") == MuteDetailFilterTap.OpenKeyboard &&
+            muteDetailFilterTap("chair") == MuteDetailFilterTap.Clear &&
+            muteDetailFilterApply("  chair  ") == "chair" &&
+            muteDetailFilterApply("   ") == "" &&
+            muteDetailFilterApply("x".repeat(80)).length == MUTE_DETAIL_FILTER_MAX_LENGTH &&
+            MUTE_DETAIL_FILTER_MAX_LENGTH == 63 &&
+            muteDetailFilterStatus("chair", 2, 5) == "FILTER \"chair\": 2 OF 5" &&
+            muteDetailFilterStatus("", 5, 5) == ""
+    }
+    check("mute detail labels count matches, then the page") {
+        muteDetailLabel("", 5, 5, 0, 1) == "DETAIL:" &&
+            muteDetailLabel("", 9, 9, 1, 2) == "DETAIL: (2/2)" &&
+            muteDetailLabel("chair", 2, 5, 0, 1) == "DETAIL: (2/5)" &&
+            muteDetailLabel("chair", 9, 12, 1, 2) == "DETAIL: (9/12) (2/2)" &&
+            muteDetailLabel("nowhere", 0, 5, 0, 1) == "DETAIL: (0/5)"
+    }
+    check("mute detail FILTER/PREV/NEXT band, no hit collisions") {
+        MuteListDetailLayout.detailFilterButton == PanelRect(0.3945f, 0.5469f, 0.1172f, 0.0625f) &&
+            MuteListDetailLayout.detailPrevButton == PanelRect(0.5352f, 0.5469f, 0.1172f, 0.0625f) &&
+            MuteListDetailLayout.detailNextButton == PanelRect(0.6758f, 0.5469f, 0.1172f, 0.0625f) &&
+            MuteListDetailLayout.hitAt(0.4531f, 0.5781f) == MuteListDetailHit.DetailFilter &&
+            MuteListDetailLayout.hitAt(0.5938f, 0.5781f) == MuteListDetailHit.DetailPrev &&
+            MuteListDetailLayout.hitAt(0.7344f, 0.5781f) == MuteListDetailHit.DetailNext &&
+            MuteListDetailLayout.hitAt(0.5f, 0.6758f) == MuteListDetailHit.Unmute &&
+            MuteListDetailLayout.hitAt(0.5f, 0.8086f) == MuteListDetailHit.Back &&
+            MuteListDetailLayout.hitAt(0.10f, 0.5781f) == null
+    }
+    check("MUTE_DETAIL_FILTER is a zero-rect FILTER field outside the form") {
+        LoginFormLayout.rect(LoginFormField.MUTE_DETAIL_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.MUTE_DETAIL_FILTER !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.MUTE_DETAIL_FILTER) == "FILTER" &&
+            LoginFormField.MUTE_DETAIL_FILTER != LoginFormField.MUTE_LIST_FILTER &&
+            LoginFormField.MUTE_DETAIL_FILTER != LoginFormField.OFFER_DETAIL_FILTER
+    }
+    check("mute detail pages whole past the old width clip, explicit breaks included") {
+        val name = (1..5).joinToString("\n") { "line $it of the name" }
+        val row = MutedObjectRow(UUID(0L, 256L), name, false, MuteKind.RESIDENT)
+        val wrapped = muteDetailLines(row, 77)
+        muteDetailTextLines(row).size == 4 &&
+            wrapped.size == 8 &&
+            wrapped[0] == "NAME: line 1 of the name" &&
+            wrapped[5] == "TYPE: RESIDENT" &&
+            wrapped[6].startsWith("ID: ") &&
+            wrapped[7].startsWith("STATUS: MUTED") &&
+            muteDetailPageCount(wrapped) == 1 &&
+            muteDetailPageLines(wrapped, 0).size == MUTE_DETAIL_MAX_LINES &&
+            muteDetailPageLines(wrapped + "extra", 1) == listOf("extra") &&
+            muteDetailPageLines(wrapped + "extra", 99) == listOf("extra") &&
+            muteDetailMaxChars(1024, 512) > 0
+    }
+    check("filtered mute detail lines page the matches, wrap unchanged") {
+        val lines = (1..12).map { if (it % 2 == 0) "chair $it" else "table $it" }
+        val matched = muteDetailFilter(lines, "chair")
+        matched.size == 6 &&
+            muteDetailPageCount(matched) == 1 &&
+            muteDetailPageLines(matched, 0).size == 6 &&
+            muteDetailFilter(lines, "") == lines &&
+            muteDetailPageCount(lines) == 2
+    }
+    check("mute detail render NO MATCHES differs from unfiltered and match") {
+        fun rendered(query: String) =
+            renderMuteListPanelPixels(
+                MuteListPanelState(
+                    mode = MuteListPanelMode.DETAIL,
+                    row = MutedObjectRow(UUID(0L, 256L), "Sunny Park", true, MuteKind.OBJECT),
+                    detailFilterQuery = query,
+                ),
+                1024, 512,
+            )
+        val plain = rendered("")
+        val match = rendered("sunny")
+        val noMatch = rendered("nowhere")
+        !match.contentEquals(plain) &&
+            !noMatch.contentEquals(plain) &&
+            !noMatch.contentEquals(match)
+    }
+    check("mute detail FILTER draws lit under a query, PREV dimmed on the first detail page") {
+        val name = (1..8).joinToString("\n") { "line $it of the name" }
+        fun rendered(query: String, page: Int) =
+            renderMuteListPanelPixels(
+                MuteListPanelState(
+                    mode = MuteListPanelMode.DETAIL,
+                    row = MutedObjectRow(UUID(0L, 256L), name, true, MuteKind.OBJECT),
                     detailFilterQuery = query,
                     detailPage = page,
                 ),

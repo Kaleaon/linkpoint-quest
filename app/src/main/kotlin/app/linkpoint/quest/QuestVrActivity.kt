@@ -399,6 +399,15 @@ import app.linkpoint.quest.xr.muteListPageCount
 import app.linkpoint.quest.xr.muteListPageDown
 import app.linkpoint.quest.xr.muteListPageRows
 import app.linkpoint.quest.xr.muteListPageUp
+import app.linkpoint.quest.xr.MUTE_DETAIL_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.MuteDetailFilterTap
+import app.linkpoint.quest.xr.muteDetailFilter
+import app.linkpoint.quest.xr.muteDetailFilterApply
+import app.linkpoint.quest.xr.muteDetailFilterStatus
+import app.linkpoint.quest.xr.muteDetailFilterTap
+import app.linkpoint.quest.xr.muteDetailLines
+import app.linkpoint.quest.xr.muteDetailMaxChars
+import app.linkpoint.quest.xr.muteDetailPageCount
 import app.linkpoint.quest.xr.VrMute
 import app.linkpoint.quest.xr.listedMuteRows
 import app.linkpoint.quest.xr.renderMuteListPanelPixels
@@ -4812,6 +4821,29 @@ class QuestVrActivity : Activity() {
     private var muteListPage: Int = 0
 
     /**
+     * The mute-detail filter query standing (step
+     * 256) — own query + draft + cursor on
+     * MUTE_DETAIL_FILTER, narrows the open
+     * entry's wrapped detail lines. One query for
+     * one open entry: STANDS across the keyboard
+     * round-trip, detail paging, a failed unmute
+     * and a seed landing (the lines re-wrap under
+     * the same query); CLEARS on BACK to the
+     * list, a fresh entry open (the same entry
+     * starts whole), the entry leaving the set
+     * (unmute success or elsewhere — the pixels
+     * provider's fallback), the list's BACK, a
+     * fresh list open, chat-panel close incl.
+     * Exit VR and fresh login — so a query typed
+     * on one entry never narrows another's
+     * detail. [muteDetailPage] pages the matches.
+     */
+    private var muteDetailFilterQuery: String = ""
+    private var muteDetailFilterDraft: String = ""
+    private var muteDetailFilterCursor: Int = 0
+    private var muteDetailPage: Int = 0
+
+    /**
      * The last mute-list pixels rendered for the panel + the
      * state they were rendered from (M6 step 37) —
      * loop-thread only, the mute-list half of the
@@ -7936,6 +7968,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.TASK_CONTENTS_FILTER -> taskContentsFilterDraft
                     LoginFormField.INVENTORY_FILTER -> inventoryFilterDraft
                     LoginFormField.MUTE_LIST_FILTER -> muteListFilterDraft
+                    LoginFormField.MUTE_DETAIL_FILTER -> muteDetailFilterDraft
                     LoginFormField.FRIEND_LIST_FILTER -> friendListFilterDraft
                     LoginFormField.MEMBERSHIP_FILTER -> membershipFilterDraft
                     LoginFormField.IM_LIST_FILTER -> imListFilterDraft
@@ -8029,6 +8062,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.TASK_CONTENTS_FILTER -> taskContentsFilterCursor
                     LoginFormField.INVENTORY_FILTER -> inventoryFilterCursor
                     LoginFormField.MUTE_LIST_FILTER -> muteListFilterCursor
+                    LoginFormField.MUTE_DETAIL_FILTER -> muteDetailFilterCursor
                     LoginFormField.FRIEND_LIST_FILTER -> friendListFilterCursor
                     LoginFormField.MEMBERSHIP_FILTER -> membershipFilterCursor
                     LoginFormField.IM_LIST_FILTER -> imListFilterCursor
@@ -10181,6 +10215,27 @@ class QuestVrActivity : Activity() {
             // falls back just because its row filtered out.
             val filteredRows = muteListFilter(rows, muteListFilterQuery)
             muteListPage = muteListPage.coerceIn(0, muteListPageCount(filteredRows) - 1)
+            // Detail page clamp against the live
+            // matches writes back (step 256); a
+            // detail whose entry left the set clears
+            // its query with it, so the next detail
+            // starts whole.
+            if (row != null) {
+                val detailPages = muteDetailPageCount(
+                    muteDetailFilter(
+                        muteDetailLines(
+                            row,
+                            muteDetailMaxChars(
+                                panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+                            ),
+                        ),
+                        muteDetailFilterQuery,
+                    ),
+                )
+                muteDetailPage = muteDetailPage.coerceIn(0, detailPages - 1)
+            } else if (muteListRowId != null) {
+                clearMuteDetailFilter()
+            }
             val state = if (row != null) {
                 MuteListPanelState(
                     mode = MuteListPanelMode.DETAIL,
@@ -10188,6 +10243,8 @@ class QuestVrActivity : Activity() {
                     hover = hover,
                     status = muteListStatus,
                     statusError = muteListStatusError,
+                    detailFilterQuery = muteDetailFilterQuery,
+                    detailPage = muteDetailPage,
                 )
             } else {
                 MuteListPanelState(
@@ -12343,8 +12400,63 @@ class QuestVrActivity : Activity() {
             if (rowId != null) {
                 when (val hit = MuteListDetailLayout.hitAt(click.u, click.v)) {
                     null -> return
+                    MuteListDetailHit.DetailFilter -> {
+                        // Detail FILTER (step 256): keyboard
+                        // for a detail-line query, or clear
+                        // the standing one (page back to
+                        // the top).
+                        when (muteDetailFilterTap(muteDetailFilterQuery)) {
+                            MuteDetailFilterTap.OpenKeyboard -> {
+                                muteDetailFilterDraft = ""
+                                muteDetailFilterCursor = 0
+                                this.keyboardField = LoginFormField.MUTE_DETAIL_FILTER
+                                keyboard.reset()
+                                muteListStatus = "TYPE TEXT"
+                                muteListStatusError = false
+                            }
+                            MuteDetailFilterTap.Clear -> {
+                                muteDetailFilterQuery = ""
+                                muteDetailPage = 0
+                                muteListStatus = ""
+                                muteListStatusError = false
+                            }
+                        }
+                    }
+                    MuteListDetailHit.DetailPrev -> {
+                        if (muteDetailPage > 0) muteDetailPage--
+                    }
+                    MuteListDetailHit.DetailNext -> {
+                        // NEXT walks the FILTERED detail
+                        // pages (step 256); no entry is
+                        // one page, so NEXT is a no-op.
+                        val openRow = listedMuteRows(
+                            mutedObjects.mutedObjectIds, mutedObjectNames, unsyncedMuteIds,
+                            mutedObjects.mutedResidentIds, mutedResidentNames,
+                            mutedObjects.mutedGroupIds, mutedGroupNames,
+                        ).firstOrNull { it.id == rowId }
+                        val pages = if (openRow == null) {
+                            1
+                        } else {
+                            muteDetailPageCount(
+                                muteDetailFilter(
+                                    muteDetailLines(
+                                        openRow,
+                                        muteDetailMaxChars(
+                                            (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelWidth,
+                                            (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelHeight,
+                                        ),
+                                    ),
+                                    muteDetailFilterQuery,
+                                ),
+                            )
+                        }
+                        if (muteDetailPage < pages - 1) muteDetailPage++
+                    }
                     MuteListDetailHit.Back -> {
                         muteListRowId = null
+                        // The detail query goes with the
+                        // detail (step 256).
+                        clearMuteDetailFilter()
                         muteListStatus = ""
                     }
                     MuteListDetailHit.Unmute -> {
@@ -12355,6 +12467,7 @@ class QuestVrActivity : Activity() {
                         )
                         val row = rows.firstOrNull { it.id == rowId } ?: run {
                             muteListRowId = null
+                            clearMuteDetailFilter()
                             return
                         }
                         unmuteMuteListRow(row)
@@ -12374,6 +12487,8 @@ class QuestVrActivity : Activity() {
                     muteListFilterDraft = ""
                     muteListFilterCursor = 0
                     muteListPage = 0
+                    // The detail filter too (step 256).
+                    clearMuteDetailFilter()
                 }
                 MuteListPanelHit.Filter -> {
                     // FILTER (step 207): no query standing
@@ -12435,6 +12550,9 @@ class QuestVrActivity : Activity() {
                     )
                     val row = rows.getOrNull(hit.index) ?: return
                     muteListRowId = row.id
+                    // A fresh detail starts whole
+                    // (step 256).
+                    clearMuteDetailFilter()
                     muteListStatus = ""
                 }
             }
@@ -13502,6 +13620,8 @@ class QuestVrActivity : Activity() {
                     muteListFilterDraft = ""
                     muteListFilterCursor = 0
                     muteListPage = 0
+                    // The detail filter too (step 256).
+                    clearMuteDetailFilter()
                 }
                 InventoryPanelHit.Delete -> {
                     // DELETE: latch — or drop — the delete arm
@@ -19342,6 +19462,40 @@ class QuestVrActivity : Activity() {
                         )
                         muteListStatusError = false
                     }
+                    if (keyboardField == LoginFormField.MUTE_DETAIL_FILTER) {
+                        // DONE applies query (step 256):
+                        // trimmed, blank clears, page 0,
+                        // status counts against the open
+                        // entry's wrapped lines (0 OF 0
+                        // with no entry standing).
+                        muteDetailFilterQuery =
+                            muteDetailFilterApply(muteDetailFilterDraft)
+                        muteDetailPage = 0
+                        val openRow = muteListRowId?.let { id ->
+                            listedMuteRows(
+                                mutedObjects.mutedObjectIds, mutedObjectNames, unsyncedMuteIds,
+                                mutedObjects.mutedResidentIds, mutedResidentNames,
+                                mutedObjects.mutedGroupIds, mutedGroupNames,
+                            ).firstOrNull { it.id == id }
+                        }
+                        val wrapped = if (openRow == null) {
+                            emptyList()
+                        } else {
+                            muteDetailLines(
+                                openRow,
+                                muteDetailMaxChars(
+                                    (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelWidth,
+                                    (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelHeight,
+                                ),
+                            )
+                        }
+                        muteListStatus = muteDetailFilterStatus(
+                            muteDetailFilterQuery,
+                            muteDetailFilter(wrapped, muteDetailFilterQuery).size,
+                            wrapped.size,
+                        )
+                        muteListStatusError = false
+                    }
                     if (keyboardField == LoginFormField.FRIEND_LIST_FILTER) {
                         // DONE on the friends-list-filter
                         // keyboard returns to the friends
@@ -20961,6 +21115,16 @@ class QuestVrActivity : Activity() {
                         muteListFilterCursor = result.cursor.coerceAtMost(muteListFilterDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.MUTE_DETAIL_FILTER) {
+                        val result = applyKeyboardEdit(
+                            muteDetailFilterDraft, muteDetailFilterCursor, edit,
+                        ) ?: return
+                        muteDetailFilterDraft =
+                            result.text.take(MUTE_DETAIL_FILTER_MAX_LENGTH)
+                        muteDetailFilterCursor =
+                            result.cursor.coerceAtMost(muteDetailFilterDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.FRIEND_LIST_FILTER) {
                         // The friends-list-filter draft is
                         // the same, on the
@@ -21853,6 +22017,10 @@ class QuestVrActivity : Activity() {
                 // step 207): the keyboard opens on it from
                 // the mute-list view, never from a form tap.
                 LoginFormField.MUTE_LIST_FILTER -> {}
+                // MUTE DETAIL FILTER unreachable here too
+                // (M6 step 256): keyboard opens from the
+                // mute detail, never a form tap.
+                LoginFormField.MUTE_DETAIL_FILTER -> {}
                 // FRIEND LIST FILTER is unreachable here too —
                 // the same zero-rect discipline as CHAT (M6
                 // step 208): the keyboard opens on it from
@@ -22928,6 +23096,9 @@ class QuestVrActivity : Activity() {
         unsyncedMuteIds = unsyncedMuteIds - row.id
         if (mutedObjects.mutedObjectIds.isEmpty() && mutedObjects.mutedResidentIds.isEmpty() && mutedObjects.mutedGroupIds.isEmpty()) muteStatus = ""
         muteListRowId = null
+        // The detail query goes with the entry
+        // (step 256).
+        clearMuteDetailFilter()
         muteListStatus = "UNMUTED ${row.displayName.uppercase()}"
         muteListStatusError = false
         runOnUiThread { renderStatus() }
@@ -26620,6 +26791,14 @@ class QuestVrActivity : Activity() {
         offerDetailFilterDraft = ""
         offerDetailFilterCursor = 0
         offerDetailPage = 0
+    }
+
+    /** Clears the mute-detail filter (step 256) — query, draft, cursor and detail page together, wherever the mute detail's rule says it goes. */
+    private fun clearMuteDetailFilter() {
+        muteDetailFilterQuery = ""
+        muteDetailFilterDraft = ""
+        muteDetailFilterCursor = 0
+        muteDetailPage = 0
     }
 
     /** Clears the lure-message filter (step 247) — query, draft, cursor and message page together, wherever the lure detail's rule says it goes. */
@@ -31239,6 +31418,8 @@ class QuestVrActivity : Activity() {
         muteListFilterDraft = ""
         muteListFilterCursor = 0
         muteListPage = 0
+        // The mute-detail filter too (step 256).
+        clearMuteDetailFilter()
         // The notecard reader goes with it too (M6, step
         // 176) — it is a sub-view of the inventory view, so
         // it closes with the chat panel; the card's text
@@ -33927,6 +34108,8 @@ class QuestVrActivity : Activity() {
                         muteListFilterDraft = ""
                         muteListFilterCursor = 0
                         muteListPage = 0
+                        // The mute-detail filter too (step 256).
+                        clearMuteDetailFilter()
                         // The notecard reader goes with it (M6,
                         // step 176): the card belongs to the old
                         // login's inventory — a fresh login starts

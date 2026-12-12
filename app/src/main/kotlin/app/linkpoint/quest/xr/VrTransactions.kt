@@ -398,8 +398,9 @@ data class LedgerRow(val text: String, val failed: Boolean)
  * row shows it the way the design screen's rows show
  * theirs), and a refused entry reads " FAILED" at the
  * end, so a refusal is visible in the list even though
- * it never reaches the totals. A row longer than the
- * list area clips to its prefix, the lists' idiom.
+ * it never reaches the totals. A long row fits whole
+ * at a stepped-down scale in the panel (step 280),
+ * clipping only at the scale-1 floor.
  */
 fun ledgerRowText(entry: TransactionLedgerEntry, counterpartName: String): String {
     val sign = if (entry.signedAmount >= 0) "+" else "-"

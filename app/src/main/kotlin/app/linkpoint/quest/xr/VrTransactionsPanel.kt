@@ -176,8 +176,9 @@ object TransactionsPanelLayout {
  * money yet, not the view broken. The footer carries
  * PREV / BACK / NEXT: PREV draws dimmed on the first
  * page and NEXT on the last, so a button that does
- * nothing says so before it is tapped. A row longer than
- * the list area clips to its prefix.
+ * nothing says so before it is tapped. A long row fits
+ * whole at a stepped-down scale (step 280), clipping
+ * only at the scale-1 floor.
  */
 fun renderTransactionsPanelPixels(
     state: TransactionsPanelState,
@@ -222,7 +223,6 @@ fun renderTransactionsPanelPixels(
         (ImPanelLayout.threadArea.h * height).toInt(),
     )
     val linePitch = pxScale(14, height) * 2
-    val maxChars = max(1, lw / (6 * lineScale))
     if (state.rows.isEmpty()) {
         drawText(
             pixels, width, height,
@@ -233,7 +233,6 @@ fun renderTransactionsPanelPixels(
         )
     } else {
         state.rows.take(TRANSACTIONS_LIST_ROWS).forEachIndexed { i, row ->
-            val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
             val rowRect = PanelRect(
                 ImPanelLayout.threadArea.x,
                 ImPanelLayout.threadArea.y + i * (ImPanelLayout.threadArea.h / TRANSACTIONS_LIST_ROWS),
@@ -250,9 +249,25 @@ fun renderTransactionsPanelPixels(
                 )
                 drawRectOutline(pixels, width, height, rx, ry, rw, rh, pxScale(2, height), HOVER_OUTLINE)
             }
+            // A long row fits whole (step 280): the list
+            // holds only 77 chars at line type at the
+            // default panel, while even a modest refused
+            // row — "+L$ 50 GIFT " (12) + a 20-char name +
+            // " - " + a 40-char memo + " FAILED" — runs
+            // to 82, so the FAILED mark the row exists
+            // to show clipped off the end, and a longer
+            // memo lost its own tail too. The row steps
+            // down via centredTextScale from base type
+            // 2, capped at that scale's span, vertically
+            // centred in its pitch; a row of 77 or fewer
+            // draws exactly as before, and a longer row
+            // clips only at the scale-1 floor (154 held).
+            val rowScale = centredTextScale(row.text, lw, height, 2)
+            val y = ly + i * linePitch + (linePitch - 7 * rowScale) / 2
             drawText(
-                pixels, width, height, row.text.take(maxChars),
-                lineScale, lx, y, if (row.failed) LABEL_TEXT else VALUE_TEXT,
+                pixels, width, height,
+                row.text.take(centredTitleMaxChars(lw, rowScale)),
+                rowScale, lx, y, if (row.failed) LABEL_TEXT else VALUE_TEXT,
             )
         }
     }

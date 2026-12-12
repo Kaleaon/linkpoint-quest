@@ -55636,6 +55636,10 @@ fun main(args: Array<String>) {
     // (docs/M6-FRIEND-ROW-FIT.md) — in
     // tools/ProbeHarnessFriendRow.kt, like 332.
     friendRowFitChecks()
+    // --- 334. M6, transactions row fits whole, step
+    // 280 (docs/M6-TRANSACTIONS-ROW-FIT.md) — in
+    // tools/ProbeHarnessTransactionsRow.kt, like 332.
+    transactionsRowFitChecks()
 
     println()
     if (failed > 0) {

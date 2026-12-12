@@ -484,10 +484,8 @@ fun renderFriendListPanelPixels(
             lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
         )
     } else {
-        val maxChars = max(1, lw / (6 * lineScale))
         val shown = state.rows.take(FRIEND_LIST_PANEL_VISIBLE_ROWS)
         shown.forEachIndexed { i, row ->
-            val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
             val text = row.name + if (row.online) " (online)" else " (offline)" +
                 // The rights we grant this friend, as words
                 // (M6 step 103) — the row names what the
@@ -503,9 +501,26 @@ fun renderFriendListPanelPixels(
             // eye finds the reachable first, and the text names
             // the state either way, so brightness is never the
             // only signal.
+            // A long row fits whole (step 279): the list
+            // holds only 77 chars at line type at the
+            // default panel, while the row's own tail —
+            // " (offline) - SEE ONLINE, SEE ON MAP,
+            // MODIFY OBJECTS (REMOVE?)" — already runs
+            // to 61, so any name past 16 chars lost the
+            // rights words and the pending-remove mark
+            // the wearer must confirm to the prefix
+            // clip. The row steps down via
+            // centredTextScale from base type 2, capped
+            // at that scale's span, vertically centred
+            // in its pitch; a row of 77 or fewer draws
+            // exactly as before, and a longer row clips
+            // only at the scale-1 floor (154 held).
+            val rowScale = centredTextScale(text, lw, height, 2)
+            val y = ly + i * linePitch + (linePitch - 7 * rowScale) / 2
             drawText(
-                pixels, width, height, text.take(maxChars),
-                lineScale, lx, y,
+                pixels, width, height,
+                text.take(centredTitleMaxChars(lw, rowScale)),
+                rowScale, lx, y,
                 if (row.online) VALUE_TEXT else LABEL_TEXT,
             )
         }

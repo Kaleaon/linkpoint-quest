@@ -1,0 +1,63 @@
+# M6 step 279 — friend row fits whole
+
+Landed Dec 12, 2026. Remote: (filled in by the docs
+follow-up commit).
+
+## Why this step
+
+Survey first: steps 263–278 fitted the reader /
+inventory / group / conversation titles, the group
+title label, the inventory / group / profile /
+teleport / area-search status lines, the notice-send
+ATTACHED label, and the inventory rows. The friends
+list rows still clipped to their prefix: the list is
+928 px wide at the default panel and holds 77 chars
+at line type (scale 2), while a row's own tail —
+" (offline) - SEE ONLINE, SEE ON MAP, MODIFY
+OBJECTS (REMOVE?)" — already runs to 61 chars. Any
+display name past 16 chars lost the rights words,
+and a pending removal lost the "(REMOVE?)" mark the
+wearer is about to confirm with a second tap. There
+is no free row under a list row to wrap onto. Group
+powers / script-question pick stay passed over, and
+Asset Blacklist waits on Joe.
+
+## What landed
+
+- Each friend row draws at step 267's
+  `centredTextScale` fitted scale for the list
+  width from base type 2, capped at that scale's
+  span width, the smaller glyphs vertically
+  centred in the row's pitch. At the default panel
+  a 91-char row fits whole at scale 1 (154 held);
+  a row of 77 chars or fewer draws exactly as
+  before; a row longer than scale 1 holds still
+  clips to its prefix at the draw. Online rows fit
+  the same way and stay bright; offline rows stay
+  dim.
+- No new state to clear: the scale derives at
+  render. No wire/trunk/SEAM change.
+
+## Verification
+
+ProbeHarness section 333 (10 checks, harness 4067
+total; no older check re-pinned): the long row's
+pending-remove tail drawing whole, a stepped-down
+row staying left-aligned inside the list, the short
+row unchanged, a long online row fitting bright,
+the rights words drawing whole, a short row under
+a long row keeping line type, a long name's NONE
+tail fitting, the half panel clipping only at the
+scale-1 floor, a 91-char row fitting whole at
+scale 1, and the 77/78-char step-down boundary.
+The section lives in tools/ProbeHarnessFriendRow.kt,
+compiled beside ProbeHarness.kt by verify.sh, like
+section 332 (the harness file class is at the JVM
+class-size limit). Fixed verify.sh exit 0
+"M2 verify OK", warnings pre-existing.
+
+Everything UNVERIFIED-ON-DEVICE until a real Quest
+runs it. Still owed: first run on Quest; Asset
+Blacklist only if Joe wants. Next: next M6 piece
+next run's call, survey first — group powers /
+script-question pick stay passed over.

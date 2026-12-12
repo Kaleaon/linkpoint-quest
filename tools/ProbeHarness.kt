@@ -55632,6 +55632,10 @@ fun main(args: Array<String>) {
     // tools/ProbeHarnessInventoryRow.kt: this file's
     // class hit the JVM class-size limit.
     inventoryRowFitChecks(invRoot, invItemZebra, invItemApple, invCards)
+    // --- 333. M6, friend row fits whole, step 279
+    // (docs/M6-FRIEND-ROW-FIT.md) — in
+    // tools/ProbeHarnessFriendRow.kt, like 332.
+    friendRowFitChecks()
 
     println()
     if (failed > 0) {

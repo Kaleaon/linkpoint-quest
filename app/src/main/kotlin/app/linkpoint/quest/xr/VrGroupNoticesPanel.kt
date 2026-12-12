@@ -791,12 +791,26 @@ fun renderGroupNoticesPanelPixels(
     }
 
     // The status line, centred at the bottom — red when it is an error.
+    // A long status steps down a size so it fits whole
+    // (step 271): the sent confirmation carries the
+    // notice subject the wearer typed, which no cap
+    // bounds, far past the 85 chars status type holds
+    // at the default panel, and clipping to the centred
+    // prefix lost the subject's tail — exactly what a
+    // confirmation exists to show. There is no free row
+    // under the status to wrap onto, so the smaller
+    // glyphs centre vertically in the old line height; a
+    // short status draws exactly as before. A status
+    // longer than even scale 1 holds (170 at the default
+    // panel) still clips to its prefix at the draw.
     if (state.status.isNotEmpty()) {
-        val maxStatusChars = max(1, width / (6 * statusScale))
-        val shown = state.status.uppercase().take(maxStatusChars)
+        val status = state.status.uppercase()
+        val fittedScale = centredTextScale(status, width, height, 2)
+        val shown = status.take(centredTitleMaxChars(width, fittedScale))
         drawTextCentred(
-            pixels, width, height, shown, statusScale,
-            width / 2, (0.935f * height).toInt(),
+            pixels, width, height, shown, fittedScale,
+            width / 2,
+            (0.935f * height).toInt() + (7 * statusScale - 7 * fittedScale) / 2,
             if (state.statusError) STATUS_ERROR else STATUS_TEXT,
         )
     }

@@ -1,7 +1,7 @@
 # M6 step 282 — objects row fits whole
 
-Landed Dec 12, 2026. Remote: (filled in by the docs
-follow-up commit).
+Landed Dec 12, 2026. Remote: 988319a4
+(step), docs follow-up on top.
 
 ## Why this step
 

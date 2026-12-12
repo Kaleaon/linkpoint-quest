@@ -1,7 +1,7 @@
 # M6 step 276 — area-search status lines fit whole
 
-Landed Dec 12, 2026. Remote: (filled in by the docs
-follow-up commit).
+Landed Dec 12, 2026. Remote:
+e557c4b02f0d722d08ca327ae6d5f1de163365d2.
 
 ## Why this step
 

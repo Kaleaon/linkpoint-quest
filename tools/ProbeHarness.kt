@@ -55644,6 +55644,10 @@ fun main(args: Array<String>) {
     // 281 (docs/M6-GROUP-NOTICES-ROW-FIT.md) — in
     // tools/ProbeHarnessGroupNoticesRow.kt, like 332.
     groupNoticesRowFitChecks()
+    // --- 336. M6, objects row fits whole, step 282
+    // (docs/M6-OBJECTS-ROW-FIT.md) — in
+    // tools/ProbeHarnessObjectsRow.kt, like 332.
+    objectsRowFitChecks()
 
     println()
     if (failed > 0) {

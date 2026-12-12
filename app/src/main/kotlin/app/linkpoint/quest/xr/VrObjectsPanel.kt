@@ -201,9 +201,10 @@ fun objectsTitle(
  * the view broken. The footer carries PREV / BACK /
  * NEXT: PREV draws dimmed on the first page and NEXT on
  * the last, so a button that does nothing says so before
- * it is tapped. A row longer than the list area clips to
- * its prefix; a status longer than the panel clips to its
- * centred prefix.
+ * it is tapped. A long row fits whole at a stepped-down
+ * scale (step 282), clipping only at the scale-1 floor;
+ * a status longer than the panel clips to its centred
+ * prefix.
  */
 fun renderObjectsPanelPixels(
     state: ObjectsPanelState,
@@ -252,7 +253,6 @@ fun renderObjectsPanelPixels(
         (ImPanelLayout.threadArea.h * height).toInt(),
     )
     val linePitch = pxScale(14, height) * 2
-    val maxChars = max(1, lw / (6 * lineScale))
     if (state.rows.isEmpty()) {
         drawText(
             pixels, width, height,
@@ -263,7 +263,24 @@ fun renderObjectsPanelPixels(
         )
     } else {
         state.rows.take(OBJECTS_LIST_ROWS).forEachIndexed { i, row ->
-            val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
+            // A long row fits whole (step 282): the list
+            // holds only 77 chars at line type at the
+            // default panel, while "Mesh #1234" + a
+            // 60-char hover text in quotes + " - 12 m"
+            // + " (HIDDEN)" runs to 89, so the distance
+            // and the HIDDEN mark clipped off the end —
+            // the two facts that say how far the object
+            // is and whether this session hid it. Hover
+            // text is grid-supplied and uncapped. The
+            // row steps down via centredTextScale from
+            // base type 2, capped at that scale's span,
+            // vertically centred in its pitch; a row of
+            // 77 or fewer draws exactly as before, and
+            // a longer row clips only at the scale-1
+            // floor (154 held).
+            val text = objectRowText(row)
+            val rowScale = centredTextScale(text, lw, height, 2)
+            val y = ly + i * linePitch + (linePitch - 7 * rowScale) / 2
             val rowRect = PanelRect(
                 ImPanelLayout.threadArea.x,
                 ImPanelLayout.threadArea.y + i * (ImPanelLayout.threadArea.h / OBJECTS_LIST_ROWS),
@@ -281,8 +298,9 @@ fun renderObjectsPanelPixels(
                 drawRectOutline(pixels, width, height, rx, ry, rw, rh, pxScale(2, height), HOVER_OUTLINE)
             }
             drawText(
-                pixels, width, height, objectRowText(row).take(maxChars),
-                lineScale, lx, y, if (row.inspectable && !row.hidden) VALUE_TEXT else LABEL_TEXT,
+                pixels, width, height,
+                text.take(centredTitleMaxChars(lw, rowScale)),
+                rowScale, lx, y, if (row.inspectable && !row.hidden) VALUE_TEXT else LABEL_TEXT,
             )
         }
     }

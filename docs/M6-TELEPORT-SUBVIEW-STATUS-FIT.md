@@ -1,7 +1,7 @@
 # M6 step 275 — teleport sub-view status lines fit whole
 
-Landed Dec 12, 2026. Remote: (filled in by the docs
-follow-up commit).
+Landed Dec 12, 2026. Remote:
+d950214720b7a9ca176f9860d3380774eaae7649.
 
 ## Why this step
 
@@ -48,8 +48,8 @@ line, a stepped-down status staying centred on the
 panel, each short status unchanged, a long error
 status still red, no status drawing nothing, and the
 half panel clipping only at the scale-1 floor. Fixed
-verify.sh (header updated) — result recorded in the
-session note / STATE.md.
+verify.sh exit 0 "M2 verify OK" first run (~16 min),
+warnings pre-existing, header updated.
 
 Everything UNVERIFIED-ON-DEVICE until a real Quest
 runs it. Still owed: first run on Quest; Asset

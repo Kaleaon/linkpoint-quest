@@ -1,7 +1,7 @@
 # M6 step 277 — notice-send ATTACHED label fits whole
 
-Landed Dec 12, 2026. Remote: (filled in by the docs
-follow-up commit).
+Landed Dec 12, 2026. Remote:
+6b7ea98dd13304686843c6d500eb6f25823cb2ef.
 
 ## Why this step
 
@@ -52,8 +52,13 @@ a hovered long label still fitting, a blank name
 staying at value type, the half panel clipping
 only at the scale-1 floor, a 63-char name fitting
 whole at scale 1, and the 24/25-char step-down
-boundary. Fixed verify.sh exit 0 "M2 verify OK",
-warnings pre-existing, header updated.
+boundary. Fixed verify.sh exit 0 "M2 verify OK"
+(third run: first hit one unrelated timing flake,
+"connect falls back to GetMesh when GetMesh2 is
+absent", all 10 new checks passing; second was
+killed by a service restart during the Android
+compile with the harness all-pass; third clean),
+warnings pre-existing.
 
 Everything UNVERIFIED-ON-DEVICE until a real Quest
 runs it. Still owed: first run on Quest; Asset

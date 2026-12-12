@@ -1,7 +1,7 @@
 # M6 step 284 — area-search rows fit whole
 
-Landed Dec 12, 2026. Remote: see the docs follow-up
-commit on top of the step commit.
+Landed Dec 12, 2026. Remote: b17929d2
+(step), docs follow-up on top.
 
 ## Why this step
 

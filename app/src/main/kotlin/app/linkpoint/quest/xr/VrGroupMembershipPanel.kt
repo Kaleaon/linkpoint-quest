@@ -654,8 +654,18 @@ fun renderMembershipPanelPixels(
                 if (titleHovered) {
                     drawRectOutline(pixels, width, height, tx, ty, tw, th, pxScale(2, height), HOVER_OUTLINE)
                 }
-                val titleY = ty + (th - 7 * valueScale) / 2
-                drawTextCentred(pixels, width, height, titleLabel, valueScale, tx + tw / 2, titleY, BUTTON_TEXT)
+                // The label fits the button whole (step
+                // 267): a long shown title steps down
+                // from value type instead of running off
+                // both edges unclipped; a short label
+                // draws exactly as before.
+                val fittedTitleScale = centredTextScale(titleLabel, tw, height, 3)
+                val titleY = ty + (th - 7 * fittedTitleScale) / 2
+                drawTextCentred(
+                    pixels, width, height,
+                    titleLabel.take(centredTitleMaxChars(tw, fittedTitleScale)),
+                    fittedTitleScale, tx + tw / 2, titleY, BUTTON_TEXT,
+                )
             }
             // NOTICES TOGGLE: teal while the group's notices
             // reach us, dim while they do not (M6 step 64) —

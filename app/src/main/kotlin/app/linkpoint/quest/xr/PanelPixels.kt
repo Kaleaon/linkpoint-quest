@@ -213,9 +213,31 @@ fun centredTitleMaxChars(spanPx: Int, scale: Int): Int =
  * the smaller size. A title longer than even scale 1
  * holds still clips to its prefix at the draw.
  */
-fun centredTitleScale(title: String, spanPx: Int, height: Int): Int {
-    var scale = pxScale(4, height)
-    while (scale > 1 && title.length > centredTitleMaxChars(spanPx, scale)) {
+fun centredTitleScale(title: String, spanPx: Int, height: Int): Int =
+    centredTextScale(title, spanPx, height, 4)
+
+/**
+ * The glyph scale centred text draws at so it fits
+ * whole inside a span of [spanPx] pixels, starting
+ * from the [baseScale] type it would otherwise draw
+ * at (step 267 — docs/M6-GROUP-TITLE-LABEL-FIT.md):
+ * the title fit above, generalised to button labels.
+ * The group detail's TITLE button names the title
+ * currently shown — "TITLE: <title>", the title up
+ * to 254 characters (step 75's ROLE_TITLE cap) —
+ * centred unclipped at value type in a button 928 px
+ * wide at the default panel, which holds 51: a long
+ * title ran off both button edges and off the panel,
+ * its middle and tail lost. There is no free row in
+ * the button to wrap onto, so the label steps down
+ * instead: a short label draws exactly as before, a
+ * long one whole at the smaller size. A label longer
+ * than even scale 1 holds (154 in that button) still
+ * clips to its prefix at the draw.
+ */
+fun centredTextScale(text: String, spanPx: Int, height: Int, baseScale: Int): Int {
+    var scale = pxScale(baseScale, height)
+    while (scale > 1 && text.length > centredTitleMaxChars(spanPx, scale)) {
         scale--
     }
     return scale

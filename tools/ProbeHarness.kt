@@ -363,6 +363,7 @@ import app.linkpoint.quest.xr.loginStatusLines
 import app.linkpoint.quest.xr.loginStatusMaxChars
 import app.linkpoint.quest.xr.centredTitleMaxChars
 import app.linkpoint.quest.xr.centredTitleScale
+import app.linkpoint.quest.xr.centredTextScale
 import app.linkpoint.quest.xr.panelTitleMaxChars
 import app.linkpoint.quest.xr.panelTitleScale
 import app.linkpoint.quest.xr.SAVED_ACCOUNTS_CAP
@@ -54384,6 +54385,112 @@ fun main(args: Array<String>) {
         long.size == 512 * 256 * 4 && !long.contentEquals(clipped) &&
             formCount(long, 512, 200, 0, 112, 24, 235, 240, 245) > 0 &&
             formCount(long, 512, 312, 0, 88, 24, 235, 240, 245) == 0
+    }
+
+    // --- 321. M6, group title label fits whole,
+    // step 267 (docs/M6-GROUP-TITLE-LABEL-FIT.md).
+    // Survey: steps 263-266 fitted reader, inventory,
+    // group/member-name and conversation titles; the
+    // group detail's TITLE button still centred its
+    // "TITLE: <title>" label unclipped at value type —
+    // the shown title runs to 254 chars (step 75's
+    // cap), the button holds 51 at that type, so a
+    // long title ran off both button edges and the
+    // panel. Fixed-word/count titles and labels
+    // already fit. Group powers / script-question
+    // pick passed over, Asset Blacklist waits on
+    // Joe. No new state, no wire/trunk/SEAM. Button
+    // x48..976 y160..208 at 1024x512, BUTTON_TEXT
+    // 13,17,23.
+    check("a short title label stays at value type") {
+        centredTextScale("TITLE: Crew", 928, 512, 3) == 3 &&
+            centredTextScale("", 928, 512, 3) == 3 &&
+            centredTitleMaxChars(928, 3) == 51
+    }
+    check("a 63-char shown title fits the TITLE button whole") {
+        centredTextScale("TITLE: " + "n".repeat(63), 928, 512, 3) == 2 &&
+            centredTitleMaxChars(928, 2) == 77
+    }
+    check("the title label steps down at the button boundaries") {
+        centredTextScale("n".repeat(51), 928, 512, 3) == 3 &&
+            centredTextScale("n".repeat(52), 928, 512, 3) == 2 &&
+            centredTextScale("n".repeat(77), 928, 512, 3) == 2 &&
+            centredTextScale("n".repeat(78), 928, 512, 3) == 1
+    }
+    check("a 254-char shown title clips only at the scale-1 floor") {
+        centredTextScale("TITLE: " + "n".repeat(254), 928, 512, 3) == 1 &&
+            centredTitleMaxChars(928, 1) == 154
+    }
+    check("the title fit still starts at title type") {
+        centredTitleScale("CHAT", 96, 512) == 4 &&
+            centredTextScale("CHAT", 96, 512, 4) == 4
+    }
+    check("detail render draws a long title tail inside the TITLE button") {
+        val row = MembershipRow(UUID(0, 1), "alpha")
+        val label = "TITLE: " + "v".repeat(55) + "tailmark"
+        val long = renderMembershipPanelPixels(
+            MembershipPanelState(
+                mode = MembershipPanelMode.DETAIL, row = row, titleLabel = label,
+            ), 1024, 512,
+        )
+        val clipped = renderMembershipPanelPixels(
+            MembershipPanelState(
+                mode = MembershipPanelMode.DETAIL, row = row,
+                titleLabel = label.take(51),
+            ), 1024, 512,
+        )
+        !long.contentEquals(clipped) &&
+            formCount(long, 1024, 48, 160, 928, 48, 13, 17, 23) > 0 &&
+            formCount(long, 1024, 0, 160, 48, 48, 13, 17, 23) == 0 &&
+            formCount(long, 1024, 976, 160, 48, 48, 13, 17, 23) == 0
+    }
+    check("a stepped-down title label stays centred in its button") {
+        val row = MembershipRow(UUID(0, 1), "alpha")
+        val long = renderMembershipPanelPixels(
+            MembershipPanelState(
+                mode = MembershipPanelMode.DETAIL, row = row,
+                titleLabel = "TITLE: " + "v".repeat(63),
+            ), 1024, 512,
+        )
+        formCount(long, 1024, 48, 160, 928, 17, 13, 17, 23) == 0 &&
+            formCount(long, 1024, 48, 177, 928, 14, 13, 17, 23) > 0
+    }
+    check("the short title label is unchanged at value type") {
+        val row = MembershipRow(UUID(0, 1), "alpha")
+        val exact = renderMembershipPanelPixels(
+            MembershipPanelState(
+                mode = MembershipPanelMode.DETAIL, row = row,
+                titleLabel = "TITLE: Crew",
+            ), 1024, 512,
+        )
+        formCount(exact, 1024, 48, 173, 928, 21, 13, 17, 23) > 0 &&
+            formCount(exact, 1024, 48, 160, 928, 13, 13, 17, 23) == 0
+    }
+    check("no title label draws no TITLE button label") {
+        val row = MembershipRow(UUID(0, 1), "alpha")
+        val none = renderMembershipPanelPixels(
+            MembershipPanelState(mode = MembershipPanelMode.DETAIL, row = row),
+            1024, 512,
+        )
+        formCount(none, 1024, 48, 160, 928, 48, 13, 17, 23) == 0
+    }
+    check("title label fits its button at the half panel too") {
+        val row = MembershipRow(UUID(0, 1), "alpha")
+        val label = "TITLE: " + "v".repeat(55) + "tailmark"
+        val long = renderMembershipPanelPixels(
+            MembershipPanelState(
+                mode = MembershipPanelMode.DETAIL, row = row, titleLabel = label,
+            ), 512, 256,
+        )
+        val clipped = renderMembershipPanelPixels(
+            MembershipPanelState(
+                mode = MembershipPanelMode.DETAIL, row = row,
+                titleLabel = label.take(38),
+            ), 512, 256,
+        )
+        long.size == 512 * 256 * 4 && !long.contentEquals(clipped) &&
+            formCount(long, 512, 24, 80, 464, 24, 13, 17, 23) > 0 &&
+            formCount(long, 512, 0, 80, 24, 24, 13, 17, 23) == 0
     }
 
     println()

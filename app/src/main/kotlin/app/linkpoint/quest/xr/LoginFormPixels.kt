@@ -1139,6 +1139,42 @@ data class LoginFormState(
 fun LoginFormState.cursorOf(field: LoginFormField): Int =
     cursors[field]?.coerceIn(0, valueOf(field).length) ?: valueOf(field).length
 
+/**
+ * The slice of a login field's value its box shows
+ * (M6 step 259 — docs/M6-LOGIN-FIELD-WINDOW.md):
+ * [shown] is the windowed text, [start] its offset
+ * into the whole value, [caretSlot] the caret's slot
+ * inside the window (characters before it).
+ */
+data class LoginFieldWindow(
+    val shown: String,
+    val start: Int,
+    val caretSlot: Int,
+)
+
+/**
+ * Windows [value] to its caret for a box [maxChars]
+ * characters wide — the teleport / chat-composer /
+ * keyboard formula verbatim, so the login form reads
+ * like every other editable box in the shell: the
+ * window starts at 0 while the caret fits, then
+ * follows it, reserving the caret's own slot, so a
+ * long grid / start / username tail is reachable by
+ * moving the caret instead of clipping to the prefix
+ * with the tail unreachable. A cursor outside the
+ * value clamps into it first; a box with no room
+ * shows nothing and the caret sits at slot 0, never
+ * a crash. The password windows the same way — only
+ * the shown length is drawn, as squares, never text.
+ */
+fun loginFieldWindow(value: String, cursor: Int, maxChars: Int): LoginFieldWindow {
+    val clamped = cursor.coerceIn(0, value.length)
+    if (maxChars <= 0) return LoginFieldWindow("", 0, 0)
+    val start = max(0, clamped - maxChars + 1)
+    val shown = value.substring(start, minOf(value.length, start + maxChars))
+    return LoginFieldWindow(shown, start, clamped - start)
+}
+
 /** One rect in panel fractions (x / y / w / h in [0, 1], y top → bottom). */
 data class PanelRect(
     val x: Float,
@@ -1827,8 +1863,11 @@ object LoginFormLayout {
  * upload swizzles R↔B for a BGRA runtime exactly like the copy
  * does. [width] / [height] must be positive (a programming error
  * throws); any size works — the layout is fractional, the font
- * scales with the height. Values longer than their box clip at
- * the box edge (no spill, no scroll); a status longer than the
+ * scales with the height. Values longer than their box window
+ * to the field's caret (M6 step 259 — the snapshot has carried
+ * the carets since M4 step 7, but this renderer clipped to the
+ * prefix and drew no caret, so a long value's tail was
+ * unreachable on the form itself); a status longer than the
  * panel clips to its centred prefix.
  */
 fun renderLoginFormPixels(
@@ -1928,16 +1967,31 @@ private fun drawTextField(
     // The label, vertically centred on the box, left of it.
     val labelY = y0 + (h - 7 * labelScale) / 2
     drawText(pixels, width, height, LoginFormLayout.label(field), labelScale, (0.0469f * width).toInt(), labelY, LABEL_TEXT)
-    // The value, clipped to the box — or the password squares.
-    // The padding is width-proportional (8 px at 1024 wide).
+    // The value, windowed to the field's caret (M6
+    // step 259) — or the password squares, windowed
+    // the same way by count alone, never text. The
+    // padding is width-proportional (8 px at 1024 wide).
     val padding = max(2, (8 * width + 512) / 1024)
     val valueY = y0 + (h - 7 * valueScale) / 2
     val maxChars = max(0, (w - 2 * padding) / (6 * valueScale))
+    val window = loginFieldWindow(
+        if (field == LoginFormField.PASSWORD) state.password else value ?: "",
+        state.cursorOf(field),
+        maxChars,
+    )
     if (field == LoginFormField.PASSWORD) {
-        val count = minOf(state.password.length, maxChars)
-        drawPasswordMask(pixels, width, height, count, valueScale, x0 + padding, valueY, VALUE_TEXT)
-    } else if (value != null && value.isNotEmpty()) {
-        drawText(pixels, width, height, value.uppercase().take(maxChars), valueScale, x0 + padding, valueY, VALUE_TEXT)
+        drawPasswordMask(pixels, width, height, window.shown.length, valueScale, x0 + padding, valueY, VALUE_TEXT)
+    } else if (window.shown.isNotEmpty()) {
+        drawText(pixels, width, height, window.shown.uppercase(), valueScale, x0 + padding, valueY, VALUE_TEXT)
+    }
+    // The caret: a vertical bar at the caret's slot —
+    // the keyboard's bar — drawn only on the focused
+    // field, so five boxes never show five carets and
+    // the wearer sees where typing lands next to the
+    // focus ring. It draws even for an empty value.
+    if (isFocused) {
+        val caretX = x0 + padding + window.caretSlot * 6 * valueScale
+        fillRect(pixels, width, height, caretX, valueY, max(2, valueScale), 7 * valueScale, VALUE_TEXT)
     }
 }
 

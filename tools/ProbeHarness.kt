@@ -356,6 +356,8 @@ import app.linkpoint.quest.xr.loginPrefillToSave
 import app.linkpoint.quest.xr.prefillGridFor
 import app.linkpoint.quest.xr.prefillUsernameFor
 import app.linkpoint.quest.xr.renderLoginFormPixels
+import app.linkpoint.quest.xr.LoginFieldWindow
+import app.linkpoint.quest.xr.loginFieldWindow
 import app.linkpoint.quest.xr.SAVED_ACCOUNTS_CAP
 import app.linkpoint.quest.xr.SAVED_ACCOUNTS_KEY
 import app.linkpoint.quest.xr.savedAccountLabel
@@ -53465,6 +53467,122 @@ fun main(args: Array<String>) {
         val none = rendered(SavedAccountsForget.EMPTY)
         val other = rendered(SavedAccountsForget(armed = true, pending = accounts[1]))
         !one.contentEquals(none) && !other.contentEquals(one) && !other.contentEquals(none)
+    }
+
+    // --- 313. M6, login fields window to the caret,
+    // step 259 (docs/M6-LOGIN-FIELD-WINDOW.md).
+    // Survey: every other editable box (teleport,
+    // chat composer, notice send, role edit, script
+    // dialog, area search, the keyboard itself)
+    // windows its value to the caret; the login form
+    // alone clipped to the prefix and drew no caret,
+    // though the snapshot has carried the carets
+    // since M4 step 7 — a long grid / start /
+    // username tail was unreachable on the form.
+    // Now the same formula windows all five fields,
+    // password by square count alone, and the caret
+    // bar draws on the focused field only.
+    check("login field window is identity while the value and caret fit") {
+        loginFieldWindow("joe", 3, 35) == LoginFieldWindow("joe", 0, 3) &&
+            loginFieldWindow("joe", 0, 35) == LoginFieldWindow("joe", 0, 0) &&
+            loginFieldWindow("", 0, 35) == LoginFieldWindow("", 0, 0) &&
+            loginFieldWindow("agni", 2, 35) == LoginFieldWindow("agni", 0, 2)
+    }
+    check("login field window follows the caret to the tail, reserving its slot") {
+        val value = "a".repeat(35) + "b".repeat(10)
+        loginFieldWindow(value, 45, 35) ==
+            LoginFieldWindow("a".repeat(24) + "b".repeat(10), 11, 34) &&
+            loginFieldWindow(value, 0, 35) ==
+                LoginFieldWindow("a".repeat(35), 0, 0) &&
+            loginFieldWindow(value, 35, 35) ==
+                LoginFieldWindow("a".repeat(34) + "b", 1, 34)
+    }
+    check("login field window mid-value keeps the caret inside the window") {
+        val value = (0 until 60).joinToString("") { ('a' + it % 26).toString() }
+        val window = loginFieldWindow(value, 40, 35)
+        window.start == 6 && window.caretSlot == 34 &&
+            window.shown == value.substring(6, 41) &&
+            loginFieldWindow(value, 20, 35).start == 0 &&
+            loginFieldWindow(value, 20, 35).caretSlot == 20
+    }
+    check("login field window clamps a cursor outside the value") {
+        loginFieldWindow("joe", 99, 35) == loginFieldWindow("joe", 3, 35) &&
+            loginFieldWindow("joe", -5, 35) == loginFieldWindow("joe", 0, 35) &&
+            loginFieldWindow("x".repeat(45), 99, 35) ==
+                loginFieldWindow("x".repeat(45), 45, 35)
+    }
+    check("login field window with no room shows nothing, never crashes") {
+        loginFieldWindow("joe", 2, 0) == LoginFieldWindow("", 0, 0) &&
+            loginFieldWindow("joe", 2, -3) == LoginFieldWindow("", 0, 0) &&
+            loginFieldWindow("", 0, 0) == LoginFieldWindow("", 0, 0)
+    }
+    check("login field window exact fit reserves the caret slot like its siblings") {
+        loginFieldWindow("a".repeat(35), 35, 35) ==
+            LoginFieldWindow("a".repeat(34), 1, 34) &&
+            loginFieldWindow("a".repeat(35), 34, 35) ==
+                LoginFieldWindow("a".repeat(35), 0, 34)
+    }
+    check("login form long username renders its tail at the end caret, head at caret zero") {
+        val value = "A".repeat(35) + "B".repeat(10)
+        val tail = renderLoginFormPixels(LoginFormState(username = value), 1024, 512)
+        val shownOnly = renderLoginFormPixels(
+            LoginFormState(username = "A".repeat(24) + "B".repeat(10)), 1024, 512,
+        )
+        val head = renderLoginFormPixels(
+            LoginFormState(
+                username = value,
+                cursors = mapOf(LoginFormField.USERNAME to 0),
+            ),
+            1024, 512,
+        )
+        tail.contentEquals(shownOnly) && !head.contentEquals(tail)
+    }
+    check("login form long password windows its squares by count, never text") {
+        val tail = renderLoginFormPixels(
+            LoginFormState(password = "x".repeat(45)), 1024, 512,
+        )
+        val shownOnly = renderLoginFormPixels(
+            LoginFormState(password = "y".repeat(34)), 1024, 512,
+        )
+        val head = renderLoginFormPixels(
+            LoginFormState(
+                password = "x".repeat(45),
+                cursors = mapOf(LoginFormField.PASSWORD to 0),
+            ),
+            1024, 512,
+        )
+        tail.contentEquals(shownOnly) && !head.contentEquals(tail)
+    }
+    check("login form caret bar draws on the focused field only, even empty") {
+        val focused = renderLoginFormPixels(
+            LoginFormState(username = "", focused = LoginFormField.USERNAME), 1024, 512,
+        )
+        val plain = renderLoginFormPixels(LoginFormState(username = ""), 1024, 512)
+        val (x, y, w, h) = formRectPx(LoginFormLayout.usernameBox, 1024, 512)
+        val valueY = y + (h - 21) / 2
+        var solid = true
+        for (dy in 0 until 21) {
+            for (dx in 0 until 3) {
+                if (!formIs(formPx(focused, 1024, x + 8 + dx, valueY + dy), 235, 240, 245)) {
+                    solid = false
+                }
+            }
+        }
+        solid && formCount(plain, 1024, x, y, w, h, 235, 240, 245) == 0 &&
+            !focused.contentEquals(plain)
+    }
+    check("login form caret moves with the cursor and clamps past the end") {
+        fun rendered(cursor: Int) = renderLoginFormPixels(
+            LoginFormState(
+                username = "joe",
+                focused = LoginFormField.USERNAME,
+                cursors = mapOf(LoginFormField.USERNAME to cursor),
+            ),
+            1024, 512,
+        )
+        !rendered(0).contentEquals(rendered(3)) &&
+            rendered(99).contentEquals(rendered(3)) &&
+            rendered(-5).contentEquals(rendered(0))
     }
 
     println()

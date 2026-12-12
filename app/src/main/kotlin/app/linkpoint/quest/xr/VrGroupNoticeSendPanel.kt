@@ -259,7 +259,6 @@ fun renderGroupNoticeSendPanelPixels(
     require(width > 0) { "panel pixel width must be positive, was $width" }
     require(height > 0) { "panel pixel height must be positive, was $height" }
     val pixels = ByteArray(width * height * 4)
-    val titleScale = pxScale(4, height)
     val lineScale = pxScale(2, height)
     val valueScale = pxScale(3, height)
     val statusScale = pxScale(2, height)
@@ -273,9 +272,12 @@ fun renderGroupNoticeSendPanelPixels(
     } else {
         "NEW NOTICE - ${state.groupName}"
     }
-    val maxTitleChars = max(1, width / (6 * titleScale))
+    // Fitted whole (step 265): a long group name steps
+    // the title down instead of clipping its tail.
+    val fittedTitleScale = panelTitleScale(title.uppercase(), width, height)
     drawTextCentred(
-        pixels, width, height, title.take(maxTitleChars).uppercase(), titleScale,
+        pixels, width, height,
+        title.uppercase().take(panelTitleMaxChars(width, fittedTitleScale)), fittedTitleScale,
         width / 2, (0.039f * height).toInt(), TITLE_TEXT,
     )
 

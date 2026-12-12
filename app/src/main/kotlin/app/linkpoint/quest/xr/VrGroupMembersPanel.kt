@@ -682,9 +682,13 @@ fun renderGroupMembersPanelPixels(
             state.rolesPage, state.rolesPageCount,
             state.rolesFilterQuery, state.rolesMatchedCount,
         )
-        val maxTitleChars = max(1, width / (6 * titleScale))
+        // Fitted whole (step 265): a long display name
+        // plus counts steps the title down instead of
+        // clipping the counts off its tail.
+        val fittedTitleScale = panelTitleScale(title, width, height)
         drawTextCentred(
-            pixels, width, height, title.take(maxTitleChars), titleScale,
+            pixels, width, height,
+            title.take(panelTitleMaxChars(width, fittedTitleScale)), fittedTitleScale,
             width / 2, (0.039f * height).toInt(), TITLE_TEXT,
         )
 

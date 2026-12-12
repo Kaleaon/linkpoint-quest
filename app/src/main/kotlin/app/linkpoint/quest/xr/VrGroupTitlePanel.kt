@@ -194,7 +194,6 @@ fun renderGroupTitlePanelPixels(
     require(width > 0) { "panel pixel width must be positive, was $width" }
     require(height > 0) { "panel pixel height must be positive, was $height" }
     val pixels = ByteArray(width * height * 4)
-    val titleScale = pxScale(4, height)
     val lineScale = pxScale(2, height)
     val valueScale = pxScale(3, height)
     val statusScale = pxScale(2, height)
@@ -208,9 +207,13 @@ fun renderGroupTitlePanelPixels(
         state.groupName, state.page, state.pageCount,
         state.filterQuery, state.matchedCount, state.listedCount,
     )
-    val maxTitleChars = max(1, width / (6 * titleScale))
+    // Fitted whole (step 265): a long group name plus
+    // counts steps the title down instead of clipping
+    // the counts off its tail.
+    val fittedTitleScale = panelTitleScale(title, width, height)
     drawTextCentred(
-        pixels, width, height, title.take(maxTitleChars), titleScale,
+        pixels, width, height,
+        title.take(panelTitleMaxChars(width, fittedTitleScale)), fittedTitleScale,
         width / 2, (0.039f * height).toInt(), TITLE_TEXT,
     )
 

@@ -54186,6 +54186,103 @@ fun main(args: Array<String>) {
             formCount(long, 512, 0, 0, 512, 24, 235, 240, 245) > 0
     }
 
+    // --- 319. M6, group/member-name titles fit whole,
+    // step 265 (docs/M6-GROUP-TITLE-FIT.md). Survey:
+    // steps 263-264 fitted reader + inventory titles;
+    // three titles carrying a person/group name still
+    // clipped at 42: role picker "ROLES FOR <name>"
+    // plus counts, group titles "TITLES FOR <group>"
+    // plus counts, notice composer "NEW NOTICE -
+    // <group>" — counts/name tail lost, no free row
+    // under title. Fixed-word titles already fit.
+    // Group powers/script-question pick passed over,
+    // Asset Blacklist waits on Joe. No new state,
+    // no wire/trunk/SEAM. Title band 1024x512:
+    // y19..47 scale 4, TITLE_TEXT 235,240,245.
+    check("a long member name with counts fits whole") {
+        val title = rolesForTitle("n".repeat(35), 255, 300, 28, 29, "q", 255)
+        title.length == 70 && panelTitleScale(title, 1024, 512) == 2 &&
+            panelTitleMaxChars(1024, 2) >= title.length
+    }
+    check("a long group name with counts fits whole") {
+        val title = groupTitlesTitle("n".repeat(35), 28, 29, "q", 255, 255)
+        title.length == 64 && panelTitleScale(title, 1024, 512) == 2 &&
+            panelTitleMaxChars(1024, 2) >= title.length
+    }
+    check("a long group name on the notice composer fits whole") {
+        val title = "NEW NOTICE - " + "n".repeat(35)
+        title.length == 48 && panelTitleScale(title, 1024, 512) == 3 &&
+            panelTitleMaxChars(1024, 3) >= title.length
+    }
+    check("short group titles stay at title type") {
+        panelTitleScale(rolesForTitle("Pyn", 3, 3, 0, 1), 1024, 512) == 4 &&
+            panelTitleScale(groupTitlesTitle("Crew", 0, 1), 1024, 512) == 4 &&
+            panelTitleScale("NEW NOTICE", 1024, 512) == 4
+    }
+    check("role picker render draws a long name's tail past char 42") {
+        val name = "v".repeat(27) + "tailmark"
+        val long = renderGroupMembersPanelPixels(
+            GroupMembersPanelState(
+                mode = GroupMembersPanelMode.ROLES, rolesForName = name,
+                listedCount = 3, totalCount = 300, rolesHasList = true,
+            ), 1024, 512,
+        )
+        val clipped = renderGroupMembersPanelPixels(
+            GroupMembersPanelState(
+                mode = GroupMembersPanelMode.ROLES, rolesForName = name.take(20),
+                listedCount = 3, totalCount = 300, rolesHasList = true,
+            ), 1024, 512,
+        )
+        !long.contentEquals(clipped) &&
+            formCount(long, 1024, 0, 0, 1024, 48, 235, 240, 245) > 0
+    }
+    check("group titles render draws a long group tail past char 42") {
+        val name = "v".repeat(27) + "tailmark"
+        val long = renderGroupTitlePanelPixels(
+            GroupTitlePanelState(groupName = name, hasList = true), 1024, 512,
+        )
+        val clipped = renderGroupTitlePanelPixels(
+            GroupTitlePanelState(groupName = name.take(20), hasList = true), 1024, 512,
+        )
+        !long.contentEquals(clipped) &&
+            formCount(long, 1024, 0, 0, 1024, 48, 235, 240, 245) > 0
+    }
+    check("notice composer render draws a long group tail past char 42") {
+        val name = "v".repeat(27) + "tailmark"
+        val long = renderGroupNoticeSendPanelPixels(
+            GroupNoticeSendPanelState(groupName = name), 1024, 512,
+        )
+        val clipped = renderGroupNoticeSendPanelPixels(
+            GroupNoticeSendPanelState(groupName = name.take(20)), 1024, 512,
+        )
+        !long.contentEquals(clipped) &&
+            formCount(long, 1024, 0, 0, 1024, 48, 235, 240, 245) > 0
+    }
+    check("a stepped-down group title clears the list area") {
+        val long = renderGroupTitlePanelPixels(
+            GroupTitlePanelState(groupName = "v".repeat(50), hasList = true), 1024, 512,
+        )
+        formCount(long, 1024, 0, 34, 1024, 14, 235, 240, 245) == 0 &&
+            formCount(long, 1024, 0, 0, 1024, 34, 235, 240, 245) > 0
+    }
+    check("a short group title is unchanged at title type") {
+        val exact = renderGroupTitlePanelPixels(
+            GroupTitlePanelState(groupName = "x".repeat(31), hasList = true), 1024, 512,
+        )
+        formCount(exact, 1024, 0, 34, 1024, 14, 235, 240, 245) > 0
+    }
+    check("group title fits whole at the half panel too") {
+        val name = "v".repeat(27) + "tailmark"
+        val long = renderGroupTitlePanelPixels(
+            GroupTitlePanelState(groupName = name, hasList = true), 512, 256,
+        )
+        val clipped = renderGroupTitlePanelPixels(
+            GroupTitlePanelState(groupName = name.take(20), hasList = true), 512, 256,
+        )
+        long.size == 512 * 256 * 4 && !long.contentEquals(clipped) &&
+            formCount(long, 512, 0, 0, 512, 24, 235, 240, 245) > 0
+    }
+
     println()
     if (failed > 0) {
         println("Failures:")

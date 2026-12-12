@@ -1,7 +1,7 @@
 # M6 step 285 — task-contents rows fit whole
 
-Landed Dec 12, 2026. Remote: (step), docs
-follow-up on top.
+Landed Dec 12, 2026. Remote: 8f234ed0
+(step), docs follow-up on top.
 
 ## Why this step
 

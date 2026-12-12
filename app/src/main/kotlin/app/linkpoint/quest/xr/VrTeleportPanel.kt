@@ -439,9 +439,9 @@ fun renderTeleportPanelPixels(
     // draws exactly as before. A status longer than
     // even scale 1 holds (170 at the default panel)
     // still clips to its prefix at the draw. The same
-    // status also draws on the landmark / place-search /
-    // event-search sub-views, which still clip (the
-    // inventory view already fits, step 268).
+    // status on the landmark / place-search /
+    // event-search sub-views fits the same way since
+    // step 275 (the inventory view since step 268).
     if (state.status.isNotEmpty()) {
         val status = state.status.uppercase()
         val fittedScale = centredTextScale(status, width, height, 2)

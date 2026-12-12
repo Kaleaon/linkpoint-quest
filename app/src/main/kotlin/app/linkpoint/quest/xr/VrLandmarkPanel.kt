@@ -334,12 +334,27 @@ fun renderLandmarkPanelPixels(
     drawFooterButton(LandmarkPanelLayout.nextButton, "NEXT", state.page >= state.pageCount - 1)
 
     // The status line, centred at the bottom — red when it is an error.
+    // A long status steps down a size so it fits whole
+    // (step 275, the teleport view's step-274 fit on its
+    // sub-views): this is the same status the teleport
+    // view shows — the grid's TeleportProgress message
+    // and TeleportFailed reason ride it unbounded, and
+    // the landmark send line is 108 chars, far past the
+    // 85 chars status type holds at the default panel,
+    // so clipping to the centred prefix lost the tail
+    // here too. No free row under the status to wrap
+    // onto, so smaller glyphs centre vertically in the
+    // old line height; a short status draws exactly as
+    // before. Longer than scale 1 holds (170) still
+    // clips to its prefix at the draw.
     if (state.status.isNotEmpty()) {
-        val maxStatusChars = max(1, width / (6 * statusScale))
-        val shown = state.status.uppercase().take(maxStatusChars)
+        val status = state.status.uppercase()
+        val fittedScale = centredTextScale(status, width, height, 2)
+        val shown = status.take(centredTitleMaxChars(width, fittedScale))
         drawTextCentred(
-            pixels, width, height, shown, statusScale,
-            width / 2, (0.935f * height).toInt(),
+            pixels, width, height, shown, fittedScale,
+            width / 2,
+            (0.935f * height).toInt() + (7 * statusScale - 7 * fittedScale) / 2,
             if (state.statusError) STATUS_ERROR else STATUS_TEXT,
         )
     }

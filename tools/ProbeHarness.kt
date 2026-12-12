@@ -55305,6 +55305,122 @@ fun main(args: Array<String>) {
             formCount(long, 512, 0, 239, 512, 7, 203, 213, 225) > 0
     }
 
+    // --- 329. M6, teleport sub-view status lines fit
+    // whole, step 275 (docs/M6-TELEPORT-SUBVIEW-STATUS-FIT.md).
+    // Survey: step 274 fitted the teleport view's status
+    // and named the remainder — the same status draws on
+    // the landmark / place-search / event-search
+    // sub-views, which still clipped to the centred
+    // prefix at status type (base scale 2, 85 chars at
+    // 1024 wide), losing the tail of the grid's unbounded
+    // TeleportProgress / TeleportFailed text and of the
+    // 108-char landmark send line. No free row under any
+    // of the three statuses to wrap onto. Group powers /
+    // script-question pick passed over, Asset Blacklist
+    // waits on Joe. No new state, no wire/trunk/SEAM.
+    // Status y 478 at 1024x512, STATUS_TEXT 203,213,225,
+    // STATUS_ERROR 248,113,113.
+    check("landmark render draws a long status tail, centred in its line") {
+        val status = "TELEPORT FAILED: " + "V".repeat(141)
+        val long = renderLandmarkPanelPixels(
+            LandmarkPanelState(status = status), 1024, 512,
+        )
+        val clipped = renderLandmarkPanelPixels(
+            LandmarkPanelState(status = status.take(85)), 1024, 512,
+        )
+        !long.contentEquals(clipped) &&
+            formCount(long, 1024, 0, 481, 1024, 7, 203, 213, 225) > 0 &&
+            formCount(long, 1024, 0, 478, 1024, 3, 203, 213, 225) == 0 &&
+            formCount(long, 1024, 0, 488, 1024, 4, 203, 213, 225) == 0
+    }
+    check("place-search render draws a long status tail, centred in its line") {
+        val status = "TELEPORT FAILED: " + "V".repeat(141)
+        val long = renderPlaceSearchPanelPixels(
+            PlaceSearchPanelState(status = status), 1024, 512,
+        )
+        val clipped = renderPlaceSearchPanelPixels(
+            PlaceSearchPanelState(status = status.take(85)), 1024, 512,
+        )
+        !long.contentEquals(clipped) &&
+            formCount(long, 1024, 0, 481, 1024, 7, 203, 213, 225) > 0 &&
+            formCount(long, 1024, 0, 478, 1024, 3, 203, 213, 225) == 0 &&
+            formCount(long, 1024, 0, 488, 1024, 4, 203, 213, 225) == 0
+    }
+    check("event-search render draws a long status tail, centred in its line") {
+        val status = "TELEPORT FAILED: " + "V".repeat(141)
+        val long = renderEventSearchPanelPixels(
+            EventSearchPanelState(status = status), 1024, 512,
+        )
+        val clipped = renderEventSearchPanelPixels(
+            EventSearchPanelState(status = status.take(85)), 1024, 512,
+        )
+        !long.contentEquals(clipped) &&
+            formCount(long, 1024, 0, 481, 1024, 7, 203, 213, 225) > 0 &&
+            formCount(long, 1024, 0, 478, 1024, 3, 203, 213, 225) == 0 &&
+            formCount(long, 1024, 0, 488, 1024, 4, 203, 213, 225) == 0
+    }
+    check("a stepped-down sub-view status stays centred on the panel") {
+        val status = "TELEPORT FAILED: " + "V".repeat(141)
+        val long = renderPlaceSearchPanelPixels(
+            PlaceSearchPanelState(status = status), 1024, 512,
+        )
+        formCount(long, 1024, 0, 481, 20, 7, 203, 213, 225) == 0 &&
+            formCount(long, 1024, 1004, 481, 20, 7, 203, 213, 225) == 0 &&
+            formCount(long, 1024, 980, 481, 24, 7, 203, 213, 225) > 0
+    }
+    check("the short landmark status is unchanged at status type") {
+        val exact = renderLandmarkPanelPixels(
+            LandmarkPanelState(status = "ARRIVED"), 1024, 512,
+        )
+        formCount(exact, 1024, 0, 478, 1024, 14, 203, 213, 225) > 0 &&
+            formCount(exact, 1024, 0, 478, 1024, 2, 203, 213, 225) > 0
+    }
+    check("the short place-search status is unchanged at status type") {
+        val exact = renderPlaceSearchPanelPixels(
+            PlaceSearchPanelState(status = "ARRIVED"), 1024, 512,
+        )
+        formCount(exact, 1024, 0, 478, 1024, 14, 203, 213, 225) > 0 &&
+            formCount(exact, 1024, 0, 478, 1024, 2, 203, 213, 225) > 0
+    }
+    check("the short event-search status is unchanged at status type") {
+        val exact = renderEventSearchPanelPixels(
+            EventSearchPanelState(status = "ARRIVED"), 1024, 512,
+        )
+        formCount(exact, 1024, 0, 478, 1024, 14, 203, 213, 225) > 0 &&
+            formCount(exact, 1024, 0, 478, 1024, 2, 203, 213, 225) > 0
+    }
+    check("a long landmark error status still draws red") {
+        val status = "TELEPORT FAILED: " + "V".repeat(141)
+        val error = renderLandmarkPanelPixels(
+            LandmarkPanelState(status = status, statusError = true),
+            1024, 512,
+        )
+        formCount(error, 1024, 0, 481, 1024, 7, 248, 113, 113) > 0 &&
+            formCount(error, 1024, 0, 478, 1024, 14, 203, 213, 225) == 0
+    }
+    check("no sub-view status draws no status line") {
+        val none = renderEventSearchPanelPixels(
+            EventSearchPanelState(), 1024, 512,
+        )
+        formCount(none, 1024, 0, 478, 1024, 14, 203, 213, 225) == 0 &&
+            formCount(none, 1024, 0, 478, 1024, 14, 248, 113, 113) == 0
+    }
+    check("sub-view status clips only at the scale-1 floor at the half panel") {
+        val status = "TELEPORT FAILED: " + "V".repeat(141)
+        val long = renderLandmarkPanelPixels(
+            LandmarkPanelState(status = status), 512, 256,
+        )
+        val floor = renderLandmarkPanelPixels(
+            LandmarkPanelState(status = status.take(85)), 512, 256,
+        )
+        val shorter = renderLandmarkPanelPixels(
+            LandmarkPanelState(status = status.take(84)), 512, 256,
+        )
+        long.size == 512 * 256 * 4 && long.contentEquals(floor) &&
+            !long.contentEquals(shorter) &&
+            formCount(long, 512, 0, 239, 512, 7, 203, 213, 225) > 0
+    }
+
     println()
     if (failed > 0) {
         println("Failures:")

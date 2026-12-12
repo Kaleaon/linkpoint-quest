@@ -32,6 +32,41 @@ import kotlin.math.max
  * the default price is positive, and stands while typed.
  */
 
+/**
+ * How many wrapped "TO: <name>" lines the pay view draws
+ * (step 261 — docs/M6-OBJECT-PAY-NAME-WRAP.md): the name
+ * row plus the free row under it, clear of the preset row.
+ * Two lines at the row's width carry any grid object name
+ * (63 chars + the label) whole.
+ */
+const val OBJECT_PAY_NAME_MAX_LINES: Int = 2
+
+/**
+ * The "TO: <name>" line wrapped whole (step 261): the
+ * readers' wrapper ([wrapDialogMessage] — own line breaks
+ * stand, a long word hard-splits) over the label + name,
+ * a blank name reading "-" like the inspector's NAME row.
+ * The view used to clip the line to a hardcoded 48-char
+ * prefix — the only fixed-count clip in the quest
+ * renderers — hiding a long vendor name's tail on the
+ * very view that confirms who gets paid, though the row
+ * fits far more.
+ */
+fun objectPayNameLines(objectName: String, maxChars: Int): List<String> =
+    wrapDialogMessage("TO: ${objectName.ifBlank { "-" }}", maxChars)
+
+/**
+ * The name row's width in characters at this panel size
+ * (step 261) — the renderer's own row math, shared so
+ * the wrap never breaks at a different width than the
+ * draw (the chat log's shape, step 260).
+ */
+fun objectPayNameMaxChars(width: Int, height: Int): Int {
+    val lineScale = pxScale(2, height)
+    val lw = (ObjectPayPanelLayout.nameRow.w * width).toInt()
+    return max(1, lw / (6 * lineScale))
+}
+
 /** The pay view's state: the price, the object name, the selection, the draft, the hover, the status. */
 data class ObjectPayPanelState(
     val payPrice: ObjectPayPrice,
@@ -124,13 +159,25 @@ fun renderObjectPayPanelPixels(state: ObjectPayPanelState, width: Int, height: I
         width / 2, (0.039f * height).toInt(), TITLE_TEXT,
     )
 
-    // "TO: <name>" on the inspector's name row.
+    // "TO: <name>" wrapped whole on the inspector's name
+    // row and the free row under it (step 261 — the view
+    // used to clip it to a hardcoded 48-char prefix, so a
+    // long vendor name's tail was unreachable on the view
+    // that confirms who gets paid). At most
+    // OBJECT_PAY_NAME_MAX_LINES lines draw, clear of the
+    // preset row below; a short name draws exactly as
+    // before, on the name row alone.
     val nameRow = ObjectPayPanelLayout.nameRow
     val nameY = (nameRow.y * height).toInt() + (linePitch - 7 * lineScale) / 2
-    drawText(
-        pixels, width, height, "TO: ${state.objectName}".take(48), lineScale,
-        (nameRow.x * width).toInt(), nameY, LABEL_TEXT,
-    )
+    objectPayNameLines(state.objectName, objectPayNameMaxChars(width, height))
+        .take(OBJECT_PAY_NAME_MAX_LINES)
+        .forEachIndexed { i, line ->
+            if (line.isEmpty()) return@forEachIndexed
+            drawText(
+                pixels, width, height, line, lineScale,
+                (nameRow.x * width).toInt(), nameY + i * linePitch, LABEL_TEXT,
+            )
+        }
 
     // The preset row: the grid's quick-pay buttons, teal
     // while idle, lit while selected (the inventory arms'

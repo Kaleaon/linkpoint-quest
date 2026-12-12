@@ -1056,6 +1056,9 @@ import app.linkpoint.quest.xr.classifyObjectPayNotice
 import app.linkpoint.quest.xr.objectPayAmountToSend
 import app.linkpoint.quest.xr.objectPayApplyLine
 import app.linkpoint.quest.xr.objectPayNoticeLine
+import app.linkpoint.quest.xr.OBJECT_PAY_NAME_MAX_LINES
+import app.linkpoint.quest.xr.objectPayNameLines
+import app.linkpoint.quest.xr.objectPayNameMaxChars
 import app.linkpoint.quest.xr.objectPayPriceOf
 import app.linkpoint.quest.xr.objectPayRefusal
 import app.linkpoint.quest.xr.payObjectVisible
@@ -53739,6 +53742,108 @@ fun main(args: Array<String>) {
         )
         !imWrapped.contentEquals(imClipped) &&
             !groupWrapped.contentEquals(groupClipped)
+    }
+
+    // --- 315. M6, object pay name wraps whole, step
+    // 261 (docs/M6-OBJECT-PAY-NAME-WRAP.md). Survey:
+    // steps 254-260 exhausted detail page-and-filter,
+    // list filters, the login field window and the
+    // conversation log wrap; group powers /
+    // script-question pick stay passed over, Asset
+    // Blacklist waits on Joe. Grepping the quest
+    // renderers for prefix clips found one hardcoded
+    // count left: the pay view clipped "TO: <name>"
+    // to 48 chars though its row fits 77 — a long
+    // vendor name's tail unreachable on the view that
+    // confirms who gets paid. Now the line wraps
+    // whole over the name row and the free row under
+    // it. No new state to clear: lines derive from
+    // the state at render; no wire/trunk/SEAM change.
+    check("object pay name lines are identity for a short name") {
+        objectPayNameLines("Vendor", 77) == listOf("TO: Vendor") &&
+            objectPayNameLines("", 77) == listOf("TO: -") &&
+            objectPayNameLines("  ", 77) == listOf("TO: -")
+    }
+    check("object pay name lines carry a 63-char name whole past the old 48 clip") {
+        val name = "word ".repeat(12) + "tailmark"
+        val lines = objectPayNameLines(name, 77)
+        name.length == 68 && lines.size == 1 &&
+            lines.single() == "TO: $name" && lines.single().length > 48
+    }
+    check("object pay name lines break at spaces and hard-split a long word") {
+        objectPayNameLines("aaaa bbbb cccc", 9) ==
+            listOf("TO: aaaa", "bbbb cccc") &&
+            objectPayNameLines("x".repeat(20), 9) ==
+                listOf("TO:", "x".repeat(9), "x".repeat(9), "xx")
+    }
+    check("object pay name lines keep own line breaks, width clamps") {
+        objectPayNameLines("ab\ncd", 77) == listOf("TO: ab", "cd") &&
+            objectPayNameLines("ab", 0).all { it.length <= 1 } &&
+            objectPayNameLines("ab", 0).joinToString("") == "TO:ab"
+    }
+    check("object pay name max chars is the renderer's row width at both panel sizes") {
+        objectPayNameMaxChars(1024, 512) == 77 &&
+            objectPayNameMaxChars(512, 256) == 77 &&
+            OBJECT_PAY_NAME_MAX_LINES == 2 &&
+            objectPayNameLines("x".repeat(63), objectPayNameMaxChars(1024, 512)) ==
+                listOf("TO: " + "x".repeat(63))
+    }
+    check("object pay render draws a long name's tail past char 48") {
+        val long = renderObjectPayPanelPixels(
+            ObjectPayPanelState(payPrice(50, listOf(10, 25)), "v".repeat(60) + "tailmark"),
+            1024, 512,
+        )
+        val clipped = renderObjectPayPanelPixels(
+            ObjectPayPanelState(payPrice(50, listOf(10, 25)), "v".repeat(44)),
+            1024, 512,
+        )
+        !long.contentEquals(clipped) &&
+            formCount(long, 1024, 48 + 48 * 12, 52, 300, 28, 203, 213, 225) > 0
+    }
+    check("object pay render wraps a name too long for one row onto the free row") {
+        val name = "word ".repeat(20) + "tailmark"
+        val wrapped = renderObjectPayPanelPixels(
+            ObjectPayPanelState(payPrice(50, listOf(10, 25)), name),
+            1024, 512,
+        )
+        val short = renderObjectPayPanelPixels(
+            ObjectPayPanelState(payPrice(50, listOf(10, 25)), "Vendor"),
+            1024, 512,
+        )
+        formCount(wrapped, 1024, 48, 80, 928, 28, 203, 213, 225) > 0 &&
+            formCount(short, 1024, 48, 80, 928, 28, 203, 213, 225) == 0
+    }
+    check("object pay render of a short name is unchanged, blank reads dash") {
+        val short = renderObjectPayPanelPixels(
+            ObjectPayPanelState(payPrice(50, listOf(10, 25)), "Vendor"),
+            1024, 512,
+        )
+        val blank = renderObjectPayPanelPixels(
+            ObjectPayPanelState(payPrice(50, listOf(10, 25)), ""),
+            1024, 512,
+        )
+        formCount(short, 1024, 48, 52, 928, 28, 203, 213, 225) > 0 &&
+            formCount(short, 1024, 48, 80, 928, 28, 203, 213, 225) == 0 &&
+            !blank.contentEquals(short) &&
+            formCount(blank, 1024, 48, 52, 928, 28, 203, 213, 225) > 0
+    }
+    check("object pay wrapped name clears the preset row") {
+        val name = "word ".repeat(40) + "tailmark"
+        val wrapped = renderObjectPayPanelPixels(
+            ObjectPayPanelState(payPrice(50, listOf(10, 25)), name),
+            1024, 512,
+        )
+        val (px, py, _, _) = formRectPx(ObjectPayPanelLayout.presetButton(0), 1024, 512)
+        formIs(formPx(wrapped, 1024, px + 3, py + 2), 45, 212, 191) &&
+            objectPayNameLines(name, objectPayNameMaxChars(1024, 512)).size > 2
+    }
+    check("object pay name lines fit the row width at the half panel too") {
+        val lines = objectPayNameLines("word ".repeat(20) + "tailmark", objectPayNameMaxChars(512, 256))
+        lines.all { it.length <= 77 } && lines.last().contains("tailmark") &&
+            renderObjectPayPanelPixels(
+                ObjectPayPanelState(payPrice(50, listOf(10, 25)), "word ".repeat(20) + "tailmark"),
+                512, 256,
+            ).size == 512 * 256 * 4
     }
 
     println()

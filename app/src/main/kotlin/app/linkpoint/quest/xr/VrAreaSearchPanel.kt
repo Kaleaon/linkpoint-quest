@@ -239,8 +239,8 @@ fun areaSearchTitle(
  * works — the layout is fractional, the font scales with
  * the height. A value longer than its box windows to the
  * cursor (the window follows the caret so it stays
- * visible); a status longer than the panel clips to its
- * centred prefix. The font has no lowercase, so values
+ * visible); a status longer than the panel steps down
+ * a size to fit whole (step 276). The font has no lowercase, so values
  * render uppercased — the form still holds the true case,
  * and the filters match case-insensitively.
  */
@@ -285,12 +285,26 @@ fun renderAreaSearchFormPixels(
     drawAreaSearchButton(pixels, width, height, state.hover, AreaSearchPanelLayout.scopeButton, "SCOPE: ${state.scope.label()}", valueScale, dimmed = false)
 
     // The status line, centred at the bottom — red when it is an error.
+    // A long status steps down a size so it fits whole
+    // (step 276): the done line carries the typed
+    // description (capped at 127) inside SEARCH DESC
+    // "..." plus the scope suffix — up to ~145 chars,
+    // far past the 85 chars status type holds at the
+    // default panel, so clipping to the centred prefix
+    // lost the tail of what the wearer typed. No free
+    // row under the status to wrap onto, so smaller
+    // glyphs centre vertically in the old line height;
+    // a short status draws exactly as before. Longer
+    // than scale 1 holds (170) still clips to its
+    // prefix at the draw.
     if (state.status.isNotEmpty()) {
-        val maxStatusChars = max(1, width / (6 * statusScale))
-        val shown = state.status.uppercase().take(maxStatusChars)
+        val status = state.status.uppercase()
+        val fittedScale = centredTextScale(status, width, height, 2)
+        val shown = status.take(centredTitleMaxChars(width, fittedScale))
         drawTextCentred(
-            pixels, width, height, shown, statusScale,
-            width / 2, (0.935f * height).toInt(),
+            pixels, width, height, shown, fittedScale,
+            width / 2,
+            (0.935f * height).toInt() + (7 * statusScale - 7 * fittedScale) / 2,
             if (state.statusError) STATUS_ERROR else STATUS_TEXT,
         )
     }
@@ -431,12 +445,26 @@ fun renderAreaSearchResultsPixels(
     )
 
     // The status line, centred at the bottom — red when it is an error.
+    // A long status steps down a size so it fits whole
+    // (step 276): the done line carries the typed
+    // description (capped at 127) inside SEARCH DESC
+    // "..." plus the scope suffix — up to ~145 chars,
+    // far past the 85 chars status type holds at the
+    // default panel, so clipping to the centred prefix
+    // lost the tail of what the wearer typed. No free
+    // row under the status to wrap onto, so smaller
+    // glyphs centre vertically in the old line height;
+    // a short status draws exactly as before. Longer
+    // than scale 1 holds (170) still clips to its
+    // prefix at the draw.
     if (state.status.isNotEmpty()) {
-        val maxStatusChars = max(1, width / (6 * statusScale))
-        val shown = state.status.uppercase().take(maxStatusChars)
+        val status = state.status.uppercase()
+        val fittedScale = centredTextScale(status, width, height, 2)
+        val shown = status.take(centredTitleMaxChars(width, fittedScale))
         drawTextCentred(
-            pixels, width, height, shown, statusScale,
-            width / 2, (0.935f * height).toInt(),
+            pixels, width, height, shown, fittedScale,
+            width / 2,
+            (0.935f * height).toInt() + (7 * statusScale - 7 * fittedScale) / 2,
             if (state.statusError) STATUS_ERROR else STATUS_TEXT,
         )
     }

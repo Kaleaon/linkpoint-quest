@@ -55420,6 +55420,117 @@ fun main(args: Array<String>) {
             !long.contentEquals(shorter) &&
             formCount(long, 512, 0, 239, 512, 7, 203, 213, 225) > 0
     }
+    // --- 330. M6, area-search status lines fit whole,
+    // step 276 (docs/M6-AREA-SEARCH-STATUS-FIT.md).
+    // Survey: steps 263-275 fitted reader/inventory/
+    // group/conversation titles + group title label +
+    // inventory/group/profile/teleport statuses; the
+    // area-search status still clipped at 85, so the
+    // done line carrying the typed description (capped
+    // at 127) inside SEARCH DESC "..." plus the scope
+    // suffix (~145 at longest) lost the tail of what
+    // the wearer typed, on both the form and the
+    // results (the same status). Name/owner done lines
+    // (63-char caps) and the capped filter line fit and
+    // stay exact. Group powers/script-question pick
+    // passed over, Asset Blacklist waits on Joe. No new
+    // state, no wire/trunk/SEAM. Status y 478 at
+    // 1024x512, STATUS_TEXT 203,213,225,
+    // STATUS_ERROR 248,113,113.
+    check("area-search form draws a long status tail, centred in its line") {
+        val status = "SEARCH DESC \"" + "V".repeat(127) + "\" - ALL"
+        val long = renderAreaSearchFormPixels(
+            AreaSearchFormState(status = status), 1024, 512,
+        )
+        val clipped = renderAreaSearchFormPixels(
+            AreaSearchFormState(status = status.take(85)), 1024, 512,
+        )
+        !long.contentEquals(clipped) &&
+            formCount(long, 1024, 0, 481, 1024, 7, 203, 213, 225) > 0 &&
+            formCount(long, 1024, 0, 478, 1024, 3, 203, 213, 225) == 0 &&
+            formCount(long, 1024, 0, 488, 1024, 4, 203, 213, 225) == 0
+    }
+    check("area-search results draw a long status tail, centred in its line") {
+        val status = "SEARCH DESC \"" + "V".repeat(127) + "\" - ALL"
+        val long = renderAreaSearchResultsPixels(
+            AreaSearchResultsState(status = status), 1024, 512,
+        )
+        val clipped = renderAreaSearchResultsPixels(
+            AreaSearchResultsState(status = status.take(85)), 1024, 512,
+        )
+        !long.contentEquals(clipped) &&
+            formCount(long, 1024, 0, 481, 1024, 7, 203, 213, 225) > 0 &&
+            formCount(long, 1024, 0, 478, 1024, 3, 203, 213, 225) == 0 &&
+            formCount(long, 1024, 0, 488, 1024, 4, 203, 213, 225) == 0
+    }
+    check("a stepped-down area-search status stays centred on the panel") {
+        val status = "SEARCH DESC \"" + "V".repeat(127) + "\" - ALL"
+        val long = renderAreaSearchFormPixels(
+            AreaSearchFormState(status = status), 1024, 512,
+        )
+        formCount(long, 1024, 0, 481, 20, 7, 203, 213, 225) == 0 &&
+            formCount(long, 1024, 1004, 481, 20, 7, 203, 213, 225) == 0 &&
+            formCount(long, 1024, 880, 481, 24, 7, 203, 213, 225) > 0
+    }
+    check("the short area-search form status is unchanged at status type") {
+        val exact = renderAreaSearchFormPixels(
+            AreaSearchFormState(status = "NOT CONNECTED"), 1024, 512,
+        )
+        formCount(exact, 1024, 0, 478, 1024, 14, 203, 213, 225) > 0 &&
+            formCount(exact, 1024, 0, 478, 1024, 2, 203, 213, 225) > 0
+    }
+    check("the short area-search results status is unchanged at status type") {
+        val exact = renderAreaSearchResultsPixels(
+            AreaSearchResultsState(status = "NOT CONNECTED"), 1024, 512,
+        )
+        formCount(exact, 1024, 0, 478, 1024, 14, 203, 213, 225) > 0 &&
+            formCount(exact, 1024, 0, 478, 1024, 2, 203, 213, 225) > 0
+    }
+    check("a long area-search error status still draws red") {
+        val status = "SEARCH DESC \"" + "V".repeat(127) + "\" - ALL"
+        val error = renderAreaSearchResultsPixels(
+            AreaSearchResultsState(status = status, statusError = true),
+            1024, 512,
+        )
+        formCount(error, 1024, 0, 481, 1024, 7, 248, 113, 113) > 0 &&
+            formCount(error, 1024, 0, 478, 1024, 14, 203, 213, 225) == 0
+    }
+    check("no area-search status draws no status line") {
+        val none = renderAreaSearchFormPixels(
+            AreaSearchFormState(), 1024, 512,
+        )
+        formCount(none, 1024, 0, 478, 1024, 14, 203, 213, 225) == 0 &&
+            formCount(none, 1024, 0, 478, 1024, 14, 248, 113, 113) == 0
+    }
+    check("area-search status clips only at the scale-1 floor at the half panel") {
+        val status = "SEARCH DESC \"" + "V".repeat(127) + "\" - ALL"
+        val long = renderAreaSearchFormPixels(
+            AreaSearchFormState(status = status), 512, 256,
+        )
+        val floor = renderAreaSearchFormPixels(
+            AreaSearchFormState(status = status.take(85)), 512, 256,
+        )
+        val shorter = renderAreaSearchFormPixels(
+            AreaSearchFormState(status = status.take(84)), 512, 256,
+        )
+        long.size == 512 * 256 * 4 && long.contentEquals(floor) &&
+            !long.contentEquals(shorter) &&
+            formCount(long, 512, 0, 239, 512, 7, 203, 213, 225) > 0
+    }
+    check("the longest area-search done line fits whole at scale 1") {
+        val status = areaSearchDoneLine(
+            AreaSearchQuery(description = "V".repeat(127), rootOnly = false, includeAttachments = true),
+        )
+        status.length in 86..170 &&
+            centredTextScale(status.uppercase(), 1024, 512, 2) == 1
+    }
+    check("a name done line stays at status type") {
+        val status = areaSearchDoneLine(
+            AreaSearchQuery(name = "V".repeat(63)),
+        )
+        status.length <= 85 &&
+            centredTextScale(status.uppercase(), 1024, 512, 2) == 2
+    }
 
     println()
     if (failed > 0) {

@@ -1,7 +1,6 @@
 # M6 step 279 — friend row fits whole
 
-Landed Dec 12, 2026. Remote: (filled in by the docs
-follow-up commit).
+Landed Dec 12, 2026. Remote: efa2dd05 (step), docs follow-up below.
 
 ## Why this step
 

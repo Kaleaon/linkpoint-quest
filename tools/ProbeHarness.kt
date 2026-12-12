@@ -54079,6 +54079,113 @@ fun main(args: Array<String>) {
             formCount(long, 512, 0, 0, 512, 24, 235, 240, 245) > 0
     }
 
+    // --- 318. M6, inventory titles fit whole, step 264
+    // (docs/M6-INVENTORY-TITLE-FIT.md). Survey: step 263
+    // fitted the asset readers' titles; the inventory
+    // family still clipped the two titles carrying a
+    // user name — the inventory view's folder name (up
+    // to 63 chars, plus count / page) and the
+    // attachment-point picker's "POINT FOR <item>"
+    // (63-char item, plus match count / page, 87
+    // chars at longest) — to their 42-char prefix,
+    // losing the counts on the tail. The give / move /
+    // landmark / task-contents titles are fixed words
+    // plus counts and already fit, so they stay exact.
+    // Group powers / script-question pick stay passed
+    // over, Asset Blacklist waits on Joe. No new state
+    // to clear: the scale derives at render; no
+    // wire/trunk/SEAM change. Title band at 1024x512:
+    // y19..47 at scale 4, y19..33 at scale 2;
+    // TITLE_TEXT is 235,240,245.
+    check("a full folder name with its counts fits whole") {
+        val title = inventoryTitle("n".repeat(63), 3, 1, 5, "q", 40)
+        title.length == 76 &&
+            panelTitleScale(title, 1024, 512) == 2 &&
+            panelTitleMaxChars(1024, panelTitleScale(title, 1024, 512)) >= title.length
+    }
+    check("a full item name with its counts fits whole at scale one") {
+        val title = attachmentPointTitle("n".repeat(63), 6, 7, "q", 56, 56)
+        title.length == 87 &&
+            panelTitleScale(title, 1024, 512) == 1 &&
+            panelTitleMaxChars(1024, 1) >= title.length
+    }
+    check("short inventory titles stay at title type") {
+        panelTitleScale(inventoryTitle("OBJECTS", 3, 0, 1), 1024, 512) == 4 &&
+            panelTitleScale(attachmentPointTitle("Hat", 0, 1), 1024, 512) == 4 &&
+            inventoryTitle("OBJECTS", 0, 0, 1, "q", 40) == "OBJECTS (0/40)"
+    }
+    check("the fixed-word picker titles already fit and stay exact") {
+        giveRecipientTitle(28, 29, "q", 255, 255).length <= 42 &&
+            moveFolderTitle("MOVE TO", 28, 29, "q", 255, 255).length <= 42 &&
+            panelTitleScale(giveRecipientTitle(28, 29, "q", 255, 255), 1024, 512) == 4
+    }
+    check("inventory render draws a long folder name's tail past char 42") {
+        val name = "v".repeat(55) + "tailmark"
+        val long = renderInventoryPanelPixels(
+            InventoryPanelState(folderTitle = name, hasInventory = true), 1024, 512,
+        )
+        val clipped = renderInventoryPanelPixels(
+            InventoryPanelState(folderTitle = name.take(42), hasInventory = true), 1024, 512,
+        )
+        name.length == 63 && !long.contentEquals(clipped) &&
+            formCount(long, 1024, 0, 0, 1024, 48, 235, 240, 245) > 0
+    }
+    check("point picker render draws a long item name's tail past char 42") {
+        val title = attachmentPointTitle("v".repeat(55) + "tailmark", 1, 7, "q", 8, 56)
+        val long = renderAttachmentPickerPixels(
+            AttachmentPickerPanelState(title = title), 1024, 512,
+        )
+        val clipped = renderAttachmentPickerPixels(
+            AttachmentPickerPanelState(title = title.take(42)), 1024, 512,
+        )
+        title.length == 86 && !long.contentEquals(clipped) &&
+            formCount(long, 1024, 0, 0, 1024, 48, 235, 240, 245) > 0
+    }
+    check("inventory render of a short title is unchanged at title type") {
+        val exact = renderInventoryPanelPixels(
+            InventoryPanelState(folderTitle = "x".repeat(42), hasInventory = true), 1024, 512,
+        )
+        formCount(exact, 1024, 0, 34, 1024, 14, 235, 240, 245) > 0
+    }
+    check("a stepped-down inventory title clears the list area") {
+        val long = renderInventoryPanelPixels(
+            InventoryPanelState(folderTitle = "v".repeat(63), hasInventory = true), 1024, 512,
+        )
+        formCount(long, 1024, 0, 34, 1024, 14, 235, 240, 245) == 0 &&
+            formCount(long, 1024, 0, 0, 1024, 34, 235, 240, 245) > 0
+    }
+    check("a stepped-down point picker title clears the list area") {
+        val long = renderAttachmentPickerPixels(
+            AttachmentPickerPanelState(
+                title = attachmentPointTitle("v".repeat(63), 6, 7, "q", 56, 56),
+            ), 1024, 512,
+        )
+        formCount(long, 1024, 0, 34, 1024, 14, 235, 240, 245) == 0 &&
+            formCount(long, 1024, 0, 0, 1024, 34, 235, 240, 245) > 0
+    }
+    check("inventory title fits whole at the half panel too") {
+        val name = "v".repeat(55) + "tailmark"
+        val long = renderInventoryPanelPixels(
+            InventoryPanelState(folderTitle = name, hasInventory = true), 512, 256,
+        )
+        val clipped = renderInventoryPanelPixels(
+            InventoryPanelState(folderTitle = name.take(42), hasInventory = true), 512, 256,
+        )
+        long.size == 512 * 256 * 4 && !long.contentEquals(clipped) &&
+            formCount(long, 512, 0, 0, 512, 24, 235, 240, 245) > 0
+    }
+    check("point picker title fits whole at the half panel too") {
+        val title = attachmentPointTitle("v".repeat(55) + "tailmark", 0, 1)
+        val long = renderAttachmentPickerPixels(
+            AttachmentPickerPanelState(title = title), 512, 256,
+        )
+        val clipped = renderAttachmentPickerPixels(
+            AttachmentPickerPanelState(title = title.take(42)), 512, 256,
+        )
+        title.length == 73 && !long.contentEquals(clipped) &&
+            formCount(long, 512, 0, 0, 512, 24, 235, 240, 245) > 0
+    }
+
     println()
     if (failed > 0) {
         println("Failures:")

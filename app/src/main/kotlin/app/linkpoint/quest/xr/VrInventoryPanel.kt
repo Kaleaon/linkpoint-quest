@@ -684,7 +684,6 @@ fun renderInventoryPanelPixels(
     require(width > 0) { "panel pixel width must be positive, was $width" }
     require(height > 0) { "panel pixel height must be positive, was $height" }
     val pixels = ByteArray(width * height * 4)
-    val titleScale = pxScale(4, height)
     val lineScale = pxScale(2, height)
     val valueScale = pxScale(3, height)
     val statusScale = pxScale(2, height)
@@ -692,17 +691,21 @@ fun renderInventoryPanelPixels(
     // The shared background: gradient + accent border.
     drawPanelBackground(pixels, width, height)
 
-    // Title, centred — the open folder's name, clipped to the
-    // panel like the status line, so a long folder name never
-    // draws off the panel's edge.
-    val maxTitleChars = max(1, width / (6 * titleScale))
+    // Title, centred — the open folder's name, with its
+    // count and page. A long folder name steps the title
+    // down a size so it fits whole (step 264 — it used
+    // to clip to its 42-char prefix and the count /
+    // page on its tail were lost); a short title draws
+    // exactly as before.
+    val title = inventoryTitle(
+        state.folderTitle, state.listedCount, state.page, state.pageCount,
+        state.filterQuery, state.totalCount,
+    )
+    val fittedTitleScale = panelTitleScale(title, width, height)
     drawTextCentred(
         pixels, width, height,
-        inventoryTitle(
-            state.folderTitle, state.listedCount, state.page, state.pageCount,
-            state.filterQuery, state.totalCount,
-        ).take(maxTitleChars),
-        titleScale,
+        title.take(panelTitleMaxChars(width, fittedTitleScale)),
+        fittedTitleScale,
         width / 2, (0.039f * height).toInt(), TITLE_TEXT,
     )
 

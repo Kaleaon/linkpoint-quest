@@ -151,13 +151,15 @@ fun panelTitleMaxChars(width: Int, scale: Int): Int =
     max(1, width / (6 * max(1, scale)))
 
 /**
- * The glyph scale a reader title draws at so it fits
- * whole (step 263): the panels' title scale, stepped
- * down one size at a time while the title is longer
- * than the row holds at that size, never below 1. The
- * asset readers (notecard, script, texture preview)
- * title themselves with the asset's name — up to 63
- * characters, plus the readers' page / match counts —
+ * The glyph scale a panel title draws at so it fits
+ * whole (step 263; inventory titles step 264): the
+ * panels' title scale, stepped down one size at a
+ * time while the title is longer than the row holds
+ * at that size, never below 1. The asset readers
+ * (notecard, script, texture preview), the inventory
+ * view and the attachment-point picker title
+ * themselves with a user name — up to 63 characters,
+ * plus the panels' page / match counts —
  * but the title row holds only 42 at title type, so a
  * long name clipped to its prefix and the counts,
  * riding the tail, were the first thing lost. There

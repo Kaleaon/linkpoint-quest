@@ -228,9 +228,9 @@ fun attachmentPointFilterStatus(query: String, matched: Int, total: Int): String
  * list never reads as the whole picker; the
  * step-17 shape is kept unfiltered. The counts'
  * longest form, "(56/56) (7/7)", is 13 chars
- * after the item name, inside the title's
- * 42-character clip at 1024 wide for any item
- * name that fit before.
+ * after the item name; with a full 63-char name
+ * the title is 87 chars and steps down to
+ * scale 1 to fit whole (step 264).
  */
 fun attachmentPointTitle(
     itemName: String,
@@ -370,7 +370,6 @@ fun renderAttachmentPickerPixels(
     require(width > 0) { "panel pixel width must be positive, was $width" }
     require(height > 0) { "panel pixel height must be positive, was $height" }
     val pixels = ByteArray(width * height * 4)
-    val titleScale = pxScale(4, height)
     val lineScale = pxScale(2, height)
     val valueScale = pxScale(3, height)
     val statusScale = pxScale(2, height)
@@ -378,12 +377,17 @@ fun renderAttachmentPickerPixels(
     // The shared background: gradient + accent border.
     drawPanelBackground(pixels, width, height)
 
-    // Title, centred — the item + its page, clipped to the
-    // panel like the status line, so a long item name never
-    // draws off the panel's edge.
-    val maxTitleChars = max(1, width / (6 * titleScale))
+    // Title, centred — "POINT FOR <item>", with its
+    // counts and page. A long item name steps the
+    // title down a size so it fits whole (step 264
+    // — it used to clip to its 42-char prefix and
+    // the counts / page on its tail were lost); a
+    // short title draws exactly as before.
+    val fittedTitleScale = panelTitleScale(state.title, width, height)
     drawTextCentred(
-        pixels, width, height, state.title.take(maxTitleChars), titleScale,
+        pixels, width, height,
+        state.title.take(panelTitleMaxChars(width, fittedTitleScale)),
+        fittedTitleScale,
         width / 2, (0.039f * height).toInt(), TITLE_TEXT,
     )
 

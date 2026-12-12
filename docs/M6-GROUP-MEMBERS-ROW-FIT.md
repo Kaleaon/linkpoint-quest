@@ -1,7 +1,7 @@
 # M6 step 283 — group-members rows fit whole
 
-Landed Dec 12, 2026. Remote: (filled in by the docs
-follow-up commit).
+Landed Dec 12, 2026. Remote: 17eda8f3
+(step), docs follow-up on top.
 
 ## Why this step
 

@@ -432,7 +432,10 @@ import app.linkpoint.quest.xr.ChatLogFilterTap
 import app.linkpoint.quest.xr.GroupLogFilterTap
 import app.linkpoint.quest.xr.ImLogFilterTap
 import app.linkpoint.quest.xr.chatExportFileName
+import app.linkpoint.quest.xr.ChatLogRow
 import app.linkpoint.quest.xr.chatLogFilter
+import app.linkpoint.quest.xr.chatLogMaxChars
+import app.linkpoint.quest.xr.chatLogWrappedRows
 import app.linkpoint.quest.xr.chatLogFilterApply
 import app.linkpoint.quest.xr.chatLogFilterStatus
 import app.linkpoint.quest.xr.chatLogFilterTap
@@ -53583,6 +53586,159 @@ fun main(args: Array<String>) {
         !rendered(0).contentEquals(rendered(3)) &&
             rendered(99).contentEquals(rendered(3)) &&
             rendered(-5).contentEquals(rendered(0))
+    }
+
+    // --- 314. M6, conversation log lines wrap whole,
+    // step 260 (docs/M6-CHAT-LOG-WRAP.md). Survey:
+    // the readers (notecard / script / dialog) and
+    // every detail page wrap whole and page, but the
+    // three conversation logs (chat / IM thread /
+    // group session, one renderer, one scrollback)
+    // clipped each line to the log area's prefix —
+    // a long line's tail was unreachable even while
+    // paging and filtering it. Now the matched lines
+    // wrap at the log area's width and the scrollback
+    // pages wrapped rows; each row remembers its
+    // line, so a tap on any row opens its speaker,
+    // and filter counts stay line counts. No new
+    // state to clear: rows derive from the matched
+    // lines at every provider / dispatch site, and
+    // the page resets stand as they were.
+    check("chat log wrapped rows are identity for short lines, line index kept") {
+        chatLogWrappedRows(listOf("Pyn: hi", "Joe: yo"), 77) { it } ==
+            listOf(ChatLogRow("Pyn: hi", 0), ChatLogRow("Joe: yo", 1)) &&
+            chatLogWrappedRows(emptyList<String>(), 77) { it }.isEmpty()
+    }
+    check("chat log wrapped rows carry a long line's tail, every row fitting") {
+        val rows = chatLogWrappedRows(
+            listOf("Pyn: " + "word ".repeat(30) + "tailmark"), 77,
+        ) { it }
+        rows.size > 1 && rows.all { it.text.length <= 77 && it.lineIndex == 0 } &&
+            rows.last().text.contains("tailmark")
+    }
+    check("chat log wrapped rows break at spaces and hard-split a long word") {
+        val spaced = chatLogWrappedRows(listOf("aaaa bbbb cccc"), 9) { it }
+        val solid = chatLogWrappedRows(listOf("x".repeat(20)), 9) { it }
+        spaced.map { it.text } == listOf("aaaa bbbb", "cccc") &&
+            solid.map { it.text } == listOf("x".repeat(9), "x".repeat(9), "xx")
+    }
+    check("chat log wrapped rows keep a blank line as one empty row, width clamps") {
+        chatLogWrappedRows(listOf("", "Pyn: hi"), 77) { it } ==
+            listOf(ChatLogRow("", 0), ChatLogRow("Pyn: hi", 1)) &&
+            chatLogWrappedRows(listOf("ab"), 0) { it }.map { it.text } ==
+                listOf("a", "b")
+    }
+    check("chat log scrollback pages wrapped rows, newest first, filter counts lines") {
+        val lines = listOf(
+            ChatLine("Pyn", "needle " + "word ".repeat(140), ChatKind.SAY, false),
+            ChatLine("Joe", "short", ChatKind.SAY, false),
+        )
+        val matched = chatLogFilter(lines, "needle")
+        val rows = chatLogWrappedRows(matched, 77) { it.describe() }
+        matched.size == 1 && rows.size > 8 &&
+            chatPageCount(rows.size) == 2 &&
+            chatPageRows(rows, 0).size == 8 &&
+            chatPageRows(rows, 1).first().text.startsWith("Pyn: needle") &&
+            chatPageDown(0, rows.size) == 1 && chatPageDown(1, rows.size) == 1
+    }
+    check("chat log max chars is the renderer's log-area width at both panel sizes") {
+        chatLogMaxChars(1024, 512) == 77 && chatLogMaxChars(512, 256) == 77 &&
+            chatLogMaxChars(1024, 512) ==
+                chatLogWrappedRows(listOf("x".repeat(200)), chatLogMaxChars(1024, 512)) { it }
+                    .maxOf { it.text.length }
+    }
+    check("chatRowAt reads the wrapped row drawn, ninth row and past slice null") {
+        val rows = listOf(ChatLogRow("head", 0), ChatLogRow("tail", 0), ChatLogRow("next", 1))
+        val rowH = ChatPanelLayout.logArea.h / CHAT_PANEL_VISIBLE_LINES
+        fun atRow(row: Int) = ChatPanelLayout.chatRowAt(
+            0.5f, ChatPanelLayout.logArea.y + (row + 0.5f) * rowH, rows,
+        )
+        atRow(0) == rows[0] && atRow(1)?.lineIndex == 0 && atRow(2)?.lineIndex == 1 &&
+            atRow(8) == null && atRow(3) == null &&
+            ChatPanelLayout.chatRowAt(Float.NaN, 0.2f, rows) == null
+    }
+    check("chat panel render draws a long line's wrapped tail, legacy clips it") {
+        val line = ChatLine("Pyn", "word ".repeat(30) + "tailmark", ChatKind.SAY, false)
+        val rows = chatLogWrappedRows(listOf(line), chatLogMaxChars(1024, 512)) {
+            it.describe()
+        }
+        val wrapped = renderChatPanelPixels(
+            ChatPanelState(
+                lines = listOf(line), wrappedRows = chatPageRows(rows, 0),
+                page = 0, pageCount = chatPageCount(rows.size),
+                showScrollback = true, showLogFilter = true,
+            ),
+            1024, 512,
+        )
+        val clipped = renderChatPanelPixels(
+            ChatPanelState(lines = listOf(line)), 1024, 512,
+        )
+        val tailOnly = renderChatPanelPixels(
+            ChatPanelState(
+                lines = listOf(line),
+                wrappedRows = listOf(rows.last()),
+            ),
+            1024, 512,
+        )
+        !wrapped.contentEquals(clipped) && !tailOnly.contentEquals(clipped) &&
+            formCount(tailOnly, 1024, 48, 48, 928, 28, 235, 240, 245) > 0
+    }
+    check("chat panel render of short lines is unchanged by wrapped rows") {
+        val lines = listOf(
+            ChatLine("Pyn", "hi", ChatKind.SAY, false),
+            ChatLine("Joe", "yo", ChatKind.SAY, false),
+        )
+        val rows = chatLogWrappedRows(lines, chatLogMaxChars(1024, 512)) {
+            it.describe()
+        }
+        renderChatPanelPixels(
+            ChatPanelState(lines = lines, wrappedRows = rows), 1024, 512,
+        ).contentEquals(
+            renderChatPanelPixels(ChatPanelState(lines = lines), 1024, 512),
+        )
+    }
+    check("im thread and group session renders draw wrapped rows, not the clip") {
+        val imLine = ImLine("Pyn", "word ".repeat(30) + "tailmark", false)
+        val imRows = chatLogWrappedRows(listOf(imLine), chatLogMaxChars(1024, 512)) {
+            it.describe()
+        }
+        val imWrapped = renderImPanelPixels(
+            ImPanelState(
+                mode = ImPanelMode.THREAD, peerName = "Pyn",
+                lines = listOf(imLine), wrappedRows = listOf(imRows.last()),
+                showScrollback = true,
+            ),
+            1024, 512,
+        )
+        val imClipped = renderImPanelPixels(
+            ImPanelState(
+                mode = ImPanelMode.THREAD, peerName = "Pyn",
+                lines = listOf(imLine), showScrollback = true,
+            ),
+            1024, 512,
+        )
+        val groupLine = GroupLine("Pyn", "word ".repeat(30) + "tailmark", false)
+        val groupRows = chatLogWrappedRows(
+            listOf(groupLine), chatLogMaxChars(1024, 512),
+        ) { it.describe() }
+        val groupWrapped = renderGroupPanelPixels(
+            GroupPanelState(
+                mode = GroupPanelMode.SESSION, groupName = "Titans",
+                lines = listOf(groupLine),
+                wrappedRows = listOf(groupRows.last()),
+                showScrollback = true,
+            ),
+            1024, 512,
+        )
+        val groupClipped = renderGroupPanelPixels(
+            GroupPanelState(
+                mode = GroupPanelMode.SESSION, groupName = "Titans",
+                lines = listOf(groupLine), showScrollback = true,
+            ),
+            1024, 512,
+        )
+        !imWrapped.contentEquals(imClipped) &&
+            !groupWrapped.contentEquals(groupClipped)
     }
 
     println()

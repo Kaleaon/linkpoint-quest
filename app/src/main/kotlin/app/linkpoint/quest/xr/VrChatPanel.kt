@@ -378,6 +378,27 @@ object ChatPanelLayout {
         return lines[row]
     }
 
+    /**
+     * The wrapped row at a click's UV, or null (M6
+     * step 260) — [chatLineAt]'s row math on the
+     * page's wrapped rows, so a tap on any row of a
+     * long line reads that line (through
+     * [ChatLogRow.lineIndex]) instead of the line
+     * that used to sit in that row. The ninth row
+     * never holds a row; a click past the slice,
+     * outside the log area, or non-finite reads null,
+     * never a crash.
+     */
+    fun chatRowAt(u: Float, v: Float, rows: List<ChatLogRow>): ChatLogRow? {
+        if (!u.isFinite() || !v.isFinite()) return null
+        if (!logArea.contains(u, v)) return null
+        val rowHeight = logArea.h / CHAT_PANEL_VISIBLE_LINES
+        val row = ((v - logArea.y) / rowHeight).toInt()
+        if (row < 0 || row >= CHAT_PANEL_VISIBLE_LINES - 1) return null
+        if (row >= rows.size) return null
+        return rows[row]
+    }
+
     fun rect(item: ChatPanelItem): PanelRect = when (item) {
         ChatPanelItem.LOG -> logArea
         ChatPanelItem.COMPOSER -> composerBox
@@ -468,10 +489,35 @@ data class ChatPanelState(
     val filterQuery: String = "",
     val matchedCount: Int = 0,
     val totalCount: Int = 0,
+    /**
+     * The wrapped rows this page draws (M6 step 260 —
+     * docs/M6-CHAT-LOG-WRAP.md): the (matched) lines
+     * wrapped at the log area's width and paged eight
+     * rows at a time, so a long line's tail is
+     * reachable by paging instead of clipped. Null
+     * draws [lines] clipped as before — a caller that
+     * never passes it renders exactly as before; the
+     * three conversation views pass it.
+     */
+    val wrappedRows: List<ChatLogRow>? = null,
 )
 
 /** The log lines this view shows — the newest [CHAT_PANEL_VISIBLE_LINES], oldest first. */
 fun VrChatLog.panelLines(): List<ChatLine> = lines.takeLast(CHAT_PANEL_VISIBLE_LINES)
+
+/**
+ * The wrap width for [width]×[height] panel pixels
+ * (step 260) — the renderer's own math, shared so
+ * the paging never wraps at a different width than
+ * the draw: the log area's width over the line
+ * type's six pixels per character, the notecard
+ * reader's [notecardMaxChars] shape.
+ */
+fun chatLogMaxChars(width: Int, height: Int): Int {
+    val lineScale = pxScale(2, height)
+    val lw = (ChatPanelLayout.logArea.w * width).toInt()
+    return max(1, lw / (6 * lineScale))
+}
 
 /**
  * The chat-panel toggle: the Y button (left secondary,
@@ -513,7 +559,9 @@ class ChatPanelToggle {
  * like the copy does. [width] / [height] must be positive (a
  * programming error throws); any size works — the layout is
  * fractional, the font scales with the height. A log line longer
- * than the log area clips to its prefix; a draft longer than the
+ * than the log area wraps whole and pages by wrapped row
+ * (step 260 — a caller passing no [ChatPanelState.wrappedRows]
+ * still clips to the prefix, as before); a draft longer than the
  * composer box windows to the cursor (the window follows the
  * caret so it stays visible); a status longer than the panel
  * clips to its centred prefix.
@@ -981,7 +1029,7 @@ fun renderChatPanelPixels(
         (ChatPanelLayout.logArea.h * height).toInt(),
     )
     val linePitch = pxScale(14, height) * 2
-    if (state.lines.isEmpty()) {
+    if (state.lines.isEmpty() && state.wrappedRows.isNullOrEmpty()) {
         // Filtered to nothing (step 240) reads NO
         // MATCHES, never NO CHAT YET — the log holds
         // lines, the query just names none of them.
@@ -994,11 +1042,17 @@ fun renderChatPanelPixels(
         )
     } else {
         val maxChars = max(1, lw / (6 * lineScale))
-        val shown = state.lines.takeLast(CHAT_PANEL_VISIBLE_LINES)
-        shown.forEachIndexed { i, line ->
+        // Wrapped rows (step 260): the page's eight rows,
+        // drawn as they stand — each already fits the log
+        // area, so the take is only the guard a hand-built
+        // row needs. Without them, the lines clip to
+        // their prefix exactly as before.
+        val shown = state.wrappedRows?.map { it.text }
+            ?: state.lines.takeLast(CHAT_PANEL_VISIBLE_LINES).map { it.describe() }
+        shown.takeLast(CHAT_PANEL_VISIBLE_LINES).forEachIndexed { i, line ->
             val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
             drawText(
-                pixels, width, height, line.describe().take(maxChars),
+                pixels, width, height, line.take(maxChars),
                 lineScale, lx, y, VALUE_TEXT,
             )
         }

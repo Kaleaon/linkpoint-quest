@@ -36,6 +36,18 @@ package app.linkpoint.quest.xr
  * the newest. No new wire rides this step: the lines are
  * already in the logs.
  *
+ * Step 260 (docs/M6-CHAT-LOG-WRAP.md) wraps the
+ * lines themselves: a line longer than the log area
+ * used to clip to its prefix in all three views, so
+ * its tail was unreachable even while paging and
+ * filtering it. [chatLogWrappedRows] turns the
+ * (matched) lines into wrapped rows at the log
+ * area's width — the readers' wrapper — and the
+ * scrollback pages rows, eight a page, page 0 the
+ * newest rows; each row remembers its line, so a
+ * tap on any wrapped row still opens that line's
+ * speaker. Filter counts stay line counts.
+ *
  * Step 240 (docs/M6-CHAT-LOG-FILTER.md) adds the nearby
  * chat log's filter: [chatLogFilter] narrows the log's
  * lines by their displayed text, the readers' shape
@@ -112,6 +124,28 @@ fun chatPageLabel(page: Int, pageCount: Int): String {
  * (GROUPS / OFFERS / SAVE / FRIENDS / IMS around the
  * centred "CHAT"), where the row's label band is not.
  */
+/** One wrapped row of a conversation log (step 260): [text] as drawn, [lineIndex] the line it came from in the (matched) list it was wrapped from — a long line owns several rows, every one of them tapping back to the same line. */
+data class ChatLogRow(val text: String, val lineIndex: Int)
+
+/**
+ * The (matched) [lines] as wrapped rows at [maxChars]
+ * columns (step 260) — the script dialog's wrapper
+ * ([wrapDialogMessage]), so a line's own breaks stand
+ * and a long word hard-splits instead of clipping.
+ * Order preserved, newest last, so the scrollback
+ * pages the rows newest-first exactly as it paged
+ * the lines. A blank line still owns one empty row,
+ * never nothing, so rows and lines never drift.
+ */
+fun <T> chatLogWrappedRows(
+    lines: List<T>,
+    maxChars: Int,
+    describe: (T) -> String,
+): List<ChatLogRow> =
+    lines.flatMapIndexed { index, line ->
+        wrapDialogMessage(describe(line), maxChars).map { ChatLogRow(it, index) }
+    }
+
 fun chatScrollbackLabel(
     page: Int,
     pageCount: Int,

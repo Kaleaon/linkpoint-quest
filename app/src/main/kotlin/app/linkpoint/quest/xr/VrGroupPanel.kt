@@ -324,6 +324,8 @@ data class GroupPanelState(
     val logMatchedCount: Int = 0,
     /** The whole session's line count (step 241). */
     val logTotalCount: Int = 0,
+    /** The page's wrapped rows (step 260) — the chat view's shape, passed straight through; null clips as before. Session-only. */
+    val wrappedRows: List<ChatLogRow>? = null,
 )
 
 /** The log lines this session view shows — the newest [GROUP_PANEL_VISIBLE_LINES], oldest first. */
@@ -463,6 +465,9 @@ fun renderGroupPanelPixels(
                 filterQuery = state.logFilterQuery,
                 matchedCount = state.logMatchedCount,
                 totalCount = state.logTotalCount,
+                // Wrapped rows (step 260): the session pages
+                // wrapped rows, passed straight through.
+                wrappedRows = state.wrappedRows,
                 // SAVE (M6 step 161): the session view's SAVE
                 // exports this session's log — dimmed while
                 // the session holds no lines.

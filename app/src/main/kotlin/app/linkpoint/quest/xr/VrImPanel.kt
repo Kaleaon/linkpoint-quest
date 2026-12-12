@@ -314,6 +314,8 @@ data class ImPanelState(
     val logMatchedCount: Int = 0,
     /** The whole thread's line count (step 241). */
     val logTotalCount: Int = 0,
+    /** The page's wrapped rows (step 260) — the chat view's shape, passed straight through; null clips as before. Thread-only. */
+    val wrappedRows: List<ChatLogRow>? = null,
 )
 
 /** The log lines this thread view shows — the newest [IM_PANEL_VISIBLE_LINES], oldest first. */
@@ -509,6 +511,9 @@ fun renderImPanelPixels(
                 filterQuery = state.logFilterQuery,
                 matchedCount = state.logMatchedCount,
                 totalCount = state.logTotalCount,
+                // Wrapped rows (step 260): the thread pages
+                // wrapped rows, passed straight through.
+                wrappedRows = state.wrappedRows,
                 // SAVE (M6 step 161): the thread view's SAVE
                 // exports this thread's log — dimmed while
                 // the thread holds no lines.

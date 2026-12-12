@@ -215,6 +215,8 @@ import app.linkpoint.quest.xr.ChatScrollbackItem
 import app.linkpoint.quest.xr.ChatSend
 import app.linkpoint.quest.xr.chatExportFileName
 import app.linkpoint.quest.xr.chatLogFilter
+import app.linkpoint.quest.xr.chatLogMaxChars
+import app.linkpoint.quest.xr.chatLogWrappedRows
 import app.linkpoint.quest.xr.chatLogFilterApply
 import app.linkpoint.quest.xr.chatLogFilterStatus
 import app.linkpoint.quest.xr.chatLogFilterTap
@@ -9938,12 +9940,21 @@ class QuestVrActivity : Activity() {
                 // back against them, so PREV / NEXT step
                 // from the page drawn as new lines arrive.
                 val matchedLines = groupLogFilter(session.lines, groupLogFilterQuery)
-                val groupPageCount = chatPageCount(matchedLines.size)
+                // Wrapped rows (step 260): the session pages
+                // wrapped rows at the log area's width, so a
+                // long line's tail pages instead of clipping;
+                // the filter counts stay line counts.
+                val wrappedRows = chatLogWrappedRows(
+                    matchedLines,
+                    chatLogMaxChars(panel.geometry.pixelWidth, panel.geometry.pixelHeight),
+                ) { it.describe() }
+                val groupPageCount = chatPageCount(wrappedRows.size)
                 if (groupPage >= groupPageCount) groupPage = groupPageCount - 1
                 GroupPanelState(
                     mode = GroupPanelMode.SESSION,
                     groupName = session.displayName(),
-                    lines = chatPageRows(matchedLines, groupPage),
+                    lines = matchedLines,
+                    wrappedRows = chatPageRows(wrappedRows, groupPage),
                     page = groupPage,
                     pageCount = groupPageCount,
                     showScrollback = true,
@@ -10171,12 +10182,21 @@ class QuestVrActivity : Activity() {
                 // back against them, so PREV / NEXT step
                 // from the page drawn as new lines arrive.
                 val matchedLines = imLogFilter(thread.lines, imLogFilterQuery)
-                val imPageCount = chatPageCount(matchedLines.size)
+                // Wrapped rows (step 260): the thread pages
+                // wrapped rows at the log area's width, so a
+                // long line's tail pages instead of clipping;
+                // the filter counts stay line counts.
+                val wrappedRows = chatLogWrappedRows(
+                    matchedLines,
+                    chatLogMaxChars(panel.geometry.pixelWidth, panel.geometry.pixelHeight),
+                ) { it.describe() }
+                val imPageCount = chatPageCount(wrappedRows.size)
                 if (imPage >= imPageCount) imPage = imPageCount - 1
                 ImPanelState(
                     mode = ImPanelMode.THREAD,
                     peerName = thread.peerName,
-                    lines = chatPageRows(matchedLines, imPage),
+                    lines = matchedLines,
+                    wrappedRows = chatPageRows(wrappedRows, imPage),
                     page = imPage,
                     pageCount = imPageCount,
                     showScrollback = true,
@@ -11622,10 +11642,19 @@ class QuestVrActivity : Activity() {
             // clamp writes back against them, so PREV / NEXT
             // step from the page drawn as new lines arrive.
             val matchedLines = chatLogFilter(chatLog.lines, chatLogFilterQuery)
-            val pageCount = chatPageCount(matchedLines.size)
+            // Wrapped rows (step 260): the log pages wrapped
+            // rows at the log area's width, so a long line's
+            // tail pages instead of clipping; the filter
+            // counts stay line counts.
+            val wrappedRows = chatLogWrappedRows(
+                matchedLines,
+                chatLogMaxChars(panel.geometry.pixelWidth, panel.geometry.pixelHeight),
+            ) { it.describe() }
+            val pageCount = chatPageCount(wrappedRows.size)
             if (chatPage >= pageCount) chatPage = pageCount - 1
             val state = ChatPanelState(
-                lines = chatPageRows(matchedLines, chatPage),
+                lines = matchedLines,
+                wrappedRows = chatPageRows(wrappedRows, chatPage),
                 draft = chatDraft,
                 cursor = chatCursor,
                 hover = hover,
@@ -16458,18 +16487,25 @@ class QuestVrActivity : Activity() {
                 // the log area, and the log is read, not
                 // pressed). PREV goes one page newer, NEXT one
                 // page older; either is a no-op past its end.
-                val matchedLineCount = groupLog.session(sessionId)?.let { session ->
-                    groupLogFilter(session.lines, groupLogFilterQuery).size
+                // Wrapped rows (step 260): PREV / NEXT step
+                // wrapped-row pages, counted at the same
+                // width the provider wraps at.
+                val groupGeometry = panelController?.geometry ?: VrPanelGeometry.DEFAULT
+                val matchedRowCount = groupLog.session(sessionId)?.let { session ->
+                    chatLogWrappedRows(
+                        groupLogFilter(session.lines, groupLogFilterQuery),
+                        chatLogMaxChars(groupGeometry.pixelWidth, groupGeometry.pixelHeight),
+                    ) { it.describe() }.size
                 } ?: 0
                 ChatPanelLayout.scrollbackItemAt(
                     click.u, click.v,
-                    chatPageCount(matchedLineCount),
+                    chatPageCount(matchedRowCount),
                     filterStanding = groupLogFilterQuery.isNotBlank(),
                     showFilter = true,
                 )?.let { scroll ->
                     when (scroll) {
                         ChatScrollbackItem.PREV -> groupPage = chatPageUp(groupPage)
-                        ChatScrollbackItem.NEXT -> groupPage = chatPageDown(groupPage, matchedLineCount)
+                        ChatScrollbackItem.NEXT -> groupPage = chatPageDown(groupPage, matchedRowCount)
                         ChatScrollbackItem.FILTER -> {
                             // FILTER (step 241): keyboard
                             // for a query, or clear the
@@ -16507,12 +16543,20 @@ class QuestVrActivity : Activity() {
                 // the GroupLines mapped through toChatLine, the
                 // same conversion the renderer draws.
                 val tappedLine = groupLog.session(sessionId)?.let { session ->
-                    ChatPanelLayout.chatLineAt(
-                        click.u, click.v,
-                        chatPageRows(
-                            groupLogFilter(session.lines, groupLogFilterQuery), groupPage,
-                        ).map { line -> line.toChatLine() },
+                    // Wrapped rows (step 260): the tap reads
+                    // the row drawn, and the row's line is
+                    // the speaker — any row of a long line
+                    // opens the same profile.
+                    val matchedLines = groupLogFilter(session.lines, groupLogFilterQuery)
+                    val rows = chatPageRows(
+                        chatLogWrappedRows(
+                            matchedLines,
+                            chatLogMaxChars(groupGeometry.pixelWidth, groupGeometry.pixelHeight),
+                        ) { it.describe() },
+                        groupPage,
                     )
+                    ChatPanelLayout.chatRowAt(click.u, click.v, rows)
+                        ?.let { row -> matchedLines.getOrNull(row.lineIndex)?.toChatLine() }
                 }
                 if (tappedLine != null) {
                     tappedLine.profileId?.let { openProfile(it) }
@@ -17133,18 +17177,25 @@ class QuestVrActivity : Activity() {
                 // the log area, and the log is read, not
                 // pressed). PREV goes one page newer, NEXT one
                 // page older; either is a no-op past its end.
-                val matchedLineCount = imLog.thread(peer)?.let { thread ->
-                    imLogFilter(thread.lines, imLogFilterQuery).size
+                // Wrapped rows (step 260): PREV / NEXT step
+                // wrapped-row pages, counted at the same
+                // width the provider wraps at.
+                val imGeometry = panelController?.geometry ?: VrPanelGeometry.DEFAULT
+                val matchedRowCount = imLog.thread(peer)?.let { thread ->
+                    chatLogWrappedRows(
+                        imLogFilter(thread.lines, imLogFilterQuery),
+                        chatLogMaxChars(imGeometry.pixelWidth, imGeometry.pixelHeight),
+                    ) { it.describe() }.size
                 } ?: 0
                 ChatPanelLayout.scrollbackItemAt(
                     click.u, click.v,
-                    chatPageCount(matchedLineCount),
+                    chatPageCount(matchedRowCount),
                     filterStanding = imLogFilterQuery.isNotBlank(),
                     showFilter = true,
                 )?.let { scroll ->
                     when (scroll) {
                         ChatScrollbackItem.PREV -> imPage = chatPageUp(imPage)
-                        ChatScrollbackItem.NEXT -> imPage = chatPageDown(imPage, matchedLineCount)
+                        ChatScrollbackItem.NEXT -> imPage = chatPageDown(imPage, matchedRowCount)
                         ChatScrollbackItem.FILTER -> {
                             // FILTER (step 241): keyboard
                             // for a query, or clear the
@@ -18780,9 +18831,18 @@ class QuestVrActivity : Activity() {
             // the log area, and the log is read, not
             // pressed). PREV goes one page newer, NEXT one
             // page older; either is a no-op past its end.
+            // Wrapped rows (step 260): PREV / NEXT step
+            // wrapped-row pages, counted at the same width
+            // the provider wraps at.
+            val chatGeometry = panelController?.geometry ?: VrPanelGeometry.DEFAULT
+            val matchedChatLines = chatLogFilter(chatLog.lines, chatLogFilterQuery)
+            val matchedChatRows = chatLogWrappedRows(
+                matchedChatLines,
+                chatLogMaxChars(chatGeometry.pixelWidth, chatGeometry.pixelHeight),
+            ) { it.describe() }
             ChatPanelLayout.scrollbackItemAt(
                 click.u, click.v,
-                chatPageCount(chatLogFilter(chatLog.lines, chatLogFilterQuery).size),
+                chatPageCount(matchedChatRows.size),
                 filterStanding = chatLogFilterQuery.isNotBlank(),
                 showFilter = true,
             )?.let { scroll ->
@@ -18790,7 +18850,7 @@ class QuestVrActivity : Activity() {
                     ChatScrollbackItem.PREV -> chatPage = chatPageUp(chatPage)
                     ChatScrollbackItem.NEXT -> chatPage = chatPageDown(
                         chatPage,
-                        chatLogFilter(chatLog.lines, chatLogFilterQuery).size,
+                        matchedChatRows.size,
                     )
                     ChatScrollbackItem.FILTER -> {
                         // FILTER (step 240): keyboard for a
@@ -18827,10 +18887,14 @@ class QuestVrActivity : Activity() {
             // nothing. The slice is the pixels provider's
             // own, so the tap always lands on the line the
             // wearer sees.
-            val tappedLine = ChatPanelLayout.chatLineAt(
+            // Wrapped rows (step 260): the tap reads the
+            // row drawn, and the row's line is the speaker
+            // — any row of a long line opens the same
+            // profile.
+            val tappedLine = ChatPanelLayout.chatRowAt(
                 click.u, click.v,
-                chatPageRows(chatLogFilter(chatLog.lines, chatLogFilterQuery), chatPage),
-            )
+                chatPageRows(matchedChatRows, chatPage),
+            )?.let { row -> matchedChatLines.getOrNull(row.lineIndex) }
             if (tappedLine != null) {
                 tappedLine.profileId?.let { openProfile(it) }
                 return

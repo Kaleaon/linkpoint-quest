@@ -674,7 +674,11 @@ object InventoryPanelLayout {
  * loaded with nothing in it — so an empty folder reads as
  * empty, never as a broken panel. A row longer than the list
  * area clips to its prefix; a status longer than the panel
- * clips to its centred prefix.
+ * steps down a size so it fits whole (step 268 — the
+ * two-name confirmations, "MOVED <name> TO <folder>" and
+ * its copy/give/wear kin, used to clip to their centred
+ * prefix and lose the destination on the tail, exactly
+ * what the status exists to confirm).
  */
 fun renderInventoryPanelPixels(
     state: InventoryPanelState,
@@ -997,12 +1001,27 @@ fun renderInventoryPanelPixels(
     )
 
     // The status line, centred at the bottom — red when it is an error.
+    // A long status steps down a size so it fits whole
+    // (step 268): the two-name confirmations — "MOVED
+    // <name> TO <folder>", "COPIED <name> TO <folder>",
+    // "GAVE <name> TO <recipient>", "WEARING <name> @
+    // <point>" — run past the 85 chars status type holds
+    // at the default panel (names up to 63 each, so up to
+    // ~137), and clipping to the centred prefix lost the
+    // destination/recipient on the tail. There is no free
+    // row under the status to wrap onto, so the smaller
+    // glyphs centre vertically in the old line height; a
+    // short status draws exactly as before. A status
+    // longer than even scale 1 holds (170 at the default
+    // panel) still clips to its prefix at the draw.
     if (state.status.isNotEmpty()) {
-        val maxStatusChars = max(1, width / (6 * statusScale))
-        val shown = state.status.uppercase().take(maxStatusChars)
+        val status = state.status.uppercase()
+        val fittedScale = centredTextScale(status, width, height, 2)
+        val shown = status.take(centredTitleMaxChars(width, fittedScale))
         drawTextCentred(
-            pixels, width, height, shown, statusScale,
-            width / 2, (0.935f * height).toInt(),
+            pixels, width, height, shown, fittedScale,
+            width / 2,
+            (0.935f * height).toInt() + (7 * statusScale - 7 * fittedScale) / 2,
             if (state.statusError) STATUS_ERROR else STATUS_TEXT,
         )
     }

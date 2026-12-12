@@ -244,7 +244,6 @@ fun renderScriptPanelPixels(
     require(width > 0) { "panel pixel width must be positive, was $width" }
     require(height > 0) { "panel pixel height must be positive, was $height" }
     val pixels = ByteArray(width * height * 4)
-    val titleScale = pxScale(4, height)
     val lineScale = pxScale(2, height)
     val labelScale = pxScale(2, height)
     val valueScale = pxScale(3, height)
@@ -273,16 +272,20 @@ fun renderScriptPanelPixels(
     val rows = scriptPageRows(matched, state.page)
 
     // Title, centred — the script's name, with the page
-    // when there is more than one, clipped to the panel
-    // like the status line, so a long name never draws
-    // off the panel's edge.
+    // when there is more than one. A long name steps
+    // the title down a size so it fits whole (step
+    // 263 — it used to clip to its 42-char prefix and
+    // the page / match counts on its tail were lost);
+    // a short title draws exactly as before.
     val title = scriptTitle(
         state.title, state.page, pageCount,
         state.filterQuery, matched.size, wrapped.size,
     )
-    val maxTitleChars = max(1, width / (6 * titleScale))
+    val fittedTitleScale = panelTitleScale(title, width, height)
     drawTextCentred(
-        pixels, width, height, title.take(maxTitleChars), titleScale,
+        pixels, width, height,
+        title.take(panelTitleMaxChars(width, fittedTitleScale)),
+        fittedTitleScale,
         width / 2, (0.039f * height).toInt(), TITLE_TEXT,
     )
 

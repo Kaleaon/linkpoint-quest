@@ -361,6 +361,8 @@ import app.linkpoint.quest.xr.loginFieldWindow
 import app.linkpoint.quest.xr.LOGIN_STATUS_MAX_LINES
 import app.linkpoint.quest.xr.loginStatusLines
 import app.linkpoint.quest.xr.loginStatusMaxChars
+import app.linkpoint.quest.xr.panelTitleMaxChars
+import app.linkpoint.quest.xr.panelTitleScale
 import app.linkpoint.quest.xr.SAVED_ACCOUNTS_CAP
 import app.linkpoint.quest.xr.SAVED_ACCOUNTS_KEY
 import app.linkpoint.quest.xr.savedAccountLabel
@@ -53958,6 +53960,123 @@ fun main(args: Array<String>) {
         lines.all { it.length <= 85 } && lines.last().contains("TAILMARK") &&
             half.size == 512 * 256 * 4 &&
             formCount(half, 512, 0, 234, 512, 16, 203, 213, 225) > 0
+    }
+
+
+    // --- 317. M6, reader titles fit whole, step 263
+    // (docs/M6-READER-TITLE-FIT.md). Survey: steps
+    // 254-262 exhausted detail page-and-filter, the
+    // list filters, the login field window, the
+    // conversation log wrap, the object pay name wrap
+    // and the login status wrap; group powers /
+    // script-question pick stay passed over, Asset
+    // Blacklist waits on Joe. The asset readers
+    // (notecard, script, texture preview) title
+    // themselves with the asset's name — up to 63
+    // chars, plus page / match counts — but the title
+    // row holds 42 at title type, so a long name
+    // clipped to its prefix and the counts on its
+    // tail were lost first. No free row under the
+    // title to wrap onto, so the title steps down a
+    // size until it fits whole. No new state to
+    // clear: the scale derives at render; no
+    // wire/trunk/SEAM change. Title band at 1024x512:
+    // y19..47 at scale 4, y19..33 at scale 2;
+    // TITLE_TEXT is 235,240,245.
+    check("reader title scale is title type for a short title") {
+        panelTitleScale("", 1024, 512) == 4 &&
+            panelTitleScale("Rules", 1024, 512) == 4 &&
+            panelTitleScale("x".repeat(42), 1024, 512) == 4 &&
+            panelTitleMaxChars(1024, 4) == 42 &&
+            panelTitleMaxChars(1024, 3) == 56 &&
+            panelTitleMaxChars(1024, 2) == 85 &&
+            panelTitleMaxChars(1024, 1) == 170
+    }
+    check("reader title scale steps down at each row width, floor one") {
+        panelTitleScale("x".repeat(43), 1024, 512) == 3 &&
+            panelTitleScale("x".repeat(56), 1024, 512) == 3 &&
+            panelTitleScale("x".repeat(57), 1024, 512) == 2 &&
+            panelTitleScale("x".repeat(85), 1024, 512) == 2 &&
+            panelTitleScale("x".repeat(86), 1024, 512) == 1 &&
+            panelTitleScale("x".repeat(171), 1024, 512) == 1
+    }
+    check("a full asset name with its counts fits whole") {
+        val title = notecardTitle("n".repeat(63), 1, 5, "q", 3, 40)
+        title.length == 76 &&
+            panelTitleScale(title, 1024, 512) == 2 &&
+            panelTitleMaxChars(1024, panelTitleScale(title, 1024, 512)) >= title.length &&
+            scriptTitle("n".repeat(63), 1, 5, "q", 3, 40).length == 76
+    }
+    check("reader title scale steps down at the half panel too") {
+        panelTitleScale("x".repeat(42), 512, 256) == 2 &&
+            panelTitleScale("x".repeat(43), 512, 256) == 1 &&
+            panelTitleMaxChars(512, 2) == 42 &&
+            panelTitleMaxChars(512, 1) == 85 &&
+            panelTitleScale("x".repeat(86), 512, 256) == 1
+    }
+    check("notecard render draws a long name's tail past char 42") {
+        val name = "v".repeat(55) + "tailmark"
+        val long = renderNotecardPanelPixels(
+            NotecardPanelState(title = name, text = "hi"), 1024, 512,
+        )
+        val clipped = renderNotecardPanelPixels(
+            NotecardPanelState(title = name.take(42), text = "hi"), 1024, 512,
+        )
+        name.length == 63 && !long.contentEquals(clipped) &&
+            formCount(long, 1024, 0, 0, 1024, 48, 235, 240, 245) > 0
+    }
+    check("script render draws a long name's tail past char 42") {
+        val name = "v".repeat(55) + "tailmark"
+        val long = renderScriptPanelPixels(
+            ScriptPanelState(title = name, text = "hi"), 1024, 512,
+        )
+        val clipped = renderScriptPanelPixels(
+            ScriptPanelState(title = name.take(42), text = "hi"), 1024, 512,
+        )
+        !long.contentEquals(clipped) &&
+            formCount(long, 1024, 0, 0, 1024, 48, 235, 240, 245) > 0
+    }
+    check("texture render draws a long name's tail past char 42") {
+        val name = "V".repeat(55) + "TAILMARK"
+        val long = renderTexturePreviewPanelPixels(
+            TexturePreviewPanelState(title = name), 1024, 512,
+        )
+        val clipped = renderTexturePreviewPanelPixels(
+            TexturePreviewPanelState(title = name.take(42)), 1024, 512,
+        )
+        !long.contentEquals(clipped) &&
+            formCount(long, 1024, 0, 0, 1024, 48, 235, 240, 245) > 0
+    }
+    check("reader render of a short title is unchanged at title type") {
+        val lower = renderNotecardPanelPixels(
+            NotecardPanelState(title = "Rules", text = "hi"), 1024, 512,
+        )
+        val upper = renderNotecardPanelPixels(
+            NotecardPanelState(title = "RULES", text = "hi"), 1024, 512,
+        )
+        val exact = renderNotecardPanelPixels(
+            NotecardPanelState(title = "x".repeat(42), text = "hi"), 1024, 512,
+        )
+        lower.contentEquals(upper) &&
+            formCount(exact, 1024, 0, 34, 1024, 14, 235, 240, 245) > 0
+    }
+    check("a stepped-down title clears the text area") {
+        val long = renderNotecardPanelPixels(
+            NotecardPanelState(title = "v".repeat(63), text = "hi"), 1024, 512,
+        )
+        formCount(long, 1024, 0, 34, 1024, 14, 235, 240, 245) == 0 &&
+            formCount(long, 1024, 48, 55, 927, 14, 235, 240, 245) > 0
+    }
+    check("reader title fits whole at the half panel too") {
+        val name = "v".repeat(55) + "tailmark"
+        val long = renderNotecardPanelPixels(
+            NotecardPanelState(title = name, text = "hi"), 512, 256,
+        )
+        val clipped = renderNotecardPanelPixels(
+            NotecardPanelState(title = name.take(42), text = "hi"), 512, 256,
+        )
+        long.size == 512 * 256 * 4 && !long.contentEquals(clipped) &&
+            formCount(long, 512, 0, 0, 512, 24, 235, 240, 245) > 0
     }
 
     println()

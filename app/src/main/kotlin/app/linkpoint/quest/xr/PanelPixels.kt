@@ -140,6 +140,42 @@ internal fun glyphRows(c: Char): IntArray {
 internal fun pxScale(base: Int, height: Int): Int =
     max(1, (base * height + 256) / 512)
 
+/**
+ * How many title characters one line holds at [scale]
+ * (step 263 — docs/M6-READER-TITLE-FIT.md): the title
+ * row's own math, shared so the fit never breaks at a
+ * different width than the draw (the login status's
+ * shape, step 262).
+ */
+fun panelTitleMaxChars(width: Int, scale: Int): Int =
+    max(1, width / (6 * max(1, scale)))
+
+/**
+ * The glyph scale a reader title draws at so it fits
+ * whole (step 263): the panels' title scale, stepped
+ * down one size at a time while the title is longer
+ * than the row holds at that size, never below 1. The
+ * asset readers (notecard, script, texture preview)
+ * title themselves with the asset's name — up to 63
+ * characters, plus the readers' page / match counts —
+ * but the title row holds only 42 at title type, so a
+ * long name clipped to its prefix and the counts,
+ * riding the tail, were the first thing lost. There
+ * is no free row under the title to wrap onto (the
+ * text area starts there), so the title steps down
+ * instead: a short title draws exactly as before, a
+ * long one whole at the smaller size. A title longer
+ * than even scale 1 holds still clips to its prefix
+ * at the draw.
+ */
+fun panelTitleScale(title: String, width: Int, height: Int): Int {
+    var scale = pxScale(4, height)
+    while (scale > 1 && title.length > panelTitleMaxChars(width, scale)) {
+        scale--
+    }
+    return scale
+}
+
 internal fun setPixel(pixels: ByteArray, width: Int, x: Int, y: Int, r: Int, g: Int, b: Int) {
     val offset = (y * width + x) * 4
     pixels[offset] = r.toByte()

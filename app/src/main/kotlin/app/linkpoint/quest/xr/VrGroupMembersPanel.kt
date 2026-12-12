@@ -650,9 +650,11 @@ fun rolesForTitle(
  * way, "NO ROLES YET" when the reply landed empty. INVITE_ROLES
  * (M6, step 152): the same picker for an invitee — the rows
  * read the roles' own lines, with no "(IN ROLE)" mark, and a
- * tap sends the invite with that role's id. A row
- * longer than the list area clips to its prefix; a status
- * longer than the panel clips to its centred prefix.
+ * tap sends the invite with that role's id. A long
+ * member or role row fits whole at a stepped-down
+ * scale (step 283), clipping only at the scale-1
+ * floor; a status longer than the panel clips to
+ * its centred prefix.
  */
 fun renderGroupMembersPanelPixels(
     state: GroupMembersPanelState,
@@ -726,18 +728,35 @@ fun renderGroupMembersPanelPixels(
                 lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
             )
         } else {
-            val maxChars = max(1, lw / (6 * lineScale))
             val shown = state.roles.take(GROUP_MEMBERS_PANEL_VISIBLE_ROWS)
             shown.forEachIndexed { i, role ->
-                val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
                 val line = if (state.mode == GroupMembersPanelMode.INVITE_ROLES) {
                     inviteRoleLine(role)
                 } else {
                     roleAssignLine(role, role.id in state.assignedRoleIds)
                 }
+                // A long role row fits whole (step 283):
+                // the list holds only 77 chars at line
+                // type at the default panel, while a
+                // 30-char role name + " - " + a 40-char
+                // title + " (12) (IN ROLE)" runs to 88,
+                // so the member count and the IN ROLE
+                // mark — whether this login already put
+                // the member in the role — clipped off
+                // the end. Name and title are the grid's
+                // own uncapped text. The row steps down
+                // via centredTextScale from base type 2,
+                // capped at that scale's span, vertically
+                // centred in its pitch; a row of 77 or
+                // fewer draws exactly as before, and a
+                // longer row clips only at the scale-1
+                // floor (154 held).
+                val rowScale = centredTextScale(line, lw, height, 2)
+                val y = ly + i * linePitch + (linePitch - 7 * rowScale) / 2
                 drawText(
-                    pixels, width, height, line.take(maxChars),
-                    lineScale, lx, y, VALUE_TEXT,
+                    pixels, width, height,
+                    line.take(centredTitleMaxChars(lw, rowScale)),
+                    rowScale, lx, y, VALUE_TEXT,
                 )
             }
         }
@@ -972,15 +991,33 @@ fun renderGroupMembersPanelPixels(
                 lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
             )
         } else {
-            val maxChars = max(1, lw / (6 * lineScale))
             val shown = state.members.take(GROUP_MEMBERS_PANEL_VISIBLE_ROWS)
             shown.forEachIndexed { i, member ->
-                val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
+                // A long member row fits whole (step
+                // 283): the list holds only 77 chars at
+                // line type at the default panel, while
+                // a 20-char display name + " - " + a
+                // 40-char group title + " (last seen
+                // 2026-01-01)" runs to 86, so the
+                // online / last-seen mark clipped off
+                // the end. Name and title are the
+                // grid's own uncapped text. The row
+                // steps down via centredTextScale from
+                // base type 2, capped at that scale's
+                // span, vertically centred in its
+                // pitch; a row of 77 or fewer draws
+                // exactly as before, and a longer row
+                // clips only at the scale-1 floor (154
+                // held).
+                val line = member.rowLine()
+                val rowScale = centredTextScale(line, lw, height, 2)
+                val y = ly + i * linePitch + (linePitch - 7 * rowScale) / 2
                 // Every row draws bright: every row opens a
                 // detail, so none of them is inert.
                 drawText(
-                    pixels, width, height, member.rowLine().take(maxChars),
-                    lineScale, lx, y, VALUE_TEXT,
+                    pixels, width, height,
+                    line.take(centredTitleMaxChars(lw, rowScale)),
+                    rowScale, lx, y, VALUE_TEXT,
                 )
             }
         }

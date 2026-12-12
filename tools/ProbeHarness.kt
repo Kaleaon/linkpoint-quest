@@ -55656,6 +55656,10 @@ fun main(args: Array<String>) {
     // 284 (docs/M6-AREA-SEARCH-ROW-FIT.md) — in
     // tools/ProbeHarnessAreaSearchRow.kt, like 332.
     areaSearchRowFitChecks()
+    // --- 339. M6, task-contents rows fit whole, step
+    // 285 (docs/M6-TASK-CONTENTS-ROW-FIT.md) — in
+    // tools/ProbeHarnessTaskContentsRow.kt, like 332.
+    taskContentsRowFitChecks()
 
     println()
     if (failed > 0) {

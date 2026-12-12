@@ -281,9 +281,10 @@ fun contentsTitle(
  * reply is still on its way, "COULD NOT LOAD" when the
  * request failed with no list to show, "NO CONTENTS"
  * when the reply landed empty, so a slow answer never
- * reads as an empty object. A row longer than the list
- * area clips to its prefix; a status longer than the
- * panel clips to its centred prefix.
+ * reads as an empty object. A long row fits whole at a
+ * stepped-down scale (step 285), clipping only at the
+ * scale-1 floor; a status longer than the panel clips
+ * to its centred prefix.
  */
 fun renderTaskInventoryPanelPixels(
     state: TaskInventoryPanelState,
@@ -343,14 +344,32 @@ fun renderTaskInventoryPanelPixels(
             lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
         )
     } else {
-        val maxChars = max(1, lw / (6 * lineScale))
         val shown = state.items.take(TASK_CONTENTS_PANEL_VISIBLE_ROWS)
         shown.forEachIndexed { i, item ->
-            val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
+            // A long contents row fits whole (step 285):
+            // the list holds only 77 chars at line type
+            // at the default panel, while a 60-char item
+            // name + " (LSL Script)" + " (DELETE?)" runs
+            // to 83 and a 70-char name's type label alone
+            // to 83, so the type and the pending mark
+            // clipped off the end. Item names are the
+            // grid's own uncapped text. The row steps
+            // down via centredTextScale from base type
+            // 2, capped at that scale's span, vertically
+            // centred in its pitch; a row of 77 or fewer
+            // draws exactly as before, and a longer row
+            // clips only at the scale-1 floor (154
+            // held).
+            val line = taskContentsRowLine(
+                item, state.playingAnimationIds, state.pendingCopyId,
+                state.pendingMoveId, state.pendingDeleteId,
+            )
+            val rowScale = centredTextScale(line, lw, height, 2)
+            val y = ly + i * linePitch + (linePitch - 7 * rowScale) / 2
             drawText(
                 pixels, width, height,
-                taskContentsRowLine(item, state.playingAnimationIds, state.pendingCopyId, state.pendingMoveId, state.pendingDeleteId).take(maxChars),
-                lineScale, lx, y,
+                line.take(centredTitleMaxChars(lw, rowScale)),
+                rowScale, lx, y,
                 if (when {
                         state.deleteArmed -> true
                         state.moveArmed -> canMoveTaskItem(item)

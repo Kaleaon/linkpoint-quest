@@ -505,9 +505,10 @@ object GroupNoticesDetailLayout {
  * ATTACHMENT, then the body wrapped whole and paged
  * (step 244) —
  * or "LOADING..." while the body is still on its way, so a
- * slow answer never reads as an empty notice. A row longer
- * than the list area clips to its prefix; a status longer
- * than the panel clips to its centred prefix.
+ * slow answer never reads as an empty notice. A long row
+ * fits whole at a stepped-down scale (step 281), clipping
+ * only at the scale-1 floor; a status longer than the
+ * panel clips to its centred prefix.
  */
 fun renderGroupNoticesPanelPixels(
     state: GroupNoticesPanelState,
@@ -720,15 +721,29 @@ fun renderGroupNoticesPanelPixels(
                 lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
             )
         } else {
-            val maxChars = max(1, lw / (6 * lineScale))
             val shown = state.notices.take(GROUP_NOTICES_PANEL_VISIBLE_ROWS)
             shown.forEachIndexed { i, notice ->
-                val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
                 // Every row draws bright: every row opens a
-                // detail, so none of them is inert.
+                // detail, so none of them is inert. A long
+                // row fits whole (step 281): the list holds
+                // only 77 chars at line type at the default
+                // panel, while a 50-char subject + " - " + a
+                // 20-char sender + " (2026-01-01)" runs to
+                // 86, so the date clipped off the end and a
+                // longer subject lost the sender too. The
+                // row steps down via centredTextScale from
+                // base type 2, capped at that scale's span,
+                // vertically centred in its pitch; a row of
+                // 77 or fewer draws exactly as before, and a
+                // longer row clips only at the scale-1
+                // floor (154 held).
+                val row = notice.rowLine()
+                val rowScale = centredTextScale(row, lw, height, 2)
+                val y = ly + i * linePitch + (linePitch - 7 * rowScale) / 2
                 drawText(
-                    pixels, width, height, notice.rowLine().take(maxChars),
-                    lineScale, lx, y, VALUE_TEXT,
+                    pixels, width, height,
+                    row.take(centredTitleMaxChars(lw, rowScale)),
+                    rowScale, lx, y, VALUE_TEXT,
                 )
             }
         }

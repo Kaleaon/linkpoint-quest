@@ -55640,6 +55640,10 @@ fun main(args: Array<String>) {
     // 280 (docs/M6-TRANSACTIONS-ROW-FIT.md) — in
     // tools/ProbeHarnessTransactionsRow.kt, like 332.
     transactionsRowFitChecks()
+    // --- 335. M6, group-notices row fits whole, step
+    // 281 (docs/M6-GROUP-NOTICES-ROW-FIT.md) — in
+    // tools/ProbeHarnessGroupNoticesRow.kt, like 332.
+    groupNoticesRowFitChecks()
 
     println()
     if (failed > 0) {

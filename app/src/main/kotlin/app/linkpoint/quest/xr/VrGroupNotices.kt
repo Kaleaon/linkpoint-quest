@@ -101,7 +101,12 @@ data class GroupNoticeEntry(
         "ATTACHMENT: NONE"
     }
 
-    /** One list row: subject, sender, date — all ASCII, so the panel font carries them. */
+    /**
+     * One list row: subject, sender, date — all ASCII, so
+     * the panel font carries them. A long row fits whole
+     * at a stepped-down scale in the panel (step 281),
+     * clipping only at the scale-1 floor.
+     */
     fun rowLine(): String = "$subject - $fromName (${dateLine()})"
 
     companion object {

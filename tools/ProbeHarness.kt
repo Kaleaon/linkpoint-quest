@@ -2014,7 +2014,7 @@ private var passed = 0
 private var failed = 0
 private val failures = mutableListOf<String>()
 
-private fun check(name: String, block: () -> Boolean) {
+internal fun check(name: String, block: () -> Boolean) {
     try {
         if (block()) {
             passed++
@@ -55627,6 +55627,11 @@ fun main(args: Array<String>) {
         centredTextScale("ATTACHED: " + "V".repeat(24), 616, 512, 3) == 3 &&
             centredTextScale("ATTACHED: " + "V".repeat(25), 616, 512, 3) == 2
     }
+    // --- 332. M6, inventory row fits whole, step 278
+    // (docs/M6-INVENTORY-ROW-FIT.md) — in
+    // tools/ProbeHarnessInventoryRow.kt: this file's
+    // class hit the JVM class-size limit.
+    inventoryRowFitChecks(invRoot, invItemZebra, invItemApple, invCards)
 
     println()
     if (failed > 0) {

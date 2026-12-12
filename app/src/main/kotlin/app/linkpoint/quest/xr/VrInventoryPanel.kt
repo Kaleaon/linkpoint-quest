@@ -738,10 +738,8 @@ fun renderInventoryPanelPixels(
             lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
         )
     } else {
-        val maxChars = max(1, lw / (6 * lineScale))
         val shown = state.entries.take(INVENTORY_PANEL_VISIBLE_ENTRIES)
         shown.forEachIndexed { i, entry ->
-            val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
             // A folder row draws bright — tapping it opens the
             // folder — and an item row draws dim, because an
             // item is not a folder. A worn item's row reads
@@ -789,9 +787,25 @@ fun renderInventoryPanelPixels(
                 if (entry is InventoryEntry.Item && entry.item.id == state.pendingGiveId) " (GIVE?)" else "" +
                 if (entry is InventoryEntry.Item && entry.item.id == state.pendingRenameId) " (RENAME?)" else "" +
                 if (entry is InventoryEntry.Folder && entry.folder.id == state.pendingRenameId) " (RENAME?)" else ""
+            // A long row fits whole (step 278): the list
+            // holds only 77 chars at line type at the
+            // default panel, while a 63-char item name
+            // plus its type label already runs to 78
+            // (" (Calling Card)") and a pending mark
+            // takes it to 88 — the mark the wearer must
+            // confirm used to lose its tail to the
+            // prefix clip. The row steps down via
+            // centredTextScale from base type 2, capped
+            // at that scale's span, vertically centred
+            // in its pitch; a row of 77 or fewer draws
+            // exactly as before, and a longer row clips
+            // only at the scale-1 floor (154 held).
+            val rowScale = centredTextScale(text, lw, height, 2)
+            val y = ly + i * linePitch + (linePitch - 7 * rowScale) / 2
             drawText(
-                pixels, width, height, text.take(maxChars),
-                lineScale, lx, y,
+                pixels, width, height,
+                text.take(centredTitleMaxChars(lw, rowScale)),
+                rowScale, lx, y,
                 if (entry is InventoryEntry.Folder) VALUE_TEXT else LABEL_TEXT,
             )
         }

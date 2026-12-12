@@ -1093,6 +1093,17 @@ enum class LoginFormField {
      * 222), so the drafts never share state.
      */
     ROLE_PICKER_FILTER,
+    /**
+     * The saved-accounts filter (step 258 —
+     * docs/M6-SAVED-ACCOUNTS-FILTER.md): the
+     * saved-accounts picker's FILTER keyboard,
+     * narrowing its rows. Same discipline as
+     * ROLE_PICKER_FILTER: no form rect, opened
+     * from the picker, never from a form tap.
+     * Distinct from every other filter field, so
+     * the drafts never share state.
+     */
+    SAVED_ACCOUNTS_FILTER,
 }
 
 /** A hover in panel UV (u left → right, v top → bottom), or null when no hand hovers. */
@@ -1280,6 +1291,7 @@ object LoginFormLayout {
         LoginFormField.OFFER_DETAIL_FILTER -> "FILTER"
         LoginFormField.MUTE_DETAIL_FILTER -> "FILTER"
         LoginFormField.ROLE_PICKER_FILTER -> "FILTER"
+        LoginFormField.SAVED_ACCOUNTS_FILTER -> "FILTER"
     }
 
     /**
@@ -1369,6 +1381,7 @@ object LoginFormLayout {
                 it != LoginFormField.OFFER_DETAIL_FILTER &&
                 it != LoginFormField.MUTE_DETAIL_FILTER &&
                 it != LoginFormField.ROLE_PICKER_FILTER &&
+                it != LoginFormField.SAVED_ACCOUNTS_FILTER &&
                 it != LoginFormField.PAY_AMOUNT &&
                 it != LoginFormField.PAY_MEMO &&
                 it != LoginFormField.GROUP_PAY_AMOUNT &&
@@ -1787,6 +1800,11 @@ object LoginFormLayout {
         // keyboard opens on it from the role
         // picker, M6 step 257).
         LoginFormField.ROLE_PICKER_FILTER -> PanelRect(0f, 0f, 0f, 0f)
+        // SAVED ACCOUNTS FILTER has no form rect
+        // either — same discipline as CHAT (the
+        // keyboard opens on it from the saved-
+        // accounts picker, M6 step 258).
+        LoginFormField.SAVED_ACCOUNTS_FILTER -> PanelRect(0f, 0f, 0f, 0f)
     }
 
     /**

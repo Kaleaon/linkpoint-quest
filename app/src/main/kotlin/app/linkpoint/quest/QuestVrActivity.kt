@@ -944,6 +944,12 @@ import app.linkpoint.quest.xr.SavedAccountsPanelLayout
 import app.linkpoint.quest.xr.SavedAccountsPanelState
 import app.linkpoint.quest.xr.SavedAccountsHit
 import app.linkpoint.quest.xr.renderSavedAccountsPanelPixels
+import app.linkpoint.quest.xr.SAVED_ACCOUNTS_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.SavedAccountsFilterTap
+import app.linkpoint.quest.xr.savedAccountsFilter
+import app.linkpoint.quest.xr.savedAccountsFilterApply
+import app.linkpoint.quest.xr.savedAccountsFilterStatus
+import app.linkpoint.quest.xr.savedAccountsFilterTap
 import app.linkpoint.quest.xr.ObjectDragEvent
 import app.linkpoint.quest.xr.PanelClick
 import app.linkpoint.quest.xr.CHAT_FALLBACK_SENDER
@@ -1814,6 +1820,24 @@ class QuestVrActivity : Activity() {
     /** The accounts picker's one-line status (M6 step 166): the forget arm's confirmation / refusal. */
     private var accountsStatus: String = ""
     private var accountsStatusError: Boolean = false
+
+    /**
+     * The saved-accounts filter query standing (step
+     * 258) — own query + draft + cursor on
+     * SAVED_ACCOUNTS_FILTER, narrows the picker's rows
+     * by their displayed text. One query for one open
+     * picker: STANDS across the keyboard round-trip,
+     * the forget arm's latch / pending tap / confirm
+     * (the list shrinks under it) and a BACK that only
+     * clears the pending mark; CLEARS on BACK closing
+     * the picker, a row fill closing it, a fresh picker
+     * open, Exit VR, a fresh panel and fresh login —
+     * so a query typed on one open never narrows the
+     * next. No page: five accounts fit the nine rows.
+     */
+    private var savedAccountsFilterQuery: String = ""
+    private var savedAccountsFilterDraft: String = ""
+    private var savedAccountsFilterCursor: Int = 0
 
     /**
      * The last presence the world scene reported (M5 social,
@@ -7944,13 +7968,22 @@ class QuestVrActivity : Activity() {
             // fit the nine rows, so there is no page to clamp.
             // The forget arm (M6 step 166) rides the same
             // state, so a latched FORGET and its pending row
-            // draw the same frame the tap lands.
+            // draw the same frame the tap lands. The filter
+            // (step 258) narrows the rows here, so a forget
+            // confirm under a standing query re-narrows the
+            // shrunken list the same frame.
+            val matchedAccounts = savedAccountsFilter(
+                savedAccounts, savedAccountsFilterQuery, savedAccountsForget,
+            )
             val state = SavedAccountsPanelState(
-                accounts = savedAccounts,
+                accounts = matchedAccounts,
                 hover = hover,
                 forget = savedAccountsForget,
                 status = accountsStatus,
                 statusError = accountsStatusError,
+                filterQuery = savedAccountsFilterQuery,
+                matchedCount = matchedAccounts.size,
+                totalCount = savedAccounts.size,
             )
             val cached = lastAccountsPixels
             if (cached != null && lastAccountsState == state) return cached
@@ -8037,6 +8070,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.PLACE_DETAIL_FILTER -> placeDetailFilterDraft
                     LoginFormField.MEMBER_DETAIL_FILTER -> memberDetailFilterDraft
                     LoginFormField.ROLE_PICKER_FILTER -> rolePickerFilterDraft
+                    LoginFormField.SAVED_ACCOUNTS_FILTER -> savedAccountsFilterDraft
                     LoginFormField.EVENT_SEARCH_FILTER -> eventSearchFilterDraft
                     LoginFormField.EVENT_DETAIL_FILTER -> eventDetailFilterDraft
                     LoginFormField.GROUP_SEARCH_FILTER -> groupSearchFilterDraft
@@ -8132,6 +8166,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.PLACE_DETAIL_FILTER -> placeDetailFilterCursor
                     LoginFormField.MEMBER_DETAIL_FILTER -> memberDetailFilterCursor
                     LoginFormField.ROLE_PICKER_FILTER -> rolePickerFilterCursor
+                    LoginFormField.SAVED_ACCOUNTS_FILTER -> savedAccountsFilterCursor
                     LoginFormField.EVENT_SEARCH_FILTER -> eventSearchFilterCursor
                     LoginFormField.EVENT_DETAIL_FILTER -> eventDetailFilterCursor
                     LoginFormField.GROUP_SEARCH_FILTER -> groupSearchFilterCursor
@@ -19085,6 +19120,27 @@ class QuestVrActivity : Activity() {
         if (accountsOpen && keyboardField == null) {
             val hit = SavedAccountsPanelLayout.hitAt(click.u, click.v) ?: return
             when (hit) {
+                SavedAccountsHit.Filter -> {
+                    // FILTER (step 258): keyboard for an
+                    // account query, or clear the
+                    // standing one (the whole list
+                    // returns; no page to reset).
+                    when (savedAccountsFilterTap(savedAccountsFilterQuery)) {
+                        SavedAccountsFilterTap.OpenKeyboard -> {
+                            savedAccountsFilterDraft = ""
+                            savedAccountsFilterCursor = 0
+                            this.keyboardField = LoginFormField.SAVED_ACCOUNTS_FILTER
+                            keyboard.reset()
+                            accountsStatus = "TYPE TEXT"
+                            accountsStatusError = false
+                        }
+                        SavedAccountsFilterTap.Clear -> {
+                            clearSavedAccountsFilter()
+                            accountsStatus = ""
+                            accountsStatusError = false
+                        }
+                    }
+                }
                 SavedAccountsHit.Forget -> {
                     savedAccountsForget = savedAccountsForget.toggleArmed()
                     accountsStatus =
@@ -19092,13 +19148,20 @@ class QuestVrActivity : Activity() {
                     accountsStatusError = false
                 }
                 is SavedAccountsHit.AccountRow -> {
-                    savedAccounts.getOrNull(hit.index)?.let { account ->
+                    // Row taps resolve against the filtered
+                    // rows (step 258), never the whole list.
+                    savedAccountsFilter(
+                        savedAccounts, savedAccountsFilterQuery, savedAccountsForget,
+                    ).getOrNull(hit.index)?.let { account ->
                         val (next, tap) = savedAccountsForget.tap(account)
                         savedAccountsForget = next
                         when (tap) {
                             SavedAccountsForgetTap.NotArmed -> {
                                 accountsOpen = false
                                 savedAccountsForget = SavedAccountsForget.EMPTY
+                                // The filter goes with the
+                                // picker (step 258).
+                                clearSavedAccountsFilter()
                                 accountsStatus = ""
                                 runOnUiThread {
                                     userField.setText(account.username)
@@ -19134,6 +19197,11 @@ class QuestVrActivity : Activity() {
                     } else {
                         accountsOpen = false
                         savedAccountsForget = SavedAccountsForget.EMPTY
+                        // The filter goes with the picker
+                        // (step 258); a BACK that only
+                        // cleared the pending mark above
+                        // leaves it standing.
+                        clearSavedAccountsFilter()
                         accountsStatus = ""
                         accountsStatusError = false
                     }
@@ -20176,6 +20244,22 @@ class QuestVrActivity : Activity() {
                             all.size,
                         )
                         membersStatusError = false
+                    }
+                    if (keyboardField == LoginFormField.SAVED_ACCOUNTS_FILTER) {
+                        // DONE applies query (step 258):
+                        // trimmed, blank clears, status
+                        // counts against the whole saved
+                        // list; no page to reset.
+                        savedAccountsFilterQuery =
+                            savedAccountsFilterApply(savedAccountsFilterDraft)
+                        accountsStatus = savedAccountsFilterStatus(
+                            savedAccountsFilterQuery,
+                            savedAccountsFilter(
+                                savedAccounts, savedAccountsFilterQuery, savedAccountsForget,
+                            ).size,
+                            savedAccounts.size,
+                        )
+                        accountsStatusError = false
                     }
                     if (keyboardField == LoginFormField.OBJECTS_FILTER) {
                         // DONE applies query (step 221): trimmed,
@@ -21549,6 +21633,16 @@ class QuestVrActivity : Activity() {
                             result.cursor.coerceAtMost(rolePickerFilterDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.SAVED_ACCOUNTS_FILTER) {
+                        val result = applyKeyboardEdit(
+                            savedAccountsFilterDraft, savedAccountsFilterCursor, edit,
+                        ) ?: return
+                        savedAccountsFilterDraft =
+                            result.text.take(SAVED_ACCOUNTS_FILTER_MAX_LENGTH)
+                        savedAccountsFilterCursor =
+                            result.cursor.coerceAtMost(savedAccountsFilterDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.OBJECTS_FILTER) {
                         val result = applyKeyboardEdit(
                             objectsFilterDraft, objectsFilterCursor, edit,
@@ -22355,6 +22449,11 @@ class QuestVrActivity : Activity() {
                 // from the role picker, never a form
                 // tap.
                 LoginFormField.ROLE_PICKER_FILTER -> {}
+                // SAVED ACCOUNTS FILTER unreachable here
+                // too (M6 step 258): keyboard opens from
+                // the saved-accounts picker, never a
+                // form tap.
+                LoginFormField.SAVED_ACCOUNTS_FILTER -> {}
                 // EVENT SEARCH FILTER unreachable here
                 // too (M6 step 235): keyboard opens
                 // from the event-search view, never a
@@ -22525,6 +22624,8 @@ class QuestVrActivity : Activity() {
         if (field == LoginFormField.ACCOUNTS) {
             this.accountsOpen = true
             this.savedAccountsForget = SavedAccountsForget.EMPTY
+            // A fresh open starts whole (step 258).
+            clearSavedAccountsFilter()
             this.accountsStatus = ""
             this.accountsStatusError = false
             this.keyboardField = null
@@ -26961,6 +27062,13 @@ class QuestVrActivity : Activity() {
         rolePickerFilterQuery = ""
         rolePickerFilterDraft = ""
         rolePickerFilterCursor = 0
+    }
+
+    /** Clears the saved-accounts filter (step 258) — query, draft and cursor together, wherever the picker's rule says it goes; there is no page to reset. */
+    private fun clearSavedAccountsFilter() {
+        savedAccountsFilterQuery = ""
+        savedAccountsFilterDraft = ""
+        savedAccountsFilterCursor = 0
     }
 
     /** Clears the member-detail filter (step 254) — query, draft, cursor and detail page together, wherever the member detail's rule says it goes. */
@@ -33203,6 +33311,8 @@ class QuestVrActivity : Activity() {
                     // re-enter never carries a live confirm.
                     accountsOpen = false
                     savedAccountsForget = SavedAccountsForget.EMPTY
+                    // The filter too (step 258).
+                    clearSavedAccountsFilter()
                     accountsStatus = ""
                     accountsStatusError = false
                     // The radar's range state goes with it too (M6
@@ -33417,6 +33527,8 @@ class QuestVrActivity : Activity() {
                             // with it — disarmed, status blank.
                             accountsOpen = false
                             savedAccountsForget = SavedAccountsForget.EMPTY
+                            // The filter too (step 258).
+                            clearSavedAccountsFilter()
                             accountsStatus = ""
                             accountsStatusError = false
                             if (panel != null && viewerSession == null) {
@@ -33783,6 +33895,8 @@ class QuestVrActivity : Activity() {
                         )
                         saveSavedAccounts(savedAccounts)
                         accountsOpen = false
+                        // The filter too (step 258).
+                        clearSavedAccountsFilter()
                         // A fresh login is a fresh forget arm too
                         // (M6 step 166) — the picker closes with
                         // the form, and a confirm from the old

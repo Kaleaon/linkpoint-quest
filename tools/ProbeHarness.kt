@@ -372,6 +372,13 @@ import app.linkpoint.quest.xr.SavedAccountsPanelState
 import app.linkpoint.quest.xr.SavedAccountsHit
 import app.linkpoint.quest.xr.savedAccountRowLabel
 import app.linkpoint.quest.xr.renderSavedAccountsPanelPixels
+import app.linkpoint.quest.xr.SAVED_ACCOUNTS_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.SavedAccountsFilterTap
+import app.linkpoint.quest.xr.savedAccountsFilter
+import app.linkpoint.quest.xr.savedAccountsFilterApply
+import app.linkpoint.quest.xr.savedAccountsFilterStatus
+import app.linkpoint.quest.xr.savedAccountsFilterTap
+import app.linkpoint.quest.xr.savedAccountsTitle
 import app.linkpoint.quest.xr.VrKeyboard
 import app.linkpoint.quest.xr.VrKeyboardEdit
 import app.linkpoint.quest.xr.VrKeyboardKey
@@ -53313,6 +53320,151 @@ fun main(args: Array<String>) {
         val none = rendered(emptySet())
         val both = rendered(setOf(roles[0].id, roles[1].id))
         !one.contentEquals(none) && !both.contentEquals(one) && !both.contentEquals(none)
+    }
+
+    // --- 312. M6, filter the saved accounts by
+    // their displayed rows, step 258
+    // (docs/M6-SAVED-ACCOUNTS-FILTER.md). Survey:
+    // every other list/detail already filters or
+    // pages a body; group powers / script-question
+    // pick stay passed over; this picker was the
+    // last list with no filter — five accounts fit
+    // the nine rows (no page to walk) but a row
+    // clips, hiding its grid tail. Now it filters
+    // like the role pickers, one query for one open
+    // picker, distinct from ROLE_PICKER_FILTER;
+    // nothing beyond the displayed row is a haystack.
+    check("saved accounts filter matches name, grid and @, blank is identity, order kept") {
+        val accounts = listOf(
+            LoginPrefill("agni", "Pyn Resident"),
+            LoginPrefill("osgrid", "Test User"),
+            LoginPrefill("agni", "Pyn Alt"),
+        )
+        savedAccountsFilter(accounts, "") == accounts &&
+            savedAccountsFilter(accounts, "  ") == accounts &&
+            savedAccountsFilter(accounts, " pyn ") == listOf(accounts[0], accounts[2]) &&
+            savedAccountsFilter(accounts, "OSGRID") == listOf(accounts[1]) &&
+            savedAccountsFilter(accounts, "@") == accounts &&
+            savedAccountsFilter(accounts, "nowhere").isEmpty()
+    }
+    check("saved accounts FORGET mark matches only the pending account, never across a haystack boundary") {
+        val accounts = listOf(
+            LoginPrefill("agni", "Pyn Resident"),
+            LoginPrefill("osgrid", "Test User"),
+        )
+        val arm = SavedAccountsForget(armed = true, pending = accounts[0])
+        savedAccountsFilter(accounts, "forget", arm) == listOf(accounts[0]) &&
+            savedAccountsFilter(accounts, "forget").isEmpty() &&
+            savedAccountsFilter(accounts, "(FORGET?)", arm) == listOf(accounts[0]) &&
+            savedAccountsFilter(accounts, "Pyn Resident @ agni", arm).isEmpty() &&
+            savedAccountsFilter(accounts, "Resident @", arm).isEmpty()
+    }
+    check("saved accounts filter tap toggles, DONE trims and caps, status words") {
+        savedAccountsFilterTap("") == SavedAccountsFilterTap.OpenKeyboard &&
+            savedAccountsFilterTap("pyn") == SavedAccountsFilterTap.Clear &&
+            savedAccountsFilterApply("  pyn  ") == "pyn" &&
+            savedAccountsFilterApply("   ") == "" &&
+            savedAccountsFilterApply("x".repeat(80)).length == SAVED_ACCOUNTS_FILTER_MAX_LENGTH &&
+            SAVED_ACCOUNTS_FILTER_MAX_LENGTH == 63 &&
+            savedAccountsFilterStatus("pyn", 2, 3) == "FILTER \"pyn\": 2 OF 3" &&
+            savedAccountsFilterStatus("", 3, 3) == ""
+    }
+    check("saved accounts title counts matches against the whole list only under a query") {
+        savedAccountsTitle(3, 3) == "SAVED ACCOUNTS" &&
+            savedAccountsTitle(3, 3, "") == "SAVED ACCOUNTS" &&
+            savedAccountsTitle(2, 3, "pyn") == "SAVED ACCOUNTS (2/3)" &&
+            savedAccountsTitle(0, 3, "nowhere") == "SAVED ACCOUNTS (0/3)" &&
+            savedAccountsTitle(0, 0, "pyn") == "SAVED ACCOUNTS (0/0)"
+    }
+    check("saved accounts FILTER band is the list rect, no hit collisions") {
+        SavedAccountsPanelLayout.filterButton == ImPanelLayout.filterButton &&
+            SavedAccountsPanelLayout.filterButton == PanelRect(0.0469f, 0.625f, 0.2812f, 0.1016f) &&
+            SavedAccountsPanelLayout.hitAt(0.1875f, 0.6758f) == SavedAccountsHit.Filter &&
+            SavedAccountsPanelLayout.hitAt(0.5f, 0.6758f) == null &&
+            SavedAccountsPanelLayout.hitAt(0.8125f, 0.6758f) == null &&
+            SavedAccountsPanelLayout.hitAt(0.836f, 0.8086f) == SavedAccountsHit.Forget &&
+            SavedAccountsPanelLayout.hitAt(0.5f, 0.8086f) == SavedAccountsHit.Back &&
+            SavedAccountsPanelLayout.hitAt(0.5f, 0.1211f) == SavedAccountsHit.AccountRow(0)
+    }
+    check("SAVED_ACCOUNTS_FILTER is a zero-rect FILTER field outside the form") {
+        LoginFormLayout.rect(LoginFormField.SAVED_ACCOUNTS_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.SAVED_ACCOUNTS_FILTER !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.SAVED_ACCOUNTS_FILTER) == "FILTER" &&
+            LoginFormField.SAVED_ACCOUNTS_FILTER != LoginFormField.ROLE_PICKER_FILTER &&
+            LoginFormField.SAVED_ACCOUNTS_FILTER != LoginFormField.GROUP_MEMBERS_FILTER
+    }
+    check("filtered saved accounts resolve rows against the matches, order unchanged, cap fits rows") {
+        val accounts = listOf(
+            LoginPrefill("agni", "Pyn Resident"),
+            LoginPrefill("osgrid", "Test User"),
+            LoginPrefill("agni", "Pyn Alt"),
+            LoginPrefill("kitely", "Third One"),
+            LoginPrefill("mock", "Pyn Mock"),
+        )
+        val matched = savedAccountsFilter(accounts, "pyn")
+        matched == listOf(accounts[0], accounts[2], accounts[4]) &&
+            matched.getOrNull(1) == accounts[2] &&
+            matched.size <= SAVED_ACCOUNTS_CAP &&
+            savedAccountsFilter(accounts, "") == accounts &&
+            accounts.size == SAVED_ACCOUNTS_CAP
+    }
+    check("saved accounts render NO MATCHES differs from empty and match") {
+        fun rendered(query: String, accounts: List<LoginPrefill>, total: Int) =
+            renderSavedAccountsPanelPixels(
+                SavedAccountsPanelState(
+                    accounts = accounts,
+                    filterQuery = query,
+                    matchedCount = accounts.size,
+                    totalCount = total,
+                ),
+                1024, 512,
+            )
+        val account = LoginPrefill("agni", "Pyn Resident")
+        val plain = rendered("", listOf(account), 1)
+        val match = rendered("pyn", listOf(account), 1)
+        val noMatch = rendered("nowhere", emptyList(), 1)
+        val empty = rendered("", emptyList(), 0)
+        !match.contentEquals(plain) &&
+            !noMatch.contentEquals(empty) &&
+            !noMatch.contentEquals(match)
+    }
+    check("saved accounts FILTER draws lit under a query") {
+        fun rendered(query: String) =
+            renderSavedAccountsPanelPixels(
+                SavedAccountsPanelState(
+                    accounts = listOf(LoginPrefill("agni", "Pyn Resident")),
+                    filterQuery = query,
+                    matchedCount = 1,
+                    totalCount = 1,
+                ),
+                1024, 512,
+            )
+        val filterOffset = ((0.64f * 512).toInt() * 1024 + (0.06f * 1024).toInt()) * 4
+        val plain = rendered("")
+        val lit = rendered("pyn")
+        !lit.copyOfRange(filterOffset, filterOffset + 4)
+            .contentEquals(plain.copyOfRange(filterOffset, filterOffset + 4))
+    }
+    check("saved accounts pending mark renders only on the pending row under a query") {
+        val accounts = listOf(
+            LoginPrefill("agni", "Pyn Resident"),
+            LoginPrefill("osgrid", "Test User"),
+        )
+        fun rendered(forget: SavedAccountsForget) =
+            renderSavedAccountsPanelPixels(
+                SavedAccountsPanelState(
+                    accounts = savedAccountsFilter(accounts, "forget", forget),
+                    forget = forget,
+                    filterQuery = "forget",
+                    matchedCount = savedAccountsFilter(accounts, "forget", forget).size,
+                    totalCount = accounts.size,
+                ),
+                1024, 512,
+            )
+        val one = rendered(SavedAccountsForget(armed = true, pending = accounts[0]))
+        val none = rendered(SavedAccountsForget.EMPTY)
+        val other = rendered(SavedAccountsForget(armed = true, pending = accounts[1]))
+        !one.contentEquals(none) && !other.contentEquals(one) && !other.contentEquals(none)
     }
 
     println()

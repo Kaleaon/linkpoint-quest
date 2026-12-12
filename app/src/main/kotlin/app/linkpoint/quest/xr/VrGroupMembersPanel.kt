@@ -164,6 +164,81 @@ fun groupMembersFilterApply(draft: String): String =
 fun groupMembersFilterStatus(query: String, matched: Int, total: Int): String =
     if (query.isBlank()) "" else "FILTER \"$query\": $matched OF $total"
 
+/** The longest role-picker-filter query the keyboard takes (step 257 — docs/M6-ROLE-PICKER-FILTER.md): the readers' cap. */
+const val ROLE_PICKER_FILTER_MAX_LENGTH: Int = 63
+
+/**
+ * The role picker's roles narrowed to [query]
+ * (step 257): both pickers (a member's assign
+ * picker, step 72, and an invite's starting-role
+ * picker, step 152) paged nine rows a page but
+ * had no filter, so finding one role in a long
+ * list meant paging through all of it — the
+ * members list's gap (step 220) one view over.
+ * A blank query is the identity — the whole
+ * list, the grid's order untouched. Otherwise
+ * the query is trimmed and matched
+ * case-insensitively as a substring of each
+ * displayed haystack alone, never concatenated:
+ * the name, the title, the "(count)" the row
+ * shows, and — only while [assignedRoleIds]
+ * holds the role, the assign picker's mark —
+ * "(IN ROLE)", so "in role" narrows to the
+ * roles this login assigned. The description
+ * and the powers are detail-only, never row
+ * text, so neither is a haystack; the role id
+ * never is either. Order preserved. Purely
+ * local: no wire, no re-fetch, and a role
+ * arriving under a standing query is narrowed
+ * the same way.
+ */
+fun rolePickerFilter(
+    roles: List<GroupRoleRow>,
+    query: String,
+    assignedRoleIds: Set<UUID> = emptySet(),
+): List<GroupRoleRow> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return roles
+    return roles.filter { role ->
+        role.name.contains(needle, ignoreCase = true) ||
+            role.title.contains(needle, ignoreCase = true) ||
+            "(${role.memberCount})".contains(needle, ignoreCase = true) ||
+            (role.id in assignedRoleIds &&
+                "(IN ROLE)".contains(needle, ignoreCase = true))
+    }
+}
+
+/** What a tap on the picker's FILTER button means (step 257). */
+sealed interface RolePickerFilterTap {
+    /** No query stands — open the keyboard for one. */
+    object OpenKeyboard : RolePickerFilterTap
+    /** A query stands — the tap clears it, the readers' toggle shape. */
+    object Clear : RolePickerFilterTap
+}
+
+/** One FILTER tap, gated (step 257) — blank DONE clears the same way ([rolePickerFilterApply]). */
+fun rolePickerFilterTap(query: String): RolePickerFilterTap =
+    if (query.isBlank()) RolePickerFilterTap.OpenKeyboard
+    else RolePickerFilterTap.Clear
+
+/**
+ * The query a keyboard DONE applies (step 257):
+ * the draft trimmed, capped at
+ * [ROLE_PICKER_FILTER_MAX_LENGTH] — a blank
+ * draft applies blank, which is the clear.
+ */
+fun rolePickerFilterApply(draft: String): String =
+    draft.trim().take(ROLE_PICKER_FILTER_MAX_LENGTH)
+
+/**
+ * The status line when a filter applies (step
+ * 257) — the query and the match count against
+ * the whole listed roles; a blank query reads
+ * empty.
+ */
+fun rolePickerFilterStatus(query: String, matched: Int, total: Int): String =
+    if (query.isBlank()) "" else "FILTER \"$query\": $matched OF $total"
+
 /** Which group-members view the panel shows — the member list, one member, one member's role picker, or one invitee's role picker. */
 enum class GroupMembersPanelMode {
     LIST,
@@ -254,6 +329,22 @@ data class GroupMembersPanelState(
     val rolesPage: Int = 0,
     val rolesPageCount: Int = 1,
     val rolesHasList: Boolean = false,
+    /**
+     * The standing role-picker filter query (step
+     * 257) — blank is no filter. Non-blank,
+     * [roles] is one page of the
+     * [rolesMatchedCount] matches against the
+     * [listedCount]-row listed roles, the
+     * picker's FILTER draws lit, the title
+     * carries matches against the listed count
+     * (and the grid's total when the list is
+     * partial), and an empty match reads "NO
+     * MATCHES", never "NO ROLES YET". Picker-only:
+     * the list and the detail never pass it.
+     */
+    val rolesFilterQuery: String = "",
+    /** The picker matches' count (step 257) — [roles] is one page of them; the whole listed roles unfiltered. */
+    val rolesMatchedCount: Int = listedCount,
     /** The standing detail-filter query (step 254) — blank is no filter; lit FILTER while it stands. */
     val detailFilterQuery: String = "",
     /** The detail page showing (step 254) — clamped against the matched lines when drawn. */
@@ -294,10 +385,12 @@ object GroupMembersPanelLayout {
      * free (INVITE held it full width since step 151,
      * and PREV / BACK / NEXT hold the footer), so the
      * band splits into halves at its own y 340..384 —
-     * FILTER left, INVITE right, neither broken. It
-     * draws only on the list; on the role pickers,
-     * which share this layout's hit test, its rect is
-     * inert like INVITE's.
+     * FILTER left, INVITE right, neither broken. The
+     * role pickers draw the same rect as their own
+     * FILTER (step 257 — the band's right half stays
+     * empty there, INVITE never draws on a picker),
+     * so the hand finds FILTER in one place on the
+     * list and both pickers.
      */
     val filterButton = PanelRect(0.0469f, 0.6641f, 0.4297f, 0.0859f)
     /**
@@ -496,8 +589,22 @@ fun membersTitle(
  * is the open member's display name, so the picker names
  * whose roles it lists without a lookup.
  */
-fun rolesForTitle(memberName: String, listedCount: Int, totalCount: Int?, page: Int, pageCount: Int): String {
+fun rolesForTitle(
+    memberName: String,
+    listedCount: Int,
+    totalCount: Int?,
+    page: Int,
+    pageCount: Int,
+    filterQuery: String = "",
+    matchedCount: Int = listedCount,
+): String {
     val count = when {
+        filterQuery.isNotBlank() ->
+            if (totalCount != null && listedCount < totalCount) {
+                " ($matchedCount/$listedCount OF $totalCount)"
+            } else {
+                " ($matchedCount/$listedCount)"
+            }
         totalCount == null -> ""
         listedCount < totalCount -> " ($listedCount OF $totalCount)"
         else -> " ($totalCount)"
@@ -570,7 +677,11 @@ fun renderGroupMembersPanelPixels(
         // the whole group. INVITE_ROLES (M6, step 152)
         // names the invitee instead of the member — the
         // title's shape is the same, only the name changes.
-        val title = rolesForTitle(state.rolesForName, state.listedCount, state.totalCount, state.rolesPage, state.rolesPageCount)
+        val title = rolesForTitle(
+            state.rolesForName, state.listedCount, state.totalCount,
+            state.rolesPage, state.rolesPageCount,
+            state.rolesFilterQuery, state.rolesMatchedCount,
+        )
         val maxTitleChars = max(1, width / (6 * titleScale))
         drawTextCentred(
             pixels, width, height, title.take(maxTitleChars), titleScale,
@@ -599,8 +710,15 @@ fun renderGroupMembersPanelPixels(
                 lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
             )
         } else if (state.roles.isEmpty()) {
+            // NO MATCHES only while a query stands
+            // over a landed list (step 257); a
+            // landed-empty list unfiltered keeps
+            // NO ROLES YET, and LOADING... above
+            // outranks both while the reply is out.
             drawTextCentred(
-                pixels, width, height, "NO ROLES YET", lineScale,
+                pixels, width, height,
+                if (state.rolesFilterQuery.isNotBlank()) "NO MATCHES" else "NO ROLES YET",
+                lineScale,
                 lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
             )
         } else {
@@ -647,6 +765,33 @@ fun renderGroupMembersPanelPixels(
         drawRolesFooterButton(GroupMembersPanelLayout.prevButton, "PREV", state.rolesPage <= 0)
         drawRolesFooterButton(GroupMembersPanelLayout.backButton, "BACK", false)
         drawRolesFooterButton(GroupMembersPanelLayout.nextButton, "NEXT", state.rolesPage >= state.rolesPageCount - 1)
+        // FILTER — the list's own rect, left half
+        // of the band between the rows and the
+        // footer (step 257): the band was free on
+        // the pickers (INVITE never drew there),
+        // so the button sits where the list's
+        // FILTER already lives, lit while a query
+        // stands. The right half stays empty —
+        // no invite on a picker.
+        run {
+            val rect = GroupMembersPanelLayout.filterButton
+            val (fx, fy, fw, fh) = intArrayOf(
+                (rect.x * width).toInt(), (rect.y * height).toInt(),
+                (rect.w * width).toInt(), (rect.h * height).toInt(),
+            )
+            val hovered = state.hover?.let { rect.contains(it.u, it.v) } ?: false
+            val fill = if (state.rolesFilterQuery.isNotBlank() || hovered) {
+                BUTTON_FILL_HOVER
+            } else {
+                BUTTON_FILL
+            }
+            fillRect(pixels, width, height, fx, fy, fw, fh, fill)
+            if (hovered) {
+                drawRectOutline(pixels, width, height, fx, fy, fw, fh, pxScale(2, height), HOVER_OUTLINE)
+            }
+            val labelY = fy + (fh - 7 * valueScale) / 2
+            drawTextCentred(pixels, width, height, "FILTER", valueScale, fx + fw / 2, labelY, BUTTON_TEXT)
+        }
     } else if (state.mode == GroupMembersPanelMode.MEMBER) {
         val member = state.member
         // Title, centred — the view, so one member never

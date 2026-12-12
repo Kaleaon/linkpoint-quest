@@ -1118,6 +1118,12 @@ import app.linkpoint.quest.xr.groupMembersFilter
 import app.linkpoint.quest.xr.groupMembersFilterApply
 import app.linkpoint.quest.xr.groupMembersFilterStatus
 import app.linkpoint.quest.xr.groupMembersFilterTap
+import app.linkpoint.quest.xr.ROLE_PICKER_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.RolePickerFilterTap
+import app.linkpoint.quest.xr.rolePickerFilter
+import app.linkpoint.quest.xr.rolePickerFilterApply
+import app.linkpoint.quest.xr.rolePickerFilterStatus
+import app.linkpoint.quest.xr.rolePickerFilterTap
 import app.linkpoint.quest.xr.MEMBER_DETAIL_FILTER_MAX_LENGTH
 import app.linkpoint.quest.xr.MemberDetailFilterTap
 import app.linkpoint.quest.xr.memberDetailFilter
@@ -6426,6 +6432,32 @@ class QuestVrActivity : Activity() {
     private var memberDetailPage: Int = 0
 
     /**
+     * The role-picker filter query standing (step
+     * 257) — own query + draft + cursor on
+     * ROLE_PICKER_FILTER, narrows the open
+     * picker's roles (a member's assign picker
+     * or an invite's starting-role picker; one
+     * query, the pickers never stand together).
+     * One query for one open picker: STANDS
+     * across the keyboard round-trip, picker
+     * paging, a role reply landing and a failed
+     * assign / invite send (the picker stays
+     * open for the retry); CLEARS on picker
+     * BACK, a fresh picker open (either kind —
+     * the same picker starts whole), an invite
+     * sent or refused, the member or group
+     * leaving under it, the list's BACK, a fresh
+     * list open's closes, chat-panel close incl.
+     * Exit VR and fresh login — so a query typed
+     * on one picker never narrows another's
+     * roles. [rolesAssignPage] /
+     * [groupInviteRolePage] page the matches.
+     */
+    private var rolePickerFilterQuery: String = ""
+    private var rolePickerFilterDraft: String = ""
+    private var rolePickerFilterCursor: Int = 0
+
+    /**
      * The groups with a member-list request out (M6, step
      * 66) — the dedup, so opening the view twice never
      * re-asks for the same group's list: the list is asked
@@ -8004,6 +8036,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.PLACE_SEARCH_FILTER -> placeSearchFilterDraft
                     LoginFormField.PLACE_DETAIL_FILTER -> placeDetailFilterDraft
                     LoginFormField.MEMBER_DETAIL_FILTER -> memberDetailFilterDraft
+                    LoginFormField.ROLE_PICKER_FILTER -> rolePickerFilterDraft
                     LoginFormField.EVENT_SEARCH_FILTER -> eventSearchFilterDraft
                     LoginFormField.EVENT_DETAIL_FILTER -> eventDetailFilterDraft
                     LoginFormField.GROUP_SEARCH_FILTER -> groupSearchFilterDraft
@@ -8098,6 +8131,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.PLACE_SEARCH_FILTER -> placeSearchFilterCursor
                     LoginFormField.PLACE_DETAIL_FILTER -> placeDetailFilterCursor
                     LoginFormField.MEMBER_DETAIL_FILTER -> memberDetailFilterCursor
+                    LoginFormField.ROLE_PICKER_FILTER -> rolePickerFilterCursor
                     LoginFormField.EVENT_SEARCH_FILTER -> eventSearchFilterCursor
                     LoginFormField.EVENT_DETAIL_FILTER -> eventDetailFilterCursor
                     LoginFormField.GROUP_SEARCH_FILTER -> groupSearchFilterCursor
@@ -9166,6 +9200,8 @@ class QuestVrActivity : Activity() {
                 groupMembersFilterCursor = 0
                 // The detail filter too (step 254).
                 clearMemberDetailFilter()
+                // The picker filter too (step 257).
+                clearRolePickerFilter()
             } else {
                 val names = regionConnect?.displayNames?.names ?: emptyMap()
                 val listed = groupMembers.listedMembers(groupId, names)
@@ -9212,18 +9248,26 @@ class QuestVrActivity : Activity() {
                     // left the store under it falls back to
                     // the list, never a dead view.
                     val rolesListed = groupRoles.listedRoles(groupId)
-                    val rolesCount = rolesPageCount(rolesListed)
+                    val assigned = roleAssignments.assignedRoleIds(groupId, openMember.id)
+                    // Filter narrows before paging
+                    // (step 257), page clamped against
+                    // the live matches and written back.
+                    val rolesMatched = rolePickerFilter(rolesListed, rolePickerFilterQuery, assigned)
+                    val rolesCount = rolesPageCount(rolesMatched)
                     val pickerPage = rolesAssignPage.coerceIn(0, rolesCount - 1)
+                    rolesAssignPage = pickerPage
                     GroupMembersPanelState(
                         mode = GroupMembersPanelMode.ROLES,
-                        roles = rolesPageRows(rolesListed, pickerPage),
-                        assignedRoleIds = roleAssignments.assignedRoleIds(groupId, openMember.id),
+                        roles = rolesPageRows(rolesMatched, pickerPage),
+                        assignedRoleIds = assigned,
                         rolesForName = openMember.displayName,
                         listedCount = rolesListed.size,
                         totalCount = groupRoles.roleCount(groupId),
                         rolesPage = pickerPage,
                         rolesPageCount = rolesCount,
                         rolesHasList = groupRoles.hasList(groupId),
+                        rolesFilterQuery = rolePickerFilterQuery,
+                        rolesMatchedCount = rolesMatched.size,
                         hover = hover,
                         status = membersStatus,
                         statusError = membersStatusError,
@@ -9262,17 +9306,24 @@ class QuestVrActivity : Activity() {
                     // it when it does not match this view's group.
                     val pending = groupInviteRolePending!!
                     val rolesListed = groupRoles.listedRoles(groupId)
-                    val rolesCount = rolesPageCount(rolesListed)
+                    // Filter narrows before paging
+                    // (step 257), page clamped against
+                    // the live matches and written back.
+                    val rolesMatched = rolePickerFilter(rolesListed, rolePickerFilterQuery)
+                    val rolesCount = rolesPageCount(rolesMatched)
                     val pickerPage = groupInviteRolePage.coerceIn(0, rolesCount - 1)
+                    groupInviteRolePage = pickerPage
                     GroupMembersPanelState(
                         mode = GroupMembersPanelMode.INVITE_ROLES,
-                        roles = rolesPageRows(rolesListed, pickerPage),
+                        roles = rolesPageRows(rolesMatched, pickerPage),
                         rolesForName = pending.inviteeName,
                         listedCount = rolesListed.size,
                         totalCount = groupRoles.roleCount(groupId),
                         rolesPage = pickerPage,
                         rolesPageCount = rolesCount,
                         rolesHasList = groupRoles.hasList(groupId),
+                        rolesFilterQuery = rolePickerFilterQuery,
+                        rolesMatchedCount = rolesMatched.size,
                         hover = hover,
                         status = membersStatus,
                         statusError = membersStatusError,
@@ -9285,6 +9336,9 @@ class QuestVrActivity : Activity() {
                     if (rolesAssignOpen) {
                         rolesAssignOpen = false
                         rolesAssignPage = 0
+                        // The picker query goes with
+                        // the picker (step 257).
+                        clearRolePickerFilter()
                     }
                     // The invite's role picker for another group
                     // (M6, step 152) never renders here: its group
@@ -9295,6 +9349,9 @@ class QuestVrActivity : Activity() {
                     if (groupInviteRolePending != null && groupInviteRolePending?.groupId != groupId) {
                         groupInviteRolePending = null
                         groupInviteRolePage = 0
+                        // The picker query goes with
+                        // the picker (step 257).
+                        clearRolePickerFilter()
                     }
                     GroupMembersPanelState(
                         mode = GroupMembersPanelMode.LIST,
@@ -14895,6 +14952,8 @@ class QuestVrActivity : Activity() {
                 groupMembersFilterCursor = 0
                 // The detail filter too (step 254).
                 clearMemberDetailFilter()
+                // The picker filter too (step 257).
+                clearRolePickerFilter()
             } else if (membersMemberId != null) {
                 if (rolesAssignOpen) {
                     // The role picker (M6, step 72): rows
@@ -14915,17 +14974,33 @@ class QuestVrActivity : Activity() {
                         // The detail query goes with the
                         // member (step 254).
                         clearMemberDetailFilter()
+                        // The picker query too (step 257).
+                        clearRolePickerFilter()
                         membersStatus = ""
                     } else {
                         when (val hit = GroupMembersPanelLayout.hitAt(click.u, click.v)) {
                             null -> return
                             GroupMembersPanelHit.Filter -> {
-                                // FILTER (M6 step 220): inert here
-                                // — the role picker has no filter;
-                                // the button draws only on the list,
-                                // and a tap on its rect while the
-                                // picker is open opens nothing. The
-                                // query stands across the visit.
+                                // FILTER (step 257): keyboard
+                                // for a role query, or clear
+                                // the standing one (page back
+                                // to the top).
+                                when (rolePickerFilterTap(rolePickerFilterQuery)) {
+                                    RolePickerFilterTap.OpenKeyboard -> {
+                                        rolePickerFilterDraft = ""
+                                        rolePickerFilterCursor = 0
+                                        this.keyboardField = LoginFormField.ROLE_PICKER_FILTER
+                                        keyboard.reset()
+                                        membersStatus = "TYPE NAME, TITLE, COUNT OR IN ROLE"
+                                        membersStatusError = false
+                                    }
+                                    RolePickerFilterTap.Clear -> {
+                                        clearRolePickerFilter()
+                                        rolesAssignPage = 0
+                                        membersStatus = ""
+                                        membersStatusError = false
+                                    }
+                                }
                             }
                             GroupMembersPanelHit.Invite -> {
                                 // INVITE (M6 step 151): inert here
@@ -14938,21 +15013,35 @@ class QuestVrActivity : Activity() {
                                 // BACK to the member detail —
                                 // the page goes with it, so
                                 // reopening starts at the first
-                                // page.
+                                // page; the picker query goes
+                                // with it too (step 257).
                                 rolesAssignOpen = false
                                 rolesAssignPage = 0
+                                clearRolePickerFilter()
                                 membersStatus = ""
                             }
                             GroupMembersPanelHit.Prev -> {
                                 if (rolesAssignPage > 0) rolesAssignPage--
                             }
                             GroupMembersPanelHit.Next -> {
-                                val rolesListed = groupRoles.listedRoles(groupId)
+                                // NEXT walks the FILTERED
+                                // pages (step 257).
+                                val rolesListed = rolePickerFilter(
+                                    groupRoles.listedRoles(groupId),
+                                    rolePickerFilterQuery,
+                                    roleAssignments.assignedRoleIds(groupId, openMember.id),
+                                )
                                 val count = rolesPageCount(rolesListed)
                                 if (rolesAssignPage < count - 1) rolesAssignPage++
                             }
                             is GroupMembersPanelHit.Row -> {
-                                val rolesListed = groupRoles.listedRoles(groupId)
+                                // Resolve against the
+                                // FILTERED page (step 257).
+                                val rolesListed = rolePickerFilter(
+                                    groupRoles.listedRoles(groupId),
+                                    rolePickerFilterQuery,
+                                    roleAssignments.assignedRoleIds(groupId, openMember.id),
+                                )
                                 val rows = rolesPageRows(rolesListed, rolesAssignPage)
                                 val row = rows.getOrNull(hit.index) ?: return
                                 toggleMemberRole(groupId, openMember, row)
@@ -15114,16 +15203,32 @@ class QuestVrActivity : Activity() {
                 if (pending.groupId != groupId) {
                     groupInviteRolePending = null
                     groupInviteRolePage = 0
+                    clearRolePickerFilter()
                     return
                 }
                 when (val hit = GroupMembersPanelLayout.hitAt(click.u, click.v)) {
                     null -> return
                     GroupMembersPanelHit.Filter -> {
-                        // FILTER (M6 step 220): inert here — the
-                        // picker has no filter; the button draws
-                        // only on the list, and a tap on its rect
-                        // while the picker is open opens nothing.
-                        // The query stands across the visit.
+                        // FILTER (step 257): keyboard for
+                        // a role query, or clear the
+                        // standing one (page back to the
+                        // top).
+                        when (rolePickerFilterTap(rolePickerFilterQuery)) {
+                            RolePickerFilterTap.OpenKeyboard -> {
+                                rolePickerFilterDraft = ""
+                                rolePickerFilterCursor = 0
+                                this.keyboardField = LoginFormField.ROLE_PICKER_FILTER
+                                keyboard.reset()
+                                membersStatus = "TYPE NAME, TITLE OR COUNT"
+                                membersStatusError = false
+                            }
+                            RolePickerFilterTap.Clear -> {
+                                clearRolePickerFilter()
+                                groupInviteRolePage = 0
+                                membersStatus = ""
+                                membersStatusError = false
+                            }
+                        }
                     }
                     GroupMembersPanelHit.Invite -> {
                         // INVITE (M6 step 151): inert here — the
@@ -15135,21 +15240,31 @@ class QuestVrActivity : Activity() {
                         // BACK to the member list — the invite is
                         // abandoned with no send, so a standing
                         // pending invitee can never fire later by
-                        // surprise.
+                        // surprise; the picker query goes with
+                        // it too (step 257).
                         groupInviteRolePending = null
                         groupInviteRolePage = 0
+                        clearRolePickerFilter()
                         membersStatus = ""
                     }
                     GroupMembersPanelHit.Prev -> {
                         if (groupInviteRolePage > 0) groupInviteRolePage--
                     }
                     GroupMembersPanelHit.Next -> {
-                        val rolesListed = groupRoles.listedRoles(groupId)
+                        // NEXT walks the FILTERED pages
+                        // (step 257).
+                        val rolesListed = rolePickerFilter(
+                            groupRoles.listedRoles(groupId), rolePickerFilterQuery,
+                        )
                         val count = rolesPageCount(rolesListed)
                         if (groupInviteRolePage < count - 1) groupInviteRolePage++
                     }
                     is GroupMembersPanelHit.Row -> {
-                        val rolesListed = groupRoles.listedRoles(groupId)
+                        // Resolve against the FILTERED
+                        // page (step 257).
+                        val rolesListed = rolePickerFilter(
+                            groupRoles.listedRoles(groupId), rolePickerFilterQuery,
+                        )
                         val rows = rolesPageRows(rolesListed, groupInviteRolePage)
                         val row = rows.getOrNull(hit.index) ?: return
                         inviteToGroupId(pending.groupId, pending.inviteeId, row.id)
@@ -15221,6 +15336,8 @@ class QuestVrActivity : Activity() {
                         groupMembersFilterCursor = 0
                         // The detail filter too (step 254).
                         clearMemberDetailFilter()
+                        // The picker filter too (step 257).
+                        clearRolePickerFilter()
                         // The invite flow goes with the view (M6
                         // step 151) — a standing name can never
                         // fire later by surprise.
@@ -20026,6 +20143,40 @@ class QuestVrActivity : Activity() {
                         )
                         membersStatusError = false
                     }
+                    if (keyboardField == LoginFormField.ROLE_PICKER_FILTER) {
+                        // DONE applies query (step 257):
+                        // trimmed, blank clears, picker
+                        // pages 0, status counts against
+                        // the listed roles (0 OF 0 with
+                        // no group standing).
+                        rolePickerFilterQuery =
+                            rolePickerFilterApply(rolePickerFilterDraft)
+                        rolesAssignPage = 0
+                        groupInviteRolePage = 0
+                        val all = membersGroupId?.let {
+                            groupRoles.listedRoles(it)
+                        } ?: emptyList()
+                        val assigned = if (rolesAssignOpen) {
+                            val names = regionConnect?.displayNames?.names ?: emptyMap()
+                            val openMember = membersGroupId?.let { gid ->
+                                groupMembers.listedMembers(gid, names)
+                                    .firstOrNull { it.id == membersMemberId }
+                            }
+                            if (openMember == null || membersGroupId == null) {
+                                emptySet()
+                            } else {
+                                roleAssignments.assignedRoleIds(membersGroupId!!, openMember.id)
+                            }
+                        } else {
+                            emptySet()
+                        }
+                        membersStatus = rolePickerFilterStatus(
+                            rolePickerFilterQuery,
+                            rolePickerFilter(all, rolePickerFilterQuery, assigned).size,
+                            all.size,
+                        )
+                        membersStatusError = false
+                    }
                     if (keyboardField == LoginFormField.OBJECTS_FILTER) {
                         // DONE applies query (step 221): trimmed,
                         // blank clears, page 0, status counts.
@@ -21388,6 +21539,16 @@ class QuestVrActivity : Activity() {
                             result.cursor.coerceAtMost(memberDetailFilterDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.ROLE_PICKER_FILTER) {
+                        val result = applyKeyboardEdit(
+                            rolePickerFilterDraft, rolePickerFilterCursor, edit,
+                        ) ?: return
+                        rolePickerFilterDraft =
+                            result.text.take(ROLE_PICKER_FILTER_MAX_LENGTH)
+                        rolePickerFilterCursor =
+                            result.cursor.coerceAtMost(rolePickerFilterDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.OBJECTS_FILTER) {
                         val result = applyKeyboardEdit(
                             objectsFilterDraft, objectsFilterCursor, edit,
@@ -22189,6 +22350,11 @@ class QuestVrActivity : Activity() {
                 // too (M6 step 254): keyboard opens from
                 // the member detail, never a form tap.
                 LoginFormField.MEMBER_DETAIL_FILTER -> {}
+                // ROLE PICKER FILTER unreachable here
+                // too (M6 step 257): keyboard opens
+                // from the role picker, never a form
+                // tap.
+                LoginFormField.ROLE_PICKER_FILTER -> {}
                 // EVENT SEARCH FILTER unreachable here
                 // too (M6 step 235): keyboard opens
                 // from the event-search view, never a
@@ -25820,6 +25986,8 @@ class QuestVrActivity : Activity() {
         groupMembersFilterCursor = 0
         // The detail filter too (step 254).
         clearMemberDetailFilter()
+        // The picker filter too (step 257).
+        clearRolePickerFilter()
         membersStatus = ""
         membersStatusError = false
         groupMembersOpen = true
@@ -26330,6 +26498,10 @@ class QuestVrActivity : Activity() {
         groupInviteResponse = null
         groupInviteRolePending = null
         groupInviteRolePage = 0
+        // The picker filter too (step 257) — every
+        // site that closes the members view closes
+        // the picker with it.
+        clearRolePickerFilter()
     }
 
     /**
@@ -26524,6 +26696,11 @@ class QuestVrActivity : Activity() {
         }
         groupInviteRolePending = null
         groupInviteRolePage = 0
+        // The picker query goes with the sent /
+        // refused invite (step 257); a failed send
+        // returned above with the picker — and
+        // the query — standing for the retry.
+        clearRolePickerFilter()
         clearGroupInviteArmed()
     }
 
@@ -26554,6 +26731,8 @@ class QuestVrActivity : Activity() {
         }
         groupInviteRolePending = GroupInviteRolePending(groupId, inviteeId, inviteeName)
         groupInviteRolePage = 0
+        // Fresh picker, whole list (step 257).
+        clearRolePickerFilter()
         membersStatus = ""
         membersStatusError = false
         clearGroupInviteArmed()
@@ -26775,6 +26954,13 @@ class QuestVrActivity : Activity() {
         roleDescriptionFilterDraft = ""
         roleDescriptionFilterCursor = 0
         roleDescriptionPage = 0
+    }
+
+    /** Clears the role-picker filter (step 257) — query, draft and cursor together, wherever the picker's rule says it goes; the picker pages reset at their own sites. */
+    private fun clearRolePickerFilter() {
+        rolePickerFilterQuery = ""
+        rolePickerFilterDraft = ""
+        rolePickerFilterCursor = 0
     }
 
     /** Clears the member-detail filter (step 254) — query, draft, cursor and detail page together, wherever the member detail's rule says it goes. */
@@ -29970,6 +30156,8 @@ class QuestVrActivity : Activity() {
      */
     private fun openRoleAssign(groupId: UUID, openMember: GroupMemberRow) {
         rolesAssignPage = 0
+        // Fresh picker, whole list (step 257).
+        clearRolePickerFilter()
         membersStatus = ""
         membersStatusError = false
         rolesAssignOpen = true

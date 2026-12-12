@@ -1080,6 +1080,19 @@ enum class LoginFormField {
      * state.
      */
     MUTE_DETAIL_FILTER,
+    /**
+     * The role-picker filter (step 257 —
+     * docs/M6-ROLE-PICKER-FILTER.md): the role
+     * pickers' FILTER keyboard, narrowing the
+     * picker's roles. Same discipline as
+     * MUTE_DETAIL_FILTER: no form rect, opened
+     * from the picker, never from a form tap.
+     * Distinct from GROUP_MEMBERS_FILTER (the
+     * members list, step 220) and
+     * GROUP_ROLES_FILTER (the roles list, step
+     * 222), so the drafts never share state.
+     */
+    ROLE_PICKER_FILTER,
 }
 
 /** A hover in panel UV (u left → right, v top → bottom), or null when no hand hovers. */
@@ -1266,6 +1279,7 @@ object LoginFormLayout {
         LoginFormField.MEMBER_DETAIL_FILTER -> "FILTER"
         LoginFormField.OFFER_DETAIL_FILTER -> "FILTER"
         LoginFormField.MUTE_DETAIL_FILTER -> "FILTER"
+        LoginFormField.ROLE_PICKER_FILTER -> "FILTER"
     }
 
     /**
@@ -1354,6 +1368,7 @@ object LoginFormLayout {
                 it != LoginFormField.MEMBER_DETAIL_FILTER &&
                 it != LoginFormField.OFFER_DETAIL_FILTER &&
                 it != LoginFormField.MUTE_DETAIL_FILTER &&
+                it != LoginFormField.ROLE_PICKER_FILTER &&
                 it != LoginFormField.PAY_AMOUNT &&
                 it != LoginFormField.PAY_MEMO &&
                 it != LoginFormField.GROUP_PAY_AMOUNT &&
@@ -1767,6 +1782,11 @@ object LoginFormLayout {
         // keyboard opens on it from the mute
         // detail, M6 step 256).
         LoginFormField.MUTE_DETAIL_FILTER -> PanelRect(0f, 0f, 0f, 0f)
+        // ROLE PICKER FILTER has no form rect
+        // either — same discipline as CHAT (the
+        // keyboard opens on it from the role
+        // picker, M6 step 257).
+        LoginFormField.ROLE_PICKER_FILTER -> PanelRect(0f, 0f, 0f, 0f)
     }
 
     /**

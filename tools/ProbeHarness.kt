@@ -1709,6 +1709,13 @@ import app.linkpoint.quest.xr.groupMembersFilter
 import app.linkpoint.quest.xr.groupMembersFilterApply
 import app.linkpoint.quest.xr.groupMembersFilterStatus
 import app.linkpoint.quest.xr.groupMembersFilterTap
+import app.linkpoint.quest.xr.ROLE_PICKER_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.RolePickerFilterTap
+import app.linkpoint.quest.xr.rolePickerFilter
+import app.linkpoint.quest.xr.rolePickerFilterApply
+import app.linkpoint.quest.xr.rolePickerFilterStatus
+import app.linkpoint.quest.xr.rolePickerFilterTap
+import app.linkpoint.quest.xr.rolesForTitle
 import app.linkpoint.quest.xr.membersPageCount
 import app.linkpoint.quest.xr.membersPageRows
 import app.linkpoint.quest.xr.membersTitle
@@ -53142,6 +53149,170 @@ fun main(args: Array<String>) {
             !page2.copyOfRange(prevOffset, prevOffset + 4)
                 .contentEquals(plain.copyOfRange(prevOffset, prevOffset + 4)) &&
             !page2.contentEquals(plain)
+    }
+
+    // --- 311. M6, filter the role pickers by
+    // their displayed rows, step 257
+    // (docs/M6-ROLE-PICKER-FILTER.md). Survey:
+    // no remaining detail view fits the
+    // page-and-filter shape cleanly (friend /
+    // group-invite / lure / request / notice /
+    // role / profile / object details already
+    // page and filter a body, their headers
+    // clip but a second band would double-page;
+    // membership buttons fill its free band;
+    // group powers / script-question pick stay
+    // passed over). The role pickers paged nine
+    // rows with no filter and a free FILTER
+    // band; now they filter like the members
+    // list, one query for one open picker,
+    // distinct from GROUP_MEMBERS_FILTER and
+    // GROUP_ROLES_FILTER; ids, descriptions and
+    // powers are never haystacks.
+    check("role picker filter matches name, title and count, blank is identity, order kept, id never a haystack") {
+        val roles = listOf(
+            GroupRoleRow(UUID(0L, 2571L), "Officer", "Captain", "leads raids", 12),
+            GroupRoleRow(UUID(0L, 2572L), "Greeter", "Welcome", "says hello", 3),
+            GroupRoleRow(UUID(0L, 2573L), "Officer Alt", "", "backup", 12),
+        )
+        rolePickerFilter(roles, "") == roles &&
+            rolePickerFilter(roles, "  ") == roles &&
+            rolePickerFilter(roles, " officer ") == listOf(roles[0], roles[2]) &&
+            rolePickerFilter(roles, "WELCOME") == listOf(roles[1]) &&
+            rolePickerFilter(roles, "(12)") == listOf(roles[0], roles[2]) &&
+            rolePickerFilter(roles, "2571").isEmpty() &&
+            rolePickerFilter(roles, "raids").isEmpty() &&
+            rolePickerFilter(roles, "nowhere").isEmpty()
+    }
+    check("role picker IN ROLE mark matches only assigned roles, never across a haystack boundary") {
+        val roles = listOf(
+            GroupRoleRow(UUID(0L, 2571L), "Officer", "Captain", "", 12),
+            GroupRoleRow(UUID(0L, 2572L), "Greeter", "Welcome", "", 3),
+        )
+        rolePickerFilter(roles, "in role", setOf(roles[0].id)) == listOf(roles[0]) &&
+            rolePickerFilter(roles, "in role").isEmpty() &&
+            rolePickerFilter(roles, "(IN ROLE)", setOf(roles[1].id)) == listOf(roles[1]) &&
+            rolePickerFilter(roles, "OfficerCaptain", setOf(roles[0].id)).isEmpty() &&
+            rolePickerFilter(roles, "Officer - Captain", setOf(roles[0].id)).isEmpty()
+    }
+    check("role picker filter tap toggles, DONE trims and caps, status words") {
+        rolePickerFilterTap("") == RolePickerFilterTap.OpenKeyboard &&
+            rolePickerFilterTap("officer") == RolePickerFilterTap.Clear &&
+            rolePickerFilterApply("  officer  ") == "officer" &&
+            rolePickerFilterApply("   ") == "" &&
+            rolePickerFilterApply("x".repeat(80)).length == ROLE_PICKER_FILTER_MAX_LENGTH &&
+            ROLE_PICKER_FILTER_MAX_LENGTH == 63 &&
+            rolePickerFilterStatus("officer", 2, 5) == "FILTER \"officer\": 2 OF 5" &&
+            rolePickerFilterStatus("", 5, 5) == ""
+    }
+    check("role picker title counts matches against listed, then the grid total, then the page") {
+        rolesForTitle("Pyn", 5, 5, 0, 1) == "ROLES FOR PYN (5)" &&
+            rolesForTitle("Pyn", 5, 300, 0, 1) == "ROLES FOR PYN (5 OF 300)" &&
+            rolesForTitle("Pyn", 5, 5, 0, 1, "officer", 2) == "ROLES FOR PYN (2/5)" &&
+            rolesForTitle("Pyn", 5, 300, 1, 2, "officer", 12) == "ROLES FOR PYN (12/5 OF 300) (2/2)" &&
+            rolesForTitle("Pyn", 5, 5, 0, 1, "nowhere", 0) == "ROLES FOR PYN (0/5)"
+    }
+    check("role picker FILTER band is the list rect, no hit collisions") {
+        GroupMembersPanelLayout.filterButton == PanelRect(0.0469f, 0.6641f, 0.4297f, 0.0859f) &&
+            GroupMembersPanelLayout.hitAt(0.25f, 0.707f) == GroupMembersPanelHit.Filter &&
+            GroupMembersPanelLayout.hitAt(0.75f, 0.707f) == GroupMembersPanelHit.Invite &&
+            GroupMembersPanelLayout.hitAt(0.16f, 0.8086f) == GroupMembersPanelHit.Prev &&
+            GroupMembersPanelLayout.hitAt(0.5f, 0.8086f) == GroupMembersPanelHit.Back &&
+            GroupMembersPanelLayout.hitAt(0.84f, 0.8086f) == GroupMembersPanelHit.Next &&
+            GroupMembersPanelLayout.hitAt(0.25f, 0.12f) == GroupMembersPanelHit.Row(0)
+    }
+    check("ROLE_PICKER_FILTER is a zero-rect FILTER field outside the form") {
+        LoginFormLayout.rect(LoginFormField.ROLE_PICKER_FILTER) == PanelRect(0f, 0f, 0f, 0f) &&
+            LoginFormField.ROLE_PICKER_FILTER !in LoginFormLayout.formFields &&
+            LoginFormLayout.label(LoginFormField.ROLE_PICKER_FILTER) == "FILTER" &&
+            LoginFormField.ROLE_PICKER_FILTER != LoginFormField.GROUP_MEMBERS_FILTER &&
+            LoginFormField.ROLE_PICKER_FILTER != LoginFormField.GROUP_ROLES_FILTER
+    }
+    check("filtered picker roles page the matches, order unchanged") {
+        val roles = (1..20).map {
+            GroupRoleRow(UUID(0L, 2570L + it), if (it % 2 == 0) "Officer $it" else "Greeter $it", "", "", it)
+        }
+        val matched = rolePickerFilter(roles, "officer")
+        matched.size == 10 &&
+            matched.map { it.name } == (2..20 step 2).map { "Officer $it" } &&
+            rolesPageCount(matched) == 2 &&
+            rolesPageRows(matched, 1).map { it.name } == listOf("Officer 20") &&
+            rolesPageRows(matched, 99).map { it.name } == listOf("Officer 20") &&
+            rolePickerFilter(roles, "") == roles &&
+            rolesPageCount(roles) == 3
+    }
+    check("role picker render NO MATCHES differs from empty, match and loading") {
+        fun rendered(query: String, roles: List<GroupRoleRow>, hasList: Boolean) =
+            renderGroupMembersPanelPixels(
+                GroupMembersPanelState(
+                    mode = GroupMembersPanelMode.ROLES,
+                    roles = roles,
+                    rolesForName = "Pyn",
+                    listedCount = 1,
+                    rolesHasList = hasList,
+                    rolesFilterQuery = query,
+                    rolesMatchedCount = roles.size,
+                ),
+                1024, 512,
+            )
+        val role = GroupRoleRow(UUID(0L, 2571L), "Officer", "Captain", "", 12)
+        val plain = rendered("", listOf(role), true)
+        val match = rendered("officer", listOf(role), true)
+        val noMatch = rendered("nowhere", emptyList(), true)
+        val empty = rendered("", emptyList(), true)
+        val loading = rendered("nowhere", emptyList(), false)
+        !match.contentEquals(plain) &&
+            !noMatch.contentEquals(empty) &&
+            !noMatch.contentEquals(match) &&
+            !loading.contentEquals(noMatch)
+    }
+    check("role picker FILTER draws lit under a query on both pickers") {
+        fun rendered(mode: GroupMembersPanelMode, query: String) =
+            renderGroupMembersPanelPixels(
+                GroupMembersPanelState(
+                    mode = mode,
+                    roles = listOf(GroupRoleRow(UUID(0L, 2571L), "Officer", "Captain", "", 12)),
+                    rolesForName = "Pyn",
+                    listedCount = 1,
+                    rolesHasList = true,
+                    rolesFilterQuery = query,
+                    rolesMatchedCount = 1,
+                ),
+                1024, 512,
+            )
+        val filterOffset = ((0.68f * 512).toInt() * 1024 + (0.06f * 1024).toInt()) * 4
+        val assignPlain = rendered(GroupMembersPanelMode.ROLES, "")
+        val assignLit = rendered(GroupMembersPanelMode.ROLES, "officer")
+        val invitePlain = rendered(GroupMembersPanelMode.INVITE_ROLES, "")
+        val inviteLit = rendered(GroupMembersPanelMode.INVITE_ROLES, "officer")
+        !assignLit.copyOfRange(filterOffset, filterOffset + 4)
+            .contentEquals(assignPlain.copyOfRange(filterOffset, filterOffset + 4)) &&
+            !inviteLit.copyOfRange(filterOffset, filterOffset + 4)
+                .contentEquals(invitePlain.copyOfRange(filterOffset, filterOffset + 4))
+    }
+    check("role picker assigned mark renders only on assigned rows under a query") {
+        val roles = listOf(
+            GroupRoleRow(UUID(0L, 2571L), "Officer", "Captain", "", 12),
+            GroupRoleRow(UUID(0L, 2572L), "Greeter", "Welcome", "", 3),
+        )
+        fun rendered(assigned: Set<UUID>) =
+            renderGroupMembersPanelPixels(
+                GroupMembersPanelState(
+                    mode = GroupMembersPanelMode.ROLES,
+                    roles = rolePickerFilter(roles, "in role", assigned),
+                    assignedRoleIds = assigned,
+                    rolesForName = "Pyn",
+                    listedCount = roles.size,
+                    rolesHasList = true,
+                    rolesFilterQuery = "in role",
+                    rolesMatchedCount = rolePickerFilter(roles, "in role", assigned).size,
+                ),
+                1024, 512,
+            )
+        val one = rendered(setOf(roles[0].id))
+        val none = rendered(emptySet())
+        val both = rendered(setOf(roles[0].id, roles[1].id))
+        !one.contentEquals(none) && !both.contentEquals(one) && !both.contentEquals(none)
     }
 
     println()

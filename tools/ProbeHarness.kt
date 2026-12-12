@@ -361,6 +361,8 @@ import app.linkpoint.quest.xr.loginFieldWindow
 import app.linkpoint.quest.xr.LOGIN_STATUS_MAX_LINES
 import app.linkpoint.quest.xr.loginStatusLines
 import app.linkpoint.quest.xr.loginStatusMaxChars
+import app.linkpoint.quest.xr.centredTitleMaxChars
+import app.linkpoint.quest.xr.centredTitleScale
 import app.linkpoint.quest.xr.panelTitleMaxChars
 import app.linkpoint.quest.xr.panelTitleScale
 import app.linkpoint.quest.xr.SAVED_ACCOUNTS_CAP
@@ -54281,6 +54283,107 @@ fun main(args: Array<String>) {
         )
         long.size == 512 * 256 * 4 && !long.contentEquals(clipped) &&
             formCount(long, 512, 0, 0, 512, 24, 235, 240, 245) > 0
+    }
+
+    // --- 320. M6, conversation titles fit whole,
+    // step 266 (docs/M6-CONVERSATION-TITLE-FIT.md).
+    // Survey: steps 263-265 fitted reader, inventory
+    // and group/member-name titles; the conversation
+    // views still titled centred with the peer's /
+    // group's name and clipped nothing — a long name
+    // ran off both panel edges and under PROFILE /
+    // MUTE / LEAVE, drawn after it. Fixed-word and
+    // count titles already fit. Group powers /
+    // script-question pick passed over, Asset
+    // Blacklist waits on Joe. No new state, no
+    // wire/trunk/SEAM. Free spans at 1024x512: chat
+    // 96 (OFFERS end / SAVE start), IM thread 672
+    // (PROFILE start), group session 224 (MUTE
+    // start). Title band y19..47 scale 4, TITLE_TEXT
+    // 235,240,245.
+    check("the chat title fits its span at title type") {
+        centredTitleScale("CHAT", 96, 512) == 4 &&
+            centredTitleMaxChars(96, 4) == 4
+    }
+    check("a long peer name fits the IM thread span whole") {
+        centredTitleScale("n".repeat(35), 672, 512) == 3 &&
+            centredTitleMaxChars(672, 3) >= 35 &&
+            centredTitleScale("Pyn", 672, 512) == 4
+    }
+    check("a long group name fits the session span whole") {
+        centredTitleScale("n".repeat(35), 224, 512) == 1 &&
+            centredTitleMaxChars(224, 1) == 37 &&
+            centredTitleScale("n".repeat(10), 224, 512) == 3 &&
+            centredTitleScale("n".repeat(19), 224, 512) == 1
+    }
+    check("a 63-char group name clips only at the scale-1 floor") {
+        centredTitleScale("n".repeat(63), 224, 512) == 1 &&
+            centredTitleMaxChars(224, 1) < 63
+    }
+    check("short and empty conversation titles stay at title type") {
+        centredTitleScale("", 224, 512) == 4 &&
+            centredTitleScale("Crew", 224, 512) == 4
+    }
+    check("IM thread render draws a long peer tail clear of PROFILE") {
+        val name = "v".repeat(27) + "tailmark"
+        val long = renderChatPanelPixels(
+            ChatPanelState(), 1024, 512, title = name,
+            showImButton = false, showProfileButton = true,
+            saveInBottomGap = true,
+        )
+        val clipped = renderChatPanelPixels(
+            ChatPanelState(), 1024, 512, title = name.take(28),
+            showImButton = false, showProfileButton = true,
+            saveInBottomGap = true,
+        )
+        !long.contentEquals(clipped) &&
+            formCount(long, 1024, 176, 0, 672, 48, 235, 240, 245) > 0 &&
+            formCount(long, 1024, 848, 0, 128, 48, 235, 240, 245) == 0
+    }
+    check("group session render draws a long group tail clear of MUTE") {
+        val name = "v".repeat(27) + "tailmark"
+        val long = renderChatPanelPixels(
+            ChatPanelState(), 1024, 512, title = name,
+            showImButton = false, saveInBottomGap = true,
+            leaveLabel = "LEAVE", muteLabel = "MUTE",
+        )
+        val clipped = renderChatPanelPixels(
+            ChatPanelState(), 1024, 512, title = name.take(9),
+            showImButton = false, saveInBottomGap = true,
+            leaveLabel = "LEAVE", muteLabel = "MUTE",
+        )
+        !long.contentEquals(clipped) &&
+            formCount(long, 1024, 400, 0, 224, 48, 235, 240, 245) > 0 &&
+            formCount(long, 1024, 624, 0, 176, 48, 235, 240, 245) == 0
+    }
+    check("a stepped-down conversation title clears the log area") {
+        val long = renderChatPanelPixels(
+            ChatPanelState(), 1024, 512, title = "v".repeat(35),
+            showImButton = false, saveInBottomGap = true,
+            leaveLabel = "LEAVE", muteLabel = "MUTE",
+        )
+        formCount(long, 1024, 0, 27, 1024, 21, 235, 240, 245) == 0 &&
+            formCount(long, 1024, 400, 0, 224, 27, 235, 240, 245) > 0
+    }
+    check("the short chat title is unchanged at title type") {
+        val exact = renderChatPanelPixels(ChatPanelState(), 1024, 512)
+        formCount(exact, 1024, 0, 34, 1024, 14, 235, 240, 245) > 0
+    }
+    check("group title fits its span at the half panel too") {
+        val name = "v".repeat(27) + "tailmark"
+        val long = renderChatPanelPixels(
+            ChatPanelState(), 512, 256, title = name,
+            showImButton = false, saveInBottomGap = true,
+            leaveLabel = "LEAVE", muteLabel = "MUTE",
+        )
+        val clipped = renderChatPanelPixels(
+            ChatPanelState(), 512, 256, title = name.take(9),
+            showImButton = false, saveInBottomGap = true,
+            leaveLabel = "LEAVE", muteLabel = "MUTE",
+        )
+        long.size == 512 * 256 * 4 && !long.contentEquals(clipped) &&
+            formCount(long, 512, 200, 0, 112, 24, 235, 240, 245) > 0 &&
+            formCount(long, 512, 312, 0, 88, 24, 235, 240, 245) == 0
     }
 
     println()

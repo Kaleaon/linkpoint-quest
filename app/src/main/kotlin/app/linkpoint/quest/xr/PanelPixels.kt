@@ -182,6 +182,45 @@ fun panelTitleScale(title: String, width: Int, height: Int): Int {
     return scale
 }
 
+/**
+ * How many centred-title characters a free span of
+ * [spanPx] pixels holds at [scale] (step 266 —
+ * docs/M6-CONVERSATION-TITLE-FIT.md): the centred
+ * draw's own width math (length * 6 * scale - scale),
+ * shared so the fit never breaks at a different width
+ * than the draw.
+ */
+fun centredTitleMaxChars(spanPx: Int, scale: Int): Int =
+    max(1, (max(0, spanPx) + max(1, scale)) / (6 * max(1, scale)))
+
+/**
+ * The glyph scale a centred panel title draws at so it
+ * fits whole inside the free span between the title
+ * row's buttons (step 266): the panels' title scale,
+ * stepped down one size at a time while the title is
+ * longer than the span holds at that size, never below
+ * 1. The conversation views title themselves with a
+ * person's or group's name, centred — but the title
+ * row's buttons (SAVE / FRIENDS / MUTE on the right,
+ * OFFERS on the left in the chat view) leave a free
+ * span far narrower than the panel, and the centred
+ * draw clipped nothing: a long name ran off both
+ * panel edges and under the buttons drawn after it,
+ * so its middle and tail were lost. There is no free
+ * row under the title to wrap onto (the log starts
+ * there), so the title steps down instead: a short
+ * title draws exactly as before, a long one whole at
+ * the smaller size. A title longer than even scale 1
+ * holds still clips to its prefix at the draw.
+ */
+fun centredTitleScale(title: String, spanPx: Int, height: Int): Int {
+    var scale = pxScale(4, height)
+    while (scale > 1 && title.length > centredTitleMaxChars(spanPx, scale)) {
+        scale--
+    }
+    return scale
+}
+
 internal fun setPixel(pixels: ByteArray, width: Int, x: Int, y: Int, r: Int, g: Int, b: Int) {
     val offset = (y * width + x) * 4
     pixels[offset] = r.toByte()

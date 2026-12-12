@@ -667,7 +667,6 @@ fun renderChatPanelPixels(
     require(width > 0) { "panel pixel width must be positive, was $width" }
     require(height > 0) { "panel pixel height must be positive, was $height" }
     val pixels = ByteArray(width * height * 4)
-    val titleScale = pxScale(4, height)
     val lineScale = pxScale(2, height)
     val valueScale = pxScale(3, height)
     val statusScale = pxScale(2, height)
@@ -675,9 +674,44 @@ fun renderChatPanelPixels(
     // The shared background: gradient + accent border.
     drawPanelBackground(pixels, width, height)
 
-    // Title, centred.
+    // Title, centred — fitted to the free span between
+    // the title row's buttons (step 266 —
+    // docs/M6-CONVERSATION-TITLE-FIT.md): the thread /
+    // session views title with the peer's / group's
+    // name, and the centred draw clipped nothing, so a
+    // long name ran off both edges and under PROFILE /
+    // MUTE / LEAVE, drawn after it. The span is twice
+    // the nearer bound's distance from centre: OFFERS'
+    // end on the left in the chat view, the nearest of
+    // SAVE / FRIENDS-or-MUTE / PROFILE-or-LEAVE on the
+    // right; a short title ("CHAT") draws as before.
+    val titleLeftBound = if (showImButton) {
+        ((ChatPanelLayout.offerButton.x + ChatPanelLayout.offerButton.w) * width).toInt()
+    } else {
+        0
+    }
+    var titleRightBound = width
+    if (showImButton || muteLabel != null) {
+        titleRightBound = minOf(
+            titleRightBound, (ChatPanelLayout.friendButton.x * width).toInt(),
+        )
+    }
+    if (!saveInBottomGap) {
+        titleRightBound = minOf(
+            titleRightBound, (ChatPanelLayout.saveButton.x * width).toInt(),
+        )
+    }
+    if (showProfileButton || leaveLabel != null) {
+        titleRightBound = minOf(
+            titleRightBound, (ChatPanelLayout.imButton.x * width).toInt(),
+        )
+    }
+    val titleSpan = 2 * minOf(width / 2 - titleLeftBound, titleRightBound - width / 2)
+    val fittedTitleScale = centredTitleScale(title, titleSpan, height)
     drawTextCentred(
-        pixels, width, height, title, titleScale,
+        pixels, width, height,
+        title.take(centredTitleMaxChars(titleSpan, fittedTitleScale)),
+        fittedTitleScale,
         width / 2, (0.039f * height).toInt(), TITLE_TEXT,
     )
 

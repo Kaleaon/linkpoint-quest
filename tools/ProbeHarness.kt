@@ -55100,6 +55100,109 @@ fun main(args: Array<String>) {
             formCount(long, 512, 0, 239, 512, 7, 203, 213, 225) > 0
     }
 
+    // --- 327. M6, profile status line fits whole,
+    // step 273 (docs/M6-PROFILE-STATUS-FIT.md).
+    // Survey: steps 263-272 fitted reader/inventory/
+    // group/conversation titles, the group title label
+    // and the inventory + group-titles + group-roles +
+    // group-notices + group-membership statuses; the
+    // profile status line still clipped to its centred
+    // prefix at status type (base scale 2, 85 chars at
+    // 1024 wide). The resident-pay apply line carries
+    // the amount, the peer's name and the typed memo
+    // (up to the 254-char PAY_MEMO cap), so the memo's
+    // tail was the first thing lost; the lure offer
+    // line likewise carries the typed message. The
+    // view's other statuses are fixed strings or carry
+    // only a name. No free row under the status to
+    // wrap onto. Group powers/script-question pick
+    // passed over, Asset Blacklist waits on Joe. No
+    // new state, no wire/trunk/SEAM. Status y 478 at
+    // 1024x512, STATUS_TEXT 203,213,225, STATUS_ERROR
+    // 248,113,113.
+    check("a short profile status stays at status type") {
+        centredTextScale("NOT CONNECTED", 1024, 512, 2) == 2 &&
+            centredTextScale("", 1024, 512, 2) == 2 &&
+            centredTitleMaxChars(1024, 2) == 85
+    }
+    check("the profile status steps down at the panel boundaries") {
+        centredTextScale("n".repeat(85), 1024, 512, 2) == 2 &&
+            centredTextScale("n".repeat(86), 1024, 512, 2) == 1 &&
+            centredTitleMaxChars(1024, 1) == 170
+    }
+    check("a 158-char pay-apply status fits whole at scale 1") {
+        val status = "PAY L\$ 50 TO PYN - " + "n".repeat(139)
+        status.length == 158 &&
+            centredTextScale(status, 1024, 512, 2) == 1 &&
+            status.length <= centredTitleMaxChars(1024, 1)
+    }
+    check("a max-memo pay-apply status clips only at the scale-1 floor") {
+        val status = "PAY L\$ 50 TO PYN - " + "n".repeat(254)
+        status.length == 273 &&
+            centredTextScale(status, 1024, 512, 2) == 1 &&
+            centredTitleMaxChars(1024, 1) == 170
+    }
+    check("profile render draws a long status tail, centred in its line") {
+        val status = "PAY L\$ 50 TO PYN - " + "V".repeat(139)
+        val long = renderProfilePanelPixels(
+            ProfilePanelState(status = status), 1024, 512,
+        )
+        val clipped = renderProfilePanelPixels(
+            ProfilePanelState(status = status.take(85)), 1024, 512,
+        )
+        !long.contentEquals(clipped) &&
+            formCount(long, 1024, 0, 481, 1024, 7, 203, 213, 225) > 0 &&
+            formCount(long, 1024, 0, 478, 1024, 3, 203, 213, 225) == 0 &&
+            formCount(long, 1024, 0, 488, 1024, 4, 203, 213, 225) == 0
+    }
+    check("a stepped-down profile status stays centred on the panel") {
+        val status = "PAY L\$ 50 TO PYN - " + "V".repeat(139)
+        val long = renderProfilePanelPixels(
+            ProfilePanelState(status = status), 1024, 512,
+        )
+        formCount(long, 1024, 0, 481, 20, 7, 203, 213, 225) == 0 &&
+            formCount(long, 1024, 1004, 481, 20, 7, 203, 213, 225) == 0 &&
+            formCount(long, 1024, 980, 481, 24, 7, 203, 213, 225) > 0
+    }
+    check("the short profile status is unchanged at status type") {
+        val exact = renderProfilePanelPixels(
+            ProfilePanelState(status = "NOT CONNECTED"), 1024, 512,
+        )
+        formCount(exact, 1024, 0, 478, 1024, 14, 203, 213, 225) > 0 &&
+            formCount(exact, 1024, 0, 478, 1024, 2, 203, 213, 225) > 0
+    }
+    check("a long profile error status still draws red") {
+        val status = "PAY L\$ 50 TO PYN - " + "V".repeat(139)
+        val error = renderProfilePanelPixels(
+            ProfilePanelState(status = status, statusError = true),
+            1024, 512,
+        )
+        formCount(error, 1024, 0, 481, 1024, 7, 248, 113, 113) > 0 &&
+            formCount(error, 1024, 0, 478, 1024, 14, 203, 213, 225) == 0
+    }
+    check("no profile status draws no status line") {
+        val none = renderProfilePanelPixels(
+            ProfilePanelState(), 1024, 512,
+        )
+        formCount(none, 1024, 0, 478, 1024, 14, 203, 213, 225) == 0 &&
+            formCount(none, 1024, 0, 478, 1024, 14, 248, 113, 113) == 0
+    }
+    check("profile status clips only at the scale-1 floor at the half panel") {
+        val status = "PAY L\$ 50 TO PYN - " + "V".repeat(139)
+        val long = renderProfilePanelPixels(
+            ProfilePanelState(status = status), 512, 256,
+        )
+        val floor = renderProfilePanelPixels(
+            ProfilePanelState(status = status.take(85)), 512, 256,
+        )
+        val shorter = renderProfilePanelPixels(
+            ProfilePanelState(status = status.take(84)), 512, 256,
+        )
+        long.size == 512 * 256 * 4 && long.contentEquals(floor) &&
+            !long.contentEquals(shorter) &&
+            formCount(long, 512, 0, 239, 512, 7, 203, 213, 225) > 0
+    }
+
     println()
     if (failed > 0) {
         println("Failures:")

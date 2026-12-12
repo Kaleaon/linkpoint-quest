@@ -426,7 +426,10 @@ fun renderGroupNoticeSendPanelPixels(
     // teal while the draft can send, dimmed while the subject
     // or the body is blank; BACK is teal.
     val sendable = state.subject.isNotBlank() && state.body.isNotBlank()
-    fun drawAnswerButton(rect: PanelRect, label: String, dimmed: Boolean) {
+    fun drawAnswerButton(
+        rect: PanelRect, label: String, dimmed: Boolean,
+        fitLabel: Boolean = false,
+    ) {
         val (ax, ay, aw, ah) = intArrayOf(
             (rect.x * width).toInt(),
             (rect.y * height).toInt(),
@@ -443,8 +446,22 @@ fun renderGroupNoticeSendPanelPixels(
         if (hovered) {
             drawRectOutline(pixels, width, height, ax, ay, aw, ah, pxScale(2, height), HOVER_OUTLINE)
         }
-        val labelY = ay + (ah - 7 * valueScale) / 2
-        drawTextCentred(pixels, width, height, label, valueScale, ax + aw / 2, labelY, BUTTON_TEXT)
+        // A fitted label (step 277) steps down from value
+        // type until it fits the button whole, capped at
+        // that scale's span, vertically centred in the
+        // button; a short label draws exactly as before.
+        val labelScale = if (fitLabel) {
+            centredTextScale(label, aw, height, 3)
+        } else {
+            valueScale
+        }
+        val shownLabel = if (fitLabel) {
+            label.take(centredTitleMaxChars(aw, labelScale))
+        } else {
+            label
+        }
+        val labelY = ay + (ah - 7 * labelScale) / 2
+        drawTextCentred(pixels, width, height, shownLabel, labelScale, ax + aw / 2, labelY, BUTTON_TEXT)
     }
     drawAnswerButton(GroupNoticeSendLayout.sendButton, "SEND", !sendable)
     drawAnswerButton(GroupNoticeSendLayout.backButton, "BACK", false)
@@ -452,20 +469,22 @@ fun renderGroupNoticeSendPanelPixels(
     // The ATTACH band — the free band under the answer row.
     // No attachment: one full-width "ATTACH ITEM". With one:
     // "ATTACHED: <name>" on the left two-thirds (tap to
-    // change it) and "CLEAR" on the right third — the name
-    // clips to the button, never off the panel.
+    // change it) and "CLEAR" on the right third. The label
+    // fits whole (step 277): the picked item's name is
+    // grid-supplied and uncapped here, and the button holds
+    // only 34 chars at value type at the default panel, so
+    // any name past 24 chars used to lose its tail to the
+    // centred-prefix clip; now it steps down (a 63-char
+    // name's 73-char label fits at scale 1, which holds
+    // 102 in the button) and clips only at that floor.
     if (state.attachmentName == null) {
         drawAnswerButton(GroupNoticeSendLayout.attachButton, "ATTACH ITEM", false)
     } else {
-        val (_, _, aw, _) = intArrayOf(
-            (GroupNoticeSendLayout.attachButtonAttached.x * width).toInt(),
-            (GroupNoticeSendLayout.attachButtonAttached.y * height).toInt(),
-            (GroupNoticeSendLayout.attachButtonAttached.w * width).toInt(),
-            (GroupNoticeSendLayout.attachButtonAttached.h * height).toInt(),
+        val label = "ATTACHED: ${state.attachmentName}".uppercase()
+        drawAnswerButton(
+            GroupNoticeSendLayout.attachButtonAttached, label, false,
+            fitLabel = true,
         )
-        val maxAttachChars = max(1, aw / (6 * valueScale))
-        val label = "ATTACHED: ${state.attachmentName}".uppercase().take(maxAttachChars)
-        drawAnswerButton(GroupNoticeSendLayout.attachButtonAttached, label, false)
         drawAnswerButton(GroupNoticeSendLayout.clearAttachButton, "CLEAR", false)
     }
 

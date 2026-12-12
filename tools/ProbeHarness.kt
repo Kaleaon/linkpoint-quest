@@ -55531,6 +55531,102 @@ fun main(args: Array<String>) {
         status.length <= 85 &&
             centredTextScale(status.uppercase(), 1024, 512, 2) == 2
     }
+    // --- 331. M6, notice-send ATTACHED label fits whole,
+    // step 277 (docs/M6-NOTICE-ATTACHED-LABEL-FIT.md).
+    // Survey: steps 263-276 fitted titles + statuses;
+    // remaining status producers carry only fixed words,
+    // 63-capped filters (81 with the FILTER frame) or
+    // names inside 85, so they stay exact. The notice
+    // composer's ATTACHED button label still clipped at
+    // 34 chars (616 px button at value type 3), so the
+    // grid-supplied, uncapped picked item name lost its
+    // tail past 24 chars. Group powers/script-question
+    // pick passed over, Asset Blacklist waits on Joe.
+    // No new state, no wire/trunk/SEAM. Attach button
+    // x 48 y 384 w 616 h 52 at 1024x512, CLEAR x 688,
+    // BUTTON_TEXT 13,17,23.
+    check("notice-send draws a long ATTACHED label tail, centred in its button") {
+        val long = renderGroupNoticeSendPanelPixels(
+            GroupNoticeSendPanelState(attachmentName = "V".repeat(63)), 1024, 512,
+        )
+        val clipped = renderGroupNoticeSendPanelPixels(
+            GroupNoticeSendPanelState(attachmentName = "V".repeat(24)), 1024, 512,
+        )
+        !long.contentEquals(clipped) &&
+            formCount(long, 1024, 48, 406, 616, 7, 13, 17, 23) > 0 &&
+            formCount(long, 1024, 48, 399, 616, 7, 13, 17, 23) == 0 &&
+            formCount(long, 1024, 48, 413, 616, 7, 13, 17, 23) == 0
+    }
+    check("a stepped-down ATTACHED label stays centred in its button") {
+        val long = renderGroupNoticeSendPanelPixels(
+            GroupNoticeSendPanelState(attachmentName = "V".repeat(63)), 1024, 512,
+        )
+        formCount(long, 1024, 48, 406, 80, 7, 13, 17, 23) == 0 &&
+            formCount(long, 1024, 584, 406, 80, 7, 13, 17, 23) == 0 &&
+            formCount(long, 1024, 540, 406, 36, 7, 13, 17, 23) > 0
+    }
+    check("the short ATTACHED label is unchanged at value type") {
+        val exact = renderGroupNoticeSendPanelPixels(
+            GroupNoticeSendPanelState(attachmentName = "Box"), 1024, 512,
+        )
+        formCount(exact, 1024, 48, 399, 616, 21, 13, 17, 23) > 0 &&
+            formCount(exact, 1024, 48, 399, 616, 3, 13, 17, 23) > 0
+    }
+    check("no attachment still draws the full-width ATTACH ITEM band") {
+        val none = renderGroupNoticeSendPanelPixels(
+            GroupNoticeSendPanelState(), 1024, 512,
+        )
+        formCount(none, 1024, 48, 399, 928, 21, 13, 17, 23) > 0 &&
+            formCount(none, 1024, 688, 406, 288, 7, 13, 17, 23) == 0
+    }
+    check("CLEAR still draws beside a long ATTACHED label") {
+        val long = renderGroupNoticeSendPanelPixels(
+            GroupNoticeSendPanelState(attachmentName = "V".repeat(63)), 1024, 512,
+        )
+        formCount(long, 1024, 688, 399, 288, 21, 13, 17, 23) > 0 &&
+            formCount(long, 1024, 664, 406, 24, 7, 13, 17, 23) == 0
+    }
+    check("a hovered long ATTACHED label still fits whole") {
+        val hovered = renderGroupNoticeSendPanelPixels(
+            GroupNoticeSendPanelState(
+                attachmentName = "V".repeat(63),
+                hover = LoginFormHover(0.3f, 0.8f),
+            ), 1024, 512,
+        )
+        formCount(hovered, 1024, 48, 406, 616, 7, 13, 17, 23) > 0 &&
+            formCount(hovered, 1024, 540, 406, 36, 7, 13, 17, 23) > 0
+    }
+    check("a blank attachment name stays at value type") {
+        val blank = renderGroupNoticeSendPanelPixels(
+            GroupNoticeSendPanelState(attachmentName = ""), 1024, 512,
+        )
+        formCount(blank, 1024, 48, 399, 616, 21, 13, 17, 23) > 0 &&
+            formCount(blank, 1024, 48, 399, 616, 3, 13, 17, 23) > 0
+    }
+    check("ATTACHED label clips only at the scale-1 floor at the half panel") {
+        val long = renderGroupNoticeSendPanelPixels(
+            GroupNoticeSendPanelState(attachmentName = "V".repeat(63)), 512, 256,
+        )
+        val floor = renderGroupNoticeSendPanelPixels(
+            GroupNoticeSendPanelState(attachmentName = "V".repeat(41)), 512, 256,
+        )
+        val shorter = renderGroupNoticeSendPanelPixels(
+            GroupNoticeSendPanelState(attachmentName = "V".repeat(40)), 512, 256,
+        )
+        long.size == 512 * 256 * 4 && long.contentEquals(floor) &&
+            !long.contentEquals(shorter) &&
+            formCount(long, 512, 24, 201, 308, 7, 13, 17, 23) > 0
+    }
+    check("a 63-char attachment name fits whole at scale 1") {
+        val label = "ATTACHED: " + "V".repeat(63)
+        label.length == 73 &&
+            centredTextScale(label, 616, 512, 3) == 1 &&
+            centredTitleMaxChars(616, 1) >= label.length
+    }
+    check("a 24-char attachment name stays at value type, 25 steps down") {
+        centredTextScale("ATTACHED: " + "V".repeat(24), 616, 512, 3) == 3 &&
+            centredTextScale("ATTACHED: " + "V".repeat(25), 616, 512, 3) == 2
+    }
 
     println()
     if (failed > 0) {

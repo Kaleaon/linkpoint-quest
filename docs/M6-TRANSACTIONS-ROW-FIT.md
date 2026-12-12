@@ -1,7 +1,7 @@
 # M6 step 280 — transactions row fits whole
 
-Landed Dec 12, 2026. Remote: (filled in by the docs
-follow-up commit).
+Landed Dec 12, 2026. Remote: ea72e927 (step), docs
+follow-up below.
 
 ## Why this step
 

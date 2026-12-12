@@ -319,7 +319,9 @@ fun renderAreaSearchFormPixels(
  * footer. One row per hit — the name first (that is what
  * the wearer searched for), then kind + local id +
  * distance — bright, a hidden hit dim (M6 step 171), every
- * hit carrying a full id. An
+ * hit carrying a full id. A long result row fits
+ * whole at a stepped-down scale (step 284), clipping
+ * only at the scale-1 floor. An
  * empty list reads "SEARCHING..." while the properties are
  * still in flight and "NO OBJECTS FOUND" once the search
  * ran and nothing matched (the people search's empty
@@ -367,7 +369,6 @@ fun renderAreaSearchResultsPixels(
         (ImPanelLayout.threadArea.h * height).toInt(),
     )
     val linePitch = pxScale(14, height) * 2
-    val maxChars = max(1, lw / (6 * lineScale))
     if (state.rows.isEmpty()) {
         drawText(
             pixels, width, height,
@@ -386,7 +387,6 @@ fun renderAreaSearchResultsPixels(
         )
     } else {
         state.rows.take(OBJECTS_LIST_ROWS).forEachIndexed { i, hit ->
-            val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
             val rowRect = PanelRect(
                 ImPanelLayout.threadArea.x,
                 ImPanelLayout.threadArea.y + i * (ImPanelLayout.threadArea.h / OBJECTS_LIST_ROWS),
@@ -403,9 +403,30 @@ fun renderAreaSearchResultsPixels(
                 )
                 drawRectOutline(pixels, width, height, rx, ry, rw, rh, pxScale(2, height), HOVER_OUTLINE)
             }
+            // A long result row fits whole (step 284):
+            // the list holds only 77 chars at line
+            // type at the default panel, while a
+            // quoted 60-char object name + " - Prim
+            // #1234 - 12 m" runs to 82 and the hidden
+            // form to 91, so the distance and the
+            // HIDDEN mark clipped off the end; an
+            // unnamed hit's quoted 60-char hover text
+            // clips the same tail. Names and hover
+            // text are the grid's own uncapped text.
+            // The row steps down via centredTextScale
+            // from base type 2, capped at that
+            // scale's span, vertically centred in its
+            // pitch; a row of 77 or fewer draws
+            // exactly as before, and a longer row
+            // clips only at the scale-1 floor (154
+            // held).
+            val line = areaSearchRowText(hit)
+            val rowScale = centredTextScale(line, lw, height, 2)
+            val y = ly + i * linePitch + (linePitch - 7 * rowScale) / 2
             drawText(
-                pixels, width, height, areaSearchRowText(hit).take(maxChars),
-                lineScale, lx, y, if (hit.hidden) LABEL_TEXT else VALUE_TEXT,
+                pixels, width, height,
+                line.take(centredTitleMaxChars(lw, rowScale)),
+                rowScale, lx, y, if (hit.hidden) LABEL_TEXT else VALUE_TEXT,
             )
         }
     }

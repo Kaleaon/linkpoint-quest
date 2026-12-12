@@ -55652,6 +55652,10 @@ fun main(args: Array<String>) {
     // 283 (docs/M6-GROUP-MEMBERS-ROW-FIT.md) — in
     // tools/ProbeHarnessGroupMembersRow.kt, like 332.
     groupMembersRowFitChecks()
+    // --- 338. M6, area-search rows fit whole, step
+    // 284 (docs/M6-AREA-SEARCH-ROW-FIT.md) — in
+    // tools/ProbeHarnessAreaSearchRow.kt, like 332.
+    areaSearchRowFitChecks()
 
     println()
     if (failed > 0) {

@@ -54730,6 +54730,128 @@ fun main(args: Array<String>) {
             formCount(long, 512, 0, 239, 512, 7, 203, 213, 225) > 0
     }
 
+    // --- 324. M6, group-roles status line fits whole,
+    // step 270 (docs/M6-GROUP-ROLES-STATUS-FIT.md).
+    // Survey: steps 263-269 fitted reader/inventory/
+    // group/conversation titles, the group title label
+    // and the inventory + group-titles statuses; the
+    // group-roles status line still clipped to its
+    // centred prefix at status type (base scale 2, 85
+    // chars at 1024 wide). The delete confirm and the
+    // rename / create / delete confirmations carry the
+    // role's name, up to 254 bytes, so the name's tail
+    // was the first thing lost. The view's other
+    // statuses are fixed or the capped filter line,
+    // inside the 85 held. No free row under the status
+    // to wrap onto. Group powers/script-question pick
+    // passed over, Asset Blacklist waits on Joe. No new
+    // state, no wire/trunk/SEAM. Status y 478 at
+    // 1024x512, STATUS_TEXT 203,213,225, STATUS_ERROR
+    // 248,113,113.
+    check("a short roles status stays at status type") {
+        centredTextScale("NOT CONNECTED", 1024, 512, 2) == 2 &&
+            centredTextScale("", 1024, 512, 2) == 2 &&
+            centredTitleMaxChars(1024, 2) == 85
+    }
+    check("the roles status steps down at the panel boundaries") {
+        centredTextScale("n".repeat(85), 1024, 512, 2) == 2 &&
+            centredTextScale("n".repeat(86), 1024, 512, 2) == 1 &&
+            centredTitleMaxChars(1024, 1) == 170
+    }
+    check("a 158-char delete-confirm status fits whole at scale 1") {
+        val status = "TAP DELETE AGAIN TO DELETE " + "n".repeat(131)
+        status.length == 158 &&
+            centredTextScale(status, 1024, 512, 2) == 1 &&
+            status.length <= centredTitleMaxChars(1024, 1)
+    }
+    check("a max-length role status clips only at the scale-1 floor") {
+        val status = "TAP DELETE AGAIN TO DELETE " + "n".repeat(254)
+        status.length == 281 &&
+            centredTextScale(status, 1024, 512, 2) == 1 &&
+            centredTitleMaxChars(1024, 1) == 170
+    }
+    check("roles render draws a long status tail, centred in its line") {
+        val status = "TAP DELETE AGAIN TO DELETE " + "V".repeat(131)
+        val long = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(
+                mode = GroupRolesPanelMode.LIST, hasList = true, status = status,
+            ), 1024, 512,
+        )
+        val clipped = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(
+                mode = GroupRolesPanelMode.LIST, hasList = true,
+                status = status.take(85),
+            ), 1024, 512,
+        )
+        !long.contentEquals(clipped) &&
+            formCount(long, 1024, 0, 481, 1024, 7, 203, 213, 225) > 0 &&
+            formCount(long, 1024, 0, 478, 1024, 3, 203, 213, 225) == 0 &&
+            formCount(long, 1024, 0, 488, 1024, 4, 203, 213, 225) == 0
+    }
+    check("a stepped-down roles status stays centred on the panel") {
+        val status = "TAP DELETE AGAIN TO DELETE " + "V".repeat(131)
+        val long = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(
+                mode = GroupRolesPanelMode.LIST, hasList = true, status = status,
+            ), 1024, 512,
+        )
+        formCount(long, 1024, 0, 481, 20, 7, 203, 213, 225) == 0 &&
+            formCount(long, 1024, 1004, 481, 20, 7, 203, 213, 225) == 0 &&
+            formCount(long, 1024, 980, 481, 24, 7, 203, 213, 225) > 0
+    }
+    check("the short roles status is unchanged at status type") {
+        val exact = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(
+                mode = GroupRolesPanelMode.LIST, hasList = true,
+                status = "NOT CONNECTED",
+            ), 1024, 512,
+        )
+        formCount(exact, 1024, 0, 478, 1024, 14, 203, 213, 225) > 0 &&
+            formCount(exact, 1024, 0, 478, 1024, 2, 203, 213, 225) > 0
+    }
+    check("a long roles error status still draws red") {
+        val status = "TAP DELETE AGAIN TO DELETE " + "V".repeat(131)
+        val error = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(
+                mode = GroupRolesPanelMode.LIST, hasList = true,
+                status = status, statusError = true,
+            ), 1024, 512,
+        )
+        formCount(error, 1024, 0, 481, 1024, 7, 248, 113, 113) > 0 &&
+            formCount(error, 1024, 0, 478, 1024, 14, 203, 213, 225) == 0
+    }
+    check("no roles status draws no status line") {
+        val none = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(mode = GroupRolesPanelMode.LIST, hasList = true),
+            1024, 512,
+        )
+        formCount(none, 1024, 0, 478, 1024, 14, 203, 213, 225) == 0 &&
+            formCount(none, 1024, 0, 478, 1024, 14, 248, 113, 113) == 0
+    }
+    check("roles status clips only at the scale-1 floor at the half panel") {
+        val status = "TAP DELETE AGAIN TO DELETE " + "V".repeat(131)
+        val long = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(
+                mode = GroupRolesPanelMode.LIST, hasList = true, status = status,
+            ), 512, 256,
+        )
+        val floor = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(
+                mode = GroupRolesPanelMode.LIST, hasList = true,
+                status = status.take(85),
+            ), 512, 256,
+        )
+        val shorter = renderGroupRolesPanelPixels(
+            GroupRolesPanelState(
+                mode = GroupRolesPanelMode.LIST, hasList = true,
+                status = status.take(84),
+            ), 512, 256,
+        )
+        long.size == 512 * 256 * 4 && long.contentEquals(floor) &&
+            !long.contentEquals(shorter) &&
+            formCount(long, 512, 0, 239, 512, 7, 203, 213, 225) > 0
+    }
+
     println()
     if (failed > 0) {
         println("Failures:")

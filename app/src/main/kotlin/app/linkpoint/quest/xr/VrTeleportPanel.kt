@@ -283,8 +283,9 @@ data class TeleportPanelState(
  * programming error throws); any size works — the layout is
  * fractional, the font scales with the height. A value longer
  * than its box windows to the cursor (the window follows the
- * caret so it stays visible); a status longer than the panel
- * clips to its centred prefix. The font has no lowercase, so
+ * caret so it stays visible); a long status steps down a
+ * size to fit whole (step 274), clipping only at the scale-1 floor.
+ * The font has no lowercase, so
  * values render uppercased — the form still holds the true
  * case, and the region lookup matches case-insensitively.
  */
@@ -424,12 +425,31 @@ fun renderTeleportPanelPixels(
     )
 
     // The status line, centred at the bottom — red when it is an error.
+    // A long status steps down a size so it fits whole
+    // (step 274): the grid's TeleportProgress message and
+    // the TeleportFailed reason ride this line unbounded,
+    // and the landmark send line carries a 63-char label
+    // plus the fresh-login warning (108 chars), far past
+    // the 85 chars status type holds at the default
+    // panel, so clipping to the centred prefix lost the
+    // tail — exactly what a failure reason exists to
+    // show. There is no free row under the status to
+    // wrap onto, so the smaller glyphs centre
+    // vertically in the old line height; a short status
+    // draws exactly as before. A status longer than
+    // even scale 1 holds (170 at the default panel)
+    // still clips to its prefix at the draw. The same
+    // status also draws on the landmark / place-search /
+    // event-search sub-views, which still clip (the
+    // inventory view already fits, step 268).
     if (state.status.isNotEmpty()) {
-        val maxStatusChars = max(1, width / (6 * statusScale))
-        val shown = state.status.uppercase().take(maxStatusChars)
+        val status = state.status.uppercase()
+        val fittedScale = centredTextScale(status, width, height, 2)
+        val shown = status.take(centredTitleMaxChars(width, fittedScale))
         drawTextCentred(
-            pixels, width, height, shown, statusScale,
-            width / 2, (0.935f * height).toInt(),
+            pixels, width, height, shown, fittedScale,
+            width / 2,
+            (0.935f * height).toInt() + (7 * statusScale - 7 * fittedScale) / 2,
             if (state.statusError) STATUS_ERROR else STATUS_TEXT,
         )
     }

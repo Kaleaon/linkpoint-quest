@@ -1,7 +1,7 @@
 # M6 step 278 — inventory row fits whole
 
-Landed Dec 12, 2026. Remote: (filled in by the docs
-follow-up commit).
+Landed Dec 12, 2026. Remote:
+cd07967c78ab336b99631924b8b02283159894bf.
 
 ## Why this step
 
@@ -56,8 +56,10 @@ beside ProbeHarness.kt by verify.sh: the harness
 file class hit the JVM class-size limit ("Class
 too large: ProbeHarnessKt") with this section in
 it, so new sections go in sibling files. Fixed
-verify.sh exit 0 "M2 verify OK", warnings
-pre-existing.
+verify.sh exit 0 "M2 verify OK" (third run: the
+first two died at harness compile on that class
+limit, before any check ran; third clean),
+warnings pre-existing.
 
 Everything UNVERIFIED-ON-DEVICE until a real Quest
 runs it. Still owed: first run on Quest; Asset

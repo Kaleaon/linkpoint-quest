@@ -1,7 +1,7 @@
 # M6 step 288 — IM thread rows fit whole
 
-Landed Dec 12, 2026. Remote: (step), docs follow-up
-on top.
+Landed Dec 12, 2026. Remote: acedb55c
+(step), docs follow-up on top.
 
 ## Why this step
 

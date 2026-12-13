@@ -206,4 +206,5 @@ internal fun rowFitSectionChecks() {
     groupSearchNoticeSendStatusRowFitChecks()
     savedAccountsTeleportHistoryStatusRowFitChecks()
     membershipNoticeDetailRowFitChecks()
+    objectInspectDetailRowFitChecks()
 }

@@ -796,8 +796,8 @@ object ObjectInspectPanelLayout {
  * "COULD NOT LOAD", so an empty inspector never reads as a
  * broken panel. A loaded entry draws NAME / DESCRIPTION /
  * OWNER / GROUP / PERMS / SALE / EVERYONE / NEXT OWNER / GROUP
- * PERMS / BASE PERMS — one line each, a field longer than the rows' area clipping to
- * its prefix, the DESCRIPTION wrapped whole, paged
+ * PERMS / BASE PERMS — one line each, NAME / OWNER / GROUP
+ * stepping down to fit whole (step 328), the DESCRIPTION wrapped whole, paged
  * two lines at a time and filtered (step 250). A status longer than the panel clips to its
  * centred prefix. A cached entry wins over loading and
  * failed (M6 step 84): while a refresh is in flight, or
@@ -867,12 +867,39 @@ fun renderObjectInspectPanelPixels(
                 ObjectInspectPanelLayout.groupPermsRow to inspectGroupLine(entry),
                 ObjectInspectPanelLayout.basePermsRow to inspectBaseLine(entry),
             )
-            fieldLines.forEach { (row, line) ->
+            fieldLines.forEachIndexed { i, (row, line) ->
+                // NAME / OWNER / GROUP fit whole (step
+                // 328): the rows' area holds only 77 chars
+                // at line type at the default panel, while
+                // the object, owner and group names are
+                // grid-supplied and uncapped, so their
+                // tails clipped on the very detail the
+                // wearer opened to read them. Those lines
+                // step down via centredTextScale from base
+                // type 2, capped at that scale's span,
+                // vertically centred in the pitch; a line
+                // of 77 or fewer draws exactly as before,
+                // and a longer line clips only at the
+                // scale-1 floor (154 held), as the
+                // membership detail's NAME line does (step
+                // 327). PERMS / SALE / EVERYONE / NEXT
+                // OWNER / GROUP PERMS / BASE PERMS keep
+                // line type — all short fixed lines.
+                val scale = if (i <= 2) {
+                    centredTextScale(line, lw, height, 2)
+                } else {
+                    lineScale
+                }
+                val shown = if (i <= 2) {
+                    line.take(centredTitleMaxChars(lw, scale))
+                } else {
+                    line.take(maxChars)
+                }
                 val y = (row.y * height).toInt() +
-                    (linePitch - 7 * lineScale) / 2
+                    (linePitch - 7 * scale) / 2
                 drawText(
-                    pixels, width, height, line.take(maxChars),
-                    lineScale, lx, y, VALUE_TEXT,
+                    pixels, width, height, shown,
+                    scale, lx, y, VALUE_TEXT,
                 )
             }
             // DESCRIPTION — the label row, then the wrapped lines

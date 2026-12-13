@@ -55660,6 +55660,10 @@ fun main(args: Array<String>) {
     // 285 (docs/M6-TASK-CONTENTS-ROW-FIT.md) — in
     // tools/ProbeHarnessTaskContentsRow.kt, like 332.
     taskContentsRowFitChecks()
+    // --- 340. M6, offer rows fit whole, step 286
+    // (docs/M6-OFFER-ROW-FIT.md) — in
+    // tools/ProbeHarnessOfferRow.kt, like 332.
+    offerRowFitChecks()
 
     println()
     if (failed > 0) {

@@ -568,9 +568,9 @@ object OfferDetailLayout {
  * DECLINE side by side and BACK under them; the answer
  * buttons draw teal while the offer is unanswered and dimmed
  * once it is answered, so a answered offer never reads as
- * answerable. A row longer than the offer area clips to its
- * prefix; a status longer than the panel clips to its centred
- * prefix.
+ * answerable. A long row fits whole at a stepped-down scale
+ * (step 286), clipping only at the scale-1 floor; a status
+ * longer than the panel clips to its centred prefix.
  */
 fun renderOfferPanelPixels(
     state: OfferPanelState,
@@ -788,10 +788,8 @@ fun renderOfferPanelPixels(
                 lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
             )
         } else {
-            val maxChars = max(1, lw / (6 * lineScale))
             val shown = state.offers.take(OFFER_PANEL_VISIBLE_OFFERS)
             shown.forEachIndexed { i, offer ->
-                val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
                 val row = buildString {
                     append(offer.describe())
                     when (offer.answer) {
@@ -800,12 +798,30 @@ fun renderOfferPanelPixels(
                         OfferAnswerState.PENDING -> {}
                     }
                 }
+                // A long offer row fits whole (step 286):
+                // the list holds only 77 chars at line type
+                // at the default panel, while a 20-char
+                // sender + ": " + a 50-char item name +
+                // " (ACCEPTED)" runs to 83 and a 70-char
+                // item name alone past a short sender to
+                // 75, so the item tail and the ACCEPTED /
+                // DECLINED mark clipped off the end. Item
+                // names are the grid's own uncapped text.
+                // The row steps down via centredTextScale
+                // from base type 2, capped at that scale's
+                // span, vertically centred in its pitch; a
+                // row of 77 or fewer draws exactly as
+                // before, and a longer row clips only at
+                // the scale-1 floor (154 held).
+                val rowScale = centredTextScale(row, lw, height, 2)
+                val y = ly + i * linePitch + (linePitch - 7 * rowScale) / 2
                 // Unanswered rows draw bright, answered rows dim
                 // — the eye finds the unanswered first, and an
                 // answered row never shouts.
                 drawText(
-                    pixels, width, height, row.take(maxChars),
-                    lineScale, lx, y,
+                    pixels, width, height,
+                    row.take(centredTitleMaxChars(lw, rowScale)),
+                    rowScale, lx, y,
                     if (offer.isAnswered) LABEL_TEXT else VALUE_TEXT,
                 )
             }

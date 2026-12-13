@@ -209,13 +209,25 @@ fun renderPeopleSearchPanelPixels(
             lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
         )
     } else {
-        val maxChars = max(1, lw / (6 * lineScale))
         val shown = state.rows.take(PEOPLE_SEARCH_PANEL_VISIBLE_ROWS)
         shown.forEachIndexed { i, row ->
-            val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
             val text = peopleSearchRowText(
                 row.displayName, row.online, row.isFriend,
             )
+            // A long people-search row fits whole (step
+            // 295): the list holds only 77 chars at line
+            // type at the default panel, while a 70-char
+            // name + " (offline)" + " (FRIEND)" runs to
+            // 89, so the name tail and the marks clipped
+            // off the end. The name is the grid's own
+            // uncapped text. The row steps down via
+            // centredTextScale from base type 2, capped
+            // at that scale's span, vertically centred in
+            // its pitch; a row of 77 or fewer draws
+            // exactly as before, and a longer row clips
+            // only at the scale-1 floor (154 held).
+            val rowScale = centredTextScale(text, lw, height, 2)
+            val y = ly + i * linePitch + (linePitch - 7 * rowScale) / 2
             // An online row draws bright, an offline row dim:
             // the eye finds the reachable first, and the text
             // names the state either way. A friend row draws
@@ -223,8 +235,9 @@ fun renderPeopleSearchPanelPixels(
             // inert, it opens the profile like any row.
             val colour = if (row.online) VALUE_TEXT else LABEL_TEXT
             drawText(
-                pixels, width, height, text.take(maxChars),
-                lineScale, lx, y, colour,
+                pixels, width, height,
+                text.take(centredTitleMaxChars(lw, rowScale)),
+                rowScale, lx, y, colour,
             )
         }
     }

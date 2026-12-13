@@ -173,4 +173,5 @@ internal fun rowFitSectionChecks() {
     eventSearchRowFitChecks()
     groupSearchRowFitChecks()
     placeSearchRowFitChecks()
+    peopleSearchRowFitChecks()
 }

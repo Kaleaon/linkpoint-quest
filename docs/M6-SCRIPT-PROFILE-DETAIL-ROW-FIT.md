@@ -1,7 +1,7 @@
 # M6 step 309 — script-dialog / script-question FROM and profile URL lines fit whole
 
-Landed Dec 13, 2026. Remote: (filled in by the
-follow-up docs commit).
+Landed Dec 13, 2026. Remote:
+95e675f95429e8cad79f4db80eafa96e6cf4f563.
 
 ## Why this step
 

@@ -78,8 +78,8 @@ pre-existing.
 
 Everything UNVERIFIED-ON-DEVICE until a real Quest
 runs it. Still owed: first run on Quest; Asset
-Blacklist only if Joe wants. Next: next M6 piece
-next run's call, survey first — script-dialog and
-script-question FROM lines and the profile URL
-line still clip the same way; group powers /
-script-question pick stay passed over.
+Blacklist only if Joe wants. Next: script-dialog /
+script-question FROM and profile URL lines fit
+whole, step 309
+(docs/M6-SCRIPT-PROFILE-DETAIL-ROW-FIT.md); group
+powers / script-question pick stay passed over.

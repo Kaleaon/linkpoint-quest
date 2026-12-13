@@ -196,7 +196,8 @@ object LandmarkPanelLayout {
  * carries PREV / BACK / NEXT: PREV draws dimmed on the
  * first page and NEXT on the last, so a button that does
  * nothing says so before it is tapped. A row longer than
- * the list area clips to its prefix; a status longer than
+ * the list area steps down a size so it fits whole
+ * (step 296); a status longer than
  * the panel clips to its centred prefix.
  */
 fun renderLandmarkPanelPixels(
@@ -240,7 +241,6 @@ fun renderLandmarkPanelPixels(
         (ImPanelLayout.threadArea.h * height).toInt(),
     )
     val linePitch = pxScale(14, height) * 2
-    val maxChars = max(1, lw / (6 * lineScale))
     if (state.loading) {
         drawText(
             pixels, width, height, "LOADING...", lineScale,
@@ -256,10 +256,24 @@ fun renderLandmarkPanelPixels(
         )
     } else {
         state.entries.take(LANDMARK_PICKER_VISIBLE_ROWS).forEachIndexed { i, entry ->
-            val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
+            val text = entry.label
+            // A long landmark row fits whole (step 296):
+            // the list holds only 77 chars at line type
+            // at the default panel, while a landmark
+            // name runs well past that, so the name's
+            // tail clipped off the end. The name is the
+            // grid's own uncapped text. The row steps
+            // down via centredTextScale from base type
+            // 2, capped at that scale's span, vertically
+            // centred in its pitch; a row of 77 or fewer
+            // draws exactly as before, and a longer row
+            // clips only at the scale-1 floor (154 held).
+            val rowScale = centredTextScale(text, lw, height, 2)
+            val y = ly + i * linePitch + (linePitch - 7 * rowScale) / 2
             drawText(
-                pixels, width, height, entry.label.take(maxChars),
-                lineScale, lx, y, VALUE_TEXT,
+                pixels, width, height,
+                text.take(centredTitleMaxChars(lw, rowScale)),
+                rowScale, lx, y, VALUE_TEXT,
             )
         }
     }

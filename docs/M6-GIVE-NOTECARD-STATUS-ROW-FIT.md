@@ -1,7 +1,7 @@
 # M6 step 323 — give-recipient / notecard status lines fit whole
 
-Landed Dec 13, 2026. Remote: (filled in by the
-follow-up docs commit).
+Landed Dec 13, 2026. Remote:
+75841676594c491025a6d44806cbcbad5eb018ff.
 
 ## Why this step
 

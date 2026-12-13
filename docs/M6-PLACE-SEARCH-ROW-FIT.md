@@ -1,7 +1,7 @@
 # M6 step 294 — place-search rows fit whole
 
-Landed Dec 12, 2026. Remote: (step sha in the
-docs follow-up commit).
+Landed Dec 12, 2026. Remote:
+075eeff30b1c68a8ae89a46a548b1d0a90a504c0.
 
 ## Why this step
 

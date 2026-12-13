@@ -1,7 +1,7 @@
 # M6 step 287 — friend-request rows fit whole
 
-Landed Dec 12, 2026. Remote: (step), docs
-follow-up on top.
+Landed Dec 12, 2026. Remote: 53c982d4
+(step), docs follow-up on top.
 
 ## Why this step
 

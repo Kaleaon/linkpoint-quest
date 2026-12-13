@@ -1,7 +1,6 @@
 package app.linkpoint.quest.xr
 
 import java.util.UUID
-import kotlin.math.max
 
 /**
  * M6 parity, step 39 — the friends list view
@@ -387,8 +386,9 @@ object FriendListPanelLayout {
  * reachable first; or the empty hint when the wearer has no
  * friends on the list yet, so an empty list reads as empty,
  * never as a broken panel. A row longer than the list area
- * clips to its prefix; a status longer than the panel clips
- * to its centred prefix. The rights shown are the ones we
+ * clips to its prefix; a long status fits whole at a
+ * stepped-down scale (step 315), clipping only at the
+ * scale-1 floor. The rights shown are the ones we
  * grant (rightsGiven) — what the friend may do with us — the
  * set they grant us stays in the editor's read-only line.
  */
@@ -617,12 +617,25 @@ fun renderFriendListPanelPixels(
     )
 
     // The status line, centred at the bottom — red when it is an error.
+    // It fits whole (step 315): the status embeds
+    // grid-supplied names (REMOVED and
+    // TAP AGAIN TO REMOVE name the friend), uncapped,
+    // while status type holds only 85 chars at the
+    // default panel, so the tail clipped. The line steps
+    // down via centredTextScale from base type 2 over
+    // the full panel width, capped at that scale's span,
+    // vertically centred on the status row; a line of 85
+    // or fewer draws exactly as before, and a longer
+    // line clips only at the scale-1 floor (170 held),
+    // as the teleport status already does (step 314).
     if (state.status.isNotEmpty()) {
-        val maxStatusChars = max(1, width / (6 * statusScale))
-        val shown = state.status.uppercase().take(maxStatusChars)
+        val status = state.status.uppercase()
+        val fittedScale = centredTextScale(status, width, height, 2)
+        val shown = status.take(centredTitleMaxChars(width, fittedScale))
         drawTextCentred(
-            pixels, width, height, shown, statusScale,
-            width / 2, (0.935f * height).toInt(),
+            pixels, width, height, shown, fittedScale,
+            width / 2,
+            (0.935f * height).toInt() + (7 * statusScale - 7 * fittedScale) / 2,
             if (state.statusError) STATUS_ERROR else STATUS_TEXT,
         )
     }

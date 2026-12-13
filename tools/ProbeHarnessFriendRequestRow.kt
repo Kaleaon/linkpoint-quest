@@ -178,4 +178,5 @@ internal fun rowFitSectionChecks() {
     muteListRowFitChecks()
     teleportHistoryRowFitChecks()
     moveFolderRowFitChecks()
+    giveRecipientRowFitChecks()
 }

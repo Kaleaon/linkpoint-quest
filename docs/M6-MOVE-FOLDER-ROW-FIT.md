@@ -1,7 +1,6 @@
 # M6 step 299 — move-folder rows fit whole
 
-Landed Dec 12, 2026. Remote: (filled in by the
-follow-up docs commit).
+Landed Dec 12, 2026. Remote: 66c1b470.
 
 ## Why this step
 

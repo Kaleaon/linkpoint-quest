@@ -1,7 +1,7 @@
 # M6 step 310 — profile NAME / PARTNER lines fit whole
 
-Landed Dec 13, 2026. Remote: (filled in by the
-follow-up docs commit).
+Landed Dec 13, 2026. Remote:
+738edb01a27adbead28b24ce94af3f463beeee9b.
 
 ## Why this step
 

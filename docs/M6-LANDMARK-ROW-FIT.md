@@ -1,6 +1,7 @@
 # M6 step 296 — landmark rows fit whole
 
-Landed Dec 12, 2026. Remote: TBD.
+Landed Dec 12, 2026. Remote:
+bd482093bc946c1edd6daa6b29fa6f90f3f14e31.
 
 ## Why this step
 

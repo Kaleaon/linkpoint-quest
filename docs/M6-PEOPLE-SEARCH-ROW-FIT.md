@@ -1,6 +1,7 @@
 # M6 step 295 — people-search rows fit whole
 
-Landed Dec 12, 2026. Remote: TBD.
+Landed Dec 12, 2026. Remote:
+160c93b533e8177cc2425cb67e43c2fefcfc9450.
 
 ## Why this step
 

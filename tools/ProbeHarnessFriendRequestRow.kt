@@ -189,4 +189,5 @@ internal fun rowFitSectionChecks() {
     teleportDetailRowFitChecks()
     scriptProfileDetailRowFitChecks()
     profileNameRowFitChecks()
+    chatStatusRowFitChecks()
 }

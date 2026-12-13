@@ -1,7 +1,7 @@
 # M6 step 292 — event-search rows fit whole
 
-Landed Dec 12, 2026. Remote: (step sha in the
-docs follow-up commit).
+Landed Dec 12, 2026. Remote:
+6f6104a1321c583d9922f796008b078f01e9cf81.
 
 ## Why this step
 

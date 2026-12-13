@@ -565,7 +565,8 @@ object LureDetailLayout {
  * buttons draw teal while the lure is unanswered and dimmed
  * once it is answered, so an answered lure never reads as
  * answerable. A long row fits whole at a stepped-down scale
- * (step 290), clipping only at the scale-1 floor; a status
+ * (step 290), as does the detail's FROM line
+ * (step 308), clipping only at the scale-1 floor; a status
  * longer than the panel clips to its centred prefix.
  */
 fun renderTeleportLurePanelPixels(
@@ -642,7 +643,7 @@ fun renderTeleportLurePanelPixels(
                 else -> teleportMessagePageLines(messageMatched, state.messagePage)
             }
             val lines = listOf(
-                "FROM: ${lure.fromName}".take(maxChars),
+                "FROM: ${lure.fromName}",
                 (if (lure.text.isBlank() &&
                     state.messageFilterQuery.isBlank()
                 ) {
@@ -653,12 +654,37 @@ fun renderTeleportLurePanelPixels(
             ) + messageLines.map { it.take(maxChars) } +
                 List(TELEPORT_MESSAGE_MAX_LINES - messageLines.size) { "" } +
                 listOf("STATUS: ${lure.answer}".take(maxChars))
+            val detailWidth = (LureDetailLayout.detailArea.w * width).toInt()
             lines.forEachIndexed { i, line ->
                 if (line.isEmpty()) return@forEachIndexed
-                val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
+                // FROM fits whole (step 308): the detail
+                // area holds only 77 chars at line type
+                // at the default panel, while the sender
+                // name is grid-supplied and uncapped, so
+                // its tail clipped on the very detail
+                // the wearer opened to read it. That line
+                // steps down via centredTextScale from
+                // base type 2, capped at that scale's
+                // span, vertically centred in the pitch;
+                // a line of 77 or fewer draws exactly as
+                // before, and a longer line clips only
+                // at the scale-1 floor (154 held). The
+                // MESSAGE label / lines and STATUS keep
+                // line type — the message wraps whole.
+                val scale = if (i == 0) {
+                    centredTextScale(line, detailWidth, height, 2)
+                } else {
+                    lineScale
+                }
+                val shown = if (i == 0) {
+                    line.take(centredTitleMaxChars(detailWidth, scale))
+                } else {
+                    line
+                }
+                val y = ly + i * linePitch + (linePitch - 7 * scale) / 2
                 drawText(
-                    pixels, width, height, line,
-                    lineScale, lx, y, VALUE_TEXT,
+                    pixels, width, height, shown,
+                    scale, lx, y, VALUE_TEXT,
                 )
             }
             // FILTER / PREV / NEXT — the label

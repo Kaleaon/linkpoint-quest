@@ -186,4 +186,5 @@ internal fun rowFitSectionChecks() {
     groupRolesRowFitChecks()
     groupRoleDetailRowFitChecks()
     inviteDetailRowFitChecks()
+    teleportDetailRowFitChecks()
 }

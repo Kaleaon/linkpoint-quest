@@ -446,7 +446,9 @@ object TeleportRequestDetailLayout {
  * teal while the request is unanswered and dimmed once it is
  * answered, so an answered request never reads as
  * answerable. A row longer than the request area steps down
- * a size so it fits whole (step 303); a status longer than
+ * a size so it fits whole (step 303), as does the detail's
+ * FROM line (step 308), clipping only at the scale-1
+ * floor; a status longer than
  * the panel clips to its centred prefix.
  */
 fun renderTeleportRequestPanelPixels(
@@ -523,7 +525,7 @@ fun renderTeleportRequestPanelPixels(
                 else -> teleportMessagePageLines(messageMatched, state.messagePage)
             }
             val lines = listOf(
-                "FROM: ${request.fromName}".take(maxChars),
+                "FROM: ${request.fromName}",
                 (if (request.text.isBlank() &&
                     state.messageFilterQuery.isBlank()
                 ) {
@@ -534,12 +536,38 @@ fun renderTeleportRequestPanelPixels(
             ) + messageLines.map { it.take(maxChars) } +
                 List(TELEPORT_MESSAGE_MAX_LINES - messageLines.size) { "" } +
                 listOf("STATUS: ${request.answer}".take(maxChars))
+            val detailWidth =
+                (TeleportRequestDetailLayout.detailArea.w * width).toInt()
             lines.forEachIndexed { i, line ->
                 if (line.isEmpty()) return@forEachIndexed
-                val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
+                // FROM fits whole (step 308): the detail
+                // area holds only 77 chars at line type
+                // at the default panel, while the sender
+                // name is grid-supplied and uncapped, so
+                // its tail clipped on the very detail
+                // the wearer opened to read it. That line
+                // steps down via centredTextScale from
+                // base type 2, capped at that scale's
+                // span, vertically centred in the pitch;
+                // a line of 77 or fewer draws exactly as
+                // before, and a longer line clips only
+                // at the scale-1 floor (154 held). The
+                // MESSAGE label / lines and STATUS keep
+                // line type — the message wraps whole.
+                val scale = if (i == 0) {
+                    centredTextScale(line, detailWidth, height, 2)
+                } else {
+                    lineScale
+                }
+                val shown = if (i == 0) {
+                    line.take(centredTitleMaxChars(detailWidth, scale))
+                } else {
+                    line
+                }
+                val y = ly + i * linePitch + (linePitch - 7 * scale) / 2
                 drawText(
-                    pixels, width, height, line,
-                    lineScale, lx, y, VALUE_TEXT,
+                    pixels, width, height, shown,
+                    scale, lx, y, VALUE_TEXT,
                 )
             }
             // FILTER / PREV / NEXT — the label

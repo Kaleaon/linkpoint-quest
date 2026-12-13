@@ -182,4 +182,5 @@ internal fun rowFitSectionChecks() {
     groupTitleRowFitChecks()
     friendRightsRowFitChecks()
     teleportRequestRowFitChecks()
+    savedAccountsRowFitChecks()
 }

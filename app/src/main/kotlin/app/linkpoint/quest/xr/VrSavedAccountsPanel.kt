@@ -261,8 +261,9 @@ fun savedAccountsTitle(matched: Int, total: Int, filterQuery: String = ""): Stri
  * " (FORGET?)" on the row the forget arm holds pending
  * (M6 step 166). The footer carries BACK + FORGET: five
  * accounts fit the nine rows, so there is no page to walk.
- * A row longer than the list area clips to its prefix; a
- * status longer than the panel clips to its centred prefix.
+ * A row longer than the list area steps down a size so it
+ * fits whole (step 304); a status longer than the panel
+ * clips to its centred prefix.
  */
 fun renderSavedAccountsPanelPixels(
     state: SavedAccountsPanelState,
@@ -304,7 +305,6 @@ fun renderSavedAccountsPanelPixels(
         (ImPanelLayout.threadArea.h * height).toInt(),
     )
     val linePitch = pxScale(14, height) * 2
-    val maxChars = max(1, lw / (6 * lineScale))
     if (state.accounts.isEmpty()) {
         // NO MATCHES only while a query stands over a
         // saved list (step 258); an empty list
@@ -317,10 +317,26 @@ fun renderSavedAccountsPanelPixels(
         )
     } else {
         state.accounts.take(SAVED_ACCOUNTS_CAP).forEachIndexed { i, account ->
-            val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
+            val row = savedAccountRowLabel(account, state.forget)
+            // A long row fits whole (step 304): the list
+            // holds only 77 chars at line type at the
+            // default panel, while a row — the avatar
+            // name as typed at login, uncapped, plus
+            // " @ <grid>" and, pending, " (FORGET?)" —
+            // runs well past that, so the grid tail (and
+            // the forget mark) clipped on the very list
+            // the wearer picks from. The row steps down
+            // via centredTextScale from base type 2,
+            // capped at that scale's span, vertically
+            // centred in its pitch; a row of 77 or fewer
+            // draws exactly as before, and a longer row
+            // clips only at the scale-1 floor (154 held).
+            val rowScale = centredTextScale(row, lw, height, 2)
+            val y = ly + i * linePitch + (linePitch - 7 * rowScale) / 2
             drawText(
-                pixels, width, height, savedAccountRowLabel(account, state.forget).take(maxChars),
-                lineScale, lx, y, VALUE_TEXT,
+                pixels, width, height,
+                row.take(centredTitleMaxChars(lw, rowScale)),
+                rowScale, lx, y, VALUE_TEXT,
             )
         }
     }

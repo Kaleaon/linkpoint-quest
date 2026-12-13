@@ -1,7 +1,7 @@
 # M6 step 290 — teleport-lure rows fit whole
 
-Landed Dec 12, 2026. Remote: (step sha in the
-docs follow-up commit).
+Landed Dec 12, 2026. Remote: d5518d49
+(step), docs follow-up on top.
 
 ## Why this step
 

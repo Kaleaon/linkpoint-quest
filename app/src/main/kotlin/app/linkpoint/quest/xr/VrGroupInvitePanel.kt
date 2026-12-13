@@ -480,9 +480,10 @@ object GroupInviteDetailLayout {
  * answer buttons draw teal while the invitation is
  * unanswered and dimmed once it is answered (or while its
  * capability answer is in flight), so an answered
- * invitation never reads as answerable. A row longer than
- * the invite area clips to its prefix; a status longer than
- * the panel clips to its centred prefix.
+ * invitation never reads as answerable. A long row fits
+ * whole at a stepped-down scale (step 291), clipping only
+ * at the scale-1 floor; a status longer than the panel
+ * clips to its centred prefix.
  */
 fun renderGroupInvitePanelPixels(
     state: GroupInvitePanelState,
@@ -719,10 +720,8 @@ fun renderGroupInvitePanelPixels(
                 lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
             )
         } else {
-            val maxChars = max(1, lw / (6 * lineScale))
             val shown = state.invites.take(GROUP_INVITE_PANEL_VISIBLE_INVITES)
             shown.forEachIndexed { i, invite ->
-                val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
                 val row = buildString {
                     append(invite.describe(state.groupNames[invite.groupId]))
                     when (invite.answer) {
@@ -731,12 +730,29 @@ fun renderGroupInvitePanelPixels(
                         GroupInviteAnswerState.PENDING -> {}
                     }
                 }
+                // A long group-invite row fits whole (step
+                // 291): the list holds only 77 chars at line
+                // type at the default panel, while a 35-char
+                // group name + " - " + a 20-char inviter +
+                // ": " + a 30-char message + " (ACCEPTED)"
+                // runs to 101, so the message tail and the
+                // ACCEPTED / DECLINED mark clipped off the
+                // end. The message is the grid's own uncapped
+                // text. The row steps down via
+                // centredTextScale from base type 2, capped
+                // at that scale's span, vertically centred in
+                // its pitch; a row of 77 or fewer draws
+                // exactly as before, and a longer row clips
+                // only at the scale-1 floor (154 held).
+                val rowScale = centredTextScale(row, lw, height, 2)
+                val y = ly + i * linePitch + (linePitch - 7 * rowScale) / 2
                 // Unanswered rows draw bright, answered rows dim
                 // — the eye finds the unanswered first, and an
                 // answered row never shouts.
                 drawText(
-                    pixels, width, height, row.take(maxChars),
-                    lineScale, lx, y,
+                    pixels, width, height,
+                    row.take(centredTitleMaxChars(lw, rowScale)),
+                    rowScale, lx, y,
                     if (invite.isAnswered) LABEL_TEXT else VALUE_TEXT,
                 )
             }

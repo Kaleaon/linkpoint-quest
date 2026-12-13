@@ -169,4 +169,5 @@ internal fun rowFitSectionChecks() {
     imRowFitChecks()
     groupRowFitChecks()
     lureRowFitChecks()
+    groupInviteRowFitChecks()
 }

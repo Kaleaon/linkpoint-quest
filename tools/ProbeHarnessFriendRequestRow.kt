@@ -201,4 +201,5 @@ internal fun rowFitSectionChecks() {
     areaObjectsHeaderRowFitChecks()
     transactionsSummaryStatusRowFitChecks()
     inspectObjectsStatusRowFitChecks()
+    giveNotecardStatusRowFitChecks()
 }

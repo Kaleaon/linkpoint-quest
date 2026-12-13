@@ -202,4 +202,5 @@ internal fun rowFitSectionChecks() {
     transactionsSummaryStatusRowFitChecks()
     inspectObjectsStatusRowFitChecks()
     giveNotecardStatusRowFitChecks()
+    scriptTaskStatusRowFitChecks()
 }

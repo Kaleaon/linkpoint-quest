@@ -58,7 +58,7 @@ pre-existing.
 
 Everything UNVERIFIED-ON-DEVICE until a real Quest
 runs it. Still owed: first run on Quest; Asset
-Blacklist only if Joe wants. Next: next M6 piece
-next run's call, survey first — the other panels'
-status lines still clip the same way; group powers /
+Blacklist only if Joe wants. Next: teleport-lure /
+teleport-request status lines fit whole, step 314
+(docs/M6-TELEPORT-STATUS-ROW-FIT.md); group powers /
 script-question pick stay passed over.

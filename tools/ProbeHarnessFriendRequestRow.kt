@@ -191,4 +191,5 @@ internal fun rowFitSectionChecks() {
     profileNameRowFitChecks()
     chatStatusRowFitChecks()
     listStatusRowFitChecks()
+    offerFriendStatusRowFitChecks()
 }

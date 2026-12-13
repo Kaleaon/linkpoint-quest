@@ -569,8 +569,9 @@ object OfferDetailLayout {
  * buttons draw teal while the offer is unanswered and dimmed
  * once it is answered, so a answered offer never reads as
  * answerable. A long row fits whole at a stepped-down scale
- * (step 286), clipping only at the scale-1 floor; a status
- * longer than the panel clips to its centred prefix.
+ * (step 286), clipping only at the scale-1 floor; a long
+ * status fits whole at a stepped-down scale (step 313),
+ * clipping only at the scale-1 floor.
  */
 fun renderOfferPanelPixels(
     state: OfferPanelState,
@@ -909,12 +910,25 @@ fun renderOfferPanelPixels(
     }
 
     // The status line, centred at the bottom — red when it is an error.
+    // It fits whole (step 313): the status embeds
+    // grid-supplied names (the filter status names the
+    // query, SAVED names the export file), uncapped,
+    // while status type holds only 85 chars at the
+    // default panel, so the tail clipped. The line steps
+    // down via centredTextScale from base type 2 over
+    // the full panel width, capped at that scale's span,
+    // vertically centred on the status row; a line of 85
+    // or fewer draws exactly as before, and a longer
+    // line clips only at the scale-1 floor (170 held),
+    // as the list status already does (step 312).
     if (state.status.isNotEmpty()) {
-        val maxStatusChars = max(1, width / (6 * statusScale))
-        val shown = state.status.uppercase().take(maxStatusChars)
+        val status = state.status.uppercase()
+        val fittedScale = centredTextScale(status, width, height, 2)
+        val shown = status.take(centredTitleMaxChars(width, fittedScale))
         drawTextCentred(
-            pixels, width, height, shown, statusScale,
-            width / 2, (0.935f * height).toInt(),
+            pixels, width, height, shown, fittedScale,
+            width / 2,
+            (0.935f * height).toInt() + (7 * statusScale - 7 * fittedScale) / 2,
             if (state.statusError) STATUS_ERROR else STATUS_TEXT,
         )
     }

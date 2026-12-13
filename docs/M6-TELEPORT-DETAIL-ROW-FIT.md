@@ -1,7 +1,7 @@
 # M6 step 308 — teleport-lure / teleport-request detail lines fit whole
 
-Landed Dec 13, 2026. Remote: (filled in by the
-follow-up docs commit).
+Landed Dec 13, 2026. Remote:
+d9c7f4529134b0c57bcf18b73c4be33e26bbd572.
 
 ## Why this step
 

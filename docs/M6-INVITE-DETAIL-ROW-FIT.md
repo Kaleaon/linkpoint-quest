@@ -78,8 +78,7 @@ pre-existing.
 
 Everything UNVERIFIED-ON-DEVICE until a real Quest
 runs it. Still owed: first run on Quest; Asset
-Blacklist only if Joe wants. Next: next M6 piece
-next run's call, survey first — teleport-lure and
-teleport-request detail FROM lines still clip the
-same way; group powers / script-question pick stay
-passed over.
+Blacklist only if Joe wants. Next: teleport-lure /
+teleport-request detail lines fit whole, step 308
+(docs/M6-TELEPORT-DETAIL-ROW-FIT.md); group powers /
+script-question pick stay passed over.

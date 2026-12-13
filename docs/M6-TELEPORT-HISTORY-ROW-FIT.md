@@ -1,7 +1,7 @@
 # M6 step 298 — teleport-history rows fit whole
 
-Landed Dec 12, 2026. Remote: (filled in by the
-follow-up docs commit).
+Landed Dec 12, 2026. Remote:
+ab3089e828924c90256123b6b0744dbb1f38138c.
 
 ## Why this step
 

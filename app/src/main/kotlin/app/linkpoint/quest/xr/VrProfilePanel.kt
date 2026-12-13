@@ -937,10 +937,10 @@ object ProfilePanelLayout {
  * a broken panel. A loaded profile draws NAME / BORN / PARTNER /
  * ABOUT / URL — one line each, a field longer than the rows'
  * area clipping to its prefix, the ABOUT wrapped whole
- * and paged four lines at a time (step 245). A long URL
- * line fits whole at a stepped-down scale (step 309),
- * clipping only at the scale-1 floor, as does a long
- * status (step 273).
+ * and paged four lines at a time (step 245). A long NAME /
+ * PARTNER line fits whole at a stepped-down scale (step
+ * 310), as does a long URL line (step 309), clipping only
+ * at the scale-1 floor, as does a long status (step 273).
  */
 fun renderProfilePanelPixels(
     state: ProfilePanelState,
@@ -1024,18 +1024,36 @@ fun renderProfilePanelPixels(
             // rows. A blank born-on reads "-".
             val nameLine = "NAME: ${state.displayName.ifBlank { "Resident" }}"
             val bornLine = "BORN: ${entry.bornOn.ifBlank { "-" }}"
-            val fieldLines = listOf(
-                ProfilePanelLayout.nameRow to nameLine,
-                ProfilePanelLayout.bornRow to bornLine,
+            // NAME fits whole (step 310): the field rows
+            // narrow beside the picture box to 776 px at
+            // the default panel, holding only 64 chars at
+            // line type, while the display name is
+            // grid-supplied and uncapped here, so its tail
+            // clipped on the very profile the wearer
+            // opened to read it. The line steps down via
+            // centredTextScale from base type 2 over the
+            // 768 px span those 64 chars occupy (never
+            // under the picture), capped at that scale's
+            // span, vertically centred in the pitch; a
+            // line of 64 or fewer draws exactly as before,
+            // and a longer line clips only at the scale-1
+            // floor (128 held). BORN is a short grid date
+            // and keeps line type.
+            val fieldWidthPx = fieldMaxChars * 6 * lineScale
+            val nameScale = centredTextScale(nameLine, fieldWidthPx, height, 2)
+            val nameY = (ProfilePanelLayout.nameRow.y * height).toInt() +
+                (linePitch - 7 * nameScale) / 2
+            drawText(
+                pixels, width, height,
+                nameLine.take(centredTitleMaxChars(fieldWidthPx, nameScale)),
+                nameScale, lx, nameY, VALUE_TEXT,
             )
-            fieldLines.forEach { (row, line) ->
-                val y = (row.y * height).toInt() +
-                    (linePitch - 7 * lineScale) / 2
-                drawText(
-                    pixels, width, height, line.take(fieldMaxChars),
-                    lineScale, lx, y, VALUE_TEXT,
-                )
-            }
+            val bornY = (ProfilePanelLayout.bornRow.y * height).toInt() +
+                (linePitch - 7 * lineScale) / 2
+            drawText(
+                pixels, width, height, bornLine.take(fieldMaxChars),
+                lineScale, lx, bornY, VALUE_TEXT,
+            )
             // PARTNER — one line in the layout's row. A
             // partner reads "-" when the grid named none (the
             // zero UUID) — the row never claims a partner the
@@ -1046,21 +1064,38 @@ fun renderProfilePanelPixels(
             // stands — the label stays the value colour, the
             // name carries the teal, capped to what is left
             // of the row after the label.
-            val partnerY = (ProfilePanelLayout.partnerRow.y * height).toInt() +
-                (linePitch - 7 * lineScale) / 2
             if (profilePartnerJumpable(entry)) {
+                // PARTNER fits whole (step 310): the same
+                // 64-char field row as NAME, while the
+                // partner name is grid-supplied and
+                // uncapped, so its tail clipped. Label and
+                // teal name step down together via
+                // centredTextScale over the whole line, so
+                // the jump colour survives the fit; a line
+                // of 64 or fewer draws exactly as before,
+                // longer clips only at the scale-1 floor
+                // (128 held).
                 val partnerLabel = "PARTNER: "
-                drawText(
-                    pixels, width, height, partnerLabel.take(fieldMaxChars),
-                    lineScale, lx, partnerY, VALUE_TEXT,
-                )
                 val partnerName = state.partnerName.ifBlank { "Resident" }
+                val partnerLine = partnerLabel + partnerName
+                val partnerScale =
+                    centredTextScale(partnerLine, fieldWidthPx, height, 2)
+                val partnerCap = centredTitleMaxChars(fieldWidthPx, partnerScale)
+                val partnerY = (ProfilePanelLayout.partnerRow.y * height).toInt() +
+                    (linePitch - 7 * partnerScale) / 2
+                drawText(
+                    pixels, width, height, partnerLabel.take(partnerCap),
+                    partnerScale, lx, partnerY, VALUE_TEXT,
+                )
                 drawText(
                     pixels, width, height,
-                    partnerName.take(max(1, fieldMaxChars - partnerLabel.length)),
-                    lineScale, lx + partnerLabel.length * 6 * lineScale, partnerY, BUTTON_FILL,
+                    partnerName.take(max(1, partnerCap - partnerLabel.length)),
+                    partnerScale,
+                    lx + partnerLabel.length * 6 * partnerScale, partnerY, BUTTON_FILL,
                 )
             } else {
+                val partnerY = (ProfilePanelLayout.partnerRow.y * height).toInt() +
+                    (linePitch - 7 * lineScale) / 2
                 drawText(
                     pixels, width, height, "PARTNER: -".take(fieldMaxChars),
                     lineScale, lx, partnerY, VALUE_TEXT,
@@ -1174,9 +1209,9 @@ fun renderProfilePanelPixels(
             // vertically centred in the pitch; a line
             // of 77 or fewer draws exactly as before,
             // and a longer line clips only at the
-            // scale-1 floor (154 held). NAME / BORN /
-            // PARTNER keep line type for now; ABOUT
-            // wraps whole.
+            // scale-1 floor (154 held). NAME / PARTNER
+            // fit whole too (step 310); ABOUT wraps
+            // whole.
             val urlLine = "URL: ${entry.profileUrl.ifBlank { "-" }}"
             val urlScale = centredTextScale(urlLine, lw, height, 2)
             val urlY = (ProfilePanelLayout.urlRow.y * height).toInt() +

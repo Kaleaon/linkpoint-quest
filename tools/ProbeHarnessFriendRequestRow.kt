@@ -188,4 +188,5 @@ internal fun rowFitSectionChecks() {
     inviteDetailRowFitChecks()
     teleportDetailRowFitChecks()
     scriptProfileDetailRowFitChecks()
+    profileNameRowFitChecks()
 }

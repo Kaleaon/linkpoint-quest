@@ -564,9 +564,9 @@ object LureDetailLayout {
  * DECLINE side by side and BACK under them; the answer
  * buttons draw teal while the lure is unanswered and dimmed
  * once it is answered, so an answered lure never reads as
- * answerable. A row longer than the lure area clips to its
- * prefix; a status longer than the panel clips to its centred
- * prefix.
+ * answerable. A long row fits whole at a stepped-down scale
+ * (step 290), clipping only at the scale-1 floor; a status
+ * longer than the panel clips to its centred prefix.
  */
 fun renderTeleportLurePanelPixels(
     state: LurePanelState,
@@ -794,10 +794,8 @@ fun renderTeleportLurePanelPixels(
                 lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
             )
         } else {
-            val maxChars = max(1, lw / (6 * lineScale))
             val shown = state.lures.take(LURE_PANEL_VISIBLE_LURES)
             shown.forEachIndexed { i, lure ->
-                val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
                 val row = buildString {
                     append(lure.describe())
                     when (lure.answer) {
@@ -806,12 +804,28 @@ fun renderTeleportLurePanelPixels(
                         LureAnswerState.PENDING -> {}
                     }
                 }
+                // A long teleport-lure row fits whole (step
+                // 290): the list holds only 77 chars at line
+                // type at the default panel, while a 20-char
+                // sender + ": " + a 50-char message +
+                // " (ACCEPTED)" runs to 83, so the message
+                // tail and the ACCEPTED / DECLINED mark
+                // clipped off the end. The message is the
+                // grid's own uncapped text. The row steps
+                // down via centredTextScale from base type 2,
+                // capped at that scale's span, vertically
+                // centred in its pitch; a row of 77 or fewer
+                // draws exactly as before, and a longer row
+                // clips only at the scale-1 floor (154 held).
+                val rowScale = centredTextScale(row, lw, height, 2)
+                val y = ly + i * linePitch + (linePitch - 7 * rowScale) / 2
                 // Unanswered rows draw bright, answered rows dim
                 // — the eye finds the unanswered first, and an
                 // answered row never shouts.
                 drawText(
-                    pixels, width, height, row.take(maxChars),
-                    lineScale, lx, y,
+                    pixels, width, height,
+                    row.take(centredTitleMaxChars(lw, rowScale)),
+                    rowScale, lx, y,
                     if (lure.isAnswered) LABEL_TEXT else VALUE_TEXT,
                 )
             }

@@ -168,4 +168,5 @@ internal fun rowFitSectionChecks() {
     friendRequestRowFitChecks()
     imRowFitChecks()
     groupRowFitChecks()
+    lureRowFitChecks()
 }

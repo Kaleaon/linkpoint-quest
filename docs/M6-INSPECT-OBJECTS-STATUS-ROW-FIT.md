@@ -1,7 +1,7 @@
 # M6 step 322 — inspector / objects status lines fit whole
 
-Landed Dec 13, 2026. Remote: (filled in by the
-follow-up docs commit).
+Landed Dec 13, 2026. Remote:
+083a7142f6258c52cab35888a214544c41375981.
 
 ## Why this step
 

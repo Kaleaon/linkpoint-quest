@@ -194,4 +194,5 @@ internal fun rowFitSectionChecks() {
     offerFriendStatusRowFitChecks()
     teleportStatusRowFitChecks()
     muteFriendStatusRowFitChecks()
+    groupInviteMembersStatusRowFitChecks()
 }

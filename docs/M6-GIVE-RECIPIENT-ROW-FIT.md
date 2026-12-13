@@ -1,7 +1,6 @@
 # M6 step 300 — give-recipient rows fit whole
 
-Landed Dec 12, 2026. Remote: (filled in by the
-follow-up docs commit).
+Landed Dec 12, 2026. Remote: 6f27d364.
 
 ## Why this step
 

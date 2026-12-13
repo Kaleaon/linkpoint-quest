@@ -277,17 +277,30 @@ fun renderTransactionsPanelPixels(
     // band) — the earned / spent / count over the same slice
     // the list shows, so the numbers and the rows can never
     // disagree about what they cover.
+    // It fits whole (step 321): the band beside FILTER
+    // holds only 52 chars at line type at the default
+    // panel, while the earned / spent amounts and the
+    // count run past that once their digits add up, so
+    // the count tail clipped. The line steps down via
+    // centredTextScale from base type 2 over the band
+    // width, capped at that scale's span, vertically
+    // centred in the band; a line of 52 or fewer draws
+    // exactly as before, and a longer line clips only
+    // at the scale-1 floor (104 held), as the objects
+    // header already does (step 320).
     if (state.summary.isNotEmpty()) {
-        val maxSummaryChars = max(1, (TransactionsPanelLayout.summaryBand.w * width).toInt() / (6 * lineScale))
         val (hx, hy, hw, hh) = intArrayOf(
             (TransactionsPanelLayout.summaryBand.x * width).toInt(),
             (TransactionsPanelLayout.summaryBand.y * height).toInt(),
             (TransactionsPanelLayout.summaryBand.w * width).toInt(),
             (TransactionsPanelLayout.summaryBand.h * height).toInt(),
         )
+        val summary = state.summary.uppercase()
+        val fittedScale = centredTextScale(summary, hw, height, 2)
         drawTextCentred(
-            pixels, width, height, state.summary.uppercase().take(maxSummaryChars), lineScale,
-            hx + hw / 2, hy + (hh - 7 * lineScale) / 2, LABEL_TEXT,
+            pixels, width, height,
+            summary.take(centredTitleMaxChars(hw, fittedScale)), fittedScale,
+            hx + hw / 2, hy + (hh - 7 * fittedScale) / 2, LABEL_TEXT,
         )
     }
 
@@ -357,13 +370,27 @@ fun renderTransactionsPanelPixels(
     // The status line, centred at the bottom — red
     // when it is an error (step 231: the filter's
     // apply line; the view had no status before).
+    // It fits whole (step 321): the filter status
+    // quotes the typed query (up to 63 chars) with
+    // the matched / listed counts, while status
+    // type holds only 85 chars at the default
+    // panel, so a long query's counts tail clipped.
+    // The line steps down via centredTextScale from
+    // base type 2 over the full panel width, capped
+    // at that scale's span, vertically centred on
+    // the status row; a line of 85 or fewer draws
+    // exactly as before, and a longer line clips
+    // only at the scale-1 floor (170 held), as the
+    // move-folder status already does (step 319).
     if (state.status.isNotEmpty()) {
         val statusScale = pxScale(2, height)
-        val maxStatusChars = max(1, width / (6 * statusScale))
-        val shown = state.status.uppercase().take(maxStatusChars)
+        val status = state.status.uppercase()
+        val fittedScale = centredTextScale(status, width, height, 2)
+        val shown = status.take(centredTitleMaxChars(width, fittedScale))
         drawTextCentred(
-            pixels, width, height, shown, statusScale,
-            width / 2, (0.935f * height).toInt(),
+            pixels, width, height, shown, fittedScale,
+            width / 2,
+            (0.935f * height).toInt() + (7 * statusScale - 7 * fittedScale) / 2,
             if (state.statusError) STATUS_ERROR else STATUS_TEXT,
         )
     }

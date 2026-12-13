@@ -199,4 +199,5 @@ internal fun rowFitSectionChecks() {
     radarScriptDialogStatusRowFitChecks()
     questionMoveStatusRowFitChecks()
     areaObjectsHeaderRowFitChecks()
+    transactionsSummaryStatusRowFitChecks()
 }

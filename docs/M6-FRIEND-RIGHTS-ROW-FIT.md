@@ -1,7 +1,7 @@
 # M6 step 302 — friend-rights rows fit whole
 
-Landed Dec 12, 2026. Remote: (filled in by the
-follow-up docs commit).
+Landed Dec 12, 2026. Remote:
+0d54a094efe21a933b8dcfbdc4ef48615cfb6d1a.
 
 ## Why this step
 

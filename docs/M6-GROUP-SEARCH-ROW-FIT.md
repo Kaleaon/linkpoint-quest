@@ -1,7 +1,7 @@
 # M6 step 293 — group-search rows fit whole
 
-Landed Dec 12, 2026. Remote: (step sha in the
-docs follow-up commit).
+Landed Dec 12, 2026. Remote:
+705bd628aa9122790f31c2aa17f44ae0e0eabfae.
 
 ## Why this step
 

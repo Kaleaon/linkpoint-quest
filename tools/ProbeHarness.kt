@@ -55632,39 +55632,13 @@ fun main(args: Array<String>) {
     // tools/ProbeHarnessInventoryRow.kt: this file's
     // class hit the JVM class-size limit.
     inventoryRowFitChecks(invRoot, invItemZebra, invItemApple, invCards)
-    // --- 333. M6, friend row fits whole, step 279
-    // (docs/M6-FRIEND-ROW-FIT.md) — in
-    // tools/ProbeHarnessFriendRow.kt, like 332.
-    friendRowFitChecks()
-    // --- 334. M6, transactions row fits whole, step
-    // 280 (docs/M6-TRANSACTIONS-ROW-FIT.md) — in
-    // tools/ProbeHarnessTransactionsRow.kt, like 332.
-    transactionsRowFitChecks()
-    // --- 335. M6, group-notices row fits whole, step
-    // 281 (docs/M6-GROUP-NOTICES-ROW-FIT.md) — in
-    // tools/ProbeHarnessGroupNoticesRow.kt, like 332.
-    groupNoticesRowFitChecks()
-    // --- 336. M6, objects row fits whole, step 282
-    // (docs/M6-OBJECTS-ROW-FIT.md) — in
-    // tools/ProbeHarnessObjectsRow.kt, like 332.
-    objectsRowFitChecks()
-    // --- 337. M6, group-members rows fit whole, step
-    // 283 (docs/M6-GROUP-MEMBERS-ROW-FIT.md) — in
-    // tools/ProbeHarnessGroupMembersRow.kt, like 332.
-    groupMembersRowFitChecks()
-    // --- 338. M6, area-search rows fit whole, step
-    // 284 (docs/M6-AREA-SEARCH-ROW-FIT.md) — in
-    // tools/ProbeHarnessAreaSearchRow.kt, like 332.
-    areaSearchRowFitChecks()
-    // --- 339. M6, task-contents rows fit whole, step
-    // 285 (docs/M6-TASK-CONTENTS-ROW-FIT.md) — in
-    // tools/ProbeHarnessTaskContentsRow.kt, like 332.
-    taskContentsRowFitChecks()
-    // --- 340. M6, offer rows fit whole, step 286
-    // (docs/M6-OFFER-ROW-FIT.md) — in
-    // tools/ProbeHarnessOfferRow.kt, like 332.
-    offerRowFitChecks()
-
+    // --- 333-341. M6 row-fit sections (steps
+    // 279-287) — dispatched from
+    // tools/ProbeHarnessFriendRequestRow.kt: even
+    // one more call in main pushed this file's
+    // class past the JVM class-size limit (step
+    // 287), so the sibling sections ride one call.
+    rowFitSectionChecks()
     println()
     if (failed > 0) {
         println("Failures:")

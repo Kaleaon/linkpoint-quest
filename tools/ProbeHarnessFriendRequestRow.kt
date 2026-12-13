@@ -195,4 +195,5 @@ internal fun rowFitSectionChecks() {
     teleportStatusRowFitChecks()
     muteFriendStatusRowFitChecks()
     groupInviteMembersStatusRowFitChecks()
+    keyboardPickerStatusRowFitChecks()
 }

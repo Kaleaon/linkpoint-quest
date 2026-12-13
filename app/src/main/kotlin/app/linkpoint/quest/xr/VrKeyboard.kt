@@ -354,8 +354,9 @@ fun applyKeyboardEdit(text: String, edit: VrKeyboardEdit): String? =
  * [height] must be positive (a programming error throws); any
  * size works — the layout is fractional, the font scales with
  * the height. A value longer than the box windows to the cursor
- * (the window follows the caret so it stays visible); a status
- * longer than the panel clips to its centred prefix. The font has
+ * (the window follows the caret so it stays visible); a long
+ * status fits whole at a stepped-down scale (step 317),
+ * clipping only at the scale-1 floor. The font has
  * no lowercase, so the value renders uppercased — the flat form
  * still shows the true case. A small panel can spill a long key
  * label ("SHIFT") past its key — the real panel is 1024×512,
@@ -454,12 +455,27 @@ fun renderKeyboardPixels(
     }
 
     // The status line, centred at the bottom — red when it is an error.
+    // It fits whole (step 317): the status is the
+    // form/login status, embedding uncapped text
+    // (the grid's login result, FILLED IN naming
+    // the account), while status type holds only
+    // 85 chars at the default panel, so the tail
+    // clipped. The line steps down via
+    // centredTextScale from base type 2 over the
+    // full panel width, capped at that scale's span,
+    // vertically centred on the status row; a line
+    // of 85 or fewer draws exactly as before, and a
+    // longer line clips only at the scale-1 floor
+    // (170 held), as the group-invite status
+    // already does (step 316).
     if (state.status.isNotEmpty()) {
-        val maxStatusChars = max(1, width / (6 * statusScale))
-        val shown = state.status.uppercase().take(maxStatusChars)
+        val status = state.status.uppercase()
+        val fittedScale = centredTextScale(status, width, height, 2)
+        val shown = status.take(centredTitleMaxChars(width, fittedScale))
         drawTextCentred(
-            pixels, width, height, shown, statusScale,
-            width / 2, (0.935f * height).toInt(),
+            pixels, width, height, shown, fittedScale,
+            width / 2,
+            (0.935f * height).toInt() + (7 * statusScale - 7 * fittedScale) / 2,
             if (state.statusError) STATUS_ERROR else STATUS_TEXT,
         )
     }

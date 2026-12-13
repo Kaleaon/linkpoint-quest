@@ -1,7 +1,6 @@
 # M6 step 301 — group-title rows fit whole
 
-Landed Dec 12, 2026. Remote: (filled in by the
-follow-up docs commit).
+Landed Dec 12, 2026. Remote: f9864110.
 
 ## Why this step
 

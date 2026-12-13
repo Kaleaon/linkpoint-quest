@@ -1,7 +1,7 @@
 # M6 step 318 — radar / script-dialog status lines fit whole
 
-Landed Dec 13, 2026. Remote: (filled in by the
-follow-up docs commit).
+Landed Dec 13, 2026. Remote:
+c59bfa6763853c48c63b77bdc2ae70e66ca7cadd.
 
 ## Why this step
 

@@ -1,7 +1,7 @@
 # M6 step 289 — group session rows fit whole
 
-Landed Dec 12, 2026. Remote: (step), docs follow-up
-on top.
+Landed Dec 12, 2026. Remote: a4f3f04d
+(step), docs follow-up on top.
 
 ## Why this step
 

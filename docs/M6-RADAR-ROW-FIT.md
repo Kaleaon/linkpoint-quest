@@ -1,7 +1,7 @@
 # M6 step 329 — radar rows fit whole
 
-Landed Dec 13, 2026. Remote: (filled in by the
-follow-up docs commit).
+Landed Dec 13, 2026. Remote:
+27af969829fd3af3b347c42caecb7487e2fb454c.
 
 ## Why this step
 

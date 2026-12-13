@@ -1,7 +1,7 @@
 # M6 step 312 — IM / group list status lines fit whole
 
-Landed Dec 13, 2026. Remote: (filled in by the
-follow-up docs commit).
+Landed Dec 13, 2026. Remote:
+2d633b1788c521a8e4c5f48dbb4f624ac7b7a29e.
 
 ## Why this step
 

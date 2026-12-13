@@ -1,7 +1,7 @@
 # M6 step 313 — offer / friend-request status lines fit whole
 
-Landed Dec 13, 2026. Remote: (filled in by the
-follow-up docs commit).
+Landed Dec 13, 2026. Remote:
+7f09d466968e12328d7229bc89fcb5804be65d7c.
 
 ## Why this step
 

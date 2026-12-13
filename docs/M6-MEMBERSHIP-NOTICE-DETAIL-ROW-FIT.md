@@ -1,7 +1,7 @@
 # M6 step 327 — membership / group-notice detail lines fit whole
 
-Landed Dec 13, 2026. Remote: (filled in by the
-follow-up docs commit).
+Landed Dec 13, 2026. Remote:
+9ba00bdc56f747cbc7221267bbde400d464f634e.
 
 ## Why this step
 

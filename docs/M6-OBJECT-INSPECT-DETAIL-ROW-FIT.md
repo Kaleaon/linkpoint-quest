@@ -1,7 +1,7 @@
 # M6 step 328 — object-inspector detail lines fit whole
 
-Landed Dec 13, 2026. Remote: (filled in by the
-follow-up docs commit).
+Landed Dec 13, 2026. Remote:
+818d68919bb8e62e61f32aa38fdc051c86525993.
 
 ## Why this step
 

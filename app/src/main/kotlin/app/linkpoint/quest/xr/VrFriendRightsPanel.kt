@@ -116,9 +116,9 @@ object FriendRightsPanelLayout {
  * One row per line — NAME, the three toggle rows, "THEY GRANT
  * US" — in the thread area, at the list's pitch; APPLY
  * bottom-left of BACK, lit exactly while the draft differs
- * from the stored set. A row longer than the list area clips
- * to its prefix; a status longer than the panel clips to its
- * centred prefix.
+ * from the stored set. A row longer than the list area steps
+ * down a size so it fits whole (step 302); a status longer
+ * than the panel clips to its centred prefix.
  */
 fun renderFriendRightsPanelPixels(
     state: FriendRightsPanelState,
@@ -151,7 +151,6 @@ fun renderFriendRightsPanelPixels(
         (ImPanelLayout.threadArea.h * height).toInt(),
     )
     val linePitch = pxScale(14, height) * 2
-    val maxChars = max(1, lw / (6 * lineScale))
     val rows = listOf(
         "NAME: ${state.name}" to VALUE_TEXT,
         "SEE ONLINE: ${if (state.draft.draft and FRIEND_RIGHT_SEE_ONLINE != 0) "ON" else "OFF"}" to
@@ -163,8 +162,28 @@ fun renderFriendRightsPanelPixels(
         "THEY GRANT US: ${friendRightsWords(state.draft.storedHas)}" to LABEL_TEXT,
     )
     rows.forEachIndexed { i, (text, color) ->
-        val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
-        drawText(pixels, width, height, text.take(maxChars), lineScale, lx, y, color)
+        // A long row fits whole (step 302): the list
+        // holds only 77 chars at line type at the
+        // default panel, while the NAME row — the
+        // friend's grid-supplied uncapped display name
+        // behind a "NAME: " prefix — runs well past
+        // that, so the name's tail clipped off the end
+        // of the very editor that names whose rights
+        // these are. The row steps down via
+        // centredTextScale from base type 2, capped at
+        // that scale's span, vertically centred in its
+        // pitch; a row of 77 or fewer draws exactly as
+        // before, and a longer row clips only at the
+        // scale-1 floor (154 held). The toggle and
+        // read-only rows are fixed short text and never
+        // step down.
+        val rowScale = centredTextScale(text, lw, height, 2)
+        val y = ly + i * linePitch + (linePitch - 7 * rowScale) / 2
+        drawText(
+            pixels, width, height,
+            text.take(centredTitleMaxChars(lw, rowScale)),
+            rowScale, lx, y, color,
+        )
     }
 
     // APPLY: teal, bottom-left of BACK — the IM list's

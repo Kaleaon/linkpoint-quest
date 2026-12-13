@@ -180,4 +180,5 @@ internal fun rowFitSectionChecks() {
     moveFolderRowFitChecks()
     giveRecipientRowFitChecks()
     groupTitleRowFitChecks()
+    friendRightsRowFitChecks()
 }

@@ -1,7 +1,7 @@
 # M6 step 303 — teleport-request rows fit whole
 
-Landed Dec 13, 2026. Remote: (filled in by the
-follow-up docs commit).
+Landed Dec 13, 2026. Remote:
+ad1a027ee846c15ab26b616816f41a3a2a8de7f4.
 
 ## Why this step
 

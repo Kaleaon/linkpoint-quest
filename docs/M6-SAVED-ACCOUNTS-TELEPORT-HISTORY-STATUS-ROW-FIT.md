@@ -1,7 +1,7 @@
 # M6 step 326 — saved-accounts / teleport-history status lines fit whole
 
-Landed Dec 13, 2026. Remote: (filled in by the
-follow-up docs commit).
+Landed Dec 13, 2026. Remote:
+ffd8fe35fa7d3ce52c6e16fde8eeb07fecc03e8d.
 
 ## Why this step
 

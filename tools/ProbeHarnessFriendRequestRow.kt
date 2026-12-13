@@ -203,4 +203,5 @@ internal fun rowFitSectionChecks() {
     inspectObjectsStatusRowFitChecks()
     giveNotecardStatusRowFitChecks()
     scriptTaskStatusRowFitChecks()
+    groupSearchNoticeSendStatusRowFitChecks()
 }

@@ -613,10 +613,37 @@ fun renderGroupNoticesPanelPixels(
                 )
             }
             (header + body).forEachIndexed { i, line ->
-                val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
+                // The header fits whole (step 327): the
+                // detail area holds only 77 chars at line
+                // type at the default panel, while the
+                // subject, sender and attachment name are
+                // grid-supplied and uncapped, so their
+                // tails clipped above the wrapped body.
+                // Those lines step down via
+                // centredTextScale from base type 2,
+                // capped at that scale's span,
+                // vertically centred in the pitch; a line
+                // of 77 or fewer draws exactly as before,
+                // and a longer line clips only at the
+                // scale-1 floor (154 held), as the
+                // membership detail's NAME line does
+                // (step 327). DATE keeps line type (a
+                // short fixed line) and the body keeps
+                // line type — it wraps whole.
+                val scale = if (i == 0 || i == 1 || i == 3) {
+                    centredTextScale(line, lw, height, 2)
+                } else {
+                    lineScale
+                }
+                val shown = if (i == 0 || i == 1 || i == 3) {
+                    line.take(centredTitleMaxChars(lw, scale))
+                } else {
+                    line.take(maxChars)
+                }
+                val y = ly + i * linePitch + (linePitch - 7 * scale) / 2
                 drawText(
-                    pixels, width, height, line.take(maxChars),
-                    lineScale, lx, y, VALUE_TEXT,
+                    pixels, width, height, shown,
+                    scale, lx, y, VALUE_TEXT,
                 )
             }
         }

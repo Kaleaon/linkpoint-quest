@@ -627,10 +627,35 @@ fun renderMembershipPanelPixels(
                 "ACTIVE: ${if (row.isActive) "YES" else "NO"}",
             )
             lines.forEachIndexed { i, line ->
-                val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
+                // NAME fits whole (step 327): the detail
+                // area holds only 77 chars at line type
+                // at the default panel, while the group
+                // name is grid-supplied and uncapped, so
+                // its tail clipped on the very detail
+                // the wearer opened to read it. That line
+                // steps down via centredTextScale from
+                // base type 2, capped at that scale's
+                // span, vertically centred in the pitch;
+                // a line of 77 or fewer draws exactly as
+                // before, and a longer line clips only
+                // at the scale-1 floor (154 held), as
+                // the friend detail's FROM line already
+                // does (step 307). ID / SESSION / ACTIVE
+                // keep line type — all short fixed lines.
+                val scale = if (i == 0) {
+                    centredTextScale(line, lw, height, 2)
+                } else {
+                    lineScale
+                }
+                val shown = if (i == 0) {
+                    line.take(centredTitleMaxChars(lw, scale))
+                } else {
+                    line.take(maxChars)
+                }
+                val y = ly + i * linePitch + (linePitch - 7 * scale) / 2
                 drawText(
-                    pixels, width, height, line.take(maxChars),
-                    lineScale, lx, y, VALUE_TEXT,
+                    pixels, width, height, shown,
+                    scale, lx, y, VALUE_TEXT,
                 )
             }
             // TITLE: teal, full width in the free band below

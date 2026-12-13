@@ -205,4 +205,5 @@ internal fun rowFitSectionChecks() {
     scriptTaskStatusRowFitChecks()
     groupSearchNoticeSendStatusRowFitChecks()
     savedAccountsTeleportHistoryStatusRowFitChecks()
+    membershipNoticeDetailRowFitChecks()
 }

@@ -568,12 +568,25 @@ fun renderScriptQuestionPanelPixels(
     }
 
     // The status line, centred at the bottom — red when it is an error.
+    // It fits whole (step 319): the status embeds
+    // uncapped text (MUTED names the object), while
+    // status type holds only 85 chars at the default
+    // panel, so the tail clipped. The line steps down
+    // via centredTextScale from base type 2 over the
+    // full panel width, capped at that scale's span,
+    // vertically centred on the status row; a line
+    // of 85 or fewer draws exactly as before, and a
+    // longer line clips only at the scale-1 floor
+    // (170 held), as the script-dialog status already
+    // does (step 318).
     if (state.status.isNotEmpty()) {
-        val maxStatusChars = max(1, width / (6 * statusScale))
-        val shown = state.status.uppercase().take(maxStatusChars)
+        val status = state.status.uppercase()
+        val fittedScale = centredTextScale(status, width, height, 2)
+        val shown = status.take(centredTitleMaxChars(width, fittedScale))
         drawTextCentred(
-            pixels, width, height, shown, statusScale,
-            width / 2, (0.935f * height).toInt(),
+            pixels, width, height, shown, fittedScale,
+            width / 2,
+            (0.935f * height).toInt() + (7 * statusScale - 7 * fittedScale) / 2,
             if (state.statusError) STATUS_ERROR else STATUS_TEXT,
         )
     }

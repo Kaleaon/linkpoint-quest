@@ -348,8 +348,8 @@ object MoveFolderFilterPanelLayout {
  * BACK / NEXT: PREV draws dimmed on the first page and
  * NEXT on the last, so a button that does nothing says so
  * before it is tapped. A row longer than the list area
- * clips to its prefix; a status longer than the panel
- * clips to its centred prefix.
+ * steps down a size so it fits whole (step 299); a status
+ * longer than the panel clips to its centred prefix.
  */
 fun renderMoveFolderPanelPixels(
     state: MoveFolderPanelState,
@@ -400,7 +400,6 @@ fun renderMoveFolderPanelPixels(
         (ImPanelLayout.threadArea.h * height).toInt(),
     )
     val linePitch = pxScale(14, height) * 2
-    val maxChars = max(1, lw / (6 * lineScale))
     if (state.rows.isEmpty()) {
         // No rows: an empty folder-filter match reads
         // "NO MATCHES" (step 226/227/228/229/230) — never the mode's
@@ -422,10 +421,31 @@ fun renderMoveFolderPanelPixels(
         )
     } else {
         state.rows.take(MOVE_FOLDER_PICKER_VISIBLE_ROWS).forEachIndexed { i, row ->
-            val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
+            val text = row.label
+            // A long folder row fits whole (step 299):
+            // the list holds only 77 chars at line type
+            // at the default panel, while a folder name
+            // plus its parent disambiguation (" — in
+            // <parent>") runs well past that, so the
+            // parent — the part that tells two same-named
+            // folders apart — clipped off the end. The
+            // names are the grid's own uncapped text.
+            // The row steps down via centredTextScale
+            // from base type 2, capped at that scale's
+            // span, vertically centred in its pitch; a
+            // row of 77 or fewer draws exactly as
+            // before, and a longer row clips only at
+            // the scale-1 floor (154 held). This state
+            // + renderer are shared with the copy, task
+            // destination, notice-attach and picture
+            // pickers, whose rows carry the same
+            // uncapped names, so they fit whole too.
+            val rowScale = centredTextScale(text, lw, height, 2)
+            val y = ly + i * linePitch + (linePitch - 7 * rowScale) / 2
             drawText(
-                pixels, width, height, row.label.take(maxChars),
-                lineScale, lx, y, VALUE_TEXT,
+                pixels, width, height,
+                text.take(centredTitleMaxChars(lw, rowScale)),
+                rowScale, lx, y, VALUE_TEXT,
             )
         }
     }

@@ -1,7 +1,5 @@
 package app.linkpoint.quest.xr
 
-import kotlin.math.max
-
 /**
  * M6 parity, step 134 — the group-title picker view
  * (docs/M6-GROUP-TITLE.md).
@@ -183,7 +181,8 @@ fun groupTitlesTitle(
  * rest bright (VALUE_TEXT), because every one of them sets
  * the title. "LOADING..." while the reply is still on its
  * way, "NO TITLES YET" when the reply landed empty. A row
- * longer than the list area clips to its prefix; a status
+ * longer than the list area steps down a size so it fits
+ * whole (step 301); a status
  * longer than the panel steps down a size so it fits
  * whole (step 269 — "TITLE SET - <title>", the shown
  * title up to 254 chars, used to clip to its centred
@@ -245,13 +244,28 @@ fun renderGroupTitlePanelPixels(
             lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
         )
     } else {
-        val maxChars = max(1, lw / (6 * lineScale))
         val shown = state.rows.take(GROUP_TITLES_PANEL_VISIBLE_ROWS)
         shown.forEachIndexed { i, row ->
-            val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
+            val text = row.rowLine()
+            // A long title row fits whole (step 301):
+            // the list holds only 77 chars at line type
+            // at the default panel, while a group title
+            // — the grid's own uncapped text — plus the
+            // shown row's " (TITLE)" mark runs well past
+            // that, so the mark, the part that says
+            // which title is already shown, clipped off
+            // the end. The row steps down via
+            // centredTextScale from base type 2, capped
+            // at that scale's span, vertically centred
+            // in its pitch; a row of 77 or fewer draws
+            // exactly as before, and a longer row clips
+            // only at the scale-1 floor (154 held).
+            val rowScale = centredTextScale(text, lw, height, 2)
+            val y = ly + i * linePitch + (linePitch - 7 * rowScale) / 2
             drawText(
-                pixels, width, height, row.rowLine().take(maxChars),
-                lineScale, lx, y, if (row.selected) LABEL_TEXT else VALUE_TEXT,
+                pixels, width, height,
+                text.take(centredTitleMaxChars(lw, rowScale)),
+                rowScale, lx, y, if (row.selected) LABEL_TEXT else VALUE_TEXT,
             )
         }
     }

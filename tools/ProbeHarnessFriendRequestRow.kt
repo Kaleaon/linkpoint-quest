@@ -200,4 +200,5 @@ internal fun rowFitSectionChecks() {
     questionMoveStatusRowFitChecks()
     areaObjectsHeaderRowFitChecks()
     transactionsSummaryStatusRowFitChecks()
+    inspectObjectsStatusRowFitChecks()
 }

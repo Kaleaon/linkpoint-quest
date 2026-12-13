@@ -1,7 +1,7 @@
 # M6 step 321 — transactions summary / status lines fit whole
 
-Landed Dec 13, 2026. Remote: (filled in by the
-follow-up docs commit).
+Landed Dec 13, 2026. Remote:
+d40eb64eb25a11aaaaf2109edeaea480a27f9771.
 
 ## Why this step
 

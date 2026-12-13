@@ -1,7 +1,7 @@
 # M6 step 316 — group-invite / group-members status lines fit whole
 
-Landed Dec 13, 2026. Remote: (filled in by the
-follow-up docs commit).
+Landed Dec 13, 2026. Remote:
+14f839bac4d0c2ab5751ce68803b31724445d2f2.
 
 ## Why this step
 

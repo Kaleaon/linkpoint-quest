@@ -445,9 +445,9 @@ object TeleportRequestDetailLayout {
  * side by side and BACK under them; the answer buttons draw
  * teal while the request is unanswered and dimmed once it is
  * answered, so an answered request never reads as
- * answerable. A row longer than the request area clips to its
- * prefix; a status longer than the panel clips to its centred
- * prefix.
+ * answerable. A row longer than the request area steps down
+ * a size so it fits whole (step 303); a status longer than
+ * the panel clips to its centred prefix.
  */
 fun renderTeleportRequestPanelPixels(
     state: TeleportRequestPanelState,
@@ -675,10 +675,8 @@ fun renderTeleportRequestPanelPixels(
                 lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
             )
         } else {
-            val maxChars = max(1, lw / (6 * lineScale))
             val shown = state.requests.take(TELEPORT_REQUEST_PANEL_VISIBLE_REQUESTS)
             shown.forEachIndexed { i, request ->
-                val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
                 val row = buildString {
                     append(request.describe())
                     when (request.answer) {
@@ -687,12 +685,27 @@ fun renderTeleportRequestPanelPixels(
                         TeleportRequestAnswerState.PENDING -> {}
                     }
                 }
-                // Unanswered rows draw bright, answered rows dim
-                // — the eye finds the unanswered first, and an
-                // answered row never shouts.
+                // A long row fits whole (step 303): the list
+                // holds only 77 chars at line type at the
+                // default panel, while a row — the sender's
+                // name plus their grid-supplied uncapped
+                // message, plus the answer mark — runs well
+                // past that, so the message tail (and the
+                // mark) clipped. The row steps down via
+                // centredTextScale from base type 2, capped
+                // at that scale's span, vertically centred
+                // in its pitch; a row of 77 or fewer draws
+                // exactly as before, and a longer row clips
+                // only at the scale-1 floor (154 held).
+                // Unanswered rows draw bright, answered rows
+                // dim — the eye finds the unanswered first,
+                // and an answered row never shouts.
+                val rowScale = centredTextScale(row, lw, height, 2)
+                val y = ly + i * linePitch + (linePitch - 7 * rowScale) / 2
                 drawText(
-                    pixels, width, height, row.take(maxChars),
-                    lineScale, lx, y,
+                    pixels, width, height,
+                    row.take(centredTitleMaxChars(lw, rowScale)),
+                    rowScale, lx, y,
                     if (request.isAnswered) LABEL_TEXT else VALUE_TEXT,
                 )
             }

@@ -181,4 +181,5 @@ internal fun rowFitSectionChecks() {
     giveRecipientRowFitChecks()
     groupTitleRowFitChecks()
     friendRightsRowFitChecks()
+    teleportRequestRowFitChecks()
 }

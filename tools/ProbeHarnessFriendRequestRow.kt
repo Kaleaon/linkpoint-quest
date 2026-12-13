@@ -207,4 +207,5 @@ internal fun rowFitSectionChecks() {
     savedAccountsTeleportHistoryStatusRowFitChecks()
     membershipNoticeDetailRowFitChecks()
     objectInspectDetailRowFitChecks()
+    radarRowFitChecks()
 }

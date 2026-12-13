@@ -868,7 +868,6 @@ fun renderRadarPanelPixels(
         drawText(pixels, width, height, "NO MATCHES", lineScale, lx, y, LABEL_TEXT)
     }
     state.rows.forEachIndexed { i, row ->
-        val y = ly + (i + 1) * rowPitchPx + (rowPitchPx - 7 * lineScale) / 2
         val rowRect = RadarPanelLayout.rowRect(i)
         val offerRect = RadarPanelLayout.offerButton(i)
         val requestRect = RadarPanelLayout.requestButton(i)
@@ -890,10 +889,29 @@ fun renderRadarPanelPixels(
             )
             drawRectOutline(pixels, width, height, rx, ry, rw, rh, pxScale(2, height), HOVER_OUTLINE)
         }
-        val text = "${row.name} - ${row.distanceM.toInt()} M"
+        // Radar rows fit whole (step 329): the name
+        // area beside OFFER / REQUEST holds only 20
+        // chars at line type at the default panel,
+        // while the resident name is grid-supplied and
+        // uncapped, so a long name lost its tail --
+        // and the distance with it -- on the row the
+        // wearer taps to IM them. The row steps down
+        // via centredTextScale from base type 2 over
+        // the 240 px span those 20 chars occupy (never
+        // under either button), capped at that scale's
+        // span, vertically centred in the pitch; a row
+        // of 20 or fewer draws exactly as before, and
+        // a longer row clips only at the scale-1 floor
+        // (40 held), as the inspector detail lines do
+        // (step 328). The header and NO MATCHES keep
+        // line type -- short fixed lines.
+        val text = "${row.name} - ${row.distanceM.toInt()} M".uppercase()
+        val rowScale = centredTextScale(text, maxChars * 6 * lineScale, height, 2)
+        val y = ly + (i + 1) * rowPitchPx + (rowPitchPx - 7 * rowScale) / 2
         drawText(
-            pixels, width, height, text.uppercase().take(maxChars),
-            lineScale, lx, y, if (row.nameResolved) VALUE_TEXT else LABEL_TEXT,
+            pixels, width, height,
+            text.take(centredTitleMaxChars(maxChars * 6 * lineScale, rowScale)),
+            rowScale, lx, y, if (row.nameResolved) VALUE_TEXT else LABEL_TEXT,
         )
         // The row's OFFER button (M6 step 112): teal, lit
         // while the lure arm stands for this resident — the

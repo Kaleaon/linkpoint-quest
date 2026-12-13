@@ -1,7 +1,7 @@
 # M6 step 305 — group-roles rows fit whole
 
-Landed Dec 13, 2026. Remote: (filled in by the
-follow-up docs commit).
+Landed Dec 13, 2026. Remote:
+4a8d0abc37cf3f3d9eaa9a58238d395551e8705e.
 
 ## Why this step
 

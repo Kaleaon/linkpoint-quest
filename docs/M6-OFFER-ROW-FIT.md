@@ -1,7 +1,7 @@
 # M6 step 286 — offer rows fit whole
 
-Landed Dec 12, 2026. Remote: (step), docs
-follow-up on top.
+Landed Dec 12, 2026. Remote: 192a93a5
+(step), docs follow-up on top.
 
 ## Why this step
 

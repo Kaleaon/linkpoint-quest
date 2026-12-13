@@ -1,7 +1,7 @@
 # M6 step 317 — keyboard / attachment-picker status lines fit whole
 
-Landed Dec 13, 2026. Remote: (filled in by the
-follow-up docs commit).
+Landed Dec 13, 2026. Remote:
+9b9f6a75ec59a9fe4a419409961ea4dc898c9d0b.
 
 ## Why this step
 

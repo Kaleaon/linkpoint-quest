@@ -307,10 +307,19 @@ fun renderObjectsPanelPixels(
 
     // The counts line: centred in the right two-thirds
     // of the band between the rows and the footer
-    // (narrowed beside FILTER, step 221; clipped to
-    // that width, so it never draws over the button) —
-    // the flat screen's header, so the wearer reads how
-    // much world is around them.
+    // (narrowed beside FILTER, step 221, so it never
+    // draws over the button) — the flat screen's header,
+    // so the wearer reads how much world is around them.
+    // It fits whole (step 320): the five counts run past
+    // the band's 52 chars at line type at the default
+    // panel even at single digits, so the mesh / sculpt
+    // tail clipped. The line steps down via
+    // centredTextScale from base type 2 over the band
+    // width, capped at that scale's span, vertically
+    // centred in the band; a line of 52 or fewer draws
+    // exactly as before, and a longer line clips only
+    // at the scale-1 floor (104 held), as the status
+    // line below already does.
     if (state.header.isNotEmpty()) {
         val (hx, hy, hw, hh) = intArrayOf(
             (ObjectsPanelLayout.countsBand.x * width).toInt(),
@@ -318,10 +327,12 @@ fun renderObjectsPanelPixels(
             (ObjectsPanelLayout.countsBand.w * width).toInt(),
             (ObjectsPanelLayout.countsBand.h * height).toInt(),
         )
-        val maxHeaderChars = max(1, hw / (6 * lineScale))
+        val header = state.header.uppercase()
+        val fittedScale = centredTextScale(header, hw, height, 2)
         drawTextCentred(
-            pixels, width, height, state.header.uppercase().take(maxHeaderChars), lineScale,
-            hx + hw / 2, hy + (hh - 7 * lineScale) / 2, LABEL_TEXT,
+            pixels, width, height,
+            header.take(centredTitleMaxChars(hw, fittedScale)), fittedScale,
+            hx + hw / 2, hy + (hh - 7 * fittedScale) / 2, LABEL_TEXT,
         )
     }
 

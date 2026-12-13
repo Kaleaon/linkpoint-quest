@@ -435,6 +435,17 @@ fun renderAreaSearchResultsPixels(
     // rows and the footer (the objects list's header band) —
     // the query the wearer sent, so a results view left open
     // across a region change still names what it searched for.
+    // It fits whole (step 320): the line joins the name /
+    // owner / description filters the wearer typed with the
+    // result count, while the band beside FILTER holds only
+    // 52 chars at line type at the default panel, so the
+    // tail — the later filters and the count — clipped.
+    // The line steps down via centredTextScale from base
+    // type 2 over the band width, capped at that scale's
+    // span, vertically centred in the band; a line of 52
+    // or fewer draws exactly as before, and a longer line
+    // clips only at the scale-1 floor (104 held), as the
+    // status line below already does.
     if (state.header.isNotEmpty()) {
         val (hx, hy, hw, hh) = intArrayOf(
             (AreaSearchPanelLayout.countsBand.x * width).toInt(),
@@ -442,10 +453,12 @@ fun renderAreaSearchResultsPixels(
             (AreaSearchPanelLayout.countsBand.w * width).toInt(),
             (AreaSearchPanelLayout.countsBand.h * height).toInt(),
         )
-        val maxHeaderChars = max(1, hw / (6 * lineScale))
+        val header = state.header.uppercase()
+        val fittedScale = centredTextScale(header, hw, height, 2)
         drawTextCentred(
-            pixels, width, height, state.header.uppercase().take(maxHeaderChars), lineScale,
-            hx + hw / 2, hy + (hh - 7 * lineScale) / 2, LABEL_TEXT,
+            pixels, width, height,
+            header.take(centredTitleMaxChars(hw, fittedScale)), fittedScale,
+            hx + hw / 2, hy + (hh - 7 * fittedScale) / 2, LABEL_TEXT,
         )
     }
 

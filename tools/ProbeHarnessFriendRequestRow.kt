@@ -198,4 +198,5 @@ internal fun rowFitSectionChecks() {
     keyboardPickerStatusRowFitChecks()
     radarScriptDialogStatusRowFitChecks()
     questionMoveStatusRowFitChecks()
+    areaObjectsHeaderRowFitChecks()
 }

@@ -1,7 +1,7 @@
 # M6 step 291 — group-invite rows fit whole
 
-Landed Dec 12, 2026. Remote: (step sha in the
-docs follow-up commit).
+Landed Dec 12, 2026. Remote:
+13f2dc1e331547ca67856c0e41fe839161fd9beb.
 
 ## Why this step
 

@@ -640,7 +640,8 @@ fun rolesTitle(
  * dim with "[ ] ", a header dim — with PREV / BACK /
  * NEXT in the footer; a row tap toggles that power, a
  * header tap toggles nothing. A list row longer than the
- * list area steps down a size so it fits whole (step 305);
+ * list area steps down a size so it fits whole (step 305),
+ * as do the detail's NAME / TITLE lines (step 306);
  * a status longer than status type holds steps
  * down a size to fit whole (step 270), clipping to its centred
  * prefix only at the scale-1 floor.
@@ -722,8 +723,8 @@ fun renderGroupRolesPanelPixels(
                 else -> roleDescriptionPageLines(descriptionMatched, state.descriptionPage)
             }
             val lines = listOf(
-                "NAME: ${role.name}".take(maxChars),
-                "TITLE: ${role.title.ifBlank { "-" }}".take(maxChars),
+                "NAME: ${role.name}",
+                "TITLE: ${role.title.ifBlank { "-" }}",
                 (if (role.description.isBlank() &&
                     state.descriptionFilterQuery.isBlank()
                 ) {
@@ -734,12 +735,38 @@ fun renderGroupRolesPanelPixels(
             ) + descriptionLines.map { it.take(maxChars) } +
                 List(GROUP_ROLE_DESCRIPTION_MAX_LINES - descriptionLines.size) { "" } +
                 listOf("MEMBERS: ${role.memberCount}".take(maxChars))
+            val detailWidth = (GroupRolesDetailLayout.detailArea.w * width).toInt()
             lines.forEachIndexed { i, line ->
                 if (line.isEmpty()) return@forEachIndexed
-                val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
+                // NAME / TITLE fit whole (step 306): the
+                // detail area holds only 77 chars at line
+                // type at the default panel, while the
+                // name and title are grid-supplied and
+                // uncapped, so their tails clipped on
+                // the very detail the wearer opened to
+                // read them. Those two lines step down
+                // via centredTextScale from base type 2,
+                // capped at that scale's span, vertically
+                // centred in the pitch; a line of 77 or
+                // fewer draws exactly as before, and a
+                // longer line clips only at the scale-1
+                // floor (154 held). The description
+                // label / lines and MEMBERS keep line
+                // type — the description wraps whole.
+                val scale = if (i < 2) {
+                    centredTextScale(line, detailWidth, height, 2)
+                } else {
+                    lineScale
+                }
+                val shown = if (i < 2) {
+                    line.take(centredTitleMaxChars(detailWidth, scale))
+                } else {
+                    line
+                }
+                val y = ly + i * linePitch + (linePitch - 7 * scale) / 2
                 drawText(
-                    pixels, width, height, line,
-                    lineScale, lx, y, VALUE_TEXT,
+                    pixels, width, height, shown,
+                    scale, lx, y, VALUE_TEXT,
                 )
             }
             // FILTER / PREV / NEXT — the label band's

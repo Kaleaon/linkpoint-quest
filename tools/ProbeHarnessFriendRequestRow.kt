@@ -184,4 +184,5 @@ internal fun rowFitSectionChecks() {
     teleportRequestRowFitChecks()
     savedAccountsRowFitChecks()
     groupRolesRowFitChecks()
+    groupRoleDetailRowFitChecks()
 }

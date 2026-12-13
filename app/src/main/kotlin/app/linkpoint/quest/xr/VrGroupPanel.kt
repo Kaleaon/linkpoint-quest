@@ -418,9 +418,10 @@ object GroupPanelLayout {
  * broken panel. SESSION: the chat view's rasterizer with the
  * group's display name as the title and BACK for DONE, and no
  * IMS / GROUPS button — the session view is already inside the
- * groups. A row longer than the session area clips to its
- * prefix; a draft longer than the composer box windows to the
- * cursor (the window follows the caret so it stays visible); a
+ * groups. A long row fits whole at a stepped-down scale
+ * (step 289), clipping only at the scale-1 floor; a draft
+ * longer than the composer box windows to the cursor (the
+ * window follows the caret so it stays visible); a
  * status longer than the panel clips to its centred prefix.
  */
 fun renderGroupPanelPixels(
@@ -532,22 +533,35 @@ fun renderGroupPanelPixels(
             lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
         )
     } else {
-        val maxChars = max(1, lw / (6 * lineScale))
         val shown = state.sessions.take(GROUP_PANEL_VISIBLE_SESSIONS)
         shown.forEachIndexed { i, session ->
-            val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
             val preview = session.lastLine?.text ?: ""
             val row = buildString {
                 append(session.displayName())
                 if (session.unread > 0) append(" (${session.unread})")
                 if (preview.isNotEmpty()) append(": $preview")
             }
+            // A long group session row fits whole (step
+            // 289): the list holds only 77 chars at line
+            // type at the default panel, while a 35-char
+            // group name + " (3)" + ": " + a 60-char
+            // preview runs to 101, so the preview tail
+            // clipped off the end. The preview is the
+            // grid's own uncapped text. The row steps
+            // down via centredTextScale from base type 2,
+            // capped at that scale's span, vertically
+            // centred in its pitch; a row of 77 or fewer
+            // draws exactly as before, and a longer row
+            // clips only at the scale-1 floor (154 held).
+            val rowScale = centredTextScale(row, lw, height, 2)
+            val y = ly + i * linePitch + (linePitch - 7 * rowScale) / 2
             // Unread rows draw bright, read rows dim — the eye
             // finds the unread first, and a read row never
             // shouts.
             drawText(
-                pixels, width, height, row.take(maxChars),
-                lineScale, lx, y,
+                pixels, width, height,
+                row.take(centredTitleMaxChars(lw, rowScale)),
+                rowScale, lx, y,
                 if (session.unread > 0) VALUE_TEXT else LABEL_TEXT,
             )
         }

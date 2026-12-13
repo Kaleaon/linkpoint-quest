@@ -1,6 +1,7 @@
 # M6 step 297 — mute-list rows fit whole
 
-Landed Dec 12, 2026. Remote: TBD.
+Landed Dec 12, 2026. Remote:
+37c8918b38ac60c2649aebd63e7c01b68004cd22.
 
 ## Why this step
 

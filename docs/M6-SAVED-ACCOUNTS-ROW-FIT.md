@@ -1,7 +1,7 @@
 # M6 step 304 — saved-accounts rows fit whole
 
-Landed Dec 13, 2026. Remote: (filled in by the
-follow-up docs commit).
+Landed Dec 13, 2026. Remote:
+a44e4025ee42212064fed5103f031c58645f1889.
 
 ## Why this step
 

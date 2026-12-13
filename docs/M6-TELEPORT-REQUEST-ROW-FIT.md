@@ -70,6 +70,7 @@ pre-existing.
 
 Everything UNVERIFIED-ON-DEVICE until a real Quest
 runs it. Still owed: first run on Quest; Asset
-Blacklist only if Joe wants. Next: next M6 piece
-next run's call, survey first; group powers /
+Blacklist only if Joe wants. Next: saved-accounts
+rows fit whole, step 304
+(docs/M6-SAVED-ACCOUNTS-ROW-FIT.md); group powers /
 script-question pick stay passed over.

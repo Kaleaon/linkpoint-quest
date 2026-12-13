@@ -190,4 +190,5 @@ internal fun rowFitSectionChecks() {
     scriptProfileDetailRowFitChecks()
     profileNameRowFitChecks()
     chatStatusRowFitChecks()
+    listStatusRowFitChecks()
 }

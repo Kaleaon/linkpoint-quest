@@ -204,4 +204,5 @@ internal fun rowFitSectionChecks() {
     giveNotecardStatusRowFitChecks()
     scriptTaskStatusRowFitChecks()
     groupSearchNoticeSendStatusRowFitChecks()
+    savedAccountsTeleportHistoryStatusRowFitChecks()
 }

@@ -1,7 +1,7 @@
 # M6 step 306 — role-detail NAME / TITLE lines fit whole
 
-Landed Dec 13, 2026. Remote: (filled in by the
-follow-up docs commit).
+Landed Dec 13, 2026. Remote:
+4c179f85f9e187ec9226d2ce63057a8ca653ac35.
 
 ## Why this step
 

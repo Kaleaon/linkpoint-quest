@@ -639,8 +639,9 @@ fun rolesTitle(
  * a granted power bright with "[X] ", an ungranted one
  * dim with "[ ] ", a header dim — with PREV / BACK /
  * NEXT in the footer; a row tap toggles that power, a
- * header tap toggles nothing. A row longer than the list area clips
- * to its prefix; a status longer than status type holds steps
+ * header tap toggles nothing. A list row longer than the
+ * list area steps down a size so it fits whole (step 305);
+ * a status longer than status type holds steps
  * down a size to fit whole (step 270), clipping to its centred
  * prefix only at the scale-1 floor.
  */
@@ -1303,15 +1304,30 @@ fun renderGroupRolesPanelPixels(
                 lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
             )
         } else {
-            val maxChars = max(1, lw / (6 * lineScale))
             val shown = state.roles.take(GROUP_ROLES_PANEL_VISIBLE_ROWS)
             shown.forEachIndexed { i, role ->
-                val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
+                val row = role.rowLine()
+                // A long row fits whole (step 305): the list
+                // holds only 77 chars at line type at the
+                // default panel, while a row — the role
+                // name and title, both grid-supplied and
+                // uncapped, plus " (<count>)" — runs well
+                // past that, so the title tail and the
+                // member count clipped on the very list
+                // the wearer picks from. The row steps down
+                // via centredTextScale from base type 2,
+                // capped at that scale's span, vertically
+                // centred in its pitch; a row of 77 or fewer
+                // draws exactly as before, and a longer row
+                // clips only at the scale-1 floor (154 held).
+                val rowScale = centredTextScale(row, lw, height, 2)
+                val y = ly + i * linePitch + (linePitch - 7 * rowScale) / 2
                 // Every row draws bright: every row opens a
                 // detail, so none of them is inert.
                 drawText(
-                    pixels, width, height, role.rowLine().take(maxChars),
-                    lineScale, lx, y, VALUE_TEXT,
+                    pixels, width, height,
+                    row.take(centredTitleMaxChars(lw, rowScale)),
+                    rowScale, lx, y, VALUE_TEXT,
                 )
             }
         }

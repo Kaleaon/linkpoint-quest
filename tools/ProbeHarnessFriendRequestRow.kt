@@ -196,4 +196,5 @@ internal fun rowFitSectionChecks() {
     muteFriendStatusRowFitChecks()
     groupInviteMembersStatusRowFitChecks()
     keyboardPickerStatusRowFitChecks()
+    radarScriptDialogStatusRowFitChecks()
 }

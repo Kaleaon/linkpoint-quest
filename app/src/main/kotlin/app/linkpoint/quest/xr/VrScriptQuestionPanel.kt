@@ -301,7 +301,9 @@ object ScriptQuestionPanelLayout {
  * with "[X] ", an unpicked one dim with "[ ] ", the
  * unknown-bits line dim — with APPLY, lit exactly while a
  * picked subset stands, and PREV / BACK / NEXT in the
- * footer. A status longer than the panel clips to its centred prefix.
+ * footer. A long FROM line fits whole at a stepped-down
+ * scale (step 309), clipping only at the scale-1 floor.
+ * A status longer than the panel clips to its centred prefix.
  * With no request queued the view draws its empty hint, so
  * an empty queue reads as empty, never as a broken panel.
  */
@@ -371,14 +373,33 @@ fun renderScriptQuestionPanelPixels(
                 (ScriptQuestionPanelLayout.fromArea.y * height).toInt(),
                 (ScriptQuestionPanelLayout.fromArea.w * width).toInt(),
             )
-            val fromMaxChars = max(1, fw / (6 * lineScale))
             val from = buildString {
                 append("FROM: ${entry.objectName.ifBlank { "Object" }}")
                 if (entry.objectOwner.isNotBlank()) append(" — ${entry.objectOwner}")
             }
+            // FROM fits whole (step 309): the FROM
+            // area holds only 77 chars at line type
+            // at the default panel, while the object
+            // / owner names are grid-supplied and
+            // uncapped, so their tail clipped on the
+            // very view the wearer grants from. The
+            // line steps down via centredTextScale
+            // from base type 2, capped at that
+            // scale's span, vertically centred in
+            // the line's glyph box (fy is the glyph
+            // top, not a pitch top, so a line of 77
+            // or fewer draws exactly as before); a
+            // longer line clips only at the scale-1
+            // floor (154 held). Both modes share
+            // this draw, so the picker fits too. The
+            // REQUESTS paragraph wraps whole and is
+            // untouched.
+            val fromScale = centredTextScale(from, fw, height, 2)
+            val fromY = fy + (7 * lineScale - 7 * fromScale) / 2
             drawText(
-                pixels, width, height, from.take(fromMaxChars),
-                lineScale, fx, fy, VALUE_TEXT,
+                pixels, width, height,
+                from.take(centredTitleMaxChars(fw, fromScale)),
+                fromScale, fx, fromY, VALUE_TEXT,
             )
         }
         if (state.mode == ScriptQuestionPanelMode.PICK) {

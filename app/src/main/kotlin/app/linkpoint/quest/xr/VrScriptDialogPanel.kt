@@ -417,7 +417,9 @@ object ScriptDialogPanelLayout {
  * and a longer tail pages through UP / DOWN in the
  * message area's right gutter (M6 step 137, textbox step
  * 249), so the whole message reads without the grid or
- * composer moving; a blank
+ * composer moving; a long FROM line fits whole at a
+ * stepped-down scale (step 309), clipping only at the
+ * scale-1 floor; a blank
  * message reads "—", never an empty panel. A button dialog draws its
  * buttons in the three-column grid, teal with a hover outline,
  * the label as the script wrote it; an empty cell draws
@@ -535,14 +537,30 @@ fun renderScriptDialogPanelPixels(
             (ScriptDialogPanelLayout.fromArea.y * height).toInt(),
             (ScriptDialogPanelLayout.fromArea.w * width).toInt(),
         )
-        val fromMaxChars = max(1, fw / (6 * lineScale))
         val from = buildString {
             append("FROM: ${entry.objectName.ifBlank { "Object" }}")
             if (entry.ownerName.isNotBlank()) append(" — ${entry.ownerName}")
         }
+        // FROM fits whole (step 309): the FROM area
+        // holds only 77 chars at line type at the
+        // default panel, while the object / owner
+        // names are grid-supplied and uncapped, so
+        // their tail clipped on the very view the
+        // wearer answers from. The line steps down
+        // via centredTextScale from base type 2,
+        // capped at that scale's span, vertically
+        // centred in the line's glyph box (fy is the
+        // glyph top, not a pitch top, so a line of
+        // 77 or fewer draws exactly as before); a
+        // longer line clips only at the scale-1
+        // floor (154 held). The message wraps whole
+        // and is untouched.
+        val fromScale = centredTextScale(from, fw, height, 2)
+        val fromY = fy + (7 * lineScale - 7 * fromScale) / 2
         drawText(
-            pixels, width, height, from.take(fromMaxChars),
-            lineScale, fx, fy, VALUE_TEXT,
+            pixels, width, height,
+            from.take(centredTitleMaxChars(fw, fromScale)),
+            fromScale, fx, fromY, VALUE_TEXT,
         )
 
         // The message, wrapped to the panel's width — five

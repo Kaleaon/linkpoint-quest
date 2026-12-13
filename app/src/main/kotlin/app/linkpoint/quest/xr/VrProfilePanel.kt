@@ -937,8 +937,10 @@ object ProfilePanelLayout {
  * a broken panel. A loaded profile draws NAME / BORN / PARTNER /
  * ABOUT / URL — one line each, a field longer than the rows'
  * area clipping to its prefix, the ABOUT wrapped whole
- * and paged four lines at a time (step 245). A long status steps down a
- * size to fit whole (step 273), clipping only at the scale-1 floor.
+ * and paged four lines at a time (step 245). A long URL
+ * line fits whole at a stepped-down scale (step 309),
+ * clipping only at the scale-1 floor, as does a long
+ * status (step 273).
  */
 fun renderProfilePanelPixels(
     state: ProfilePanelState,
@@ -1161,12 +1163,28 @@ fun renderProfilePanelPixels(
                 lit = false, dimmed = clampedAboutPage >= aboutPages - 1,
             )
             // URL — the profile URL, or "-" when the grid sent none.
+            // It fits whole (step 309): the rows' area
+            // holds only 77 chars at line type at the
+            // default panel, while the URL is
+            // grid-supplied and uncapped here, so its
+            // tail clipped on the very profile the
+            // wearer opened to read it. The line steps
+            // down via centredTextScale from base type
+            // 2, capped at that scale's span,
+            // vertically centred in the pitch; a line
+            // of 77 or fewer draws exactly as before,
+            // and a longer line clips only at the
+            // scale-1 floor (154 held). NAME / BORN /
+            // PARTNER keep line type for now; ABOUT
+            // wraps whole.
+            val urlLine = "URL: ${entry.profileUrl.ifBlank { "-" }}"
+            val urlScale = centredTextScale(urlLine, lw, height, 2)
             val urlY = (ProfilePanelLayout.urlRow.y * height).toInt() +
-                (linePitch - 7 * lineScale) / 2
+                (linePitch - 7 * urlScale) / 2
             drawText(
                 pixels, width, height,
-                "URL: ${entry.profileUrl.ifBlank { "-" }}".take(maxChars),
-                lineScale, lx, urlY, VALUE_TEXT,
+                urlLine.take(centredTitleMaxChars(lw, urlScale)),
+                urlScale, lx, urlY, VALUE_TEXT,
             )
             // The picture box (M6 step 96): the top-right
             // square, drawn after the field rows so it covers

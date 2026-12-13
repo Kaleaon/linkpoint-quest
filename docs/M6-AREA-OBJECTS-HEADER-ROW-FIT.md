@@ -1,7 +1,7 @@
 # M6 step 320 — area-search / objects header lines fit whole
 
-Landed Dec 13, 2026. Remote: (filled in by the
-follow-up docs commit).
+Landed Dec 13, 2026. Remote:
+22bc932e803b5aa3e0bbffbcbbb2294ce7c751f0.
 
 ## Why this step
 

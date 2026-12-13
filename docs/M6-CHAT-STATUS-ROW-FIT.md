@@ -1,7 +1,7 @@
 # M6 step 311 — chat status / typing lines fit whole
 
-Landed Dec 13, 2026. Remote: (filled in by the
-follow-up docs commit).
+Landed Dec 13, 2026. Remote:
+a748d2636e8b6b07dbeaf28cd71c49258b96c2eb.
 
 ## Why this step
 

@@ -78,6 +78,7 @@ session note for the run), warnings pre-existing.
 
 Everything UNVERIFIED-ON-DEVICE until a real Quest
 runs it. Still owed: first run on Quest; Asset
-Blacklist only if Joe wants. Next: next M6 piece
-next run's call, survey first; group powers /
+Blacklist only if Joe wants. Next: chat status /
+typing lines fit whole, step 311
+(docs/M6-CHAT-STATUS-ROW-FIT.md); group powers /
 script-question pick stay passed over.

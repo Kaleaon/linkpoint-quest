@@ -1,7 +1,7 @@
 # M6 step 324 — script / task-contents status lines fit whole
 
-Landed Dec 13, 2026. Remote: (filled in by the
-follow-up docs commit).
+Landed Dec 13, 2026. Remote:
+3ebc358a20c3d4da7d99831b6106774c43c708f8.
 
 ## Why this step
 

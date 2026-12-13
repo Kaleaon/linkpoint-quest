@@ -1,7 +1,7 @@
 # M6 step 315 — mute-list / friend-list status lines fit whole
 
-Landed Dec 13, 2026. Remote: (filled in by the
-follow-up docs commit).
+Landed Dec 13, 2026. Remote:
+55dbbafa29467705ca269929823ab081ce0d528f.
 
 ## Why this step
 

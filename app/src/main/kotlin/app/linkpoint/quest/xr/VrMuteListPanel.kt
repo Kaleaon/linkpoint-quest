@@ -567,9 +567,9 @@ object MuteListDetailLayout {
  * tell two same-named objects apart), and STATUS (MUTED,
  * or MUTED — THIS VIEWER ONLY while the grid does not
  * hold the mute) — with UNMUTE teal on the composer row
- * and BACK under it. A row longer than the list area clips
- * to its prefix; a status longer than the panel clips to
- * its centred prefix.
+ * and BACK under it. A row longer than the list area steps
+ * down a size so it fits whole (step 297); a status longer
+ * than the panel clips to its centred prefix.
  */
 fun renderMuteListPanelPixels(
     state: MuteListPanelState,
@@ -758,15 +758,29 @@ fun renderMuteListPanelPixels(
                 lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
             )
         } else {
-            val maxChars = max(1, lw / (6 * lineScale))
             val shown = state.rows.take(MUTE_LIST_PANEL_VISIBLE_ROWS)
             shown.forEachIndexed { i, row ->
-                val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
+                val text = row.displayName
+                // A long mute-list row fits whole (step
+                // 297): the list holds only 77 chars at
+                // line type at the default panel, while a
+                // muted name runs well past that, so the
+                // name's tail clipped off the end. The
+                // name is the grid's own uncapped text.
+                // The row steps down via centredTextScale
+                // from base type 2, capped at that scale's
+                // span, vertically centred in its pitch; a
+                // row of 77 or fewer draws exactly as
+                // before, and a longer row clips only at
+                // the scale-1 floor (154 held).
+                val rowScale = centredTextScale(text, lw, height, 2)
+                val y = ly + i * linePitch + (linePitch - 7 * rowScale) / 2
                 // Every row draws bright: every row opens a
                 // detail, so none of them is inert.
                 drawText(
-                    pixels, width, height, row.displayName.take(maxChars),
-                    lineScale, lx, y, VALUE_TEXT,
+                    pixels, width, height,
+                    text.take(centredTitleMaxChars(lw, rowScale)),
+                    rowScale, lx, y, VALUE_TEXT,
                 )
             }
         }

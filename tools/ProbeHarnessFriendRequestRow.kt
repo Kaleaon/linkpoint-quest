@@ -175,4 +175,5 @@ internal fun rowFitSectionChecks() {
     placeSearchRowFitChecks()
     peopleSearchRowFitChecks()
     landmarkRowFitChecks()
+    muteListRowFitChecks()
 }

@@ -166,4 +166,5 @@ internal fun rowFitSectionChecks() {
     taskContentsRowFitChecks()
     offerRowFitChecks()
     friendRequestRowFitChecks()
+    imRowFitChecks()
 }

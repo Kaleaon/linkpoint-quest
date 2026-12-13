@@ -1,7 +1,7 @@
 # M6 step 319 — script-question / move-folder status lines fit whole
 
-Landed Dec 13, 2026. Remote: (filled in by the
-follow-up docs commit).
+Landed Dec 13, 2026. Remote:
+ca38977ae6c8abe407fd3308c16bf86b46650cdf.
 
 ## Why this step
 

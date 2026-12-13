@@ -1,7 +1,7 @@
 # M6 step 325 — group-search / group-notice-send status lines fit whole
 
-Landed Dec 13, 2026. Remote: (filled in by the
-follow-up docs commit).
+Landed Dec 13, 2026. Remote:
+7c2b474768a196f2ab77c736d6076b5c662c243d.
 
 ## Why this step
 

@@ -1,7 +1,7 @@
 # M6 step 307 — friend / group-invite detail lines fit whole
 
-Landed Dec 13, 2026. Remote: (filled in by the
-follow-up docs commit).
+Landed Dec 13, 2026. Remote:
+8e6799c8fbe538d46585137dac612b2a27072238.
 
 ## Why this step
 

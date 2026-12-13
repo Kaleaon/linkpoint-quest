@@ -185,4 +185,5 @@ internal fun rowFitSectionChecks() {
     savedAccountsRowFitChecks()
     groupRolesRowFitChecks()
     groupRoleDetailRowFitChecks()
+    inviteDetailRowFitChecks()
 }

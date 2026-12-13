@@ -481,7 +481,8 @@ object GroupInviteDetailLayout {
  * unanswered and dimmed once it is answered (or while its
  * capability answer is in flight), so an answered
  * invitation never reads as answerable. A long row fits
- * whole at a stepped-down scale (step 291), clipping only
+ * whole at a stepped-down scale (step 291), as do the
+ * detail's GROUP / FROM lines (step 307), clipping only
  * at the scale-1 floor; a status longer than the panel
  * clips to its centred prefix.
  */
@@ -563,8 +564,8 @@ fun renderGroupInvitePanelPixels(
                 else -> inviteMessagePageLines(messageMatched, state.messagePage)
             }
             val lines = listOf(
-                "GROUP: ${state.groupNames[invite.groupId] ?: "..."}".take(maxChars),
-                "FROM: ${invite.fromName}".take(maxChars),
+                "GROUP: ${state.groupNames[invite.groupId] ?: "..."}",
+                "FROM: ${invite.fromName}",
                 (if (invite.text.isBlank() &&
                     state.messageFilterQuery.isBlank()
                 ) {
@@ -578,12 +579,38 @@ fun renderGroupInvitePanelPixels(
                     "FEE: ${invite.feeLine()}".take(maxChars),
                     "STATUS: ${invite.answer}".take(maxChars),
                 )
+            val detailWidth = (GroupInviteDetailLayout.detailArea.w * width).toInt()
             lines.forEachIndexed { i, line ->
                 if (line.isEmpty()) return@forEachIndexed
-                val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
+                // GROUP / FROM fit whole (step 307): the
+                // detail area holds only 77 chars at line
+                // type at the default panel, while the
+                // group and sender names are grid-supplied
+                // and uncapped, so their tails clipped on
+                // the very detail the wearer opened to
+                // read them. Those two lines step down
+                // via centredTextScale from base type 2,
+                // capped at that scale's span, vertically
+                // centred in the pitch; a line of 77 or
+                // fewer draws exactly as before, and a
+                // longer line clips only at the scale-1
+                // floor (154 held). The MESSAGE label /
+                // lines, FEE and STATUS keep line type —
+                // the message wraps whole.
+                val scale = if (i < 2) {
+                    centredTextScale(line, detailWidth, height, 2)
+                } else {
+                    lineScale
+                }
+                val shown = if (i < 2) {
+                    line.take(centredTitleMaxChars(detailWidth, scale))
+                } else {
+                    line
+                }
+                val y = ly + i * linePitch + (linePitch - 7 * scale) / 2
                 drawText(
-                    pixels, width, height, line,
-                    lineScale, lx, y, VALUE_TEXT,
+                    pixels, width, height, shown,
+                    scale, lx, y, VALUE_TEXT,
                 )
             }
             // FILTER / PREV / NEXT — the label

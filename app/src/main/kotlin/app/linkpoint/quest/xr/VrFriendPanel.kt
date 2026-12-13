@@ -566,7 +566,8 @@ object FriendDetailLayout {
  * answer buttons draw teal while the request is unanswered and
  * dimmed once it is answered, so an answered request never
  * reads as answerable. A long row fits whole at a stepped-down
- * scale (step 287), clipping only at the scale-1 floor; a
+ * scale (step 287), as does the detail's FROM line
+ * (step 307), clipping only at the scale-1 floor; a
  * status longer than the panel clips to its centred prefix.
  */
 fun renderFriendPanelPixels(
@@ -647,7 +648,7 @@ fun renderFriendPanelPixels(
                 else -> inviteMessagePageLines(messageMatched, state.messagePage)
             }
             val lines = listOf(
-                "FROM: ${friend.fromName}".take(maxChars),
+                "FROM: ${friend.fromName}",
                 (if (friend.text.isBlank() &&
                     state.messageFilterQuery.isBlank()
                 ) {
@@ -661,12 +662,38 @@ fun renderFriendPanelPixels(
                     "STATUS: ${friend.answer}".take(maxChars),
                     friendOfferRightsLine().take(maxChars),
                 )
+            val detailWidth = (FriendDetailLayout.detailArea.w * width).toInt()
             lines.forEachIndexed { i, line ->
                 if (line.isEmpty()) return@forEachIndexed
-                val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
+                // FROM fits whole (step 307): the detail
+                // area holds only 77 chars at line type
+                // at the default panel, while the sender
+                // name is grid-supplied and uncapped, so
+                // its tail clipped on the very detail
+                // the wearer opened to read it. That line
+                // steps down via centredTextScale from
+                // base type 2, capped at that scale's
+                // span, vertically centred in the pitch;
+                // a line of 77 or fewer draws exactly as
+                // before, and a longer line clips only
+                // at the scale-1 floor (154 held). The
+                // MESSAGE label / lines, STATUS and
+                // RIGHTS keep line type — the message
+                // wraps whole.
+                val scale = if (i == 0) {
+                    centredTextScale(line, detailWidth, height, 2)
+                } else {
+                    lineScale
+                }
+                val shown = if (i == 0) {
+                    line.take(centredTitleMaxChars(detailWidth, scale))
+                } else {
+                    line
+                }
+                val y = ly + i * linePitch + (linePitch - 7 * scale) / 2
                 drawText(
-                    pixels, width, height, line,
-                    lineScale, lx, y, VALUE_TEXT,
+                    pixels, width, height, shown,
+                    scale, lx, y, VALUE_TEXT,
                 )
             }
             // FILTER / PREV / NEXT — the label

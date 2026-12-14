@@ -2,7 +2,7 @@
 
 UNVERIFIED-ON-DEVICE: no Quest hardware here; everything
 below is host-verified only until a real Quest runs it.
-Step 349 landed Dec 14, 2026 (remote sha in the follow-up commit).
+Step 349 landed Dec 14, 2026 (remote de29772e12c9f356db6b088fd313c09d10b2981c).
 
 ## Survey
 

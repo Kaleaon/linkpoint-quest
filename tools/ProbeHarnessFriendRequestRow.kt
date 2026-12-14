@@ -218,4 +218,5 @@ internal fun rowFitSectionChecks() {
     detailTitleFitChecks()
     uncappedListTitleFitChecks()
     buttonLabelFitChecks()
+    groupPayLabelFitChecks()
 }

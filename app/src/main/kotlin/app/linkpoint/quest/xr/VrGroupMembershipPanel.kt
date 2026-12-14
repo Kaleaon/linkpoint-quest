@@ -818,7 +818,18 @@ fun renderMembershipPanelPixels(
             // label reading "PAY L$ 50" once a draft stands (the
             // profile view's label idiom), "PAY" otherwise; a
             // tap arms the pay and opens the keyboard, a second
-            // tap sends the gift.
+            // tap sends the gift. The label fits whole (step
+            // 340): the quarter button holds only 11 chars at
+            // value type at the default panel, while the draft
+            // caps at PAY_AMOUNT_MAX_LENGTH = 9 digits, so a
+            // five-digit draft's 12-char label already ran past
+            // both button edges bare — the amount the wearer
+            // is about to send, clipped by its own button. It
+            // steps down via centredTextScale from base type 3
+            // over the button width, capped at that scale's
+            // span, vertically centred in the button; a label
+            // of 11 or fewer draws exactly as before, and the
+            // 16-char maximum stands whole at scale 2 (17 held).
             val (px, py, pw, ph) = intArrayOf(
                 (MembershipDetailLayout.payButton.x * width).toInt(),
                 (MembershipDetailLayout.payButton.y * height).toInt(),
@@ -839,8 +850,13 @@ fun renderMembershipPanelPixels(
             } else {
                 "PAY"
             }
-            val payY = py + (ph - 7 * valueScale) / 2
-            drawTextCentred(pixels, width, height, payLabel, valueScale, px + pw / 2, payY, BUTTON_TEXT)
+            val payScale = centredTextScale(payLabel, pw, height, 3)
+            val payY = py + (ph - 7 * payScale) / 2
+            drawTextCentred(
+                pixels, width, height,
+                payLabel.take(centredTitleMaxChars(pw, payScale)),
+                payScale, px + pw / 2, payY, BUTTON_TEXT,
+            )
             // LEAVE: teal, fourth quarter of the composer row — lit
             // while the arm is live for this group, dimmed
             // while the grid's answer is in flight (the

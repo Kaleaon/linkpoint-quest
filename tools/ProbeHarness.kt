@@ -11242,7 +11242,7 @@ fun main(args: Array<String>) {
         presence.residents.map { it.agentId } == listOf(ids[1], ids[2], ids[0]) &&
             presence.describe() == "3 residents nearby"
     }
-    check("social: a resolved name plates in full, a long name truncates") {
+    check("social: a resolved name plates in full, a long name plates whole (step 332)") {
         val longId = UUID.fromString("44444444-4444-4444-4444-444444444444")
         val presence = presenceFromSnapshot(
             presenceSnapshot(
@@ -11258,8 +11258,8 @@ fun main(args: Array<String>) {
         val byId = presence.nameplates.associateBy { it.agentId }
         presence.residents.all { it.nameResolved } &&
             byId[otherId]?.text == "Test Resident" &&
-            byId[longId]?.text == "ABCDEFGHIJKLMNO" &&
-            byId[longId]?.text?.length == NAMEPLATE_MAX_TEXT_CHARS
+            byId[longId]?.text == "ABCDEFGHIJKLMNOPQRST" &&
+            byId[longId]?.text?.length == 20
     }
     check("social: the plate floats above the avatar's head") {
         val presence = presenceFromSnapshot(
@@ -19422,9 +19422,9 @@ fun main(args: Array<String>) {
         ownNameplateLines(null, "Officer") == ("Resident" to "Officer") &&
             ownNameplateLines("", "Officer") == ("Resident" to "Officer")
     }
-    check("own plate: both lines cap at fifteen characters") {
+    check("own plate: both lines stand whole past fifteen characters (step 332)") {
         ownNameplateLines("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "0123456789ABCDEFGH") ==
-            ("ABCDEFGHIJKLMNO" to "0123456789ABCDE")
+            ("ABCDEFGHIJKLMNOPQRSTUVWXYZ" to "0123456789ABCDEFGH")
     }
     check("own plate: no group is one line, a blank group is one line") {
         ownNameplateLines("Pyn", null) == ("Pyn" to null) &&

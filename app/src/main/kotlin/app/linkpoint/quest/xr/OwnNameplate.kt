@@ -38,9 +38,12 @@ import java.util.UUID
  * - The name is the grid's, or the "Resident" fallback:
  *   the plate never prints a UUID fragment or a name the
  *   grid did not give us (the M5 rule, shared).
- * - Both lines are capped at [NAMEPLATE_MAX_TEXT_CHARS]:
- *   a long name or a long title makes a wider plate, not
- *   smaller text — the cap keeps both bounded.
+ * - Both lines stand whole to [NAMEPLATE_WHOLE_TEXT_CHARS]
+ *   (M6 step 332, docs/M6-NAMEPLATE-FIT.md): past
+ *   [NAMEPLATE_MAX_TEXT_CHARS] the plate stops widening
+ *   and shrinks in height instead, so a long name or
+ *   title keeps its tail on a plate no wider than
+ *   today's 15-character plate.
  * - The plate is by id, never by name: two groups sharing
  *   a display name stay distinct tags (the step-56 rule).
  * - A tag whose group is not in the membership labels
@@ -81,8 +84,8 @@ fun ownPlateGroupLabel(
 
 /**
  * The own plate's lines: the name (resolved, or the
- * "Resident" fallback) over the group label, both capped
- * at [NAMEPLATE_MAX_TEXT_CHARS] — or the name alone
+ * "Resident" fallback) over the group label, both whole
+ * to [NAMEPLATE_WHOLE_TEXT_CHARS] — or the name alone
  * (null second line) while no tag stands. A blank group
  * label is no second line, never an empty row.
  */
@@ -91,8 +94,8 @@ fun ownNameplateLines(
     groupLabel: String?,
 ): Pair<String, String?> {
     val name = (displayName?.ifBlank { null } ?: NAMEPLATE_FALLBACK_TEXT)
-        .take(NAMEPLATE_MAX_TEXT_CHARS)
-    val sub = groupLabel?.ifBlank { null }?.take(NAMEPLATE_MAX_TEXT_CHARS)
+        .take(NAMEPLATE_WHOLE_TEXT_CHARS)
+    val sub = groupLabel?.ifBlank { null }?.take(NAMEPLATE_WHOLE_TEXT_CHARS)
     return name to sub
 }
 
@@ -101,11 +104,13 @@ fun ownNameplateLines(
  * the avatar's anchor — the feet position the driven
  * pose's body draws from — [NAMEPLATE_HEIGHT_ABOVE_M]
  * above it, billboarded to face the head by the
- * residents' rule. The width follows the raster's aspect
- * at the fixed [NAMEPLATE_HEIGHT_M], so a two-line plate
- * is narrower for its height than a one-line plate of the
- * same text — the raster's pixel size is the single
- * source of truth, the plateFor rule.
+ * residents' rule. The size follows the raster's aspect
+ * through [nameplateWorldSize] — full [NAMEPLATE_HEIGHT_M]
+ * while the wider line fits 15 characters, shrinking
+ * past that (step 332) — so a two-line plate is narrower
+ * for its height than a one-line plate of the same text:
+ * the raster's pixel size is the single source of truth,
+ * the plateFor rule.
  */
 fun ownPlateFor(
     ownAgentId: UUID,
@@ -126,10 +131,9 @@ fun ownPlateFor(
     // the plate faces +Z, the documented degenerate.
     val yaw = atan2(headPosition.x - center.x, headPosition.z - center.z)
     val rotation = Quat(0f, sin(yaw / 2), 0f, cos(yaw / 2))
-    val (pixelWidth, pixelHeight) = nameplatePixelSize(text, subText)
-    val widthM = NAMEPLATE_HEIGHT_M * pixelWidth / pixelHeight
+    val (widthM, heightM) = nameplateWorldSize(text, subText)
     return Nameplate(
-        ownAgentId, text, center, rotation, widthM, NAMEPLATE_HEIGHT_M,
+        ownAgentId, text, center, rotation, widthM, heightM,
         !displayName.isNullOrBlank(), subText,
     )
 }

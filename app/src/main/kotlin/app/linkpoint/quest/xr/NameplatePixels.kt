@@ -49,6 +49,30 @@ internal fun nameplatePixelSize(text: String, subText: String? = null): Pair<Int
     return width to height
 }
 
+/**
+ * The plate's world size in metres (M6 step 332,
+ * docs/M6-NAMEPLATE-FIT.md): the raster's aspect at the
+ * full [NAMEPLATE_HEIGHT_M] while the wider line fits
+ * [NAMEPLATE_MAX_TEXT_CHARS] — exactly the size plates
+ * always had — and past that the width holds at that
+ * 15-character plate's width while the height shrinks in
+ * proportion, so a whole 31-character name stands in
+ * smaller text on a plate no wider than today's instead
+ * of losing its tail. Aspect is preserved either way, so
+ * the raster never stretches. The cap is per plate shape:
+ * a two-line plate caps at its own 15-character width.
+ */
+internal fun nameplateWorldSize(text: String, subText: String? = null): Pair<Float, Float> {
+    val (pixelWidth, pixelHeight) = nameplatePixelSize(text, subText)
+    val capPixelWidth = textWidth(
+        " ".repeat(NAMEPLATE_MAX_TEXT_CHARS), NAMEPLATE_PIXEL_SCALE,
+    ) + 2 * NAMEPLATE_PADDING_PX
+    val fittedPixelWidth = minOf(pixelWidth, capPixelWidth)
+    val widthM = NAMEPLATE_HEIGHT_M * fittedPixelWidth / pixelHeight
+    val heightM = widthM * pixelHeight / pixelWidth
+    return widthM to heightM
+}
+
 /** One rasterized plate: RGBA8 pixels, top row first, plus its size. */
 data class NameplatePixels(
     val pixels: ByteArray,

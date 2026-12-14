@@ -49,9 +49,14 @@ import kotlin.math.sin
  * head (yaw only — plates never tilt), its height is
  * [NAMEPLATE_HEIGHT_M] and its width follows the rasterized
  * text's aspect, so a long name makes a wider plate, not
- * smaller text. Text is capped at [NAMEPLATE_MAX_TEXT_CHARS]
- * characters — a 31-character display name would otherwise
- * make a ~2 m plate. Only the nearest [NAMEPLATE_MAX_COUNT]
+ * smaller text — up to [NAMEPLATE_MAX_TEXT_CHARS] characters.
+ * Past that the plate stops growing (M6 step 332,
+ * docs/M6-NAMEPLATE-FIT.md): the width holds at the
+ * 15-character plate's width and the height shrinks in
+ * proportion, so a whole 31-character display name stands
+ * on a plate no wider than today's, in smaller text,
+ * instead of losing its tail to the old 15-character cut.
+ * Only the nearest [NAMEPLATE_MAX_COUNT]
  * residents get plates (the count in [describe] still names
  * everyone in range).
  *
@@ -70,8 +75,11 @@ const val NAMEPLATE_HEIGHT_M: Float = 0.14f
 /** At most this many plates draw (nearest first); the resident count is uncapped. */
 const val NAMEPLATE_MAX_COUNT: Int = 16
 
-/** Plate text is cut to this many characters (a 31-character display name would be a ~2 m plate). */
+/** Characters that fit a plate at full height; past this the plate shrinks instead of widening (step 332). */
 const val NAMEPLATE_MAX_TEXT_CHARS: Int = 15
+
+/** Plate text stands whole to this many characters (a grid display name's maximum); only past it does text clip. */
+const val NAMEPLATE_WHOLE_TEXT_CHARS: Int = 31
 
 /** What an unresolved name reads as — never a UUID fragment, never a made-up name. */
 const val NAMEPLATE_FALLBACK_TEXT: String = "Resident"
@@ -159,9 +167,9 @@ fun presenceFromSnapshot(
     return ResidentPresence(inRange, plates)
 }
 
-/** One resident's plate: text (resolved name, truncated, or the fallback), billboarded above the head. */
+/** One resident's plate: text (resolved name whole to 31 chars, or the fallback), billboarded above the head. */
 fun plateFor(resident: Resident, headPosition: Vec3): Nameplate {
-    val text = (resident.displayName ?: NAMEPLATE_FALLBACK_TEXT).take(NAMEPLATE_MAX_TEXT_CHARS)
+    val text = (resident.displayName ?: NAMEPLATE_FALLBACK_TEXT).take(NAMEPLATE_WHOLE_TEXT_CHARS)
     val center = Vec3(
         resident.position.x,
         resident.position.y + NAMEPLATE_HEIGHT_ABOVE_M,
@@ -172,9 +180,8 @@ fun plateFor(resident: Resident, headPosition: Vec3): Nameplate {
     // exactly that direction (checked by the harness).
     val yaw = atan2(headPosition.x - center.x, headPosition.z - center.z)
     val rotation = Quat(0f, sin(yaw / 2).toFloat(), 0f, cos(yaw / 2).toFloat())
-    val (pixelWidth, pixelHeight) = nameplatePixelSize(text)
-    val widthM = NAMEPLATE_HEIGHT_M * pixelWidth / pixelHeight
-    return Nameplate(resident.agentId, text, center, rotation, widthM, NAMEPLATE_HEIGHT_M, resident.nameResolved)
+    val (widthM, heightM) = nameplateWorldSize(text)
+    return Nameplate(resident.agentId, text, center, rotation, widthM, heightM, resident.nameResolved)
 }
 
 /**

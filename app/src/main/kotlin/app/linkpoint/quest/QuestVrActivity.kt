@@ -168,6 +168,7 @@ import app.linkpoint.quest.session.RegionConnectState
 import app.linkpoint.quest.session.RegionConnectResult
 import app.linkpoint.quest.session.RegionFacts
 import app.linkpoint.quest.session.RegionLookup
+import app.linkpoint.quest.session.kickStatusText
 import app.linkpoint.quest.session.regionChangeStatusText
 import app.linkpoint.quest.session.teleportArrivedStatusText
 import app.linkpoint.quest.session.ViewerSession
@@ -35307,6 +35308,37 @@ class QuestVrActivity : Activity() {
                                         if ((teleportOpen || landmarkOpen) &&
                                             change is RegionChange.Failed
                                         ) {
+                                            setTeleportStatus("TELEPORT FAILED", true)
+                                        }
+                                        refreshFormSnapshot()
+                                        renderStatus()
+                                    }
+                                },
+                                // The simulator kicked us (M6 step
+                                // 344 — docs/M6-KICK-USER.md): the
+                                // connection is dead with the
+                                // grid's reason, so the follow,
+                                // world sounds and parcel music
+                                // stop like a region change's,
+                                // and the flat line + VR panel
+                                // name the reason and the way
+                                // back instead of standing on
+                                // the old region until the
+                                // watchdog's silence. The
+                                // callback fires on the region
+                                // scope, so the rewrite posts
+                                // to the UI thread.
+                                onKicked = { reason ->
+                                    followState = FollowState.IDLE
+                                    followControl = null
+                                    followWaiting = false
+                                    followRunning = false
+                                    worldSoundScene?.stopAll()
+                                    stopParcelMusic()
+                                    runOnUiThread {
+                                        loginStatusView.text =
+                                            kickStatusText(result.avatarName, reason)
+                                        if (teleportOpen || landmarkOpen) {
                                             setTeleportStatus("TELEPORT FAILED", true)
                                         }
                                         refreshFormSnapshot()

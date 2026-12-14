@@ -264,6 +264,28 @@ fun teleportArrivedStatusText(avatarName: String, region: RegionInfo): String {
 }
 
 /**
+ * The reason a KickUser disconnects with (M6 step 344 —
+ * docs/M6-KICK-USER.md): the simulator's own words, or
+ * the trunk's default when it sent none
+ * (`ViewerSession`'s KickUser arm: `reason.ifBlank {
+ * "You were disconnected by the simulator" }`). A
+ * non-blank reason stands verbatim — it is the grid's
+ * sentence, not ours to rewrite.
+ */
+fun kickReason(reason: String): String =
+    reason.ifBlank { "You were disconnected by the simulator" }
+
+/**
+ * The status line after the simulator kicks the wearer
+ * (M6 step 344): who they were logged in as, the kick's
+ * reason, and the way back — the connection is dead, so
+ * logging in again is the only route, the failed-
+ * crossing line's shape.
+ */
+fun kickStatusText(avatarName: String, reason: String): String =
+    "Logged in as $avatarName — ${kickReason(reason)} (log in again to reconnect)."
+
+/**
  * The circuit surface [RegionConnect] needs. The real circuit is
  * the vendored trunk [Circuit] (see [CircuitRegionAdapter]); the
  * harness drives a fake behind the same interface, so the
@@ -426,6 +448,19 @@ class RegionConnect(
      * scope — the activity posts to the UI thread itself.
      */
     private val onRegionChanged: ((RegionChange) -> Unit)? = null,
+    /**
+     * Called when the simulator kicks the wearer (M6 step
+     * 344 — docs/M6-KICK-USER.md): the kick's reason
+     * ([kickReason] applied), after the disconnect has
+     * landed, so the activity's status line can name why
+     * the connection died instead of the watchdog's
+     * generic silence a minute later. Null means nobody
+     * listens: the disconnect still lands and
+     * [lastError] still carries the reason (the harness
+     * default). Invoked on the circuit's collection
+     * scope — the activity posts to the UI thread itself.
+     */
+    private val onKicked: ((String) -> Unit)? = null,
     /**
      * Called with each simulator chat line (M6 chat, step 1 —
      * docs/M6-CHAT.md): the decoded `Incoming
@@ -1260,7 +1295,7 @@ class RegionConnect(
     var lastCrossingError: String? = null
         private set
 
-    /** The last failure reason, when the state is FAILED or DISCONNECTED by the watchdog. */
+    /** The last failure reason, when the state is FAILED or DISCONNECTED by the watchdog or a kick. */
     var lastError: String? = null
         private set
 
@@ -2195,6 +2230,34 @@ class RegionConnect(
                 queuedReenter = QueuedReenter(crossing, teleport = false, circuitCode = null)
                 if (reenterJob?.isActive != true) {
                     reenterJob = scope.launch { reenterLoop() }
+                }
+            }
+            is Incoming.KickUser -> {
+                // The simulator kicked us (M6 step 344 —
+                // docs/M6-KICK-USER.md): the trunk's
+                // KickUser arm — disconnect at once with
+                // the simulator's reason, never wait out
+                // the watchdog's minute of silence and
+                // report a generic "stopped responding"
+                // with the reason lost. Only a connecting
+                // or connected session can be kicked; a
+                // stale kick after a disconnect changes
+                // nothing. A kick mid-handshake completes
+                // the connect as Failed with the reason,
+                // so connect() returns at once instead of
+                // riding out the handshake timeout. The
+                // listener fires after the disconnect
+                // lands, so it reads DISCONNECTED.
+                if (state == RegionConnectState.CONNECTING ||
+                    state == RegionConnectState.CONNECTED
+                ) {
+                    val reason = kickReason(m.reason)
+                    lastError = reason
+                    if (movementDone?.isCompleted == false) {
+                        movementDone?.complete(RegionConnectResult.Failed(reason))
+                    }
+                    disconnect()
+                    onKicked?.invoke(reason)
                 }
             }
             is Incoming.ChatFromSimulator -> {

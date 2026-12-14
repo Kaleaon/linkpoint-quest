@@ -740,13 +740,26 @@ fun renderMuteListPanelPixels(
         // "MUTED", never "MUTED OBJECTS"; the count and
         // page ride it (step 207), matches against total
         // while filtered.
+        // The title fits whole (step 338): the
+        // counts/page tail is unbounded, so a
+        // large enough tail ran the bare title
+        // off both panel edges at fixed title
+        // type. It steps down via
+        // panelTitleScale, clipping only at the
+        // scale-1 floor; a short title draws
+        // exactly as before.
+        val listTitleText = muteListTitle(
+            state.listedCount, state.page, state.pageCount,
+            state.filterQuery, state.totalCount,
+        )
+        val fittedListTitleScale =
+            panelTitleScale(listTitleText, width, height)
         drawTextCentred(
             pixels, width, height,
-            muteListTitle(
-                state.listedCount, state.page, state.pageCount,
-                state.filterQuery, state.totalCount,
+            listTitleText.take(
+                panelTitleMaxChars(width, fittedListTitleScale),
             ),
-            titleScale,
+            fittedListTitleScale,
             width / 2, (0.039f * height).toInt(), TITLE_TEXT,
         )
 

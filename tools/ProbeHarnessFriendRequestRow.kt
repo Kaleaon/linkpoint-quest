@@ -216,4 +216,5 @@ internal fun rowFitSectionChecks() {
     countLabelFitChecks()
     listTitleFitChecks()
     detailTitleFitChecks()
+    uncappedListTitleFitChecks()
 }

@@ -545,7 +545,6 @@ fun renderImPanelPixels(
         )
     }
     val pixels = ByteArray(width * height * 4)
-    val titleScale = pxScale(4, height)
     val lineScale = pxScale(2, height)
     val valueScale = pxScale(3, height)
     val statusScale = pxScale(2, height)
@@ -555,13 +554,26 @@ fun renderImPanelPixels(
 
     // Title, centred — the count and page ride it (step
     // 210), matches against total while filtered.
+    // The title fits whole (step 338): the
+    // counts/page tail is unbounded, so a
+    // large enough tail ran the bare title
+    // off both panel edges at fixed title
+    // type. It steps down via
+    // panelTitleScale, clipping only at the
+    // scale-1 floor; a short title draws
+    // exactly as before.
+    val listTitleText = imThreadTitle(
+        state.listedCount, state.listPage, state.listPageCount,
+        state.filterQuery, state.totalCount,
+    )
+    val fittedListTitleScale =
+        panelTitleScale(listTitleText, width, height)
     drawTextCentred(
         pixels, width, height,
-        imThreadTitle(
-            state.listedCount, state.listPage, state.listPageCount,
-            state.filterQuery, state.totalCount,
+        listTitleText.take(
+            panelTitleMaxChars(width, fittedListTitleScale),
         ),
-        titleScale,
+        fittedListTitleScale,
         width / 2, (0.039f * height).toInt(), TITLE_TEXT,
     )
 

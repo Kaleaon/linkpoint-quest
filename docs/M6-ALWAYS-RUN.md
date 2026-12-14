@@ -1,5 +1,7 @@
 # M6 parity, step 352 — the always-run toggle
 
+Step 352 landed Dec 14, 2026 (remote 5abc01005eac33d4e60e2822c0911267bc894afd).
+
 ## Why this step
 
 Survey: the vendored trunk builder `Messages.setAlwaysRun`

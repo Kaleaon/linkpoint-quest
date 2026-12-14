@@ -1,6 +1,6 @@
 # M6 step 332 — nameplates fit whole display names
 
-Landed Dec 13, 2026. Remote: pending.
+Landed Dec 13, 2026. Remote: b66472ae.
 
 ## Why this step
 

@@ -1,7 +1,7 @@
 # M6 step 330 — membership rows fit whole
 
-Landed Dec 13, 2026. Remote: (filled in by the
-follow-up docs commit).
+Landed Dec 13, 2026. Remote:
+6dedc7640dfc0b5b167cc0ddcefd8becade6fc7b.
 
 ## Why this step
 

@@ -1,6 +1,6 @@
 # M6 step 338 — uncapped list titles fit whole
 
-Landed Dec 14, 2026. Remote: pending.
+Landed Dec 14, 2026. Remote: 574e680d.
 
 ## Why this step
 

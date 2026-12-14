@@ -1,7 +1,6 @@
 # M6 step 331 — create-role preview fits whole
 
-Landed Dec 13, 2026. Remote: (filled in by the
-follow-up docs commit).
+Landed Dec 13, 2026. Remote: 53ae8d44.
 
 ## Why this step
 

@@ -1164,8 +1164,23 @@ fun renderObjectInspectPanelPixels(
         if (buyHovered && !state.buyInFlight) {
             drawRectOutline(pixels, width, height, bx2, by2, bw2, bh2, pxScale(2, height), HOVER_OUTLINE)
         }
-        val buyY = by2 + (bh2 - 7 * valueScale) / 2
-        drawTextCentred(pixels, width, height, label, valueScale, bx2 + bw2 / 2, buyY, BUTTON_TEXT)
+        // The label fits whole (step 341): the price is
+        // a wire Int, so "BUY L$ <price>?" runs to 18
+        // chars (19 for a negative), while the quartered
+        // button holds only 12 at value type at the
+        // default panel and the thirded 16 — a six-digit
+        // listing already ran past both quarter edges,
+        // the price about to be paid clipped by its own
+        // button. It steps down via centredTextScale
+        // from base type 3 over the button width, capped
+        // at that scale's span, vertically centred; a
+        // label the button already holds draws exactly
+        // as before, and the 18-char maximum stands
+        // whole at scale 2 in the quarter (18 held).
+        val buyScale = centredTextScale(label, bw2, height, 3)
+        val shownLabel = label.take(centredTitleMaxChars(bw2, buyScale))
+        val buyY = by2 + (bh2 - 7 * buyScale) / 2
+        drawTextCentred(pixels, width, height, shownLabel, buyScale, bx2 + bw2 / 2, buyY, BUTTON_TEXT)
     }
 
     // TAKE (M6 step 167): BUY's slot — the right half of

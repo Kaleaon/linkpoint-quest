@@ -102,8 +102,8 @@ object TexturePreviewPanelLayout {
  * The picture blits fitted into the list area, centred;
  * the fetch states read there instead, centred too, dim.
  * The footer carries BACK alone, live — there is no page
- * to walk, so no PREV / NEXT rides this view. A status
- * longer than the panel clips to its centred prefix.
+ * to walk, so no PREV / NEXT rides this view. A long
+ * status steps down a size so it fits whole (step 334).
  */
 fun renderTexturePreviewPanelPixels(
     state: TexturePreviewPanelState,
@@ -197,12 +197,26 @@ fun renderTexturePreviewPanelPixels(
     drawFooterButton(TexturePreviewPanelLayout.backButton, "BACK")
 
     // The status line, centred at the bottom — red when it is an error.
+    // It fits whole (step 334): these were the last
+    // seven panels still clipping the status to its
+    // 85-char prefix at the default panel, while every
+    // other panel's status steps down (steps 311-325);
+    // a status naming grid text (the pay line names the
+    // object, the people filter names the query) lost
+    // its tail. The line steps down via
+    // centredTextScale from base type 2 over the full
+    // panel width, capped at that scale's span,
+    // vertically centred on the status row; a line of
+    // 85 or fewer draws exactly as before, and a longer
+    // line clips only at the scale-1 floor (170 held).
     if (state.status.isNotEmpty()) {
-        val maxStatusChars = max(1, width / (6 * statusScale))
-        val shown = state.status.uppercase().take(maxStatusChars)
+        val status = state.status.uppercase()
+        val fittedScale = centredTextScale(status, width, height, 2)
+        val shown = status.take(centredTitleMaxChars(width, fittedScale))
         drawTextCentred(
-            pixels, width, height, shown, statusScale,
-            width / 2, (0.935f * height).toInt(),
+            pixels, width, height, shown, fittedScale,
+            width / 2,
+            (0.935f * height).toInt() + (7 * statusScale - 7 * fittedScale) / 2,
             if (state.statusError) STATUS_ERROR else STATUS_TEXT,
         )
     }

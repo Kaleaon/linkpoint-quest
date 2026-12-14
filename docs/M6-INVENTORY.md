@@ -20,7 +20,7 @@ checks) + 71 (16 checks) + 72 (16 checks, harness 1207 total) + 92
 Still UNVERIFIED-ON-DEVICE:
 nothing here has run on a Quest.
 Step 346 landed Dec 14, 2026 (remote ac8e08a01272c78cf9ed50c6416eea12cdfff99c).
-Step 347 landed Dec 14, 2026.
+Step 347 landed Dec 14, 2026 (remote df32ee7aa4231a8d6a0b9feddeb906ff32280e37).
 
 ## Step 347 — deleting inventory folders from the view
 

@@ -690,9 +690,21 @@ fun renderScriptDialogPanelPixels(
             // The button grid: one teal button per label, in
             // wire order, row-major — an empty cell draws
             // nothing, so a one-button dialog shows one
-            // button. A label longer than its cell clips to
-            // the cell's prefix; llDialog caps labels at 24
-            // bytes, so at this type size they fit.
+            // button. A label fits whole (step 339): the
+            // cell holds only 25 chars at line type at the
+            // default panel, and while llDialog caps its
+            // own labels at 24 bytes, the wire label is a
+            // Variable 1 string the queue never truncates,
+            // so a longer grid label clipped to the cell's
+            // prefix and two buttons sharing that prefix
+            // read identical on the view the wearer answers
+            // from. The label steps down via
+            // centredTextScale from base type 2 over the
+            // cell width, capped at that scale's span,
+            // vertically centred in the cell; a label of
+            // 25 or fewer draws exactly as before, and a
+            // longer one clips only at the scale-1 floor
+            // (50 held).
             entry.buttons.forEachIndexed { index, label ->
                 val rect = ScriptDialogPanelLayout.buttonRect(index) ?: return@forEachIndexed
                 val (bx, by, bw, bh) = intArrayOf(
@@ -706,11 +718,12 @@ fun renderScriptDialogPanelPixels(
                 if (hovered) {
                     drawRectOutline(pixels, width, height, bx, by, bw, bh, pxScale(2, height), HOVER_OUTLINE)
                 }
-                val labelMaxChars = max(1, bw / (6 * lineScale))
-                val labelY = by + (bh - 7 * lineScale) / 2
+                val labelScale = centredTextScale(label, bw, height, 2)
+                val labelY = by + (bh - 7 * labelScale) / 2
                 drawTextCentred(
-                    pixels, width, height, label.take(labelMaxChars),
-                    lineScale, bx + bw / 2, labelY, BUTTON_TEXT,
+                    pixels, width, height,
+                    label.take(centredTitleMaxChars(bw, labelScale)),
+                    labelScale, bx + bw / 2, labelY, BUTTON_TEXT,
                 )
             }
         }

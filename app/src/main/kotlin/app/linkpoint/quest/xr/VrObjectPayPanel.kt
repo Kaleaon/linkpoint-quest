@@ -199,8 +199,22 @@ fun renderObjectPayPanelPixels(state: ObjectPayPanelState, width: Int, height: I
         if (selected) {
             drawRectOutline(pixels, width, height, px, py, pw, ph, pxScale(2, height), HOVER_OUTLINE)
         }
-        val labelY = py + (ph - 7 * valueScale) / 2
-        drawTextCentred(pixels, width, height, "L$ $amount", valueScale, px + pw / 2, labelY, BUTTON_TEXT)
+        // The preset label fits whole (step 339): the
+        // cell holds only 12 chars at value type at the
+        // default panel, while a grid preset amount is a
+        // positive Int, so "L$ " plus ten digits ran a
+        // character past both cell edges bare. It steps
+        // down via centredTextScale from base type 3
+        // over the cell width; 12 or fewer draws exactly
+        // as before, longer whole at the smaller size.
+        val presetLabel = "L$ $amount"
+        val presetScale = centredTextScale(presetLabel, pw, height, 3)
+        val labelY = py + (ph - 7 * presetScale) / 2
+        drawTextCentred(
+            pixels, width, height,
+            presetLabel.take(centredTitleMaxChars(pw, presetScale)),
+            presetScale, px + pw / 2, labelY, BUTTON_TEXT,
+        )
     }
 
     // CUSTOM: the custom-amount row, teal while idle, lit

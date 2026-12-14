@@ -217,4 +217,5 @@ internal fun rowFitSectionChecks() {
     listTitleFitChecks()
     detailTitleFitChecks()
     uncappedListTitleFitChecks()
+    buttonLabelFitChecks()
 }

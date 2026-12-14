@@ -307,11 +307,17 @@ fun renderSavedAccountsPanelPixels(
     val linePitch = pxScale(14, height) * 2
     if (state.accounts.isEmpty()) {
         // NO MATCHES only while a query stands over a
-        // saved list (step 258); an empty list
-        // unfiltered keeps NO SAVED ACCOUNTS YET.
+        // saved list (step 258); an empty list keeps
+        // NO SAVED ACCOUNTS YET, filtered or not
+        // (step 343 — this hint and the role
+        // picker's were the last two reading NO
+        // MATCHES over a list with nothing to
+        // match, where every sibling list gates on
+        // its count).
         drawText(
             pixels, width, height,
-            if (state.filterQuery.isNotBlank()) "NO MATCHES" else "NO SAVED ACCOUNTS YET",
+            if (state.filterQuery.isNotBlank() && state.totalCount > 0) "NO MATCHES"
+            else "NO SAVED ACCOUNTS YET",
             lineScale,
             lx, ly + (linePitch - 7 * lineScale) / 2, LABEL_TEXT,
         )

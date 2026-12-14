@@ -718,13 +718,20 @@ fun renderGroupMembersPanelPixels(
             )
         } else if (state.roles.isEmpty()) {
             // NO MATCHES only while a query stands
-            // over a landed list (step 257); a
-            // landed-empty list unfiltered keeps
-            // NO ROLES YET, and LOADING... above
-            // outranks both while the reply is out.
+            // over a landed list with roles in it
+            // (step 257, gated step 343 — this hint
+            // and the saved-accounts hint were the
+            // last two reading NO MATCHES over a
+            // list with nothing to match, where
+            // every sibling list gates on its
+            // count); a landed-empty list keeps
+            // NO ROLES YET, filtered or not, and
+            // LOADING... above outranks both while
+            // the reply is out.
             drawTextCentred(
                 pixels, width, height,
-                if (state.rolesFilterQuery.isNotBlank()) "NO MATCHES" else "NO ROLES YET",
+                if (state.rolesFilterQuery.isNotBlank() && state.listedCount > 0) "NO MATCHES"
+                else "NO ROLES YET",
                 lineScale,
                 lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
             )

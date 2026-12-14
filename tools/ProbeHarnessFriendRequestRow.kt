@@ -221,4 +221,5 @@ internal fun rowFitSectionChecks() {
     groupPayLabelFitChecks()
     buyLabelFitChecks()
     scrollbackLabelFitChecks()
+    emptyHintGateChecks()
 }

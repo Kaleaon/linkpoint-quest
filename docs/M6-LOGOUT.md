@@ -1,6 +1,7 @@
 # M6 step 345 — a graceful logout
 
-Landed Dec 14, 2026. Remote: pending.
+Landed Dec 14, 2026. Remote:
+caab123aef08957a25d59fcbbbbc0a047ab93012.
 
 ## Why this step
 

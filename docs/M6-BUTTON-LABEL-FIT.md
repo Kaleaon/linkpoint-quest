@@ -1,6 +1,6 @@
 # M6 step 339 — button labels fit whole
 
-Landed Dec 14, 2026. Remote: pending.
+Landed Dec 14, 2026. Remote: bc422685.
 
 ## Why this step
 

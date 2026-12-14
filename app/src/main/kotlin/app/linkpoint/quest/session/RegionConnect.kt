@@ -5284,6 +5284,31 @@ class RegionConnect(
     }
 
     /**
+     * Move one inventory folder under a new parent on the
+     * grid (M6 step 346 — docs/M6-INVENTORY.md): a
+     * reliable MoveInventoryFolder (Low 275) carrying the
+     * folder's id and the new parent's id — the trunk
+     * builder, unused by this shell until this step — so
+     * the move stands on the flat viewer too and across
+     * logins. The name never rides the message: the move
+     * keeps the folder's name, so a rename between the
+     * pick and the tap cannot move the wrong folder.
+     * Returns false — and sends nothing — when not
+     * CONNECTED or with no circuit. The caller owns the
+     * local record — and like an item move, the local
+     * move waits for this send: a failed send keeps the
+     * folder where it was, because the grid would still
+     * hold it there and a row that silently returns reads
+     * as broken.
+     */
+    fun moveInventoryFolder(folderId: UUID, newParentId: UUID): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(Messages.moveInventoryFolder(agentId(), sessionId(), folderId, newParentId))
+        return true
+    }
+
+    /**
      * Copy one inventory item into another folder on the grid
      * (M6 step 44 — docs/M6-INVENTORY.md): a reliable
      * CopyInventoryItem (Low 269) carrying the item's id and

@@ -39,6 +39,34 @@ import java.util.UUID
  * enforces it — so a row tap is never both a move and a
  * delete.
  *
+ * M6 parity, step 346 — move inventory folders from VR
+ * (docs/M6-INVENTORY.md): the same arm, the same button,
+ * the same picker, extended to folder rows, the rename
+ * arm's step-43 shape. A tap on a folder row while MOVE
+ * is latched picks the folder up instead of opening it
+ * and opens the destination picker; a tap on a folder
+ * there sends the move through the region connect's
+ * `moveInventoryFolder` (reliable `MoveInventoryFolder`,
+ * Low 275 — the trunk builder, unused until this step).
+ * A folder the grid protects — a system folder
+ * (`typeDefault != -1`) or the inventory root — is
+ * refused with the reason on the status line, never
+ * offered the picker: the grid would reject the write,
+ * and a picker that opens for a folder that cannot move
+ * reads as broken. The picker never offers the folder
+ * itself, its current parent (a move there is a no-op),
+ * or a known descendant (a move there would cycle the
+ * tree). Descendants are known exactly as far as the
+ * shell's folder map reaches: the skeleton plus every
+ * fetched folder, each carrying its parent, so a listed
+ * destination's parent chain is walked whole — a chain
+ * that breaks at a folder the shell has never seen
+ * cannot be proven acyclic here, and the grid stays the
+ * final arbiter for that case. The pending target is by
+ * id with its kind, so a re-target from an item to a
+ * folder (or back) never moves the first one. Folder
+ * delete is a later step; this step moves only.
+ *
  * Honesty rules, all harness-checked:
  * - A tap while disarmed is not a move tap at all — the
  *   activity routes it to the wear path, so the MOVE
@@ -65,23 +93,33 @@ import java.util.UUID
 /** How many folder rows the picker shows per page — the list layout's nine rows. */
 const val MOVE_FOLDER_PICKER_VISIBLE_ROWS: Int = 9
 
-/** What a tap on an item row means while the move arm is considered. */
+/** What a tap on an item or folder row means while the move arm is considered. */
 sealed interface InventoryMoveTap {
-    /** The arm is off — the tap is not a move tap; the activity wears instead. */
+    /** The arm is off — the tap is not a move tap; the activity wears / opens instead. */
     object NotArmed : InventoryMoveTap
-    /** First tap on this item — it is now picked; the picker opens. */
+    /** First tap on this item or folder — it is now picked; the picker opens. */
     data class Picked(val itemId: UUID) : InventoryMoveTap
+    /** The arm is on but this folder cannot move — the reason goes on the status line (M6, step 346). */
+    data class Refused(val reason: String) : InventoryMoveTap
+}
+
+/** What the pending id names — an item row or a folder row (M6, step 346). */
+enum class MovePendingKind {
+    ITEM,
+    FOLDER,
 }
 
 /**
  * The move arm: whether MOVE is latched, and which item
- * id — if any — is picked and waiting for its destination
- * folder. An immutable value; [EMPTY] is disarmed with
- * nothing picked, the fresh-login state.
+ * or folder id — if any — is picked and waiting for its
+ * destination folder, with its kind (M6, step 346). An
+ * immutable value; [EMPTY] is disarmed with nothing
+ * picked, the fresh-login state.
  */
 data class InventoryMove(
     val armed: Boolean = false,
     val pendingId: UUID? = null,
+    val pendingKind: MovePendingKind = MovePendingKind.ITEM,
 ) {
     companion object {
         val EMPTY: InventoryMove = InventoryMove()
@@ -99,7 +137,8 @@ data class InventoryMove(
     fun disarm(): InventoryMove = EMPTY
 
     /** Clear only the picked mark — BACK, or opening a folder. */
-    fun clearPending(): InventoryMove = copy(pendingId = null)
+    fun clearPending(): InventoryMove =
+        copy(pendingId = null, pendingKind = MovePendingKind.ITEM)
 
     /**
      * One tap on an item row: disarmed is not a move tap;
@@ -111,7 +150,25 @@ data class InventoryMove(
     fun tap(itemId: UUID): Pair<InventoryMove, InventoryMoveTap> =
         when {
             !armed -> this to InventoryMoveTap.NotArmed
-            else -> copy(pendingId = itemId) to InventoryMoveTap.Picked(itemId)
+            else -> copy(pendingId = itemId, pendingKind = MovePendingKind.ITEM) to
+                InventoryMoveTap.Picked(itemId)
+        }
+
+    /**
+     * One tap on a folder row (M6, step 346): disarmed is
+     * not a move tap — the folder opens instead; a
+     * protected folder (a system folder, or the inventory
+     * root) is refused with the reason, never offered the
+     * picker; any other folder becomes the picked one,
+     * re-targeting like an item tap.
+     */
+    fun tapFolder(folder: InventoryFolder, isRoot: Boolean): Pair<InventoryMove, InventoryMoveTap> =
+        when {
+            !armed -> this to InventoryMoveTap.NotArmed
+            folder.isProtectedDefault -> this to InventoryMoveTap.Refused("PROTECTED FOLDER")
+            isRoot -> this to InventoryMoveTap.Refused("CANNOT MOVE ROOT")
+            else -> copy(pendingId = folder.id, pendingKind = MovePendingKind.FOLDER) to
+                InventoryMoveTap.Picked(folder.id)
         }
 }
 
@@ -142,6 +199,59 @@ fun moveFolders(inventory: VrInventory, itemId: UUID): List<MoveFolderRow> {
 }
 
 /**
+ * The folder-move picker's destinations (M6, step 346):
+ * every folder the shell knows and the root, sorted like
+ * [moveFolders], minus the folder itself, its current
+ * parent (a move there is a no-op the wearer cannot tell
+ * from a move), and every known descendant — a move into
+ * its own subtree would cycle the tree. A descendant is
+ * known when its parent chain, walked through the
+ * shell's folder map, reaches the moving folder; a chain
+ * that breaks at an unseen folder proves nothing either
+ * way, so that destination stays listed and the grid
+ * arbitrates. An unknown folder excludes only itself,
+ * because the model cannot tell its parent or subtree.
+ */
+fun moveFolderTargets(inventory: VrInventory, folderId: UUID): List<MoveFolderRow> {
+    val folder = inventory.state.folders[folderId]
+        ?: return folderPickerRows(inventory, folderId)
+    val excluded = HashSet<UUID>()
+    excluded += folderId
+    folder.parentId?.let { excluded += it }
+    inventory.state.folders.values.forEach { candidate ->
+        if (inventory.state.isInSubtree(candidate.id, folderId)) {
+            excluded += candidate.id
+        }
+    }
+    return folderPickerRows(inventory, excluded)
+}
+
+/**
+ * The refusal for a folder move that cannot be sent
+ * (M6, step 346), or null when it can: a protected
+ * folder or the root is refused outright — the grid
+ * would reject the write — and a destination that is
+ * the folder itself, a known descendant, or its current
+ * parent is refused with the reason instead of a packet
+ * that cycles the tree or does nothing. Checked again
+ * at send time, because a fetch landing while the
+ * picker stands can change what is known.
+ */
+fun validateFolderMove(
+    inventory: VrInventory,
+    folder: InventoryFolder,
+    destinationId: UUID,
+): String? = when {
+    folder.isProtectedDefault -> "PROTECTED FOLDER"
+    folder.id == inventory.rootId -> "CANNOT MOVE ROOT"
+    destinationId == folder.id -> "CANNOT MOVE INTO ITSELF"
+    inventory.state.isInSubtree(destinationId, folder.id) ->
+        "CANNOT MOVE INTO ITS OWN FOLDER"
+    destinationId == folder.parentId -> "ALREADY THERE"
+    else -> null
+}
+
+/**
  * The folder-picker rows shared by the move and copy
  * pickers ([moveFolders], [copyFolders]): every folder
  * the shell knows — the skeleton's plus every fetched
@@ -157,7 +267,18 @@ fun moveFolders(inventory: VrInventory, itemId: UUID): List<MoveFolderRow> {
  * it already sits in. A blank folder name reads as
  * "Folder"; the root reads as "INVENTORY".
  */
-fun folderPickerRows(inventory: VrInventory, excludeFolderId: UUID?): List<MoveFolderRow> {
+fun folderPickerRows(inventory: VrInventory, excludeFolderId: UUID?): List<MoveFolderRow> =
+    folderPickerRows(inventory, setOfNotNull(excludeFolderId))
+
+/**
+ * The folder-picker rows minus a set of folders (M6,
+ * step 346): the folder-move picker excludes the folder
+ * itself, its parent and its known descendants at once
+ * ([moveFolderTargets]); every other rule is
+ * [folderPickerRows]'s, shared so the lists can never
+ * drift.
+ */
+fun folderPickerRows(inventory: VrInventory, excludeFolderIds: Set<UUID>): List<MoveFolderRow> {
     val all = LinkedHashMap<UUID, InventoryFolder>()
     inventory.state.folders.values.forEach { all.putIfAbsent(it.id, it) }
     inventory.rootId?.let { root ->
@@ -167,7 +288,7 @@ fun folderPickerRows(inventory: VrInventory, excludeFolderId: UUID?): List<MoveF
     }
     val names = all.values.groupingBy { it.name.lowercase() }.eachCount()
     return all.values
-        .filter { it.id != excludeFolderId }
+        .filter { it.id !in excludeFolderIds }
         .sortedWith(compareBy({ it.name.lowercase() }, { it.id.toString() }))
         .map { folder ->
             val name = folder.name.ifBlank { "Folder" }

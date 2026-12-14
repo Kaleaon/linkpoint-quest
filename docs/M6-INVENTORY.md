@@ -1,4 +1,4 @@
-# M6 parity — the inventory skeleton, step 12, folder contents, step 13, the inventory view, step 14, and wearing items from the view, step 15, and wearing clothing / body parts via the wearables flow, step 16, and the attachment-point picker, step 17, and detaching attachments worn before this login, step 18, and deleting inventory items from the view, step 38, and moving inventory items from the view, step 40, and renaming inventory items from the view, step 41, and creating a new inventory folder from the view, step 42, and renaming inventory folders from the view, step 43, and copying inventory items from the view, step 44, and giving inventory items to another resident from the view, step 45
+# M6 parity — the inventory skeleton, step 12, folder contents, step 13, the inventory view, step 14, and wearing items from the view, step 15, and wearing clothing / body parts via the wearables flow, step 16, and the attachment-point picker, step 17, and detaching attachments worn before this login, step 18, and deleting inventory items from the view, step 38, and moving inventory items from the view, step 40, and renaming inventory items from the view, step 41, and creating a new inventory folder from the view, step 42, and renaming inventory folders from the view, step 43, and copying inventory items from the view, step 44, and giving inventory items to another resident from the view, step 45, and moving inventory folders from the view, step 346
 
 Landed Dec 5, 2026 (remote 8099ab12 for step 12; remote
 bf0cd7a2 for step 13; remote 0b117959 for step 14; remote
@@ -19,6 +19,107 @@ checks) + 71 (16 checks) + 72 (16 checks, harness 1207 total) + 92
 (16 checks, harness 1585 total).
 Still UNVERIFIED-ON-DEVICE:
 nothing here has run on a Quest.
+Step 346 landed Dec 14, 2026 (remote pending).
+
+## Step 346 — moving inventory folders from the view
+
+The inventory view could move items and create and
+rename folders — but never move a folder: reorganising
+the tree meant leaving VR for the flat viewer. This
+step is the folder move, the move half of the gap the
+step-345 outbound survey named (folder delete stays a
+later step). Moving a folder is not destructive — the
+grid reparents it, subtree and all, on
+`MoveInventoryFolder` (Low 275) — so the view still
+never moves on a single tap: MOVE latches the move
+arm; a tap on a folder row then picks it up instead of
+opening it and opens the destination picker — the item
+move's picker, title, filter and paging unchanged; a
+tap on a folder there sends the move. A protected
+folder (a system folder, `typeDefault != -1`) or the
+inventory root is refused with the reason on the
+status line, never offered the picker — the step-43
+folder-rename protection, same words.
+
+- **The wire (vendored trunk — nothing re-derived)**
+  — `Messages.moveInventoryFolder` (Low 275, reliable),
+  in the trunk and unused by this shell until this
+  step: agent + session + Stamp true + one block +
+  folder id + new parent id. No SEAM divergence rides
+  this step: the trunk already carries the builder.
+- **The model** — `VrInventoryMove.kt` extended, the
+  rename arm's step-43 shape: `InventoryMove` gains
+  `pendingKind` (`MovePendingKind.ITEM` / `FOLDER`),
+  `tapFolder` (disarmed is not a move tap — the folder
+  opens; protected / root refused; any other folder
+  picked, re-targeting like an item tap), and
+  `InventoryMoveTap.Refused`. `moveFolderTargets`
+  lists the destinations: every known folder and the
+  root, sorted and disambiguated like `moveFolders`,
+  minus the folder itself, its current parent (a no-op
+  the wearer cannot tell from a move) and every known
+  descendant — a move into its own subtree would cycle
+  the tree. Descendants are known exactly as far as
+  the shell's folder map reaches (the skeleton plus
+  every fetched folder, each carrying its parent, the
+  chain walked cycle-safely by
+  `InventoryState.isInSubtree`); a chain that breaks at
+  a folder the shell has never seen cannot be proven
+  acyclic here, so that destination stays listed and
+  the grid arbitrates. `validateFolderMove` re-checks
+  at send time (protected / root / itself / descendant
+  / current parent), because a fetch landing while the
+  picker stands can change what is known.
+  `folderPickerRows` gains a set-exclusion overload so
+  the three exclusions ride the one shared row builder.
+  `VrInventory.withMovedFolder` is the local echo:
+  reparent only, subtree and `loaded` standing, and
+  unknown / same-parent / itself / descendant change
+  nothing — the local record never cycles even if a
+  caller skipped validation.
+- **The connect** — `RegionConnect.moveInventoryFolder`
+  (reliable MoveInventoryFolder, false + nothing sent
+  when not CONNECTED or with no circuit). Send-first,
+  the step-38 delete rule: the local record moves only
+  when the send returns true; a failed send keeps the
+  folder where it was, because the grid would still
+  hold it there.
+- **The activity** — no new button, no new picker:
+  MOVE is the folder move too ("MOVE ARMED — TAP AN
+  ITEM OR FOLDER"). The folder-row branch tries the
+  rename tap, then the move tap (the six arms are a
+  radio — DELETE / MOVE / COPY / GIVE / RENAME / NEW
+  FOLDER — so only one can be latched; the order is
+  only a guard), and only a disarmed move opens the
+  folder as before, clearing the pending marks. One
+  `moveDestinationRows` helper feeds the picker pixels,
+  NEXT paging, the row tap and the filter DONE, so the
+  four can never list different destinations for the
+  same pick; a folder pick's row tap dispatches to
+  `moveInventoryFolder`, an item pick's to
+  `moveInventoryItem` as before. A refusal or
+  "NOT CONNECTED" leaves the picker open with the
+  reason on its status line; success clears the pick,
+  closes the picker and names the move ("MOVED <name>
+  TO <folder>") on the inventory status line. Every
+  existing disarm site (the other arms, BACK, opening
+  a folder, closing the view, a fresh login) already
+  clears the move arm, kind included.
+- **The view** — a folder row picked for a move reads
+  " (MOVE?)" after its name, the item mark's mirror,
+  so the pick stands visible when BACK returns from
+  the picker. The picker is unchanged: "MOVE TO", nine
+  rows a page, FILTER, PREV / BACK / NEXT.
+
+Harness section 400 (`tools/ProbeHarnessFolderMove.kt`,
+10 checks, 4737 total): the folder tap and kind
+re-target, protected/root refusals, destination
+exclusions (itself / parent / descendants, root
+offered when the parent is elsewhere, unknown folder),
+send-time validation, the local echo's no-ops, arm
+clearing, the connect send's exact bytes, the
+before-connect refusal, and the builder's Stamp byte.
+UNVERIFIED-ON-DEVICE: nothing here has run on a Quest.
 
 ## Step 45 — giving inventory items to another resident from the view
 

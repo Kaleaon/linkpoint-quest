@@ -224,4 +224,5 @@ internal fun rowFitSectionChecks() {
     emptyHintGateChecks()
     kickUserChecks()
     logoutChecks()
+    folderMoveChecks()
 }

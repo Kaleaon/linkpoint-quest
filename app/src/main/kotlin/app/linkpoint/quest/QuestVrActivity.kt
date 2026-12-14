@@ -866,6 +866,9 @@ import app.linkpoint.quest.xr.activeGroupStatusLine
 import app.linkpoint.quest.xr.ownPlateGroupLabel
 import app.linkpoint.quest.xr.InventoryMove
 import app.linkpoint.quest.xr.InventoryMoveTap
+import app.linkpoint.quest.xr.MovePendingKind
+import app.linkpoint.quest.xr.moveFolderTargets
+import app.linkpoint.quest.xr.validateFolderMove
 import app.linkpoint.quest.xr.InventoryRename
 import app.linkpoint.quest.xr.InventoryRenameTap
 import app.linkpoint.quest.xr.RENAME_NAME_MAX_LENGTH
@@ -5348,7 +5351,8 @@ class QuestVrActivity : Activity() {
     /**
      * The inventory move arm (M6 step 40 —
      * docs/M6-INVENTORY.md): whether MOVE is latched and
-     * which item id is picked for its destination folder.
+     * which item or folder id is picked for its
+     * destination folder (step 346 — folder rows too).
      * Loop-thread only, like the view flags above — the
      * pixels provider reads it, panel clicks step it, a
      * fresh login disarms it.
@@ -10490,8 +10494,7 @@ class QuestVrActivity : Activity() {
             // shrank it never reads past the end. The pick
             // stands underneath — BACK returns to the
             // inventory view with the picked row still marked.
-            val pendingId = inventoryMove.pendingId
-            val all = pendingId?.let { moveFolders(inventory, it) } ?: emptyList()
+            val all = moveDestinationRows()
             // Filter narrows before paging (step 226),
             // page clamped against the live list and
             // written back. showFilter is set here and
@@ -12895,7 +12898,7 @@ class QuestVrActivity : Activity() {
                 MoveFolderFilterHit.Next -> {
                     // NEXT walks the FILTERED pages (step 226).
                     val rows = moveFolderFilter(
-                        pendingId?.let { moveFolders(inventory, it) } ?: emptyList(),
+                        moveDestinationRows(),
                         moveFolderFilterQuery,
                     )
                     moveFolderPage = (moveFolderPage + 1)
@@ -12905,18 +12908,26 @@ class QuestVrActivity : Activity() {
                     // Resolve against the FILTERED page
                     // (step 226); picking still moves to
                     // the picked folder id, and a refused
-                    // move leaves the query standing.
+                    // move leaves the query standing. A
+                    // folder pick (step 346) moves the
+                    // folder under the row; an item pick
+                    // moves the item into it.
                     val rows = moveFolderFilter(
-                        pendingId?.let { moveFolders(inventory, it) } ?: emptyList(),
+                        moveDestinationRows(),
                         moveFolderFilterQuery,
                     )
                     val count = moveFolderPageCount(rows)
                     val page = moveFolderPage.coerceIn(0, count - 1)
                     val row = moveFolderPageRows(rows, page).getOrNull(hit.index) ?: return
-                    val item = pendingId?.let { id ->
-                        inventory.state.items.values.flatten().firstOrNull { it.id == id }
-                    } ?: return
-                    moveInventoryItem(item, row.folderId, row.label)
+                    if (inventoryMove.pendingKind == MovePendingKind.FOLDER) {
+                        val folder = pendingId?.let { inventory.folders[it] } ?: return
+                        moveInventoryFolder(folder, row.folderId, row.label)
+                    } else {
+                        val item = pendingId?.let { id ->
+                            inventory.state.items.values.flatten().firstOrNull { it.id == id }
+                        } ?: return
+                        moveInventoryItem(item, row.folderId, row.label)
+                    }
                 }
             }
             return
@@ -13815,7 +13826,7 @@ class QuestVrActivity : Activity() {
                     giveRecipientOpen = false
                     clearGiveRecipientFilter()
                     inventoryStatus =
-                        if (inventoryMove.armed) "MOVE ARMED — TAP AN ITEM" else ""
+                        if (inventoryMove.armed) "MOVE ARMED — TAP AN ITEM OR FOLDER" else ""
                     inventoryStatusError = false
                 }
                 InventoryPanelHit.Copy -> {
@@ -14153,16 +14164,51 @@ class QuestVrActivity : Activity() {
                                     inventoryStatusError = true
                                 }
                                 InventoryRenameTap.NotArmed -> {
-                                    inventoryDelete = inventoryDelete.clearPending()
-                                    inventoryMove = inventoryMove.clearPending()
-                                    inventoryCopy = inventoryCopy.clearPending()
-                                    inventoryGive = inventoryGive.clearPending()
-                                    inventoryRename = inventoryRename.clearPending()
-                                    renameDraft = ""
-                                    renameCursor = 0
-                                    newFolderDraft = ""
-                                    newFolderCursor = 0
-                                    openInventoryFolder(entry.folder.id)
+                                    // A folder opens — unless the
+                                    // move arm is latched (M6 step
+                                    // 346): then a tap picks the
+                                    // folder up and opens the
+                                    // destination picker instead,
+                                    // or refuses when the folder
+                                    // is protected or the root —
+                                    // and the tap is consumed
+                                    // either way, so a move
+                                    // attempt never opens the
+                                    // folder behind the wearer's
+                                    // back. The arms are a radio,
+                                    // so rename and move are never
+                                    // both latched; the order is
+                                    // only a guard.
+                                    val (nextMove, moveTap) = inventoryMove.tapFolder(
+                                        entry.folder, entry.folder.id == inventory.rootId,
+                                    )
+                                    inventoryMove = nextMove
+                                    when (moveTap) {
+                                        is InventoryMoveTap.Picked -> {
+                                            moveFolderOpen = true
+                                            moveFolderPage = 0
+                                            // Fresh visit: whole list, first page (step 226).
+                                            clearMoveFolderFilter()
+                                            moveFolderStatus = "PICK THE DESTINATION FOLDER"
+                                            moveFolderStatusError = false
+                                        }
+                                        is InventoryMoveTap.Refused -> {
+                                            inventoryStatus = moveTap.reason
+                                            inventoryStatusError = true
+                                        }
+                                        InventoryMoveTap.NotArmed -> {
+                                            inventoryDelete = inventoryDelete.clearPending()
+                                            inventoryMove = inventoryMove.clearPending()
+                                            inventoryCopy = inventoryCopy.clearPending()
+                                            inventoryGive = inventoryGive.clearPending()
+                                            inventoryRename = inventoryRename.clearPending()
+                                            renameDraft = ""
+                                            renameCursor = 0
+                                            newFolderDraft = ""
+                                            newFolderCursor = 0
+                                            openInventoryFolder(entry.folder.id)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -14225,6 +14271,17 @@ class QuestVrActivity : Activity() {
                                                         clearMoveFolderFilter()
                                                         moveFolderStatus = "PICK THE DESTINATION FOLDER"
                                                         moveFolderStatusError = false
+                                                    }
+                                                    is InventoryMoveTap.Refused -> {
+                                                        // An item tap never
+                                                        // refuses (step 346
+                                                        // refusals are folder
+                                                        // rows); the reason
+                                                        // still lands on the
+                                                        // status line rather
+                                                        // than vanishing.
+                                                        inventoryStatus = moveTap.reason
+                                                        inventoryStatusError = true
                                                     }
                                                 }
                                             }
@@ -20421,9 +20478,7 @@ class QuestVrActivity : Activity() {
                         moveFolderFilterQuery =
                             moveFolderFilterApply(moveFolderFilterDraft)
                         moveFolderPage = 0
-                        val all = inventoryMove.pendingId?.let {
-                            moveFolders(inventory, it)
-                        } ?: emptyList()
+                        val all = moveDestinationRows()
                         moveFolderStatus = moveFolderFilterStatus(
                             moveFolderFilterQuery,
                             moveFolderFilter(all, moveFolderFilterQuery).size,
@@ -30793,6 +30848,70 @@ class QuestVrActivity : Activity() {
         moveFolderStatus = ""
         moveFolderStatusError = false
         inventoryStatus = "MOVED $name TO $folderLabel"
+        inventoryStatusError = false
+    }
+
+    /**
+     * The move picker's destination rows for the standing
+     * pick (M6 step 346): an item pick lists every folder
+     * but its own ([moveFolders], step 40); a folder pick
+     * lists every folder but itself, its parent and its
+     * known descendants ([moveFolderTargets]). One helper
+     * for the pixels, the paging, the row tap and the
+     * filter DONE, so the four can never list different
+     * destinations for the same pick.
+     */
+    private fun moveDestinationRows() =
+        inventoryMove.pendingId?.let { pendingId ->
+            if (inventoryMove.pendingKind == MovePendingKind.FOLDER) {
+                moveFolderTargets(inventory, pendingId)
+            } else {
+                moveFolders(inventory, pendingId)
+            }
+        } ?: emptyList()
+
+    /**
+     * Moves one inventory folder under a new parent from
+     * the inventory view (M6 step 346 —
+     * docs/M6-INVENTORY.md), loop thread. The move goes
+     * out through the region connect's
+     * `moveInventoryFolder` (reliable MoveInventoryFolder,
+     * Low 275, carrying the folder's id and the new
+     * parent's id). A protected folder, the root, or a
+     * destination that is the folder itself, a known
+     * descendant or its current parent is refused with
+     * the reason on the picker's status line — no packet
+     * goes out, the picker stays open — checked again
+     * here because a fetch landing while the picker
+     * stands can change what is known. A send with
+     * nowhere to go says "NOT CONNECTED", red, and sends
+     * nothing, leaving the picker open so the wearer
+     * retries from the same row. The local record moves
+     * only when the send returns true (the step-38 delete
+     * rule), the picked mark clears, and the picker
+     * closes — the inventory view underneath shows the
+     * folder under its new parent at once.
+     */
+    private fun moveInventoryFolder(folder: InventoryFolder, parentId: UUID, parentLabel: String) {
+        val refusal = validateFolderMove(inventory, folder, parentId)
+        if (refusal != null) {
+            moveFolderStatus = refusal
+            moveFolderStatusError = true
+            return
+        }
+        val sent = regionConnect?.moveInventoryFolder(folder.id, parentId) ?: false
+        if (!sent) {
+            moveFolderStatus = "NOT CONNECTED"
+            moveFolderStatusError = true
+            return
+        }
+        inventory = inventory.withMovedFolder(folder.id, parentId)
+        inventoryMove = inventoryMove.clearPending()
+        moveFolderOpen = false
+        clearMoveFolderFilter()
+        moveFolderStatus = ""
+        moveFolderStatusError = false
+        inventoryStatus = "MOVED ${folder.name.ifBlank { "Folder" }} TO $parentLabel"
         inventoryStatusError = false
     }
 

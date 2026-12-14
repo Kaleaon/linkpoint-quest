@@ -338,11 +338,12 @@ data class InventoryPanelState(
     /**
      * The move arm (M6, step 40 —
      * docs/M6-INVENTORY.md): [moveArmed] says MOVE is
-     * latched, and [pendingMoveId] is the item id picked
-     * for its destination folder, if any. The picked row
-     * reads " (MOVE?)" after its name, so the pick the
-     * wearer is about to complete is visible on the row
-     * itself, not only on the status line.
+     * latched, and [pendingMoveId] is the item or folder
+     * id picked for its destination folder, if any (M6,
+     * step 346 — the arm covers folder rows too). The
+     * picked row reads " (MOVE?)" after its name, so the
+     * pick the wearer is about to complete is visible on
+     * the row itself, not only on the status line.
      */
     val moveArmed: Boolean = false,
     val pendingMoveId: UUID? = null,
@@ -761,7 +762,9 @@ fun renderInventoryPanelPixels(
             // A picked move's row reads " (MOVE?)" after its
             // name while the arm waits for its destination
             // folder (M6 step 40) — the pick the wearer is
-            // about to complete is visible on the row itself.
+            // about to complete is visible on the row itself
+            // — and a folder row picked for a move reads the
+            // same mark (M6 step 346).
             // A pending rename's row reads " (RENAME?)" after
             // its name while the arm waits for the new name to
             // be applied (M6 step 41) — the rename the wearer
@@ -783,6 +786,7 @@ fun renderInventoryPanelPixels(
                 if (entry is InventoryEntry.Item && entry.item.id in state.activeGestureItemIds) " (ACTIVE)" else "" +
                 if (entry is InventoryEntry.Item && entry.item.id == state.pendingDeleteId) " (DELETE?)" else "" +
                 if (entry is InventoryEntry.Item && entry.item.id == state.pendingMoveId) " (MOVE?)" else "" +
+                if (entry is InventoryEntry.Folder && entry.folder.id == state.pendingMoveId) " (MOVE?)" else "" +
                 if (entry is InventoryEntry.Item && entry.item.id == state.pendingCopyId) " (COPY?)" else "" +
                 if (entry is InventoryEntry.Item && entry.item.id == state.pendingGiveId) " (GIVE?)" else "" +
                 if (entry is InventoryEntry.Item && entry.item.id == state.pendingRenameId) " (RENAME?)" else "" +

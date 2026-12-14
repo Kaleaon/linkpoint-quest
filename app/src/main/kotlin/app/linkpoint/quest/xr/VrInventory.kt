@@ -218,6 +218,30 @@ data class VrInventory(
     }
 
     /**
+     * Move one folder's local record under a new parent
+     * (M6, step 346 — docs/M6-INVENTORY.md): the folder
+     * keeps its name, type and version, and it lists
+     * under its new parent in name order like the fetch
+     * sorts them. An unknown folder, a move under itself
+     * or a known descendant, or a move to the parent it
+     * already has changes nothing — the local record
+     * never cycles, even if a caller skipped validation.
+     * The folder's own contents and `loaded` stand: the
+     * subtree rides with it. This is only the immediate
+     * echo of a move send that already returned true.
+     */
+    fun withMovedFolder(folderId: UUID, newParentId: UUID): VrInventory {
+        val folder = state.folders[folderId] ?: return this
+        if (newParentId == folder.parentId) return this
+        if (state.isInSubtree(newParentId, folderId)) return this
+        return VrInventory(
+            state.copy(
+                folders = state.folders + (folderId to folder.copy(parentId = newParentId)),
+            ),
+        )
+    }
+
+    /**
      * Add one folder to the local record (M6, step 42 —
      * docs/M6-INVENTORY.md): the folder joins the skeleton
      * keyed by id, so it lists under its parent in name

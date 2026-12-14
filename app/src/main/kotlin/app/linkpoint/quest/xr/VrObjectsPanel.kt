@@ -214,7 +214,6 @@ fun renderObjectsPanelPixels(
     require(width > 0) { "panel pixel width must be positive, was $width" }
     require(height > 0) { "panel pixel height must be positive, was $height" }
     val pixels = ByteArray(width * height * 4)
-    val titleScale = pxScale(4, height)
     val lineScale = pxScale(2, height)
     val valueScale = pxScale(3, height)
     val statusScale = pxScale(2, height)
@@ -223,15 +222,20 @@ fun renderObjectsPanelPixels(
     drawPanelBackground(pixels, width, height)
 
     // Title, centred — "OBJECTS", with the page when there
-    // is more than one, clipped to the panel like the status
-    // line, so a long title never draws off the panel's edge.
+    // is more than one, fitted to the panel (step 336),
+    // so a long title never draws off the panel's edge.
     val title = objectsTitle(
         state.listedCount, state.page, state.pageCount,
         state.filterQuery, state.matchedCount,
     )
-    val maxTitleChars = max(1, width / (6 * titleScale))
+    // Step 336: a long title steps down a size so
+    // its counts / page tail fits whole; a short
+    // title draws exactly as before.
+    val fittedTitleScale = panelTitleScale(title, width, height)
     drawTextCentred(
-        pixels, width, height, title.take(maxTitleChars), titleScale,
+        pixels, width, height,
+        title.take(panelTitleMaxChars(width, fittedTitleScale)),
+        fittedTitleScale,
         width / 2, (0.039f * height).toInt(), TITLE_TEXT,
     )
 

@@ -294,7 +294,6 @@ fun renderTaskInventoryPanelPixels(
     require(width > 0) { "panel pixel width must be positive, was $width" }
     require(height > 0) { "panel pixel height must be positive, was $height" }
     val pixels = ByteArray(width * height * 4)
-    val titleScale = pxScale(4, height)
     val lineScale = pxScale(2, height)
     val valueScale = pxScale(3, height)
     val statusScale = pxScale(2, height)
@@ -305,9 +304,14 @@ fun renderTaskInventoryPanelPixels(
     // Title, centred — with the count and the page, so a
     // long list never reads as one page.
     val title = contentsTitle(state.listedCount, state.page, state.pageCount, state.filterQuery, state.totalCount)
-    val maxTitleChars = max(1, width / (6 * titleScale))
+    // Step 336: a long title steps down a size so
+    // its counts / page tail fits whole; a short
+    // title draws exactly as before.
+    val fittedTitleScale = panelTitleScale(title, width, height)
     drawTextCentred(
-        pixels, width, height, title.take(maxTitleChars), titleScale,
+        pixels, width, height,
+        title.take(panelTitleMaxChars(width, fittedTitleScale)),
+        fittedTitleScale,
         width / 2, (0.039f * height).toInt(), TITLE_TEXT,
     )
 

@@ -383,9 +383,14 @@ fun renderPlaceSearchPanelPixels(
             state.browsing, state.page, state.pageCount,
             state.filterQuery, state.matchedCount, state.listedCount,
         )
-        val maxTitleChars = max(1, width / (6 * titleScale))
+        // Step 336: a long title steps down a size so
+        // its counts / page tail fits whole; a short
+        // title draws exactly as before.
+        val fittedTitleScale = panelTitleScale(title, width, height)
         drawTextCentred(
-            pixels, width, height, title.take(maxTitleChars), titleScale,
+            pixels, width, height,
+            title.take(panelTitleMaxChars(width, fittedTitleScale)),
+            fittedTitleScale,
             width / 2, (0.039f * height).toInt(), TITLE_TEXT,
         )
 

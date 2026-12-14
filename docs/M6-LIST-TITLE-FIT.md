@@ -1,6 +1,6 @@
 # M6 step 336 — list titles fit whole
 
-Landed Dec 14, 2026. Remote: pending.
+Landed Dec 14, 2026. Remote: fd4c6f3c.
 
 ## Why this step
 

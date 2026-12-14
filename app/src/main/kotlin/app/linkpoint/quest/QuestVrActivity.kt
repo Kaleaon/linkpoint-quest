@@ -865,11 +865,18 @@ import app.linkpoint.quest.xr.GroupActivate
 import app.linkpoint.quest.xr.GROUP_ACTIVATE_ZERO_UUID
 import app.linkpoint.quest.xr.activeGroupStatusLine
 import app.linkpoint.quest.xr.ownPlateGroupLabel
+import app.linkpoint.quest.xr.InventoryLink
+import app.linkpoint.quest.xr.InventoryLinkTap
 import app.linkpoint.quest.xr.InventoryMove
 import app.linkpoint.quest.xr.InventoryMoveTap
+import app.linkpoint.quest.xr.LinkPendingKind
 import app.linkpoint.quest.xr.MovePendingKind
+import app.linkpoint.quest.xr.linkFolderTargets
+import app.linkpoint.quest.xr.linkItemTargets
 import app.linkpoint.quest.xr.moveFolderTargets
+import app.linkpoint.quest.xr.validateFolderLink
 import app.linkpoint.quest.xr.validateFolderMove
+import app.linkpoint.quest.xr.validateItemLink
 import app.linkpoint.quest.xr.InventoryRename
 import app.linkpoint.quest.xr.InventoryRenameTap
 import app.linkpoint.quest.xr.RENAME_NAME_MAX_LENGTH
@@ -5372,6 +5379,16 @@ class QuestVrActivity : Activity() {
     private var inventoryCopy: InventoryCopy = InventoryCopy.EMPTY
 
     /**
+     * The inventory link arm (M6 step 348 —
+     * docs/M6-INVENTORY.md): whether LINK is latched and
+     * which item or folder id is picked for its
+     * destination folder. Loop-thread only, like the view
+     * flags above — the pixels provider reads it, panel
+     * clicks step it, a fresh login disarms it.
+     */
+    private var inventoryLink: InventoryLink = InventoryLink.EMPTY
+
+    /**
      * The inventory give arm (M6 step 45 —
      * docs/M6-INVENTORY.md): whether GIVE is latched and
      * which item id is picked for its recipient.
@@ -5520,6 +5537,38 @@ class QuestVrActivity : Activity() {
      */
     private var lastCopyFolderPixels: ByteArray? = null
     private var lastCopyFolderState: MoveFolderPanelState? = null
+
+    /**
+     * Whether the panel shows the link-folder picker
+     * instead of the inventory view (M6 step 348) — the
+     * destination folders for the picked item or folder,
+     * the move picker's shape with a "LINK TO" title. A
+     * sub-view of the inventory view: the inventory stays
+     * open underneath (the pixels provider checks this
+     * flag first, the click dispatch too), and BACK from
+     * the picker returns to it with the pick standing.
+     * Volatile: the frame loop thread reads it (the
+     * pixels provider) while the loop thread writes it (a
+     * panel click, a row tap while the link arm is
+     * latched).
+     */
+    @Volatile
+    var linkFolderOpen: Boolean = false
+        private set
+    private var linkFolderPage: Int = 0
+
+    /** The link-folder picker's status line (M6 step 348) — loop-thread only, like the view flags above. */
+    private var linkFolderStatus: String = ""
+    private var linkFolderStatusError: Boolean = false
+
+    /**
+     * The last link-folder pixels rendered for the panel +
+     * the state they were rendered from (M6 step 348) —
+     * loop-thread only, the link-folder half of the
+     * inventory's cache above.
+     */
+    private var lastLinkFolderPixels: ByteArray? = null
+    private var lastLinkFolderState: MoveFolderPanelState? = null
 
     /**
      * Whether the panel shows the give-recipient picker
@@ -10440,6 +10489,39 @@ class QuestVrActivity : Activity() {
             lastGiveRecipientState = state
             return pixels
         }
+        if (linkFolderOpen) {
+            // The link-folder picker (M6 step 348): the
+            // destination folders for the picked item or
+            // folder, read live each frame, so a fetch
+            // landing while the view is open fills its rows
+            // at once. The page clamps against the live
+            // list, so a fetch that shrank it never reads
+            // past the end. The pick stands underneath —
+            // BACK returns to the inventory view with the
+            // picked row still marked. The title reads "LINK
+            // TO": the move picker's shape, the link verb.
+            val all = linkDestinationRows()
+            val count = moveFolderPageCount(all)
+            val page = linkFolderPage.coerceIn(0, count - 1)
+            linkFolderPage = page
+            val state = MoveFolderPanelState(
+                title = "LINK TO",
+                rows = moveFolderPageRows(all, page),
+                page = page,
+                pageCount = count,
+                hover = hover,
+                status = linkFolderStatus,
+                statusError = linkFolderStatusError,
+            )
+            val cached = lastLinkFolderPixels
+            if (cached != null && lastLinkFolderState == state) return cached
+            val pixels = renderMoveFolderPanelPixels(
+                state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+            )
+            lastLinkFolderPixels = pixels
+            lastLinkFolderState = state
+            return pixels
+        }
         if (copyFolderOpen) {
             // The copy-folder picker (M6 step 44): the
             // destination folders for the picked item, read
@@ -10885,6 +10967,8 @@ class QuestVrActivity : Activity() {
                 pendingMoveId = inventoryMove.pendingId,
                 copyArmed = inventoryCopy.armed,
                 pendingCopyId = inventoryCopy.pendingId,
+                linkArmed = inventoryLink.armed,
+                pendingLinkId = inventoryLink.pendingId,
                 giveArmed = inventoryGive.armed,
                 pendingGiveId = inventoryGive.pendingId,
                 renameArmed = inventoryRename.armed,
@@ -12788,6 +12872,49 @@ class QuestVrActivity : Activity() {
         // from the shared test untouched, so the task /
         // notice-attachment (step 229) / picture
         // (step 230) pickers keep their exact hits.
+        // The link-folder picker (M6 step 348): the
+        // destination folders for the picked item or
+        // folder. A folder row creates the link there;
+        // PREV / NEXT walk the pages; BACK returns to the
+        // inventory view with the pick standing, so the
+        // wearer can pick a different folder instead of
+        // starting over. The shared move-picker hit test —
+        // no FILTER band on this picker yet, so the band
+        // stays no-hit exactly as the shared test leaves it.
+        if (linkFolderOpen && keyboardField == null) {
+            val pendingId = inventoryLink.pendingId
+            when (val hit = MoveFolderPanelLayout.hitAt(click.u, click.v)) {
+                null -> return
+                MoveFolderHit.Back -> {
+                    linkFolderOpen = false
+                    linkFolderStatus = ""
+                    linkFolderStatusError = false
+                }
+                MoveFolderHit.Prev -> {
+                    linkFolderPage = (linkFolderPage - 1).coerceAtLeast(0)
+                }
+                MoveFolderHit.Next -> {
+                    linkFolderPage = (linkFolderPage + 1)
+                        .coerceAtMost(moveFolderPageCount(linkDestinationRows()) - 1)
+                }
+                is MoveFolderHit.FolderRow -> {
+                    val rows = linkDestinationRows()
+                    val count = moveFolderPageCount(rows)
+                    val page = linkFolderPage.coerceIn(0, count - 1)
+                    val row = moveFolderPageRows(rows, page).getOrNull(hit.index) ?: return
+                    if (inventoryLink.pendingKind == LinkPendingKind.FOLDER) {
+                        val folder = pendingId?.let { inventory.folders[it] } ?: return
+                        createInventoryFolderLink(folder, row.folderId, row.label)
+                    } else {
+                        val item = pendingId?.let { id ->
+                            inventory.state.items.values.flatten().firstOrNull { it.id == id }
+                        } ?: return
+                        createInventoryItemLink(item, row.folderId, row.label)
+                    }
+                }
+            }
+            return
+        }
         if (copyFolderOpen && keyboardField == null) {
             val pendingId = inventoryCopy.pendingId
             when (val hit = CopyFolderFilterPanelLayout.hitAt(click.u, click.v)) {
@@ -12814,6 +12941,7 @@ class QuestVrActivity : Activity() {
                 }
                 CopyFolderFilterHit.Back -> {
                     copyFolderOpen = false
+                    linkFolderOpen = false
                     clearCopyFolderFilter()
                     copyFolderStatus = ""
                     copyFolderStatusError = false
@@ -13778,12 +13906,13 @@ class QuestVrActivity : Activity() {
                     // DELETE disarms MOVE (M6 step 40), COPY
                     // (M6 step 44), GIVE (M6 step 45), RENAME
                     // (M6 step 41) and NEW FOLDER (M6 step 42)
-                    // — the six arms are a radio, so a row tap
+                    // — the seven arms are a radio, so a row tap
                     // is never both a delete and a move, a copy,
                     // a give, a rename or a create.
                     inventoryDelete = inventoryDelete.toggleArmed()
                     inventoryMove = inventoryMove.disarm()
                     inventoryCopy = inventoryCopy.disarm()
+                    inventoryLink = inventoryLink.disarm()
                     inventoryGive = inventoryGive.disarm()
                     inventoryRename = inventoryRename.disarm()
                     renameDraft = ""
@@ -13794,6 +13923,7 @@ class QuestVrActivity : Activity() {
                     moveFolderOpen = false
                     clearMoveFolderFilter()
                     copyFolderOpen = false
+                    linkFolderOpen = false
                     clearCopyFolderFilter()
                     giveRecipientOpen = false
                     clearGiveRecipientFilter()
@@ -13816,6 +13946,7 @@ class QuestVrActivity : Activity() {
                     inventoryMove = inventoryMove.toggleArmed()
                     inventoryDelete = inventoryDelete.disarm()
                     inventoryCopy = inventoryCopy.disarm()
+                    inventoryLink = inventoryLink.disarm()
                     inventoryGive = inventoryGive.disarm()
                     inventoryRename = inventoryRename.disarm()
                     renameDraft = ""
@@ -13824,6 +13955,7 @@ class QuestVrActivity : Activity() {
                     newFolderDraft = ""
                     newFolderCursor = 0
                     copyFolderOpen = false
+                    linkFolderOpen = false
                     clearCopyFolderFilter()
                     giveRecipientOpen = false
                     clearGiveRecipientFilter()
@@ -13861,6 +13993,39 @@ class QuestVrActivity : Activity() {
                         if (inventoryCopy.armed) "COPY ARMED — TAP AN ITEM" else ""
                     inventoryStatusError = false
                 }
+                InventoryPanelHit.Link -> {
+                    // LINK: latch — or drop — the link arm
+                    // (M6 step 348). Arming clears any picked
+                    // mark, so a re-arm never carries a stale
+                    // pick; disarming clears the status, so a
+                    // stale "PICK THE DESTINATION" never
+                    // stands. Arming LINK disarms DELETE,
+                    // MOVE, COPY, GIVE, RENAME and NEW FOLDER
+                    // — the seven arms are a radio, so a row
+                    // tap is never both a link and a delete,
+                    // a move, a copy, a give, a rename or a
+                    // create.
+                    inventoryLink = inventoryLink.toggleArmed()
+                    inventoryDelete = inventoryDelete.disarm()
+                    inventoryMove = inventoryMove.disarm()
+                    inventoryCopy = inventoryCopy.disarm()
+                    inventoryGive = inventoryGive.disarm()
+                    inventoryRename = inventoryRename.disarm()
+                    renameDraft = ""
+                    renameCursor = 0
+                    inventoryFolderCreate = inventoryFolderCreate.disarm()
+                    newFolderDraft = ""
+                    newFolderCursor = 0
+                    moveFolderOpen = false
+                    clearMoveFolderFilter()
+                    copyFolderOpen = false
+                    clearCopyFolderFilter()
+                    giveRecipientOpen = false
+                    clearGiveRecipientFilter()
+                    inventoryStatus =
+                        if (inventoryLink.armed) "LINK ARMED — TAP AN ITEM OR FOLDER" else ""
+                    inventoryStatusError = false
+                }
                 InventoryPanelHit.Give -> {
                     // GIVE: latch — or drop — the give arm
                     // (M6 step 45). Arming clears any picked
@@ -13877,6 +14042,7 @@ class QuestVrActivity : Activity() {
                     inventoryDelete = inventoryDelete.disarm()
                     inventoryMove = inventoryMove.disarm()
                     inventoryCopy = inventoryCopy.disarm()
+                    inventoryLink = inventoryLink.disarm()
                     inventoryRename = inventoryRename.disarm()
                     renameDraft = ""
                     renameCursor = 0
@@ -13886,6 +14052,7 @@ class QuestVrActivity : Activity() {
                     moveFolderOpen = false
                     clearMoveFolderFilter()
                     copyFolderOpen = false
+                    linkFolderOpen = false
                     clearCopyFolderFilter()
                     inventoryStatus =
                         if (inventoryGive.armed) "GIVE ARMED — TAP AN ITEM" else ""
@@ -13935,10 +14102,12 @@ class QuestVrActivity : Activity() {
                         inventoryDelete = inventoryDelete.disarm()
                         inventoryMove = inventoryMove.disarm()
                         inventoryCopy = inventoryCopy.disarm()
+                        inventoryLink = inventoryLink.disarm()
                         inventoryGive = inventoryGive.disarm()
                         moveFolderOpen = false
                         clearMoveFolderFilter()
                         copyFolderOpen = false
+                        linkFolderOpen = false
                         clearCopyFolderFilter()
                         giveRecipientOpen = false
                         clearGiveRecipientFilter()
@@ -13964,7 +14133,7 @@ class QuestVrActivity : Activity() {
                     // packet the grid would reject. Without the
                     // arm it latches it — disarming DELETE, MOVE,
                     // COPY (M6 step 44), GIVE (M6 step 45) and
-                    // RENAME, the six arms are a radio — and
+                    // RENAME, the seven arms are a radio — and
                     // opens the keyboard on an empty draft.
                     val refusal = validateNewFolderName(newFolderDraft)
                     if (inventoryFolderCreate.armed && refusal == null) {
@@ -13975,6 +14144,7 @@ class QuestVrActivity : Activity() {
                             inventoryDelete = inventoryDelete.disarm()
                             inventoryMove = inventoryMove.disarm()
                             inventoryCopy = inventoryCopy.disarm()
+                            inventoryLink = inventoryLink.disarm()
                             inventoryGive = inventoryGive.disarm()
                             inventoryRename = inventoryRename.disarm()
                             renameDraft = ""
@@ -13982,6 +14152,7 @@ class QuestVrActivity : Activity() {
                             moveFolderOpen = false
                             clearMoveFolderFilter()
                             copyFolderOpen = false
+                            linkFolderOpen = false
                             clearCopyFolderFilter()
                             giveRecipientOpen = false
                             clearGiveRecipientFilter()
@@ -14051,6 +14222,7 @@ class QuestVrActivity : Activity() {
                     inventoryDelete = inventoryDelete.clearPending()
                     inventoryMove = inventoryMove.clearPending()
                     inventoryCopy = inventoryCopy.clearPending()
+                    inventoryLink = inventoryLink.clearPending()
                     inventoryGive = inventoryGive.clearPending()
                     inventoryRename = inventoryRename.clearPending()
                     renameDraft = ""
@@ -14072,6 +14244,7 @@ class QuestVrActivity : Activity() {
                         inventoryDelete = inventoryDelete.disarm()
                         inventoryMove = inventoryMove.disarm()
                         inventoryCopy = inventoryCopy.disarm()
+                        inventoryLink = inventoryLink.disarm()
                         inventoryGive = inventoryGive.disarm()
                         inventoryRename = inventoryRename.disarm()
                         renameDraft = ""
@@ -14082,6 +14255,7 @@ class QuestVrActivity : Activity() {
                         moveFolderOpen = false
                         clearMoveFolderFilter()
                         copyFolderOpen = false
+                        linkFolderOpen = false
                         clearCopyFolderFilter()
                         giveRecipientOpen = false
                         clearGiveRecipientFilter()
@@ -14215,6 +14389,36 @@ class QuestVrActivity : Activity() {
                                             // radio, so rename, move and
                                             // delete are never all latched;
                                             // the order is only a guard.
+                                            // A folder opens — unless the
+                                            // link arm is latched (M6 step
+                                            // 348): then a tap picks the
+                                            // folder up and opens the
+                                            // destination picker instead,
+                                            // or refuses for the root —
+                                            // and the tap is consumed
+                                            // either way. The arms are a
+                                            // radio, so rename, move and
+                                            // link are never all latched;
+                                            // the order is only a guard.
+                                            val (nextLink, linkTap) = inventoryLink.tapFolder(
+                                                entry.folder, entry.folder.id == inventory.rootId,
+                                            )
+                                            inventoryLink = nextLink
+                                            when (linkTap) {
+                                                is InventoryLinkTap.Picked -> {
+                                                    linkFolderOpen = true
+                                                    linkFolderPage = 0
+                                                    linkFolderStatus = "PICK THE DESTINATION FOLDER"
+                                                    linkFolderStatusError = false
+                                                    return
+                                                }
+                                                is InventoryLinkTap.Refused -> {
+                                                    inventoryStatus = linkTap.reason
+                                                    inventoryStatusError = true
+                                                    return
+                                                }
+                                                InventoryLinkTap.NotArmed -> {}
+                                            }
                                             val (nextDelete, deleteTap) = inventoryDelete.tapFolder(
                                                 entry.folder, entry.folder.id == inventory.rootId,
                                             )
@@ -14235,6 +14439,7 @@ class QuestVrActivity : Activity() {
                                             inventoryDelete = inventoryDelete.clearPending()
                                             inventoryMove = inventoryMove.clearPending()
                                             inventoryCopy = inventoryCopy.clearPending()
+                                            inventoryLink = inventoryLink.clearPending()
                                             inventoryGive = inventoryGive.clearPending()
                                             inventoryRename = inventoryRename.clearPending()
                                             renameDraft = ""
@@ -14281,6 +14486,32 @@ class QuestVrActivity : Activity() {
                                 inventoryGive = nextGive
                                 when (giveTap) {
                                     InventoryGiveTap.NotArmed -> {
+                                        // The link arm (M6 step 348)
+                                        // sits between give and copy
+                                        // in the guard order: a tap
+                                        // picks the item up and opens
+                                        // the destination picker, or
+                                        // refuses for an item that is
+                                        // already a link. The arms are
+                                        // a radio; the order is only a
+                                        // guard.
+                                        val (nextLink, linkTap) = inventoryLink.tap(entry.item)
+                                        inventoryLink = nextLink
+                                        when (linkTap) {
+                                            is InventoryLinkTap.Picked -> {
+                                                linkFolderOpen = true
+                                                linkFolderPage = 0
+                                                linkFolderStatus = "PICK THE DESTINATION FOLDER"
+                                                linkFolderStatusError = false
+                                                return
+                                            }
+                                            is InventoryLinkTap.Refused -> {
+                                                inventoryStatus = linkTap.reason
+                                                inventoryStatusError = true
+                                                return
+                                            }
+                                            InventoryLinkTap.NotArmed -> {}
+                                        }
                                         val (nextCopy, copyTap) = inventoryCopy.tap(entry.item.id)
                                         inventoryCopy = nextCopy
                                         when (copyTap) {
@@ -31045,11 +31276,118 @@ class QuestVrActivity : Activity() {
             return
         }
         inventoryCopy = inventoryCopy.clearPending()
+        inventoryLink = inventoryLink.clearPending()
         copyFolderOpen = false
+        linkFolderOpen = false
         clearCopyFolderFilter()
         copyFolderStatus = ""
         copyFolderStatusError = false
         inventoryStatus = "COPIED $name TO $folderLabel"
+        inventoryStatusError = false
+        refetchInventoryFolder(folderId)
+    }
+
+    /**
+     * The link picker's destination rows for the standing
+     * pick (M6 step 348 — docs/M6-INVENTORY.md): an item
+     * target lists every folder (a link beside its target
+     * is legitimate, the copy rule); a folder target
+     * lists every folder minus itself and its known
+     * descendants, keeping its current parent. One
+     * reader for the pixels, the paging and the row tap,
+     * so the three can never list different destinations
+     * for the same pick.
+     */
+    private fun linkDestinationRows() =
+        inventoryLink.pendingId?.let { pendingId ->
+            if (inventoryLink.pendingKind == LinkPendingKind.FOLDER) {
+                linkFolderTargets(inventory, pendingId)
+            } else {
+                linkItemTargets(inventory)
+            }
+        } ?: emptyList()
+
+    /**
+     * Creates a link to one inventory item in another
+     * folder from the inventory view (M6 step 348 —
+     * docs/M6-INVENTORY.md), loop thread. The link goes
+     * out through the region connect's
+     * `createInventoryLink` (reliable LinkInventoryItem,
+     * Low 429, asset type 24 with the item's own
+     * inventory type, name and description). An item that
+     * is already a link is refused with the reason on the
+     * picker's status line — no packet goes out, the
+     * picker stays open — checked again here because a
+     * fetch landing while the picker stands can change
+     * the row. A send with nowhere to go says "NOT
+     * CONNECTED", red, and sends nothing, leaving the
+     * picker open so the wearer retries from the same
+     * row. The picked mark clears and the picker closes
+     * — and the destination folder is re-fetched, because
+     * the link's new id comes from the grid: no local
+     * echo is written (the shell never invents an id),
+     * and the merge lands the link under its real id
+     * when the reply arrives.
+     */
+    private fun createInventoryItemLink(item: InventoryItem, folderId: UUID, folderLabel: String) {
+        val refusal = validateItemLink(item)
+        if (refusal != null) {
+            linkFolderStatus = refusal
+            linkFolderStatusError = true
+            return
+        }
+        val name = wearDisplayName(item)
+        val sent = regionConnect?.createInventoryLink(
+            folderId, item.id, false, item.invType, item.name, item.description,
+        ) ?: false
+        if (!sent) {
+            linkFolderStatus = "NOT CONNECTED"
+            linkFolderStatusError = true
+            return
+        }
+        inventoryLink = inventoryLink.clearPending()
+        linkFolderOpen = false
+        linkFolderStatus = ""
+        linkFolderStatusError = false
+        inventoryStatus = "LINKED $name IN $folderLabel"
+        inventoryStatusError = false
+        refetchInventoryFolder(folderId)
+    }
+
+    /**
+     * Creates a link to one inventory folder in another
+     * folder from the inventory view (M6 step 348 —
+     * docs/M6-INVENTORY.md), loop thread: the item link's
+     * shape with the folder link shape (asset type 25,
+     * inventory type 8, the folder's name, no
+     * description). The root, or a destination that is
+     * the folder itself or a known descendant, is refused
+     * with the reason on the picker's status line — no
+     * packet goes out, the picker stays open — checked
+     * again here because a fetch landing while the
+     * picker stands can change what is known.
+     */
+    private fun createInventoryFolderLink(folder: InventoryFolder, folderId: UUID, folderLabel: String) {
+        val refusal = validateFolderLink(inventory, folder, folderId)
+        if (refusal != null) {
+            linkFolderStatus = refusal
+            linkFolderStatusError = true
+            return
+        }
+        val name = folder.name.ifBlank { "Folder" }
+        val sent = regionConnect?.createInventoryLink(
+            folderId, folder.id, true, 8, folder.name, "",
+        ) ?: false
+        if (!sent) {
+            linkFolderStatus = "NOT CONNECTED"
+            linkFolderStatusError = true
+            return
+        }
+        inventoryLink = inventoryLink.clearPending()
+        linkFolderOpen = false
+        linkFolderStatus = ""
+        linkFolderStatusError = false
+        inventoryStatus = "LINKED $name IN $folderLabel"
         inventoryStatusError = false
         refetchInventoryFolder(folderId)
     }
@@ -32279,6 +32617,7 @@ class QuestVrActivity : Activity() {
         // the move picker, so it closes with the chat panel
         // the same way.
         copyFolderOpen = false
+        linkFolderOpen = false
         clearCopyFolderFilter()
         copyFolderStatus = ""
         // The contents-copy destination picker goes with it
@@ -34924,7 +35263,9 @@ class QuestVrActivity : Activity() {
                         // the old item's pick — and the picker
                         // closes with it.
                         inventoryCopy = InventoryCopy.EMPTY
+                        inventoryLink = InventoryLink.EMPTY
                         copyFolderOpen = false
+                        linkFolderOpen = false
                         clearCopyFolderFilter()
                         copyFolderStatus = ""
                         copyFolderStatusError = false

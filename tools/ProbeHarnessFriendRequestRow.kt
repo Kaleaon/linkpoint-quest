@@ -226,4 +226,5 @@ internal fun rowFitSectionChecks() {
     logoutChecks()
     folderMoveChecks()
     folderDeleteChecks()
+    inventoryLinkChecks()
 }

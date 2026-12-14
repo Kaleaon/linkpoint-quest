@@ -1,4 +1,4 @@
-# M6 parity — the inventory skeleton, step 12, folder contents, step 13, the inventory view, step 14, and wearing items from the view, step 15, and wearing clothing / body parts via the wearables flow, step 16, and the attachment-point picker, step 17, and detaching attachments worn before this login, step 18, and deleting inventory items from the view, step 38, and moving inventory items from the view, step 40, and renaming inventory items from the view, step 41, and creating a new inventory folder from the view, step 42, and renaming inventory folders from the view, step 43, and copying inventory items from the view, step 44, and giving inventory items to another resident from the view, step 45, and moving inventory folders from the view, step 346, and deleting inventory folders from the view, step 347
+# M6 parity — the inventory skeleton, step 12, folder contents, step 13, the inventory view, step 14, and wearing items from the view, step 15, and wearing clothing / body parts via the wearables flow, step 16, and the attachment-point picker, step 17, and detaching attachments worn before this login, step 18, and deleting inventory items from the view, step 38, and moving inventory items from the view, step 40, and renaming inventory items from the view, step 41, and creating a new inventory folder from the view, step 42, and renaming inventory folders from the view, step 43, and copying inventory items from the view, step 44, and giving inventory items to another resident from the view, step 45, and moving inventory folders from the view, step 346, and deleting inventory folders from the view, step 347, and creating inventory links from the view, step 348
 
 Landed Dec 5, 2026 (remote 8099ab12 for step 12; remote
 bf0cd7a2 for step 13; remote 0b117959 for step 14; remote
@@ -21,6 +21,86 @@ Still UNVERIFIED-ON-DEVICE:
 nothing here has run on a Quest.
 Step 346 landed Dec 14, 2026 (remote ac8e08a01272c78cf9ed50c6416eea12cdfff99c).
 Step 347 landed Dec 14, 2026 (remote df32ee7aa4231a8d6a0b9feddeb906ff32280e37).
+Step 348 landed Dec 14, 2026 (remote sha in the follow-up commit).
+
+## Step 348 — creating inventory links from the view
+
+The survey: of the step-345 outbound audit's never-called
+builders, folder move/delete landed at steps 346/347 and
+most of the rest are trunk-unused too (parcel/object
+editing, classifieds, estate — checked against the base
+and Android seeds this run: `setAlwaysRun`, `agentSit`,
+`abortXfer`, `agentDataUpdateRequest`, `agentCachedTexture`,
+`objectSelect`, `purgeInventoryDescendents`, `pickDelete`,
+`classifiedDelete`, `parcelBuy` and `estateCovenantRequest`
+have no trunk caller either). The remaining trunk-used
+one is `Messages.linkInventoryItem` (Low 429): the base's
+`ViewerSession.createInventoryLink` sends it over UDP
+whenever AIS3 is absent, and this shell could wear links
+(the COF's resolve) but never make one. (`avatarNotesUpdate`
+and `uuidNameRequest` are also trunk-used; notes have no
+profile surface here yet and name resolution rides other
+paths — later steps, not this one.)
+
+LINK latches the link arm — the band's sixth button,
+right of GIVE, the five short verbs narrowed to make
+room (RENAME, the longest, still fits whole) and NEW
+FOLDER unmoved. A tap on an item or folder row picks it
+up (" (LINK?)" on the row) and opens the destination
+picker ("LINK TO", the move picker's shape, nine rows a
+page); a tap on a folder there sends the link. An item
+that is already a link (asset type 24/25) is refused —
+"ALREADY A LINK", a link to a pointer is not what the
+wearer wants — and so is the root ("CANNOT LINK ROOT");
+a protected system folder is NOT refused, because
+linking writes nothing about the folder and a favourite
+link to Trash or Textures is legitimate. The picker for
+an item excludes nothing (a link beside its target is
+legitimate, the copy rule); for a folder it excludes the
+folder itself and its known descendants (a link inside
+its own subtree would cycle browsing) but keeps its
+current parent, where a link beside the folder is the
+common case. Descendants are known exactly as far as
+the shell's folder map reaches, the move picker's rule;
+the grid arbitrates the rest. The seven arms are a
+radio.
+
+- **The wire (vendored trunk — nothing re-derived)**
+  — `Messages.linkInventoryItem` (Low 429, reliable),
+  in the trunk and unused by this shell until this
+  step. The link shape is the base's
+  `createInventoryLink`, field-for-field: an item
+  target links with asset type 24 and the target's own
+  inventory type; a folder target with asset type 25
+  and inventory type 8; the name and description are
+  the target's own. No SEAM divergence rides this
+  step: the trunk already carries the builder.
+- **The model** — `VrInventoryLink.kt`, pure Kotlin,
+  the move/copy arms' shape: `InventoryLink` (armed +
+  pending id + `LinkPendingKind.ITEM` / `FOLDER`),
+  `tap` / `tapFolder` (disarmed is not a link tap;
+  already-a-link / root refused with the arm and any
+  standing pick intact; any other row re-targets),
+  `linkItemTargets` / `linkFolderTargets`, and
+  `validateItemLink` / `validateFolderLink` re-checking
+  at send time, because a fetch landing while the
+  picker stands can change what is known.
+- **The connect** — `RegionConnect.createInventoryLink`
+  (reliable LinkInventoryItem, false + nothing sent
+  when not CONNECTED). No local echo: the link's new
+  id comes from the grid, so the activity re-fetches
+  the destination folder after a successful send and
+  the merge lands the link under its real id — the
+  copy arm's rule. A refused or unsent link leaves the
+  picker open with the reason on its status line.
+- **Honesty** — the status names the request
+  ("LINKED <name> IN <folder>") the moment the send
+  succeeds, the move/copy request-side wording; it
+  never claims the grid accepted. The picker has no
+  FILTER band yet (the shared hit test leaves the band
+  no-hit) — a later step if the list wants it.
+  UNVERIFIED-ON-DEVICE: nothing here has run on a
+  Quest. Harness section 402, 10 checks — 4757 total.
 
 ## Step 347 — deleting inventory folders from the view
 

@@ -5361,6 +5361,50 @@ class RegionConnect(
     }
 
     /**
+     * Create a link to an inventory item or folder in
+     * another folder on the grid (M6 step 348 —
+     * docs/M6-INVENTORY.md): a reliable LinkInventoryItem
+     * (Low 429) carrying the destination folder's id, the
+     * target's id, and the link shape the base's
+     * `ViewerSession.createInventoryLink` agrees on — an
+     * item target links with asset type 24 and the
+     * target's own inventory type, a folder target with
+     * asset type 25 and inventory type 8 — plus the
+     * target's name and description, so the link reads as
+     * what it points at. The base sends exactly this
+     * message over UDP whenever the AIS capability is
+     * absent (`UdpInventoryDataSource.createLink`), so the
+     * link stands on the flat viewer too and across
+     * logins. Returns false — and sends nothing — when
+     * not CONNECTED or with no circuit. The caller owns
+     * the local record — and like a copy, the local
+     * record takes no echo here: the link's new id comes
+     * from the grid, so the caller re-fetches the
+     * destination folder after a successful send instead
+     * of inventing an id.
+     */
+    fun createInventoryLink(
+        destinationFolderId: UUID,
+        targetId: UUID,
+        isFolderTarget: Boolean,
+        targetInvType: Int,
+        name: String,
+        description: String,
+    ): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(
+            Messages.linkInventoryItem(
+                agentId(), sessionId(), destinationFolderId, targetId,
+                if (isFolderTarget) 25 else 24,
+                if (isFolderTarget) 8 else targetInvType,
+                name, description,
+            ),
+        )
+        return true
+    }
+
+    /**
      * Give one inventory item to another resident on the
      * grid (M6 step 45 — docs/M6-INVENTORY.md): a reliable
      * ImprovedInstantMessage, dialog 4

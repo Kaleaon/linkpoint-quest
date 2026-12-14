@@ -383,6 +383,17 @@ data class InventoryPanelState(
     val giveArmed: Boolean = false,
     val pendingGiveId: UUID? = null,
     /**
+     * The link arm (M6, step 348 —
+     * docs/M6-INVENTORY.md): [linkArmed] says LINK is
+     * latched, and [pendingLinkId] is the item or folder
+     * id picked for its destination folder, if any. The
+     * picked row reads " (LINK?)" after its name, so the
+     * pick the wearer is about to complete is visible on
+     * the row itself, not only on the status line.
+     */
+    val linkArmed: Boolean = false,
+    val pendingLinkId: UUID? = null,
+    /**
      * The new-folder arm (M6, step 42 —
      * docs/M6-INVENTORY.md): [newFolderArmed] says NEW
      * FOLDER is latched — the keyboard has been opened for
@@ -460,6 +471,15 @@ sealed interface InventoryPanelHit {
      */
     object Give : InventoryPanelHit
     /**
+     * The LINK button (M6 step 348, docs/M6-INVENTORY.md)
+     * — latches the link arm; a tap on an item or folder
+     * row then picks it up, and the folder picker opens
+     * for the link's destination. The button draws even
+     * when nothing is armed — the wearer arms it to link,
+     * not only to check the arm.
+     */
+    object Link : InventoryPanelHit
+    /**
      * The RENAME button (M6 step 41, docs/M6-INVENTORY.md)
      * — latches the rename arm, or applies the standing
      * draft when one is pending; a tap on an item row then
@@ -532,7 +552,7 @@ object InventoryPanelLayout {
      * verbs shifted sideways to make room, keeping their
      * order.
      */
-    val moveButton = PanelRect(0.2129f, 0.6600f, 0.1661f, 0.0859f)
+    val moveButton = PanelRect(0.1748f, 0.6600f, 0.1280f, 0.0859f)
 
     /**
      * COPY — the band between the rows and the bottom row
@@ -544,7 +564,7 @@ object InventoryPanelLayout {
      * already knows except the sideways shift the fifth
      * button costs (M6 step 45).
      */
-    val copyButton = PanelRect(0.3946f, 0.6600f, 0.1661f, 0.0859f)
+    val copyButton = PanelRect(0.3184f, 0.6600f, 0.1280f, 0.0859f)
 
     /**
      * GIVE — the band between the rows and the bottom row
@@ -556,7 +576,7 @@ object InventoryPanelLayout {
      * knows except the sideways shift the fifth button
      * costs; NEW FOLDER does not move at all.
      */
-    val giveButton = PanelRect(0.5763f, 0.6600f, 0.1661f, 0.0859f)
+    val giveButton = PanelRect(0.4620f, 0.6600f, 0.1280f, 0.0859f)
 
     /**
      * RENAME — the band between the rows and the bottom row
@@ -566,7 +586,7 @@ object InventoryPanelLayout {
      * slot on the bottom row — the same size as BACK, without
      * moving anything the wearer's hand already knows.
      */
-    val renameButton = PanelRect(0.0312f, 0.6600f, 0.1661f, 0.0859f)
+    val renameButton = PanelRect(0.0312f, 0.6600f, 0.1280f, 0.0859f)
 
     /**
      * NEW FOLDER — the band between the rows and the bottom
@@ -579,6 +599,19 @@ object InventoryPanelLayout {
      * full now: RENAME / MOVE / COPY / GIVE / NEW FOLDER.
      */
     val newFolderButton = PanelRect(0.7578f, 0.6600f, 0.2188f, 0.0859f)
+
+    /**
+     * LINK — the band between the rows and the bottom row
+     * (M6 step 348, docs/M6-INVENTORY.md): latches the
+     * link arm. It sits right of GIVE in the band — the
+     * sixth arm, which is why the band went from five
+     * buttons to six: the five short verbs share a
+     * narrower width now (0.1280 — RENAME, the longest,
+     * still fits whole at value type) and only they
+     * shifted sideways to make room, keeping their
+     * order; NEW FOLDER does not move at all.
+     */
+    val linkButton = PanelRect(0.6056f, 0.6600f, 0.1280f, 0.0859f)
 
     /**
      * FILTER — title row, top-left, the contents view's
@@ -615,6 +648,7 @@ object InventoryPanelLayout {
         if (moveButton.contains(u, v)) return InventoryPanelHit.Move
         if (copyButton.contains(u, v)) return InventoryPanelHit.Copy
         if (giveButton.contains(u, v)) return InventoryPanelHit.Give
+        if (linkButton.contains(u, v)) return InventoryPanelHit.Link
         if (renameButton.contains(u, v)) return InventoryPanelHit.Rename
         if (newFolderButton.contains(u, v)) return InventoryPanelHit.NewFolder
         if (filterButton.contains(u, v)) return InventoryPanelHit.Filter
@@ -793,6 +827,8 @@ fun renderInventoryPanelPixels(
                 if (entry is InventoryEntry.Folder && entry.folder.id == state.pendingMoveId) " (MOVE?)" else "" +
                 if (entry is InventoryEntry.Item && entry.item.id == state.pendingCopyId) " (COPY?)" else "" +
                 if (entry is InventoryEntry.Item && entry.item.id == state.pendingGiveId) " (GIVE?)" else "" +
+                if (entry is InventoryEntry.Item && entry.item.id == state.pendingLinkId) " (LINK?)" else "" +
+                if (entry is InventoryEntry.Folder && entry.folder.id == state.pendingLinkId) " (LINK?)" else "" +
                 if (entry is InventoryEntry.Item && entry.item.id == state.pendingRenameId) " (RENAME?)" else "" +
                 if (entry is InventoryEntry.Folder && entry.folder.id == state.pendingRenameId) " (RENAME?)" else ""
             // A long row fits whole (step 278): the list
@@ -939,6 +975,27 @@ fun renderInventoryPanelPixels(
     }
     val giveY = gy + (gh - 7 * valueScale) / 2
     drawTextCentred(pixels, width, height, "GIVE", valueScale, gx + gw / 2, giveY, BUTTON_TEXT)
+
+    // LINK: teal, the band between the rows and the bottom
+    // row, right of GIVE — latches the link arm (M6 step
+    // 348, docs/M6-INVENTORY.md); lit while armed, so the
+    // wearer sees the arm is live before tapping a row. It
+    // draws even when disarmed, so the wearer arms it to
+    // link, not only to check the arm.
+    val (kx, ky, kw, kh) = intArrayOf(
+        (InventoryPanelLayout.linkButton.x * width).toInt(),
+        (InventoryPanelLayout.linkButton.y * height).toInt(),
+        (InventoryPanelLayout.linkButton.w * width).toInt(),
+        (InventoryPanelLayout.linkButton.h * height).toInt(),
+    )
+    val linkHovered = state.hover?.let { InventoryPanelLayout.linkButton.contains(it.u, it.v) } ?: false
+    val linkFill = if (state.linkArmed) BUTTON_FILL_HOVER else BUTTON_FILL
+    fillRect(pixels, width, height, kx, ky, kw, kh, if (linkHovered) BUTTON_FILL_HOVER else linkFill)
+    if (linkHovered) {
+        drawRectOutline(pixels, width, height, kx, ky, kw, kh, pxScale(2, height), HOVER_OUTLINE)
+    }
+    val linkY = ky + (kh - 7 * valueScale) / 2
+    drawTextCentred(pixels, width, height, "LINK", valueScale, kx + kw / 2, linkY, BUTTON_TEXT)
 
     // RENAME: teal, the band between the rows and the bottom
     // row, left of MOVE — latches the rename arm, or applies

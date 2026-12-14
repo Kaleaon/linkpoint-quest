@@ -21285,9 +21285,9 @@ fun main(args: Array<String>) {
             r.s32() == 1700000000 && r.u32() == 1469473303L && r.remaining == 0
     }
     check("inventory layout: RENAME hits the band left of MOVE") {
-        InventoryPanelLayout.hitAt(0.1143f, 0.7030f) == InventoryPanelHit.Rename &&
-            InventoryPanelLayout.hitAt(0.2960f, 0.7029f) == InventoryPanelHit.Move &&
-            InventoryPanelLayout.hitAt(0.2051f, 0.7030f) == null &&
+        InventoryPanelLayout.hitAt(0.0952f, 0.7030f) == InventoryPanelHit.Rename &&
+            InventoryPanelLayout.hitAt(0.2388f, 0.7029f) == InventoryPanelHit.Move &&
+            InventoryPanelLayout.hitAt(0.1670f, 0.7030f) == null &&
             InventoryPanelLayout.hitAt(0.1641f, 0.8086f) == InventoryPanelHit.Muted &&
             InventoryPanelLayout.hitAt(0.5f, 0.8086f) == InventoryPanelHit.Back
     }
@@ -21299,8 +21299,8 @@ fun main(args: Array<String>) {
             InventoryPanelState(hasInventory = true, renameArmed = true), 1024, 512,
         )
         plain.size == 1024 * 512 * 4 && armed.size == 1024 * 512 * 4 &&
-            formIs(formPx(plain, 1024, 168, 360), 45, 212, 191) &&
-            formIs(formPx(armed, 1024, 168, 360), 94, 234, 212)
+            formIs(formPx(plain, 1024, 36, 360), 45, 212, 191) &&
+            formIs(formPx(armed, 1024, 36, 360), 94, 234, 212)
     }
     check("rename field has no form rect, so fieldAt never returns it") {
         LoginFormLayout.rect(LoginFormField.RENAME) == PanelRect(0f, 0f, 0f, 0f) &&
@@ -21423,9 +21423,9 @@ fun main(args: Array<String>) {
     }
     check("inventory layout: NEW FOLDER hits the band right of MOVE") {
         InventoryPanelLayout.hitAt(0.8360f, 0.7030f) == InventoryPanelHit.NewFolder &&
-            InventoryPanelLayout.hitAt(0.2960f, 0.7029f) == InventoryPanelHit.Move &&
-            InventoryPanelLayout.hitAt(0.1143f, 0.7030f) == InventoryPanelHit.Rename &&
-            InventoryPanelLayout.hitAt(0.3868f, 0.7030f) == null
+            InventoryPanelLayout.hitAt(0.2388f, 0.7029f) == InventoryPanelHit.Move &&
+            InventoryPanelLayout.hitAt(0.0952f, 0.7030f) == InventoryPanelHit.Rename &&
+            InventoryPanelLayout.hitAt(0.3106f, 0.7030f) == null
     }
     check("inventory render draws NEW FOLDER teal in the band, lit while armed") {
         val plain = renderInventoryPanelPixels(
@@ -21725,16 +21725,18 @@ fun main(args: Array<String>) {
             rows.none { it.folderId == invRoot } &&
             rows.map { it.folderId }.toSet().size == 5
     }
-    check("inventory layout: COPY hits the band right of MOVE, the five arms in order") {
-        InventoryPanelLayout.hitAt(0.1143f, 0.7030f) == InventoryPanelHit.Rename &&
-            InventoryPanelLayout.hitAt(0.2960f, 0.7029f) == InventoryPanelHit.Move &&
-            InventoryPanelLayout.hitAt(0.4777f, 0.7029f) == InventoryPanelHit.Copy &&
-            InventoryPanelLayout.hitAt(0.6594f, 0.7029f) == InventoryPanelHit.Give &&
+    check("inventory layout: COPY hits the band right of MOVE, the six arms in order") {
+        InventoryPanelLayout.hitAt(0.0952f, 0.7030f) == InventoryPanelHit.Rename &&
+            InventoryPanelLayout.hitAt(0.2388f, 0.7029f) == InventoryPanelHit.Move &&
+            InventoryPanelLayout.hitAt(0.3824f, 0.7029f) == InventoryPanelHit.Copy &&
+            InventoryPanelLayout.hitAt(0.5260f, 0.7029f) == InventoryPanelHit.Give &&
+            InventoryPanelLayout.hitAt(0.6696f, 0.7029f) == InventoryPanelHit.Link &&
             InventoryPanelLayout.hitAt(0.8672f, 0.7030f) == InventoryPanelHit.NewFolder &&
-            InventoryPanelLayout.hitAt(0.2051f, 0.7030f) == null &&
-            InventoryPanelLayout.hitAt(0.3868f, 0.7030f) == null &&
-            InventoryPanelLayout.hitAt(0.5685f, 0.7030f) == null &&
-            InventoryPanelLayout.hitAt(0.7501f, 0.7030f) == null
+            InventoryPanelLayout.hitAt(0.1670f, 0.7030f) == null &&
+            InventoryPanelLayout.hitAt(0.3106f, 0.7030f) == null &&
+            InventoryPanelLayout.hitAt(0.4542f, 0.7030f) == null &&
+            InventoryPanelLayout.hitAt(0.5978f, 0.7030f) == null &&
+            InventoryPanelLayout.hitAt(0.7457f, 0.7030f) == null
     }
     check("inventory render draws COPY teal in the band, lit while armed") {
         val plain = renderInventoryPanelPixels(
@@ -21744,8 +21746,8 @@ fun main(args: Array<String>) {
             InventoryPanelState(hasInventory = true, copyArmed = true), 1024, 512,
         )
         plain.size == 1024 * 512 * 4 && armed.size == 1024 * 512 * 4 &&
-            formIs(formPx(plain, 1024, 489, 360), 45, 212, 191) &&
-            formIs(formPx(armed, 1024, 489, 360), 94, 234, 212)
+            formIs(formPx(plain, 1024, 334, 360), 45, 212, 191) &&
+            formIs(formPx(armed, 1024, 334, 360), 94, 234, 212)
     }
     check("copy-folder picker render titles COPY TO, not MOVE TO") {
         val move = renderMoveFolderPanelPixels(MoveFolderPanelState(), 1024, 512)
@@ -21906,10 +21908,10 @@ fun main(args: Array<String>) {
             ).isEmpty()
     }
     check("inventory layout: GIVE hits the band right of COPY, between its gaps") {
-        InventoryPanelLayout.hitAt(0.6594f, 0.7029f) == InventoryPanelHit.Give &&
-            InventoryPanelLayout.hitAt(0.4777f, 0.7029f) == InventoryPanelHit.Copy &&
-            InventoryPanelLayout.hitAt(0.5685f, 0.7030f) == null &&
-            InventoryPanelLayout.hitAt(0.7501f, 0.7030f) == null
+        InventoryPanelLayout.hitAt(0.5260f, 0.7029f) == InventoryPanelHit.Give &&
+            InventoryPanelLayout.hitAt(0.3824f, 0.7029f) == InventoryPanelHit.Copy &&
+            InventoryPanelLayout.hitAt(0.4542f, 0.7030f) == null &&
+            InventoryPanelLayout.hitAt(0.5978f, 0.7030f) == null
     }
     check("inventory render draws GIVE teal in the band, lit while armed") {
         val plain = renderInventoryPanelPixels(
@@ -21919,8 +21921,8 @@ fun main(args: Array<String>) {
             InventoryPanelState(hasInventory = true, giveArmed = true), 1024, 512,
         )
         plain.size == 1024 * 512 * 4 && armed.size == 1024 * 512 * 4 &&
-            formIs(formPx(plain, 1024, 675, 360), 45, 212, 191) &&
-            formIs(formPx(armed, 1024, 675, 360), 94, 234, 212)
+            formIs(formPx(plain, 1024, 481, 360), 45, 212, 191) &&
+            formIs(formPx(armed, 1024, 481, 360), 94, 234, 212)
     }
     check("inventory render marks a picked give on its row") {
         val entries = invMerged().listedEntries(invRoot)

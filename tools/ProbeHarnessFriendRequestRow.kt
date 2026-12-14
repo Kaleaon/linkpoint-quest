@@ -213,4 +213,5 @@ internal fun rowFitSectionChecks() {
     nameplateFitChecks()
     radarNameFitChecks()
     lastStatusFitChecks()
+    countLabelFitChecks()
 }

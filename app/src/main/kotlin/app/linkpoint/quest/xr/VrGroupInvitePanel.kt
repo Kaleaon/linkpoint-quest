@@ -552,11 +552,8 @@ fun renderGroupInvitePanelPixels(
                 messageMatched.size, messageWrapped.size,
                 state.messagePage, messagePages,
             )
-            val messageLabelMaxChars = max(
-                1,
-                ((GroupInviteDetailLayout.messageFilterButton.x * width).toInt() - lx) /
-                    (6 * lineScale),
-            )
+            val messageLabelSpanPx =
+                (GroupInviteDetailLayout.messageFilterButton.x * width).toInt() - lx
             val messageLines = when {
                 invite.text.isBlank() &&
                     state.messageFilterQuery.isBlank() -> emptyList()
@@ -573,7 +570,7 @@ fun renderGroupInvitePanelPixels(
                     "$messageLabel —"
                 } else {
                     messageLabel
-                }).take(messageLabelMaxChars),
+                }),
             ) + messageLines.map { it.take(maxChars) } +
                 List(INVITE_MESSAGE_MAX_LINES - messageLines.size) { "" } +
                 listOf(
@@ -595,18 +592,33 @@ fun renderGroupInvitePanelPixels(
                 // centred in the pitch; a line of 77 or
                 // fewer draws exactly as before, and a
                 // longer line clips only at the scale-1
-                // floor (154 held). The MESSAGE label /
-                // lines, FEE and STATUS keep line type —
+                // floor (154 held). The MESSAGE lines,
+                // FEE and STATUS keep line type —
                 // the message wraps whole.
-                val scale = if (i < 2) {
-                    centredTextScale(line, detailWidth, height, 2)
-                } else {
-                    lineScale
+                // The count label fits whole too (step
+                // 335): the space left of FILTER holds
+                // only 29 chars at line type at the
+                // default panel, while the counts and
+                // page on its tail run past that on a
+                // long filtered text, so the page tail
+                // clipped. It steps down over that span
+                // the same way, whole to the 59-char
+                // scale-1 floor; 29 or fewer draws
+                // exactly as before.
+                val scale = when {
+                    i < 2 ->
+                        centredTextScale(line, detailWidth, height, 2)
+                    i == 2 ->
+                        centredTextScale(line, messageLabelSpanPx, height, 2)
+                    else -> lineScale
                 }
-                val shown = if (i < 2) {
-                    line.take(centredTitleMaxChars(detailWidth, scale))
-                } else {
-                    line
+                val shown = when {
+                    i < 2 ->
+                        line.take(centredTitleMaxChars(detailWidth, scale))
+                    i == 2 -> line.take(
+                        centredTitleMaxChars(messageLabelSpanPx, scale),
+                    )
+                    else -> line
                 }
                 val y = ly + i * linePitch + (linePitch - 7 * scale) / 2
                 drawText(

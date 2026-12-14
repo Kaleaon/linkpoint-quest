@@ -612,7 +612,7 @@ fun renderFriendPanelPixels(
             // with no matching line. The label carries
             // the match counts "(m/t)" while a query
             // stands and the page "(p/n)" while the
-            // text pages, capped to the label space
+            // text pages, fitted to the label space (step 335)
             // left of FILTER so counts never run
             // under the button. The RIGHTS line names
             // the right accepting grants (SEE ONLINE
@@ -636,11 +636,8 @@ fun renderFriendPanelPixels(
                 messageMatched.size, messageWrapped.size,
                 state.messagePage, messagePages,
             )
-            val messageLabelMaxChars = max(
-                1,
-                ((FriendDetailLayout.messageFilterButton.x * width).toInt() - lx) /
-                    (6 * lineScale),
-            )
+            val messageLabelSpanPx =
+                (FriendDetailLayout.messageFilterButton.x * width).toInt() - lx
             val messageLines = when {
                 friend.text.isBlank() &&
                     state.messageFilterQuery.isBlank() -> emptyList()
@@ -656,7 +653,7 @@ fun renderFriendPanelPixels(
                     "$messageLabel —"
                 } else {
                     messageLabel
-                }).take(messageLabelMaxChars),
+                }),
             ) + messageLines.map { it.take(maxChars) } +
                 List(INVITE_MESSAGE_MAX_LINES - messageLines.size) { "" } +
                 listOf(
@@ -678,18 +675,33 @@ fun renderFriendPanelPixels(
                 // a line of 77 or fewer draws exactly as
                 // before, and a longer line clips only
                 // at the scale-1 floor (154 held). The
-                // MESSAGE label / lines, STATUS and
-                // RIGHTS keep line type — the message
+                // MESSAGE lines, STATUS and RIGHTS keep
+                // line type — the message
                 // wraps whole.
-                val scale = if (i == 0) {
-                    centredTextScale(line, detailWidth, height, 2)
-                } else {
-                    lineScale
+                // The count label fits whole too (step
+                // 335): the space left of FILTER holds
+                // only 29 chars at line type at the
+                // default panel, while the counts and
+                // page on its tail run past that on a
+                // long filtered text, so the page tail
+                // clipped. It steps down over that span
+                // the same way, whole to the 59-char
+                // scale-1 floor; 29 or fewer draws
+                // exactly as before.
+                val scale = when {
+                    i == 0 ->
+                        centredTextScale(line, detailWidth, height, 2)
+                    i == 1 ->
+                        centredTextScale(line, messageLabelSpanPx, height, 2)
+                    else -> lineScale
                 }
-                val shown = if (i == 0) {
-                    line.take(centredTitleMaxChars(detailWidth, scale))
-                } else {
-                    line
+                val shown = when {
+                    i == 0 ->
+                        line.take(centredTitleMaxChars(detailWidth, scale))
+                    i == 1 -> line.take(
+                        centredTitleMaxChars(messageLabelSpanPx, scale),
+                    )
+                    else -> line
                 }
                 val y = ly + i * linePitch + (linePitch - 7 * scale) / 2
                 drawText(

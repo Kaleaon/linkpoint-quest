@@ -302,23 +302,36 @@ fun renderEventSearchPanelPixels(
             )
         }
         // The DETAIL label with its counts, left of
-        // FILTER on the button band, capped so the
+        // FILTER on the button band, fitted (step 335) so the
         // counts never run under the button.
         val detailLabel = eventDetailLabel(
             state.detailFilterQuery, matched.size, wrapped.size,
             state.detailPage, detailPages,
         )
-        val detailLabelMaxChars = max(
-            1,
-            ((EventSearchPanelLayout.detailFilterButton.x * width).toInt() - lx) /
-                (6 * lineScale),
-        )
+        // The label fits whole (step 335): the space
+        // left of FILTER holds only 29 chars at line
+        // type at the default panel, while the counts
+        // and page on the label's tail run past that
+        // on a long filtered text, so the page tail
+        // clipped. It steps down via centredTextScale
+        // from base type 2 over that span, capped at
+        // that scale's span, vertically centred in
+        // the band; 29 or fewer draws exactly as
+        // before, longer fits whole to the 59-char
+        // scale-1 floor.
+        val detailLabelSpanPx =
+            (EventSearchPanelLayout.detailFilterButton.x * width).toInt() - lx
+        val detailLabelScale =
+            centredTextScale(detailLabel, detailLabelSpanPx, height, 2)
         val detailBandY = (EventSearchPanelLayout.detailFilterButton.y * height).toInt()
         val detailBandH = (EventSearchPanelLayout.detailFilterButton.h * height).toInt()
         drawText(
-            pixels, width, height, detailLabel.take(detailLabelMaxChars),
-            lineScale, lx,
-            detailBandY + (detailBandH - 7 * lineScale) / 2, VALUE_TEXT,
+            pixels, width, height,
+            detailLabel.take(
+                centredTitleMaxChars(detailLabelSpanPx, detailLabelScale),
+            ),
+            detailLabelScale, lx,
+            detailBandY + (detailBandH - 7 * detailLabelScale) / 2, VALUE_TEXT,
         )
         // FILTER / PREV / NEXT — the detail band's
         // buttons (step 252), drawn while a detail

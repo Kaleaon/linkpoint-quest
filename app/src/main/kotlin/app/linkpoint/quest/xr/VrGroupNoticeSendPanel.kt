@@ -338,7 +338,7 @@ fun renderGroupNoticeSendPanelPixels(
     // blanked draft reads NO MATCHES. The label
     // carries the match counts "(m/t)" while a query
     // stands and the page "(p/n)" while the text
-    // pages, capped to the label space left of FILTER
+    // pages, fitted to the label space (step 335) left of FILTER
     // so counts never run under the button.
     if (state.subject.isNotBlank() || state.body.isNotBlank() ||
         state.previewFilterQuery.isNotBlank()
@@ -358,17 +358,29 @@ fun renderGroupNoticeSendPanelPixels(
             state.previewPage, previewPages,
         )
         val lx = (GroupNoticeSendLayout.previewArea.x * width).toInt()
-        val previewLabelMaxChars = max(
-            1,
-            ((GroupNoticeSendLayout.previewFilterButton.x * width).toInt() - lx) /
-                (6 * lineScale),
-        )
+        // The label fits whole (step 335): the space
+        // left of FILTER holds only 29 chars at line
+        // type at the default panel, while the counts
+        // and page on the label's tail run past that
+        // on a long filtered preview, so the page
+        // tail clipped. It steps down via
+        // centredTextScale from base type 2 over that
+        // span, capped at that scale's span,
+        // vertically centred in the pitch; 29 or
+        // fewer draws exactly as before, longer fits
+        // whole to the 59-char scale-1 floor.
+        val previewLabelSpanPx =
+            (GroupNoticeSendLayout.previewFilterButton.x * width).toInt() - lx
+        val previewLabelScale =
+            centredTextScale(previewLabel, previewLabelSpanPx, height, 2)
         val previewLabelY = (GroupNoticeSendLayout.previewLabelRow.y * height).toInt() +
-            (linePitch - 7 * lineScale) / 2
+            (linePitch - 7 * previewLabelScale) / 2
         drawText(
             pixels, width, height,
-            previewLabel.take(previewLabelMaxChars),
-            lineScale, lx, previewLabelY, LABEL_TEXT,
+            previewLabel.take(
+                centredTitleMaxChars(previewLabelSpanPx, previewLabelScale),
+            ),
+            previewLabelScale, lx, previewLabelY, LABEL_TEXT,
         )
         val previewLines = when {
             state.previewFilterQuery.isNotBlank() &&

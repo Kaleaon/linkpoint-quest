@@ -914,7 +914,7 @@ fun renderObjectInspectPanelPixels(
             // description with no matching line. The
             // label carries the match counts "(m/t)"
             // while a query stands and the page "(p/n)"
-            // while the text pages, capped to the label
+            // while the text pages, fitted (step 335) to the label
             // space left of FILTER so counts never run
             // under the button.
             val descriptionMaxChars = objectDescriptionMaxChars(width, height)
@@ -928,23 +928,41 @@ fun renderObjectInspectPanelPixels(
                 descriptionMatched.size, descriptionWrapped.size,
                 state.descriptionPage, descriptionPages,
             )
-            val descriptionLabelMaxChars = max(
-                1,
-                ((ObjectInspectPanelLayout.descriptionFilterButton.x * width).toInt() - lx) /
-                    (6 * lineScale),
-            )
-            val descriptionLabelY = (ObjectInspectPanelLayout.descriptionLabelRow.y * height).toInt() +
-                (linePitch - 7 * lineScale) / 2
-            drawText(
-                pixels, width, height,
-                (if (entry.description.isBlank() &&
+            // The label fits whole (step 335): the space
+            // left of FILTER holds only 29 chars at line
+            // type at the default panel, while
+            // "DESCRIPTION:" plus its counts and page
+            // run past that on a long filtered
+            // description, so the page tail clipped.
+            // It steps down via centredTextScale from
+            // base type 2 over that span, capped at
+            // that scale's span, vertically centred in
+            // the pitch; 29 or fewer draws exactly as
+            // before, longer fits whole to the 59-char
+            // scale-1 floor.
+            val descriptionShownLabel =
+                if (entry.description.isBlank() &&
                     state.descriptionFilterQuery.isBlank()
                 ) {
                     "$descriptionLabel -"
                 } else {
                     descriptionLabel
-                }).take(descriptionLabelMaxChars),
-                lineScale, lx, descriptionLabelY, VALUE_TEXT,
+                }
+            val descriptionLabelSpanPx =
+                (ObjectInspectPanelLayout.descriptionFilterButton.x * width).toInt() - lx
+            val descriptionLabelScale = centredTextScale(
+                descriptionShownLabel, descriptionLabelSpanPx, height, 2,
+            )
+            val descriptionLabelY = (ObjectInspectPanelLayout.descriptionLabelRow.y * height).toInt() +
+                (linePitch - 7 * descriptionLabelScale) / 2
+            drawText(
+                pixels, width, height,
+                descriptionShownLabel.take(
+                    centredTitleMaxChars(
+                        descriptionLabelSpanPx, descriptionLabelScale,
+                    ),
+                ),
+                descriptionLabelScale, lx, descriptionLabelY, VALUE_TEXT,
             )
             val descriptionLines = when {
                 entry.description.isBlank() &&

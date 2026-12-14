@@ -1116,11 +1116,9 @@ fun renderProfilePanelPixels(
             // filter, the same wrap, the same full width
             // below the picture box. The label carries the
             // match counts "(m/t)" while a query stands and
-            // the page "(p/n)" while the text pages, capped
+            // the page "(p/n)" while the text pages, fitted (step 335)
             // to the label space left of FILTER so counts
             // never run under the button.
-            val aboutLabelY = (ProfilePanelLayout.aboutLabelRow.y * height).toInt() +
-                (linePitch - 7 * lineScale) / 2
             val aboutText = if (state.showFirstLife) entry.flAboutText else entry.aboutText
             val aboutWrapped = profileAboutLines(aboutText, maxChars)
             val aboutMatched = profileAboutFilter(aboutWrapped, state.aboutFilterQuery)
@@ -1129,21 +1127,38 @@ fun renderProfilePanelPixels(
                 state.showFirstLife, state.aboutFilterQuery,
                 aboutMatched.size, aboutWrapped.size, state.aboutPage, aboutPages,
             )
-            val aboutLabelMaxChars = max(
-                1,
-                ((ProfilePanelLayout.aboutFilterButton.x * width).toInt() - lx) /
-                    (6 * lineScale),
+            // The label fits whole (step 335): the space
+            // left of FILTER holds only 29 chars at line
+            // type at the default panel, while the
+            // counts and page on the label's tail run
+            // past that on a long filtered about, so
+            // the page tail clipped. It steps down via
+            // centredTextScale from base type 2 over
+            // that span, capped at that scale's span,
+            // vertically centred in the pitch; 29 or
+            // fewer draws exactly as before, longer
+            // fits whole to the 59-char scale-1 floor.
+            val aboutShownLabel =
+                if (aboutText.isBlank() && state.aboutFilterQuery.isBlank()) {
+                    "$aboutLabel -"
+                } else {
+                    aboutLabel
+                }
+            val aboutLabelSpanPx =
+                (ProfilePanelLayout.aboutFilterButton.x * width).toInt() - lx
+            val aboutLabelScale =
+                centredTextScale(aboutShownLabel, aboutLabelSpanPx, height, 2)
+            drawText(
+                pixels, width, height,
+                aboutShownLabel.take(
+                    centredTitleMaxChars(aboutLabelSpanPx, aboutLabelScale),
+                ),
+                aboutLabelScale, lx,
+                (ProfilePanelLayout.aboutLabelRow.y * height).toInt() +
+                    (linePitch - 7 * aboutLabelScale) / 2,
+                VALUE_TEXT,
             )
-            if (aboutText.isBlank() && state.aboutFilterQuery.isBlank()) {
-                drawText(
-                    pixels, width, height, "$aboutLabel -".take(aboutLabelMaxChars),
-                    lineScale, lx, aboutLabelY, VALUE_TEXT,
-                )
-            } else {
-                drawText(
-                    pixels, width, height, aboutLabel.take(aboutLabelMaxChars),
-                    lineScale, lx, aboutLabelY, VALUE_TEXT,
-                )
+            if (!(aboutText.isBlank() && state.aboutFilterQuery.isBlank())) {
                 val aboutLines = if (
                     state.aboutFilterQuery.isNotBlank() && aboutMatched.isEmpty()
                 ) {

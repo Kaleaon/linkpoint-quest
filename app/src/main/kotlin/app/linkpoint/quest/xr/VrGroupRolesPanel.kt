@@ -690,7 +690,7 @@ fun renderGroupRolesPanelPixels(
             // matching line. The label carries the
             // match counts "(m/t)" while a query stands
             // and the page "(p/n)" while the text
-            // pages, capped to the label space left of
+            // pages, fitted to the label space (step 335) left of
             // FILTER so counts never run under the
             // button. The member count is the grid's
             // number, on its own stable row.
@@ -710,11 +710,8 @@ fun renderGroupRolesPanelPixels(
                 descriptionMatched.size, descriptionWrapped.size,
                 state.descriptionPage, descriptionPages,
             )
-            val descriptionLabelMaxChars = max(
-                1,
-                ((GroupRolesDetailLayout.descriptionFilterButton.x * width).toInt() - lx) /
-                    (6 * lineScale),
-            )
+            val descriptionLabelSpanPx =
+                (GroupRolesDetailLayout.descriptionFilterButton.x * width).toInt() - lx
             val descriptionLines = when {
                 role.description.isBlank() &&
                     state.descriptionFilterQuery.isBlank() -> emptyList()
@@ -731,7 +728,7 @@ fun renderGroupRolesPanelPixels(
                     "$descriptionLabel -"
                 } else {
                     descriptionLabel
-                }).take(descriptionLabelMaxChars),
+                }),
             ) + descriptionLines.map { it.take(maxChars) } +
                 List(GROUP_ROLE_DESCRIPTION_MAX_LINES - descriptionLines.size) { "" } +
                 listOf("MEMBERS: ${role.memberCount}".take(maxChars))
@@ -750,18 +747,33 @@ fun renderGroupRolesPanelPixels(
                 // centred in the pitch; a line of 77 or
                 // fewer draws exactly as before, and a
                 // longer line clips only at the scale-1
-                // floor (154 held). The description
-                // label / lines and MEMBERS keep line
-                // type — the description wraps whole.
-                val scale = if (i < 2) {
-                    centredTextScale(line, detailWidth, height, 2)
-                } else {
-                    lineScale
+                // floor (154 held). The description lines
+                // and MEMBERS keep line type — the
+                // description wraps whole.
+                // The count label fits whole too (step
+                // 335): the space left of FILTER holds
+                // only 29 chars at line type at the
+                // default panel, while the counts and
+                // page on its tail run past that on a
+                // long filtered text, so the page tail
+                // clipped. It steps down over that span
+                // the same way, whole to the 59-char
+                // scale-1 floor; 29 or fewer draws
+                // exactly as before.
+                val scale = when {
+                    i < 2 ->
+                        centredTextScale(line, detailWidth, height, 2)
+                    i == 2 ->
+                        centredTextScale(line, descriptionLabelSpanPx, height, 2)
+                    else -> lineScale
                 }
-                val shown = if (i < 2) {
-                    line.take(centredTitleMaxChars(detailWidth, scale))
-                } else {
-                    line
+                val shown = when {
+                    i < 2 ->
+                        line.take(centredTitleMaxChars(detailWidth, scale))
+                    i == 2 -> line.take(
+                        centredTitleMaxChars(descriptionLabelSpanPx, scale),
+                    )
+                    else -> line
                 }
                 val y = ly + i * linePitch + (linePitch - 7 * scale) / 2
                 drawText(

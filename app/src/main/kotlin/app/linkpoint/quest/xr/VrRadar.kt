@@ -256,12 +256,16 @@ const val RADAR_FILTER_MAX_LENGTH: Int = 63
 /**
  * One resident's row as the list displays it (step 233):
  * "NAME - 12 M" — the name or the "Resident" fallback,
- * capped as the row caps it, and the whole-metre
+ * whole to [NAMEPLATE_WHOLE_TEXT_CHARS] (step 333: the
+ * old 15-char plate cap lost a display name's tail on
+ * the row and in the filter's haystack alike; the row
+ * renderer steps its type down, step 329, and 31 + the
+ * distance fits its scale-1 floor), and the whole-metre
  * distance. The filter's haystack and the row's text
  * are this one string, so they can never disagree.
  */
 fun radarRowText(dot: RadarDot): String =
-    "${(dot.displayName ?: NAMEPLATE_FALLBACK_TEXT).take(NAMEPLATE_MAX_TEXT_CHARS)}" +
+    "${(dot.displayName ?: NAMEPLATE_FALLBACK_TEXT).take(NAMEPLATE_WHOLE_TEXT_CHARS)}" +
         " - ${dot.distanceM.toInt()} M"
 
 /**
@@ -339,7 +343,7 @@ fun radarRowsFor(plot: RadarPlot, page: Int = 0, filterQuery: String = ""): List
     return slice.map { dot ->
         RadarRow(
             dot.agentId,
-            (dot.displayName ?: NAMEPLATE_FALLBACK_TEXT).take(NAMEPLATE_MAX_TEXT_CHARS),
+            (dot.displayName ?: NAMEPLATE_FALLBACK_TEXT).take(NAMEPLATE_WHOLE_TEXT_CHARS),
             dot.distanceM,
             dot.nameResolved,
         )

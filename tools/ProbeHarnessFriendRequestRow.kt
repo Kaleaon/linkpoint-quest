@@ -211,4 +211,5 @@ internal fun rowFitSectionChecks() {
     membershipRowFitChecks()
     createRolePreviewRowFitChecks()
     nameplateFitChecks()
+    radarNameFitChecks()
 }

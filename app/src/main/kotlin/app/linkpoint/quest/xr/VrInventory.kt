@@ -140,6 +140,41 @@ data class VrInventory(
     }
 
     /**
+     * Drop one folder and its known subtree from the local
+     * record (M6, step 347 — docs/M6-INVENTORY.md): the
+     * folder, every known descendant folder, the fetched
+     * items filed under any of them, and their `loaded`
+     * marks all go, so no orphan row or stale contents list
+     * stands for a folder the grid no longer holds. Known
+     * is exactly as far as the shell's folder map reaches
+     * (the skeleton plus every fetched folder): a descendant
+     * the shell has never seen has no local record to drop,
+     * and a re-fetch of the parent would not list the folder
+     * anyway (the trunk's wholesale rule), so this is only
+     * the immediate echo of a delete send that already
+     * returned true. An unknown folder, the root, or a
+     * protected system folder changes nothing — the local
+     * record never drops what the grid protects, even if a
+     * caller skipped validation. What the grid does with
+     * the contents is the grid's word, not claimed here:
+     * this drop mirrors the folder's going, nothing more.
+     */
+    fun withoutFolder(folderId: UUID): VrInventory {
+        val folder = state.folders[folderId] ?: return this
+        if (folderId == state.rootId || folder.isProtectedDefault) return this
+        val subtree = state.subtreeFolderIds(folderId)
+        return VrInventory(
+            state.copy(
+                folders = state.folders - subtree,
+                items = state.items
+                    .filterKeys { it !in subtree }
+                    .mapValues { (_, items) -> items.filter { it.parentId !in subtree } },
+                loaded = state.loaded - subtree,
+            ),
+        )
+    }
+
+    /**
      * Move one item's local record to another folder (M6,
      * step 40 — docs/M6-INVENTORY.md): the folder holding
      * it lists one item fewer and the destination lists one

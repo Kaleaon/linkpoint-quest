@@ -854,6 +854,7 @@ import app.linkpoint.quest.xr.giveRecipientFilterTap
 import app.linkpoint.quest.xr.renderGiveRecipientPanelPixels
 import app.linkpoint.quest.xr.InventoryDelete
 import app.linkpoint.quest.xr.InventoryDeleteTap
+import app.linkpoint.quest.xr.validateFolderDelete
 import app.linkpoint.quest.xr.FriendRemove
 import app.linkpoint.quest.xr.FriendRemoveTap
 import app.linkpoint.quest.xr.GroupLeave
@@ -5341,7 +5342,8 @@ class QuestVrActivity : Activity() {
     /**
      * The inventory delete arm (M6 step 38 —
      * docs/M6-INVENTORY.md): whether DELETE is latched and
-     * which item id waits for its confirming second tap.
+     * which item or folder id waits for its confirming
+     * second tap (step 347 — folder rows too).
      * Loop-thread only, like the view flags above — the
      * pixels provider reads it, panel clicks step it, a
      * fresh login disarms it.
@@ -13796,7 +13798,7 @@ class QuestVrActivity : Activity() {
                     giveRecipientOpen = false
                     clearGiveRecipientFilter()
                     inventoryStatus =
-                        if (inventoryDelete.armed) "DELETE ARMED — TAP AN ITEM" else ""
+                        if (inventoryDelete.armed) "DELETE ARMED — TAP AN ITEM OR FOLDER" else ""
                     inventoryStatusError = false
                 }
                 InventoryPanelHit.Move -> {
@@ -14197,6 +14199,39 @@ class QuestVrActivity : Activity() {
                                             inventoryStatusError = true
                                         }
                                         InventoryMoveTap.NotArmed -> {
+                                            // A folder opens — unless the
+                                            // delete arm is latched (M6 step
+                                            // 347): then a tap marks the
+                                            // folder pending instead of
+                                            // opening it, a second tap on
+                                            // the same row confirms, a tap
+                                            // on a different row re-targets,
+                                            // and a protected folder or the
+                                            // root refuses with the reason —
+                                            // the tap is consumed either
+                                            // way, so a delete attempt never
+                                            // opens the folder behind the
+                                            // wearer's back. The arms are a
+                                            // radio, so rename, move and
+                                            // delete are never all latched;
+                                            // the order is only a guard.
+                                            val (nextDelete, deleteTap) = inventoryDelete.tapFolder(
+                                                entry.folder, entry.folder.id == inventory.rootId,
+                                            )
+                                            inventoryDelete = nextDelete
+                                            when (deleteTap) {
+                                                is InventoryDeleteTap.FirstTap -> {
+                                                    inventoryStatus =
+                                                        "TAP AGAIN TO DELETE ${entry.folder.name.ifBlank { "Folder" }}"
+                                                    inventoryStatusError = false
+                                                }
+                                                is InventoryDeleteTap.Confirm ->
+                                                    deleteInventoryFolder(entry.folder)
+                                                is InventoryDeleteTap.Refused -> {
+                                                    inventoryStatus = deleteTap.reason
+                                                    inventoryStatusError = true
+                                                }
+                                                InventoryDeleteTap.NotArmed -> {
                                             inventoryDelete = inventoryDelete.clearPending()
                                             inventoryMove = inventoryMove.clearPending()
                                             inventoryCopy = inventoryCopy.clearPending()
@@ -14207,6 +14242,8 @@ class QuestVrActivity : Activity() {
                                             newFolderDraft = ""
                                             newFolderCursor = 0
                                             openInventoryFolder(entry.folder.id)
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -14262,6 +14299,17 @@ class QuestVrActivity : Activity() {
                                                                 inventoryStatusError = false
                                                             }
                                                             is InventoryDeleteTap.Confirm -> deleteInventoryItem(entry.item)
+                                                            is InventoryDeleteTap.Refused -> {
+                                                                // An item tap never
+                                                                // refuses (step 347
+                                                                // refusals are folder
+                                                                // rows); the reason
+                                                                // still lands on the
+                                                                // status line rather
+                                                                // than vanishing.
+                                                                inventoryStatus = tap.reason
+                                                                inventoryStatusError = true
+                                                            }
                                                         }
                                                     }
                                                     is InventoryMoveTap.Picked -> {
@@ -30812,6 +30860,58 @@ class QuestVrActivity : Activity() {
         if (item.assetId != null) playingAnimationIds = playingAnimationIds - item.assetId
         inventoryDelete = inventoryDelete.clearPending()
         inventoryStatus = "DELETED $name"
+        inventoryStatusError = false
+    }
+
+    /**
+     * Deletes one inventory folder from the inventory view
+     * (M6 step 347 — docs/M6-INVENTORY.md), loop thread.
+     * The delete goes out through the region connect's
+     * `removeInventoryFolder` (reliable
+     * RemoveInventoryFolder, Low 276, carrying the folder's
+     * id). A protected folder or the root is refused with
+     * the reason on the status line — no packet goes out,
+     * the pending mark stands — checked again here because
+     * a fetch landing between the two taps can change what
+     * is known about the folder. A send with nowhere to go
+     * says "NOT CONNECTED", red, and sends nothing, leaving
+     * the pending mark standing so the wearer retries from
+     * the same row — the item delete's shape. The local
+     * record drops the folder and its known subtree only
+     * when the send returns true (the step-38 delete rule),
+     * and any known item filed under the subtree leaves the
+     * worn / active / playing sets with it, the item
+     * delete's cleanup. What the grid does with the
+     * contents is the grid's word; the status names only
+     * the folder's going ("DELETED <name>").
+     */
+    private fun deleteInventoryFolder(folder: InventoryFolder) {
+        val refusal = validateFolderDelete(folder, folder.id == inventory.rootId)
+        if (refusal != null) {
+            inventoryStatus = refusal
+            inventoryStatusError = true
+            return
+        }
+        val subtree = inventory.state.subtreeFolderIds(folder.id)
+        val knownItems = inventory.state.items
+            .filterKeys { it in subtree }
+            .values.flatten()
+        val sent = regionConnect?.removeInventoryFolder(folder.id) ?: false
+        if (!sent) {
+            inventoryStatus = "NOT CONNECTED"
+            inventoryStatusError = true
+            return
+        }
+        inventory = inventory.withoutFolder(folder.id)
+        for (item in knownItems) {
+            wear = wear.withoutWorn(item.id)
+            wearables = wearables.withoutWorn(item.id)
+            outfit = outfit.withoutWorn(item.id)
+            activeGestureItemIds = activeGestureItemIds - item.id
+            if (item.assetId != null) playingAnimationIds = playingAnimationIds - item.assetId
+        }
+        inventoryDelete = inventoryDelete.clearPending()
+        inventoryStatus = "DELETED ${folder.name.ifBlank { "Folder" }}"
         inventoryStatusError = false
     }
 

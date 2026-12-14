@@ -5256,6 +5256,32 @@ class RegionConnect(
     }
 
     /**
+     * Delete one inventory folder on the grid (M6 step 347
+     * — docs/M6-INVENTORY.md): a reliable
+     * RemoveInventoryFolder (Low 276) carrying the folder's
+     * id — the trunk builder, unused by this shell until
+     * this step, the folder mirror of the item delete's
+     * direct RemoveInventoryItem — so the delete stands on
+     * the flat viewer too and across logins. The name never
+     * rides the message: the delete is by id, so a rename
+     * between the two taps cannot delete the wrong folder.
+     * What the grid does with the folder's contents is the
+     * grid's word; nothing here claims they are preserved
+     * or trashed. Returns false — and sends nothing — when
+     * not CONNECTED or with no circuit. The caller owns the
+     * local record — and like an item delete, the local
+     * drop waits for this send: a failed send keeps the
+     * folder, because the grid would still hold it and a
+     * row that silently returns reads as broken.
+     */
+    fun removeInventoryFolder(folderId: UUID): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(Messages.removeInventoryFolder(agentId(), sessionId(), folderId))
+        return true
+    }
+
+    /**
      * Move one inventory item to another folder on the grid
      * (M6 step 40 — docs/M6-INVENTORY.md): a reliable
      * MoveInventoryItem (Low 268) carrying the item's id

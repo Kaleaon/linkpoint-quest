@@ -327,11 +327,12 @@ data class InventoryPanelState(
     /**
      * The delete arm (M6, step 38 —
      * docs/M6-INVENTORY.md): [deleteArmed] says DELETE is
-     * latched, and [pendingDeleteId] is the item id waiting
-     * for its confirming second tap, if any. The pending
-     * row reads " (DELETE?)" after its name, so the confirm
-     * the wearer is about to give is visible on the row
-     * itself, not only on the status line.
+     * latched, and [pendingDeleteId] is the item or folder
+     * id waiting for its confirming second tap, if any
+     * (M6, step 347 — the arm covers folder rows too). The
+     * pending row reads " (DELETE?)" after its name, so the
+     * confirm the wearer is about to give is visible on the
+     * row itself, not only on the status line.
      */
     val deleteArmed: Boolean = false,
     val pendingDeleteId: UUID? = null,
@@ -758,7 +759,9 @@ fun renderInventoryPanelPixels(
             // A pending delete's row reads " (DELETE?)" after
             // its name while the arm waits for its confirming
             // second tap (M6 step 38) — the confirm the wearer
-            // is about to give is visible on the row itself.
+            // is about to give is visible on the row itself —
+            // and a folder row pending a delete reads the same
+            // mark (M6 step 347).
             // A picked move's row reads " (MOVE?)" after its
             // name while the arm waits for its destination
             // folder (M6 step 40) — the pick the wearer is
@@ -785,6 +788,7 @@ fun renderInventoryPanelPixels(
                 ) " (PLAYING)" else "" +
                 if (entry is InventoryEntry.Item && entry.item.id in state.activeGestureItemIds) " (ACTIVE)" else "" +
                 if (entry is InventoryEntry.Item && entry.item.id == state.pendingDeleteId) " (DELETE?)" else "" +
+                if (entry is InventoryEntry.Folder && entry.folder.id == state.pendingDeleteId) " (DELETE?)" else "" +
                 if (entry is InventoryEntry.Item && entry.item.id == state.pendingMoveId) " (MOVE?)" else "" +
                 if (entry is InventoryEntry.Folder && entry.folder.id == state.pendingMoveId) " (MOVE?)" else "" +
                 if (entry is InventoryEntry.Item && entry.item.id == state.pendingCopyId) " (COPY?)" else "" +

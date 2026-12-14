@@ -1,4 +1,4 @@
-# M6 parity — the inventory skeleton, step 12, folder contents, step 13, the inventory view, step 14, and wearing items from the view, step 15, and wearing clothing / body parts via the wearables flow, step 16, and the attachment-point picker, step 17, and detaching attachments worn before this login, step 18, and deleting inventory items from the view, step 38, and moving inventory items from the view, step 40, and renaming inventory items from the view, step 41, and creating a new inventory folder from the view, step 42, and renaming inventory folders from the view, step 43, and copying inventory items from the view, step 44, and giving inventory items to another resident from the view, step 45, and moving inventory folders from the view, step 346
+# M6 parity — the inventory skeleton, step 12, folder contents, step 13, the inventory view, step 14, and wearing items from the view, step 15, and wearing clothing / body parts via the wearables flow, step 16, and the attachment-point picker, step 17, and detaching attachments worn before this login, step 18, and deleting inventory items from the view, step 38, and moving inventory items from the view, step 40, and renaming inventory items from the view, step 41, and creating a new inventory folder from the view, step 42, and renaming inventory folders from the view, step 43, and copying inventory items from the view, step 44, and giving inventory items to another resident from the view, step 45, and moving inventory folders from the view, step 346, and deleting inventory folders from the view, step 347
 
 Landed Dec 5, 2026 (remote 8099ab12 for step 12; remote
 bf0cd7a2 for step 13; remote 0b117959 for step 14; remote
@@ -20,6 +20,99 @@ checks) + 71 (16 checks) + 72 (16 checks, harness 1207 total) + 92
 Still UNVERIFIED-ON-DEVICE:
 nothing here has run on a Quest.
 Step 346 landed Dec 14, 2026 (remote ac8e08a01272c78cf9ed50c6416eea12cdfff99c).
+Step 347 landed Dec 14, 2026.
+
+## Step 347 — deleting inventory folders from the view
+
+The inventory view could delete items and move, rename
+and create folders — but never delete a folder: clearing
+out a dead branch of the tree meant leaving VR for the
+flat viewer. This step is the folder delete, the delete
+half of the gap the step-345 outbound survey named and
+step 346 left standing. Deleting is destructive — the
+grid drops the folder on `RemoveInventoryFolder` (Low
+276), the folder mirror of the item delete's direct
+`RemoveInventoryItem` — so the view never deletes on a
+single tap: DELETE latches the delete arm; a tap on a
+folder row then marks it pending instead of opening it
+("TAP AGAIN TO DELETE <name>" on the status line, "
+(DELETE?)" on the row itself); a second tap on the same
+row confirms, and the activity sends. A tap on a
+different row — item or folder — re-targets the pending
+mark instead of deleting the first one. A protected
+folder (a system folder, `typeDefault != -1`, Trash
+included) or the inventory root is refused with the
+reason on the status line, never marked pending — the
+step-43 folder-rename protection, same words. What the
+grid does with the folder's contents is the grid's word:
+nothing here claims they are preserved or trashed, and
+the status names only the folder's going.
+
+- **The wire (vendored trunk — nothing re-derived)**
+  — `Messages.removeInventoryFolder` (Low 276, reliable),
+  in the trunk and unused by this shell until this
+  step: agent + session + one block + folder id. No SEAM
+  divergence rides this step: the trunk already carries
+  the builder.
+- **The model** — `VrInventoryDelete.kt` extended, the
+  rename/move arms' shape: `InventoryDelete` gains
+  `pendingKind` (`DeletePendingKind.ITEM` / `FOLDER`),
+  `tapFolder` (disarmed is not a delete tap — the folder
+  opens; protected / root refused, outranking a standing
+  pending mark on that folder; the pending folder
+  confirms on its second tap; any other folder becomes
+  pending, re-targeting like an item tap), and
+  `InventoryDeleteTap.Refused`. The kind rides every
+  confirm check, so an item id can never confirm a
+  folder delete or the reverse. `validateFolderDelete`
+  re-checks protected / root at send time, because a
+  fetch landing between the two taps can change what is
+  known. `VrInventory.withoutFolder` is the local echo:
+  the folder, every known descendant folder, the fetched
+  items filed under any of them, and their `loaded`
+  marks drop together — known exactly as far as the
+  shell's folder map reaches (the skeleton plus every
+  fetched folder); an unseen descendant has no local
+  record to drop, and a parent re-fetch would not list
+  the folder anyway. Unknown / root / protected change
+  nothing, even if a caller skipped validation.
+- **The connect** — `RegionConnect.removeInventoryFolder`
+  (reliable RemoveInventoryFolder, false + nothing sent
+  when not CONNECTED or with no circuit). Send-first,
+  the step-38 delete rule: the local record drops only
+  when the send returns true; a failed send keeps the
+  folder and the pending mark, because the grid would
+  still hold it.
+- **The activity** — no new button: DELETE is the folder
+  delete too ("DELETE ARMED — TAP AN ITEM OR FOLDER").
+  The folder-row branch tries the rename tap, then the
+  move tap, then the delete tap (the six arms are a
+  radio — DELETE / MOVE / COPY / GIVE / RENAME / NEW
+  FOLDER — so only one can be latched; the order is
+  only a guard), and only a disarmed delete opens the
+  folder as before, clearing the pending marks. A
+  refusal or "NOT CONNECTED" leaves the pending mark
+  standing with the reason on the status line; success
+  drops the known subtree, takes any known item filed
+  under it out of the worn / active / playing sets (the
+  item delete's cleanup), clears the pending mark and
+  names the delete ("DELETED <name>"). Every existing
+  disarm site (the other arms, BACK, opening a folder,
+  closing the view, a fresh login) already clears the
+  delete arm, kind included.
+- **The view** — a folder row pending a delete reads
+  " (DELETE?)" after its name, the item mark's mirror,
+  so the confirm stands visible on the row itself.
+
+Harness section 401 (`tools/ProbeHarnessFolderDelete.kt`,
+10 checks, 4747 total): the folder tap and kind
+re-target, confirm on the second tap, protected/root
+refusals with the pending mark standing, the kind never
+cross-confirming, send-time validation, the local echo's
+subtree drop and no-ops, arm clearing, the connect
+send's exact bytes, the before-connect refusal, and the
+builder's count byte.
+UNVERIFIED-ON-DEVICE: nothing here has run on a Quest.
 
 ## Step 346 — moving inventory folders from the view
 

@@ -230,4 +230,5 @@ internal fun rowFitSectionChecks() {
     avatarNotesChecks()
     linkFolderFilterChecks()
     sitHandshakeChecks()
+    alwaysRunChecks()
 }

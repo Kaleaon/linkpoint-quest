@@ -3206,6 +3206,26 @@ class RegionConnect(
     }
 
     /**
+     * Set the grid-side always-run flag (M6 step 352 —
+     * docs/M6-ALWAYS-RUN.md): the vendored trunk builder
+     * `Messages.setAlwaysRun` (SetAlwaysRun, Low 88), reliable,
+     * sent at once. Until this step the shell never sent it —
+     * running was full thumbstick deflection only (the
+     * FAST_AT / FAST_LEFT control flags). Returns false — and
+     * sends nothing — when not CONNECTED or with no circuit,
+     * so the caller records the new state only after a true:
+     * a failed send never reads as running. There is no
+     * readback message for the flag; the caller's session
+     * state is the last value successfully sent this login.
+     */
+    fun setAlwaysRun(alwaysRun: Boolean): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(Messages.setAlwaysRun(agentId(), sessionId(), alwaysRun))
+        return true
+    }
+
+    /**
      * Send one 1:1 instant message (M6 chat, step 3 —
      * docs/M6-CHAT.md): a reliable ImprovedInstantMessage,
      * dialog 0, on the deterministic session id for the two

@@ -1344,6 +1344,7 @@ import app.linkpoint.quest.xr.SitPanelState
 import app.linkpoint.quest.xr.SIT_REFUSED_STATUS
 import app.linkpoint.quest.xr.SitPose
 import app.linkpoint.quest.xr.SitResponseOutcome
+import app.linkpoint.quest.xr.VrAlwaysRun
 import app.linkpoint.quest.xr.VrSitState
 import app.linkpoint.quest.xr.renderSitPanelPixels
 import app.linkpoint.quest.xr.animationEntryOf
@@ -5906,6 +5907,16 @@ class QuestVrActivity : Activity() {
     private var sitState: VrSitState = VrSitState.EMPTY
     private var sitStatus: String = ""
     private var sitStatusError: Boolean = false
+
+    /**
+     * This login's always-run choice (M6 step 352): off at
+     * every fresh login, flipped only after the SetAlwaysRun
+     * send succeeds — grid-side state with no readback, so
+     * it is never persisted or silently re-sent (the capture
+     * toggles persist because they are local device prefs;
+     * this is not). Loop-thread only, like the sit status.
+     */
+    private var alwaysRun: VrAlwaysRun = VrAlwaysRun.EMPTY
 
     /** The last sit pixels rendered + the state they were rendered from (M6 step 31). */
     private var lastSitPixels: ByteArray? = null
@@ -11169,6 +11180,7 @@ class QuestVrActivity : Activity() {
             // own — the last send's result.
             val state = SitPanelState(
                 sit = sitState,
+                alwaysRun = alwaysRun,
                 hover = hover,
                 status = sitStatus,
                 statusError = sitStatusError,
@@ -18158,6 +18170,7 @@ class QuestVrActivity : Activity() {
                 null -> return
                 SitPanelHit.Toggle -> toggleSit()
                 SitPanelHit.SitObject -> sitOnTouchedObject()
+                SitPanelHit.AlwaysRun -> toggleAlwaysRun()
                 SitPanelHit.Back -> {
                     sitOpen = false
                     sitStatus = ""
@@ -24554,6 +24567,29 @@ class QuestVrActivity : Activity() {
         } else {
             sitState = sitState.afterSitOnObject(target, localId)
             sitStatus = "SITTING ON OBJECT $localId"
+            sitStatusError = false
+        }
+        runOnUiThread { renderStatus() }
+    }
+
+    /**
+     * Flips the grid-side always-run flag (M6 step 352) —
+     * loop thread. Sends the opposite of the standing state
+     * first and records it only after the send succeeds, so
+     * a failed send (not connected) leaves the button naming
+     * the state the grid was last told and the wearer
+     * retries from the same view — the sit toggle's
+     * discipline. The status names the new state whole.
+     */
+    private fun toggleAlwaysRun() {
+        val next = alwaysRun.next
+        val sent = regionConnect?.setAlwaysRun(next) ?: false
+        if (!sent) {
+            sitStatus = "NOT CONNECTED"
+            sitStatusError = true
+        } else {
+            sitStatus = alwaysRun.statusLineFor(next)
+            alwaysRun = alwaysRun.afterSuccessfulSend(next)
             sitStatusError = false
         }
         runOnUiThread { renderStatus() }
@@ -34491,6 +34527,10 @@ class QuestVrActivity : Activity() {
                     // is not the new one's target.
                     sitState = VrSitState.EMPTY
                     sitStatusError = false
+                    // The always-run choice too (M6 step
+                    // 352): session-only grid state, off
+                    // again next login, never re-sent.
+                    alwaysRun = VrAlwaysRun.EMPTY
                     // The script views' unsent text and statuses
                     // go with it too (M6 steps 29/30): the dialog
                     // draft is unsent text from the old VR
@@ -36302,6 +36342,12 @@ class QuestVrActivity : Activity() {
                         sitState = VrSitState.EMPTY
                         sitStatus = ""
                         sitStatusError = false
+                        // The always-run choice too (M6
+                        // step 352): a fresh login starts
+                        // with it off — the grid flag has
+                        // no readback, so nothing is
+                        // persisted or silently re-sent.
+                        alwaysRun = VrAlwaysRun.EMPTY
                         val facts = result.region?.let { RegionFacts.fromLogin(it, result.agentId) }
                         if (facts == null) {
                             "Logged in as ${result.avatarName} — world feed ready " +

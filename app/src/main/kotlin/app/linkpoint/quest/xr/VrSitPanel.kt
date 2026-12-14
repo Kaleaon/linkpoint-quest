@@ -39,12 +39,14 @@ import kotlin.math.max
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
 
-/** One clickable item of the sit view — the toggle, sit-on-object, or BACK. */
+/** One clickable item of the sit view — the toggle, sit-on-object, always-run, or BACK. */
 sealed interface SitPanelHit {
     /** SIT ON GROUND / STAND UP — the toggle: sits while standing, stands while sitting. */
     data object Toggle : SitPanelHit
     /** SIT ON OBJECT — sits on the last grabbed object (dimmed while nothing is touched). */
     data object SitObject : SitPanelHit
+    /** ALWAYS RUN: ON/OFF — flips the grid-side always-run flag (step 352). */
+    data object AlwaysRun : SitPanelHit
     /** Closes the sit view and returns to the teleport view. */
     data object Back : SitPanelHit
 }
@@ -56,7 +58,10 @@ sealed interface SitPanelHit {
  * fractions are the 1024×512 pixel layout (title at y 20, the
  * state line at y 64, the confirmation line at y 100, the
  * toggle at y 144..196, SIT ON OBJECT at y 216..268, the touch
- * hint at y 320 when nothing is touched, BACK at y 392..436 — the
+ * ALWAYS RUN toggle at y 288..340 (step 352 — the movement
+ * toggle lives with the sit controls, the panel's other
+ * locomotion-adjacent actions), the touch hint at y 356
+ * when nothing is touched, BACK at y 392..436 — the
  * chat DONE's spot, so the close button sits in the same place
  * across views — and the status line at y 478), so the layout
  * survives any panel size.
@@ -66,12 +71,15 @@ object SitPanelLayout {
     val sitButton = PanelRect(0.2656f, 0.2812f, 0.4688f, 0.1016f)
     /** SIT ON OBJECT — the same width, under the toggle. */
     val objectButton = PanelRect(0.2656f, 0.4219f, 0.4688f, 0.1016f)
+    /** ALWAYS RUN — the two buttons' width, under SIT ON OBJECT (step 352). */
+    val alwaysRunButton = PanelRect(0.2656f, 0.5625f, 0.4688f, 0.1016f)
     /** BACK — centred, the chat DONE's spot. */
     val backButton = PanelRect(0.3828f, 0.7656f, 0.2344f, 0.0859f)
 
     fun rect(hit: SitPanelHit): PanelRect = when (hit) {
         SitPanelHit.Toggle -> sitButton
         SitPanelHit.SitObject -> objectButton
+        SitPanelHit.AlwaysRun -> alwaysRunButton
         SitPanelHit.Back -> backButton
     }
 
@@ -85,6 +93,7 @@ object SitPanelLayout {
         if (!u.isFinite() || !v.isFinite()) return null
         if (sitButton.contains(u, v)) return SitPanelHit.Toggle
         if (objectButton.contains(u, v)) return SitPanelHit.SitObject
+        if (alwaysRunButton.contains(u, v)) return SitPanelHit.AlwaysRun
         if (backButton.contains(u, v)) return SitPanelHit.Back
         return null
     }
@@ -92,12 +101,15 @@ object SitPanelLayout {
 
 /**
  * One snapshot of the sit view, as the panel draws it.
- * [sit] is the requested pose + the touched target; [hover]
+ * [sit] is the requested pose + the touched target;
+ * [alwaysRun] is this login's always-run choice (step
+ * 352); [hover]
  * is the loop thread's live hover; [status] is the one-line
  * confirmation / refusal shown at the bottom.
  */
 data class SitPanelState(
     val sit: VrSitState = VrSitState.EMPTY,
+    val alwaysRun: VrAlwaysRun = VrAlwaysRun.EMPTY,
     val hover: LoginFormHover? = null,
     val status: String = "",
     val statusError: Boolean = false,
@@ -177,6 +189,17 @@ fun renderSitPanelPixels(
         enabled = state.sit.touchedObjectLocalId != null,
     )
 
+    // ALWAYS RUN (step 352): teal, always live — the label
+    // names the state the grid was last successfully told
+    // this login, and a tap sends the opposite first,
+    // recording it only after the send succeeds (the sit
+    // toggle's discipline), so a failed send never reads
+    // as running.
+    drawSitButton(
+        pixels, width, height, state,
+        SitPanelLayout.alwaysRunButton, state.alwaysRun.buttonLabel, valueScale, enabled = true,
+    )
+
     // The touch hint, centred between the buttons and BACK:
     // only while nothing is touched — with a target the
     // button's own label names it, so no hint is owed.
@@ -184,7 +207,7 @@ fun renderSitPanelPixels(
         drawTextCentred(
             pixels, width, height,
             "TOUCH AN OBJECT FIRST",
-            labelScale, width / 2, (0.625f * height).toInt(), LABEL_TEXT,
+            labelScale, width / 2, (0.6953f * height).toInt(), LABEL_TEXT,
         )
     }
 

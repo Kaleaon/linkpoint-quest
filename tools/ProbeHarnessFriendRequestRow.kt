@@ -209,4 +209,5 @@ internal fun rowFitSectionChecks() {
     objectInspectDetailRowFitChecks()
     radarRowFitChecks()
     membershipRowFitChecks()
+    createRolePreviewRowFitChecks()
 }

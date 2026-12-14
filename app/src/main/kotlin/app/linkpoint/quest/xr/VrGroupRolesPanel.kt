@@ -1184,11 +1184,29 @@ fun renderGroupRolesPanelPixels(
             (GroupRolesCreateLayout.previewArea.y * height).toInt(),
             (GroupRolesCreateLayout.previewArea.w * width).toInt(),
         )
-        val previewMaxChars = max(1, vw / (6 * lineScale))
-        val previewY = vy + (pxScale(14, height) * 2 - 7 * lineScale) / 2
+        // The preview fits whole (step 331): the
+        // preview area holds only 77 chars at line
+        // type at the default panel, while the typed
+        // role name may run to ROLE_NAME_MAX_LENGTH
+        // (254 bytes) and the picked-power count
+        // rides after it, so a long name lost its
+        // tail -- and the count with it -- on the
+        // line that says what CREATE will make. The
+        // preview steps down via centredTextScale
+        // from base type 2 over the 928 px preview
+        // span, capped at that scale's span,
+        // vertically centred in the pitch; a preview
+        // of 77 or fewer (the blank-name hint
+        // included) draws exactly as before, and a
+        // longer one clips only at the scale-1 floor
+        // (154 held), as the membership rows do
+        // (step 330).
+        val previewScale = centredTextScale(preview, vw, height, 2)
+        val previewY = vy + (pxScale(14, height) * 2 - 7 * previewScale) / 2
         drawText(
-            pixels, width, height, preview.take(previewMaxChars),
-            lineScale, vx, previewY, LABEL_TEXT,
+            pixels, width, height,
+            preview.take(centredTitleMaxChars(vw, previewScale)),
+            previewScale, vx, previewY, LABEL_TEXT,
         )
 
         // CREATE / BACK — the offer detail's answer row.

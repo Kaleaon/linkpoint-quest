@@ -162,4 +162,51 @@ data class VrSitState(
     /** The AgentRequestSit went out for [objectId] — the avatar sits on that object now. A new request clears the old confirmation until the next echo. */
     fun afterSitOnObject(objectId: UUID, localId: Long): VrSitState =
         copy(pose = SitPose.SITTING_OBJECT, sittingObjectId = objectId, sittingObjectLocalId = localId, confirmedPose = null, confirmedAtMs = 0L)
+
+    /**
+     * The simulator refused the object sit (step 351): an
+     * AvatarSitResponse with a null target. The requested
+     * pose falls back to standing and the grid's refusal
+     * itself confirms standing, so the view never keeps
+     * claiming a seat the grid denied. The touched target
+     * stands, so the wearer can retry from the same view.
+     */
+    fun withSitRefused(nowMs: Long): VrSitState =
+        copy(
+            pose = SitPose.STANDING,
+            sittingObjectId = null,
+            sittingObjectLocalId = null,
+            confirmedPose = SitPose.STANDING,
+            confirmedAtMs = nowMs,
+        )
+}
+
+/** What an AvatarSitResponse (High 21) means for the pending object-sit request (step 351). */
+enum class SitResponseOutcome {
+    /** The grid approved the pending target — answer with AgentSit (High 7) to complete the sit. */
+    CONFIRM,
+    /** The grid refused (null target) — no AgentSit, the pose falls back to standing. */
+    REFUSED,
+    /** No pending request, or a target nobody asked for — send nothing, keep any pending request standing. */
+    STALE,
+}
+
+/** The status line a refused object sit shows (step 351) — the trunk's notice wording, panel-cased. */
+const val SIT_REFUSED_STATUS: String = "UNABLE TO SIT ON OBJECT"
+
+/**
+ * Classify an AvatarSitResponse against the pending
+ * AgentRequestSit target (step 351). The handshake the
+ * trunk runs (ViewerSession.onAvatarSitResponse /
+ * confirmSit): a null target is the refusal; an approval
+ * is answered with AgentSit. This shell additionally
+ * requires the approval to name the pending target — an
+ * unsolicited or mismatched approval confirms nothing,
+ * so a stale reply can never seat the avatar on an
+ * object the wearer no longer asks for.
+ */
+fun sitResponseOutcome(pendingTargetId: UUID?, responseTargetId: UUID): SitResponseOutcome = when {
+    responseTargetId == UUID(0L, 0L) -> SitResponseOutcome.REFUSED
+    pendingTargetId != null && responseTargetId == pendingTargetId -> SitResponseOutcome.CONFIRM
+    else -> SitResponseOutcome.STALE
 }

@@ -65,6 +65,7 @@ import app.linkpoint.quest.xr.TaskInventoryFetch
 import app.linkpoint.quest.xr.TaskInventoryFetchResult
 import app.linkpoint.quest.xr.NoticeAttachmentSend
 import app.linkpoint.quest.xr.noticeAttachmentBucket
+import app.linkpoint.quest.xr.sitResponseOutcome
 import app.linkpoint.quest.xr.soundEventOf
 import app.linkpoint.quest.xr.packEventSearchText
 import app.linkpoint.quest.xr.PLACE_SEARCH_CATEGORY_ANY
@@ -77,6 +78,7 @@ import app.linkpoint.quest.xr.OWN_PROFILE_FIRST_LIFE_ABOUT_MAX_LENGTH
 import app.linkpoint.quest.xr.OWN_PROFILE_URL_MAX_LENGTH
 import app.linkpoint.quest.xr.ScriptDialogAnswer
 import app.linkpoint.quest.xr.ScriptQuestionAnswer
+import app.linkpoint.quest.xr.SitResponseOutcome
 import app.linkpoint.quest.xr.SolvedFrame
 import app.linkpoint.quest.xr.TAKE_COPY_DESTINATION
 import app.linkpoint.quest.xr.TAKE_DESTINATION
@@ -910,6 +912,23 @@ class RegionConnect(
      */
     private val onAvatarAnimation: ((Incoming.AvatarAnimation) -> Unit)? = null,
     /**
+     * Called with the outcome of an object-sit request
+     * (M6 sit handshake, step 351 — docs/M6-SIT.md): the
+     * decoded `Incoming.AvatarSitResponse` (High 21)
+     * classified by `sitResponseOutcome` against the
+     * pending target. CONFIRM means this connect already
+     * answered with AgentSit (High 7) — the half of the
+     * handshake this shell never sent, so an approved sit
+     * never completed; REFUSED means the grid denied the
+     * seat (null target) and the listener falls back to
+     * standing. STALE replies never reach the listener.
+     * Null means nobody listens: the handshake still runs,
+     * only the report is dropped. Invoked on the
+     * circuit's collection scope — the activity posts to
+     * the UI thread itself.
+     */
+    private val onSitResponse: ((Incoming.AvatarSitResponse, SitResponseOutcome) -> Unit)? = null,
+    /**
      * Called with a resident's profile (M6 profile view, step
      * 46 — docs/M6-PROFILE.md): the decoded `Incoming
      * .AvatarProperties` (AvatarPropertiesReply, Low 171), as
@@ -1610,6 +1629,18 @@ class RegionConnect(
     @Volatile
     private var pendingSitFlags: Long = 0L
 
+    /**
+     * The object an AgentRequestSit is awaiting an
+     * AvatarSitResponse for (M6 sit handshake, step 351),
+     * or null while no object sit is pending. Set by
+     * [requestSitOnObject] after the send, cleared by the
+     * response, a ground sit / stand, or a disconnect —
+     * a reply naming anything else is stale and confirms
+     * nothing.
+     */
+    @Volatile
+    private var pendingSitTargetId: UUID? = null
+
     private var circuit: RegionCircuit? = null
     private var collectJob: Job? = null
     private var lostJob: Job? = null
@@ -1842,6 +1873,9 @@ class RegionConnect(
         // 31): the next login's first update must not carry a
         // sit the wearer asked for in the old one.
         pendingSitFlags = 0L
+        // A pending object-sit request goes with it too
+        // (step 351): its reply belongs to the old circuit.
+        pendingSitTargetId = null
         // A stored teleport request goes with it too (M6 step
         // 149): a fresh login starts with no retry standing,
         // so a teleport the wearer asked for in the old login
@@ -2638,6 +2672,31 @@ class RegionConnect(
                 // connection.
                 onAvatarAnimation?.invoke(m)
             }
+            is Incoming.AvatarSitResponse -> {
+                // The object-sit handshake (M6 step 351 —
+                // docs/M6-SIT.md): the grid's answer to our
+                // AgentRequestSit. An approval naming the
+                // pending target is answered with AgentSit
+                // at once, completing the sit — the trunk's
+                // confirmSit. The autopilot walk-to-sit is
+                // not run: the target is the last grabbed
+                // object, already in reach, and the grid is
+                // the final arbiter if it is not. A refusal
+                // (null target) and a stale reply send
+                // nothing; only the refusal is reported.
+                when (val outcome = sitResponseOutcome(pendingSitTargetId, m.targetId)) {
+                    SitResponseOutcome.CONFIRM -> {
+                        pendingSitTargetId = null
+                        circuit?.send(Messages.agentSit(agentId(), sessionId()))
+                        onSitResponse?.invoke(m, outcome)
+                    }
+                    SitResponseOutcome.REFUSED -> {
+                        pendingSitTargetId = null
+                        onSitResponse?.invoke(m, outcome)
+                    }
+                    SitResponseOutcome.STALE -> {}
+                }
+            }
             is Incoming.AvatarProperties -> {
                 // A resident's profile (M6 profile view, step 46
                 // — docs/M6-PROFILE.md): the reply goes to the
@@ -3103,6 +3162,7 @@ class RegionConnect(
     fun sitOnGround(): Boolean {
         if (circuit == null) return false
         if (state != RegionConnectState.CONNECTED) return false
+        pendingSitTargetId = null
         pendingSitFlags = AgentControl.SIT_ON_GROUND
         return true
     }
@@ -3118,6 +3178,7 @@ class RegionConnect(
     fun standUp(): Boolean {
         if (circuit == null) return false
         if (state != RegionConnectState.CONNECTED) return false
+        pendingSitTargetId = null
         pendingSitFlags = AgentControl.STAND_UP
         return true
     }
@@ -3136,6 +3197,11 @@ class RegionConnect(
         val c = circuit ?: return false
         if (state != RegionConnectState.CONNECTED) return false
         c.send(Messages.agentRequestSit(agentId(), sessionId(), targetId))
+        // The handshake's first half (step 351): remember
+        // the target so the AvatarSitResponse can be
+        // matched and answered with AgentSit. A re-tap
+        // replaces the pending target, latest wins.
+        pendingSitTargetId = targetId
         return true
     }
 

@@ -1207,6 +1207,21 @@ media at `previewVolume` — and applies the
 `parcelMusicPlan` to them on the UI thread.
 See docs/M6-PARCEL-MUSIC.md.
 
+## AvatarSitResponse (M6 step 351 — object-sit handshake)
+
+`Msg.AvatarSitResponse = high(21)` in Wire.kt and the
+`Incoming.AvatarSitResponse` record + decode in
+Messages.kt are ported field-for-field from the trunk
+(Linkpoint-Android core net, ViewerSession
+onAvatarSitResponse/confirmSit): target id, autopilot
+bool, sit position vec3, sit rotation packed vec3
+(Quat.fromPacked), camera eye/at offset vec3s,
+force-mouselook bool. The vendored trunk in this repo
+predated the message; `Messages.agentSit` (High 7) was
+already vendored but never called. A re-vendor should
+bring the same fields; if the trunk's shape moves, this
+entry is the diff to check.
+
 ## Re-sync
 
 Re-fetch the blobs from the trunk head, replace the vendored

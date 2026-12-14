@@ -1341,7 +1341,9 @@ import app.linkpoint.quest.xr.serializeTeleportHistory
 import app.linkpoint.quest.xr.SitPanelHit
 import app.linkpoint.quest.xr.SitPanelLayout
 import app.linkpoint.quest.xr.SitPanelState
+import app.linkpoint.quest.xr.SIT_REFUSED_STATUS
 import app.linkpoint.quest.xr.SitPose
+import app.linkpoint.quest.xr.SitResponseOutcome
 import app.linkpoint.quest.xr.VrSitState
 import app.linkpoint.quest.xr.renderSitPanelPixels
 import app.linkpoint.quest.xr.animationEntryOf
@@ -37532,6 +37534,28 @@ class QuestVrActivity : Activity() {
                                         // included — only an animation
                                         // asset id ever marks a row.
                                         playingAnimationIds = animation.animations.toSet()
+                                        runOnUiThread { renderStatus() }
+                                    }
+                                },
+                                // The object-sit handshake's
+                                // outcome (M6 step 351 —
+                                // docs/M6-SIT.md): the connect
+                                // already answered an approval
+                                // with AgentSit; a refusal
+                                // drops the requested seat back
+                                // to standing and says so,
+                                // instead of the view claiming
+                                // a seat the grid denied. The
+                                // callback fires on the region
+                                // scope, so the rewrite posts
+                                // to the UI thread.
+                                onSitResponse = { _, outcome ->
+                                    if (outcome == SitResponseOutcome.REFUSED) {
+                                        sitState = sitState.withSitRefused(
+                                            System.currentTimeMillis(),
+                                        )
+                                        sitStatus = SIT_REFUSED_STATUS
+                                        sitStatusError = true
                                         runOnUiThread { renderStatus() }
                                     }
                                 },

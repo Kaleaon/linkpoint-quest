@@ -246,3 +246,55 @@ claiming the avatar stands.
   flag regardless, and the sim decides — whether the view
   should refuse it while the fly toggle is on is a later
   call, not this step's.
+
+## Step 351 — the object-sit handshake completes (Dec 14, 2026)
+
+Survey: the never-called outbound builders re-run (44
+with no caller outside Messages.kt). Most are trunk-unused
+too (object-build, parcel, classified/pick edit family —
+proven drops, no surface here). One was not:
+`Messages.agentSit` (AgentSit, High 7) — the trunk calls
+it, this shell never did, and its inbound twin
+AvatarSitResponse (High 21) had no Msg id, no decode and
+no dispatch arm at all. So SIT ON OBJECT sent
+AgentRequestSit and stopped: the grid's approval was
+dropped on the floor and the sit never completed, and a
+refusal left the view claiming a seat the grid denied.
+Step 32's animation echo could only ever confirm a sit
+the handshake had already finished.
+
+Now, mirroring the trunk's
+`ViewerSession.onAvatarSitResponse` / `confirmSit`:
+
+- Wire.kt gains `Msg.AvatarSitResponse = high(21)`;
+  Messages.kt gains the `Incoming.AvatarSitResponse`
+  record and its decode, field-for-field with the trunk
+  (target, autopilot, sit position/rotation, camera eye/at
+  offsets, force-mouselook). SEAM entry owed and written.
+- Pure model in VrSit.kt: `sitResponseOutcome(pending,
+  response)` — CONFIRM only when the approval names the
+  pending target, REFUSED on the null target, STALE for
+  unsolicited/mismatched approvals (stricter than the
+  trunk, which confirms any non-null target: a stale reply
+  must never seat the avatar somewhere unasked).
+  `VrSitState.withSitRefused` falls back to standing,
+  grid-confirmed, touched target standing for retry.
+- RegionConnect records the pending target in
+  `requestSitOnObject` (latest tap wins), answers a
+  CONFIRM with `Messages.agentSit` exactly once, reports
+  CONFIRM/REFUSED through the new `onSitResponse`
+  callback, drops STALE silently, and clears the pending
+  target on ground-sit, stand-up and disconnect.
+- The activity, on REFUSED, drops the requested seat and
+  shows UNABLE TO SIT ON OBJECT (the trunk's notice
+  wording, panel-cased) instead of claiming the seat.
+
+Not run: the autopilot walk-to-sit. When the grid sets
+AutoPilot the trunk walks to the sit position before
+confirming; here the target is the last grabbed object,
+already in reach, so the confirm goes out at once and the
+grid is the final arbiter if it is not. Camera offsets /
+force-mouselook are decoded and carried but not yet
+applied to the VR rig — a later step. Harness section
+405, 10 checks, 4787 total. UNVERIFIED-ON-DEVICE until a
+real Quest sits on a chair.

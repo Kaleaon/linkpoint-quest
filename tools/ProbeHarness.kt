@@ -4469,7 +4469,7 @@ fun main(args: Array<String>) {
     }
     check("feed Wire blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Wire.kt").readBytes()
-        gitBlobSha(bytes) == "c6dfcd31d75c3fadd7905f2b6e984d67f00e6dab"
+        gitBlobSha(bytes) == "4a6b60a8987683b4826bd863197d81881e47f4f0"
     }
     check("feed Circuit blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Circuit.kt").readBytes()
@@ -4477,7 +4477,7 @@ fun main(args: Array<String>) {
     }
     check("feed Messages blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Messages.kt").readBytes()
-        gitBlobSha(bytes) == "168ad17125711ba49aa834a9c7b61e5b0024d9c6"
+        gitBlobSha(bytes) == "c5a017bdf5f00f554a5268eaed7144eeeb47564f"
     }
     check("feed message ids distinct") {
         val ids = listOf(

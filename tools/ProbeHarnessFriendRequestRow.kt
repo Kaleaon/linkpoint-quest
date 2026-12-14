@@ -229,4 +229,5 @@ internal fun rowFitSectionChecks() {
     inventoryLinkChecks()
     avatarNotesChecks()
     linkFolderFilterChecks()
+    sitHandshakeChecks()
 }

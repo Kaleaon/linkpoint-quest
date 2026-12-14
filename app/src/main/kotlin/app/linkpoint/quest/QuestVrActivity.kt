@@ -1168,7 +1168,13 @@ import app.linkpoint.quest.xr.GroupRolesPanelState
 import app.linkpoint.quest.xr.ROLE_DESCRIPTION_MAX_LENGTH
 import app.linkpoint.quest.xr.ROLE_NAME_MAX_LENGTH
 import app.linkpoint.quest.xr.ROLE_TITLE_MAX_LENGTH
+import app.linkpoint.quest.xr.AVATAR_NOTES_MAX_LENGTH
 import app.linkpoint.quest.xr.OWN_PROFILE_ABOUT_MAX_LENGTH
+import app.linkpoint.quest.xr.VrAvatarNotes
+import app.linkpoint.quest.xr.avatarNotesBlockText
+import app.linkpoint.quest.xr.profileEditNotesVisible
+import app.linkpoint.quest.xr.profileNotesVisible
+import app.linkpoint.quest.xr.validateAvatarNotes
 import app.linkpoint.quest.xr.OWN_PROFILE_FIRST_LIFE_ABOUT_MAX_LENGTH
 import app.linkpoint.quest.xr.OWN_PROFILE_URL_MAX_LENGTH
 import app.linkpoint.quest.xr.validateOwnAbout
@@ -1993,6 +1999,67 @@ class QuestVrActivity : Activity() {
      * so a reopened profile always opens on the profile tab.
      */
     private var profileShowFirstLife: Boolean = false
+
+    /**
+     * Our private notes about residents this login (M6
+     * avatar notes, step 349 — docs/M6-AVATAR-NOTES.md):
+     * one text per resident the grid answered for, fed by
+     * the region connect's onAvatarNotes listener
+     * (AvatarNotesReply). Volatile, like profiles: the
+     * region scope writes it while the loop thread reads
+     * it (the pixels provider) and writes it too
+     * (opening the NOTES tab marks it loading, a sent
+     * edit echoes into it), and the cache is an
+     * immutable value, so one volatile write swaps the
+     * whole cache — no torn reads. A fresh login starts
+     * an empty cache; a disconnect clears it with the
+     * session.
+     */
+    @Volatile
+    private var avatarNotes: VrAvatarNotes = VrAvatarNotes.EMPTY
+
+    /**
+     * Whether the open profile shows its NOTES tab (M6
+     * avatar notes, step 349): the ABOUT block carries
+     * our private notes about the resident while it
+     * stands, and the edit band halves to EDIT NOTES /
+     * REFRESH. Loop thread only, like
+     * [profileShowFirstLife], and it resets whenever the
+     * profile closes or a fresh login starts, so a
+     * reopened profile always opens on the profile tab.
+     */
+    private var profileShowNotes: Boolean = false
+
+    /**
+     * The notes arm on the profile view (M6 avatar
+     * notes, step 349): whether EDIT NOTES is latched
+     * and the notes draft the VR keyboard types. Loop
+     * thread only, like the own-about arm: the first
+     * EDIT NOTES tap latches the arm and opens the
+     * keyboard on PROFILE_NOTES, prefilled with the
+     * current notes; DONE returns with the draft
+     * standing; the second tap sends the
+     * AvatarNotesUpdate. Closing the profile (BACK, or
+     * the chat panel), leaving the NOTES tab, a fresh
+     * login and Exit VR all disarm it and clear the
+     * draft, so a standing draft can never fire later
+     * by surprise. The arm only ever latches while the
+     * NOTES tab shows on a peer's profile.
+     */
+    private var notesArmed: Boolean = false
+    private var notesDraft: String = ""
+    private var notesCursor: Int = 0
+
+    /**
+     * When the open profile's notes ask went out (M6
+     * avatar notes, step 349), epoch ms, or 0 when none
+     * is outstanding — the record timeout's clock for
+     * the notes ask, beside the profile's own, so a
+     * notes reply that never comes marks the notes
+     * failed instead of narrating forever. Loop thread
+     * only, like [profileRequestedAtMs].
+     */
+    private var notesRequestedAtMs: Long = 0
 
     /**
      * The inspected objects this login (M6 object inspector,
@@ -8162,6 +8229,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.EVENT_SEARCH_NAME -> eventSearchDraft
                     LoginFormField.PLACE_SEARCH_NAME -> placeSearchDraft
                     LoginFormField.PROFILE_ABOUT -> ownAboutDraft
+                    LoginFormField.PROFILE_NOTES -> notesDraft
                     LoginFormField.PROFILE_URL -> ownUrlDraft
                     LoginFormField.FIRST_LIFE_ABOUT -> ownFirstLifeDraft
                     LoginFormField.NOTICE_SUBJECT -> noticeSubjectDraft
@@ -8258,6 +8326,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.EVENT_SEARCH_NAME -> eventSearchCursor
                     LoginFormField.PLACE_SEARCH_NAME -> placeSearchCursor
                     LoginFormField.PROFILE_ABOUT -> ownAboutCursor
+                    LoginFormField.PROFILE_NOTES -> notesCursor
                     LoginFormField.PROFILE_URL -> ownUrlCursor
                     LoginFormField.FIRST_LIFE_ABOUT -> ownFirstLifeCursor
                     LoginFormField.NOTICE_SUBJECT -> noticeSubjectCursor
@@ -9183,7 +9252,18 @@ class QuestVrActivity : Activity() {
                 // the open tab's text, the renderer's
                 // own wrap width.
                 val wrapped = profileAboutLines(
-                    if (profileShowFirstLife) entry.flAboutText else entry.aboutText,
+                    when {
+                        // Step 349 — the NOTES tab's block
+                        // clamps against the notes text the
+                        // renderer draws, narration included.
+                        profileShowNotes -> avatarNotesBlockText(
+                            peer?.let { avatarNotes.notesFor(it) },
+                            peer != null && avatarNotes.isLoading(peer),
+                            peer != null && avatarNotes.hasFailed(peer),
+                        )
+                        profileShowFirstLife -> entry.flAboutText
+                        else -> entry.aboutText
+                    },
                     profileAboutMaxChars(
                         panel.geometry.pixelWidth, panel.geometry.pixelHeight,
                     ),
@@ -9263,6 +9343,16 @@ class QuestVrActivity : Activity() {
                 showFirstLife = profileShowFirstLife,
                 aboutFilterQuery = profileAboutFilterQuery,
                 aboutPage = profileAboutPage,
+                // The NOTES tab (step 349) rides the state
+                // the same way: the cached notes read live
+                // each frame, so a reply landing while the
+                // tab is open fills the block the same
+                // frame.
+                showNotes = profileShowNotes,
+                notesText = peer?.let { avatarNotes.notesFor(it) },
+                notesLoading = peer != null && avatarNotes.isLoading(peer),
+                notesFailed = peer != null && avatarNotes.hasFailed(peer),
+                editNotesArmed = notesArmed,
             )
             val cached = lastProfilePixels
             if (cached != null && lastProfileState == state) return cached
@@ -13152,7 +13242,22 @@ class QuestVrActivity : Activity() {
             // about whether the row is a link.
             val partnerJumpable = retryPeer != null &&
                 profilePartnerJumpable(profiles.entryFor(retryPeer))
-            when (val hit = ProfilePanelLayout.hitAt(click.u, click.v, retryVisible, refreshVisible, firstLifeVisible, editFirstLifeVisible, publishTogglesVisible, editFirstLifePictureVisible, editProfilePictureVisible, ownRefreshVisible, profileShowFirstLife, partnerJumpable, retryPeer != null && profiles.entryFor(retryPeer) != null)) {
+            // Step 349 — NOTES shows exactly while a peer's
+            // record stands, and EDIT NOTES halves the band
+            // while the NOTES tab shows, so the hit test
+            // carries the same rules the renderer draws on.
+            val notesVisible = retryPeer != null &&
+                profileNotesVisible(
+                    profiles.entryFor(retryPeer),
+                    retryPeer == viewerSession?.agentUuid,
+                )
+            val editNotesVisible = retryPeer != null &&
+                profileEditNotesVisible(
+                    profiles.entryFor(retryPeer),
+                    retryPeer == viewerSession?.agentUuid,
+                    profileShowNotes,
+                )
+            when (val hit = ProfilePanelLayout.hitAt(click.u, click.v, retryVisible, refreshVisible, firstLifeVisible, editFirstLifeVisible, publishTogglesVisible, editFirstLifePictureVisible, editProfilePictureVisible, ownRefreshVisible, profileShowFirstLife, partnerJumpable, retryPeer != null && profiles.entryFor(retryPeer) != null, notesVisible, editNotesVisible)) {
                 null -> return
                 ProfilePanelHit.Back -> {
                     profileOpen = false
@@ -13166,6 +13271,15 @@ class QuestVrActivity : Activity() {
                     // the view too, so a reopened profile always
                     // opens on the profile tab.
                     profileShowFirstLife = false
+                    // Step 349 — the NOTES tab and its arm go
+                    // with the view too: a reopened profile
+                    // opens on the profile tab, and a standing
+                    // notes draft can never fire later.
+                    profileShowNotes = false
+                    notesArmed = false
+                    notesDraft = ""
+                    notesCursor = 0
+                    notesRequestedAtMs = 0
                     // The about filter goes with it too
                     // (step 245): the query belonged to
                     // this profile's tab.
@@ -13255,11 +13369,49 @@ class QuestVrActivity : Activity() {
                     // so the toggle never opens a tab with
                     // nothing to show.
                     profileShowFirstLife = !profileShowFirstLife
+                    // Step 349 — the tabs are exclusive: the
+                    // first-life flip leaves the NOTES tab,
+                    // and its arm goes with it.
+                    if (profileShowFirstLife) {
+                        profileShowNotes = false
+                        notesArmed = false
+                        notesDraft = ""
+                        notesCursor = 0
+                    }
                     // Step 245 — the about filter belongs
                     // to one tab: the flip clears query
                     // and page, so neither tab inherits
                     // the other's narrowing.
                     clearProfileAboutFilter()
+                }
+                ProfilePanelHit.Notes -> {
+                    // Step 349 — the NOTES tab flips on the
+                    // tap; opening it asks the grid for the
+                    // notes (cached text stays on show while
+                    // the ask is in flight), closing it
+                    // returns to the about and disarms the
+                    // edit. The hit test already gated on a
+                    // peer's standing record.
+                    profileShowNotes = !profileShowNotes
+                    clearProfileAboutFilter()
+                    if (profileShowNotes) {
+                        profileShowFirstLife = false
+                        refreshAvatarNotes()
+                    } else {
+                        notesArmed = false
+                        notesDraft = ""
+                        notesCursor = 0
+                        profileStatus = ""
+                        profileStatusError = false
+                    }
+                }
+                ProfilePanelHit.EditNotes -> {
+                    // Step 349 — the notes edit lives on the
+                    // NOTES tab: the button draws only there,
+                    // so a tap in the band elsewhere is
+                    // silence, never an edit of the wrong
+                    // text.
+                    if (profileShowNotes) editAvatarNotesFromProfile()
                 }
                 ProfilePanelHit.Filter -> {
                     // FILTER (step 245): keyboard for an
@@ -13287,13 +13439,21 @@ class QuestVrActivity : Activity() {
                 ProfilePanelHit.Next -> {
                     // NEXT walks the FILTERED about pages
                     // (step 245); no record is one page,
-                    // so NEXT is a no-op.
+                    // so NEXT is a no-op. Step 349 — on
+                    // the NOTES tab it walks the notes.
                     val pages = retryPeer?.let { profiles.entryFor(it) }?.let { entry ->
                         profileAboutPageCount(
                             profileAboutFilter(
                                 profileAboutLines(
-                                    if (profileShowFirstLife) entry.flAboutText
-                                    else entry.aboutText,
+                                    when {
+                                        profileShowNotes -> avatarNotesBlockText(
+                                            retryPeer?.let { avatarNotes.notesFor(it) },
+                                            retryPeer != null && avatarNotes.isLoading(retryPeer),
+                                            retryPeer != null && avatarNotes.hasFailed(retryPeer),
+                                        )
+                                        profileShowFirstLife -> entry.flAboutText
+                                        else -> entry.aboutText
+                                    },
                                     profileAboutMaxChars(
                                         (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelWidth,
                                         (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelHeight,
@@ -13401,6 +13561,15 @@ class QuestVrActivity : Activity() {
                     // whichever tab it came from.
                     val id = profilePeer
                     if (id != null && !profiles.isLoading(id)) refreshProfile()
+                    // Step 349 — on the NOTES tab the same
+                    // REFRESH re-asks the notes beside the
+                    // profile, so a failed notes ask retries
+                    // from the button it failed beside.
+                    if (profileShowNotes && id != null &&
+                        !avatarNotes.isLoading(id)
+                    ) {
+                        refreshAvatarNotes()
+                    }
                 }
             }
             return
@@ -20392,11 +20561,22 @@ class QuestVrActivity : Activity() {
                         profileAboutFilterQuery =
                             profileAboutFilterApply(profileAboutFilterDraft)
                         profileAboutPage = 0
-                        val wrapped = profilePeer?.let { profiles.entryFor(it) }
+                        val notesPeer = profilePeer
+                        val wrapped = notesPeer?.let { profiles.entryFor(it) }
                             ?.let { entry ->
                                 profileAboutLines(
-                                    if (profileShowFirstLife) entry.flAboutText
-                                    else entry.aboutText,
+                                    when {
+                                        // Step 349 — on the NOTES
+                                        // tab the counts are the
+                                        // notes', the label's.
+                                        profileShowNotes -> avatarNotesBlockText(
+                                            notesPeer?.let { avatarNotes.notesFor(it) },
+                                            notesPeer != null && avatarNotes.isLoading(notesPeer),
+                                            notesPeer != null && avatarNotes.hasFailed(notesPeer),
+                                        )
+                                        profileShowFirstLife -> entry.flAboutText
+                                        else -> entry.aboutText
+                                    },
                                     profileAboutMaxChars(
                                         (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelWidth,
                                         (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelHeight,
@@ -21234,6 +21414,28 @@ class QuestVrActivity : Activity() {
                             else -> "APPLY ABOUT TO $ownAboutDraft"
                         }
                         profileStatusError = entry == null || refusal != null
+                    }
+                    if (keyboardField == LoginFormField.PROFILE_NOTES) {
+                        // DONE on the notes keyboard returns to
+                        // the profile view with the draft
+                        // standing (step 349): the status
+                        // names the edit to apply, so the
+                        // wearer sees the new notes before
+                        // tapping EDIT NOTES — or the refusal.
+                        // A blank draft clears the notes, so
+                        // the status names that. The current
+                        // text comes from the live cache, so
+                        // notes that left it under the
+                        // keyboard read as gone, never edited.
+                        val current = profilePeer?.let { avatarNotes.notesFor(it) }
+                        val refusal = current?.let { validateAvatarNotes(it, notesDraft) }
+                        profileStatus = when {
+                            current == null -> "NOTES NO LONGER HERE"
+                            refusal != null -> refusal
+                            notesDraft.isBlank() -> "CLEAR NOTES"
+                            else -> "APPLY NOTES TO $notesDraft"
+                        }
+                        profileStatusError = current == null || refusal != null
                     }
                     if (keyboardField == LoginFormField.PROFILE_URL) {
                         // DONE on the own-URL keyboard returns to
@@ -22388,6 +22590,20 @@ class QuestVrActivity : Activity() {
                         ownAboutCursor = result.cursor.coerceAtMost(ownAboutDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.PROFILE_NOTES) {
+                        // The notes draft is the same, on the
+                        // PROFILE_NOTES field (step 349): the
+                        // edit applies here, on the loop
+                        // thread, trimmed to the update's
+                        // Variable 2 cap as it is typed, so
+                        // the notes the wearer sees are the
+                        // notes the grid gets. DONE returns
+                        // to the profile view, not the form.
+                        val result = applyKeyboardEdit(notesDraft, notesCursor, edit) ?: return
+                        notesDraft = result.text.take(AVATAR_NOTES_MAX_LENGTH)
+                        notesCursor = result.cursor.coerceAtMost(notesDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.PROFILE_URL) {
                         // The own-URL draft is the same, on the
                         // PROFILE_URL field (M6 step 87): the edit
@@ -22950,6 +23166,10 @@ class QuestVrActivity : Activity() {
                 // the keyboard opens on it from the profile
                 // view's first-life tab, never from a form tap.
                 LoginFormField.FIRST_LIFE_ABOUT -> {}
+                // PROFILE NOTES unreachable here too (step
+                // 349): keyboard opens from the profile
+                // view's NOTES tab, never a form tap.
+                LoginFormField.PROFILE_NOTES -> {}
                 // NOTICE SUBJECT is unreachable here too — the
                 // same zero-rect discipline as CHAT (M6 step 61):
                 // the keyboard opens on it from the notice
@@ -24698,6 +24918,14 @@ class QuestVrActivity : Activity() {
         // tab, even when the view was already open for
         // another peer.
         profileShowFirstLife = false
+        // Step 349 — the NOTES tab likewise: a fresh
+        // profile opens on the about, and a notes arm
+        // from the last peer never stands over this one.
+        profileShowNotes = false
+        notesArmed = false
+        notesDraft = ""
+        notesCursor = 0
+        notesRequestedAtMs = 0
         // Step 245 — a fresh profile starts whole: the
         // about filter and page belonged to the
         // profile (and tab) before it.
@@ -24775,6 +25003,102 @@ class QuestVrActivity : Activity() {
             // times out.
             profileRequestedAtMs = System.currentTimeMillis()
         }
+    }
+
+    /**
+     * Asks the grid for our private notes about the open
+     * profile's resident (M6 avatar notes, step 349 —
+     * docs/M6-AVATAR-NOTES.md) — loop thread. Opening
+     * the NOTES tab rides it, and the tab's REFRESH
+     * beside the profile's own: cached notes stay on
+     * show while the ask is in flight (markLoading
+     * keeps the entry), and the status line narrates
+     * only when nothing is cached — a refresh over
+     * standing text never overwrites a save
+     * confirmation. A request with nowhere to go (not
+     * connected) marks the notes failed and says "NOT
+     * CONNECTED", so a dead request never reads as
+     * notes still coming. The send itself rides the
+     * circuit's thread-safe `send`, so the loop thread
+     * may call it.
+     */
+    private fun refreshAvatarNotes() {
+        val peerId = profilePeer ?: return
+        val hadNotes = avatarNotes.notesFor(peerId) != null
+        avatarNotes = avatarNotes.markLoading(peerId)
+        if (!hadNotes) {
+            profileStatus = RECORD_STATUS_LOADING
+            profileStatusError = false
+        }
+        if (regionConnect?.requestAvatarNotes(peerId) != true) {
+            avatarNotes = avatarNotes.markFailed(peerId)
+            profileStatus = "NOT CONNECTED"
+            profileStatusError = true
+        } else {
+            notesRequestedAtMs = System.currentTimeMillis()
+        }
+    }
+
+    /**
+     * Rewrites our private notes about the open
+     * profile's resident (M6 avatar notes, step 349 —
+     * docs/M6-AVATAR-NOTES.md) — loop thread. The
+     * own-about arm's shape, on the notes: the first
+     * EDIT NOTES tap latches the arm and opens the VR
+     * keyboard on PROFILE_NOTES, prefilled with the
+     * current notes; DONE returns with the draft
+     * standing and the status naming the edit to apply,
+     * or the refusal. The second tap sends the
+     * AvatarNotesUpdate through the region connect's
+     * `updateAvatarNotes`, send-first: the cache echoes
+     * the new text only after the send succeeds (the
+     * base's stored-copy rule), so a failed send never
+     * reads as saved and stays armed for a retry. Our
+     * own profile never reaches here (the tab does not
+     * draw); notes never answered for refuse with "NO
+     * NOTES LOADED" — editing blind would overwrite
+     * text the wearer never saw; an unchanged draft
+     * refuses with "NOTES UNCHANGED"; a blank draft is
+     * a real edit (it clears the notes).
+     */
+    private fun editAvatarNotesFromProfile() {
+        val peer = profilePeer ?: return
+        if (peer == viewerSession?.agentUuid) return
+        val current = avatarNotes.notesFor(peer)
+        if (current == null) {
+            profileStatus = "NO NOTES LOADED"
+            profileStatusError = true
+            return
+        }
+        if (!notesArmed) {
+            notesArmed = true
+            notesDraft = current
+            notesCursor = notesDraft.length
+            this.keyboardField = LoginFormField.PROFILE_NOTES
+            keyboard.reset()
+            profileStatus = "TYPE THE NEW NOTES"
+            profileStatusError = false
+            return
+        }
+        val applied = notesDraft.take(AVATAR_NOTES_MAX_LENGTH)
+        val refusal = validateAvatarNotes(current, applied)
+        if (refusal != null) {
+            profileStatus = refusal
+            profileStatusError = true
+            return
+        }
+        val sent = regionConnect?.updateAvatarNotes(peer, applied) ?: false
+        if (!sent) {
+            profileStatus = "NOT CONNECTED"
+            profileStatusError = true
+            return
+        }
+        notesArmed = false
+        notesDraft = ""
+        notesCursor = 0
+        avatarNotes = avatarNotes.withNotes(peer, applied)
+        profileStatus = "NOTES SAVED"
+        profileStatusError = false
     }
 
     /**
@@ -25370,6 +25694,19 @@ class QuestVrActivity : Activity() {
                 profileStatusError = error
                 profileRequestedAtMs = 0
                 profilePeer?.let { profiles = profiles.markFailed(it) }
+            }
+            // Step 349 — the notes ask ages out on its own
+            // clock beside the profile's: the same
+            // narration rule, marking the notes failed
+            // (cached text stands) instead of the profile.
+            val (notesText, notesError) = recordStatusAfterTimeout(
+                profileStatus, profileStatusError, notesRequestedAtMs, nowMs,
+            )
+            if (notesText != profileStatus || notesError != profileStatusError) {
+                profileStatus = notesText
+                profileStatusError = notesError
+                notesRequestedAtMs = 0
+                profilePeer?.let { avatarNotes = avatarNotes.markFailed(it) }
             }
         }
         if (inspectOpen) {
@@ -32155,6 +32492,13 @@ class QuestVrActivity : Activity() {
         // too, so a reopened profile always opens on the
         // profile tab.
         profileShowFirstLife = false
+        // Step 349 — the NOTES tab and its arm go with the
+        // view too; the cache stands for the login.
+        profileShowNotes = false
+        notesArmed = false
+        notesDraft = ""
+        notesCursor = 0
+        notesRequestedAtMs = 0
         // The about filter goes with it too (step 245).
         clearProfileAboutFilter()
         // Step 91 — the timeout's clock goes with the view.
@@ -32264,6 +32608,10 @@ class QuestVrActivity : Activity() {
         ownFirstLifeArmed = false
         ownFirstLifeDraft = ""
         ownFirstLifeCursor = 0
+        // The notes arm goes with it too (step 349).
+        notesArmed = false
+        notesDraft = ""
+        notesCursor = 0
         dialogOpen = false
         dialogOpenedPanel = false
         // The dialog filter goes with the panel close
@@ -35499,6 +35847,15 @@ class QuestVrActivity : Activity() {
                         profileOpen = false
                         profilePeer = null
                         profiles = VrProfile.EMPTY
+                        // Step 349 — the notes cache clears
+                        // with the login too, so a new account
+                        // never reads the old one's notes.
+                        avatarNotes = VrAvatarNotes.EMPTY
+                        profileShowNotes = false
+                        notesArmed = false
+                        notesDraft = ""
+                        notesCursor = 0
+                        notesRequestedAtMs = 0
                         profilePictures = VrProfilePictures.EMPTY
                         profileStatus = ""
                         profileStatusError = false
@@ -35708,6 +36065,11 @@ class QuestVrActivity : Activity() {
                         ownFirstLifeArmed = false
                         ownFirstLifeDraft = ""
                         ownFirstLifeCursor = 0
+                        // The notes arm disarms with its draft
+                        // too (step 349).
+                        notesArmed = false
+                        notesDraft = ""
+                        notesCursor = 0
                         groupPayArmed = false
                         groupPayDraft = ""
                         groupPayCursor = 0
@@ -37081,6 +37443,39 @@ class QuestVrActivity : Activity() {
                                         // line read.
                                         if (profileOpen && props.avatarId == profilePeer) {
                                             profileRequestedAtMs = 0
+                                        }
+                                        renderStatus()
+                                    }
+                                },
+                                // Our private notes about a
+                                // resident (M6 avatar notes,
+                                // step 349 —
+                                // docs/M6-AVATAR-NOTES.md): the
+                                // reply joins this login's
+                                // notes cache by target id,
+                                // blank included — the grid's
+                                // "no notes" is an answer the
+                                // NOTES tab reads as its dash,
+                                // never a failure. The callback
+                                // fires on the region scope, so
+                                // the rewrite posts to the UI
+                                // thread, the profile
+                                // listener's shape.
+                                onAvatarNotes = { reply ->
+                                    avatarNotes = avatarNotes.withNotes(
+                                        reply.targetId, reply.notes,
+                                    )
+                                    runOnUiThread {
+                                        val (statusText, statusError) = recordStatusAfterLanding(
+                                            profileStatus,
+                                            profileStatusError,
+                                            profileOpen && profileShowNotes &&
+                                                reply.targetId == profilePeer,
+                                        )
+                                        profileStatus = statusText
+                                        profileStatusError = statusError
+                                        if (profileOpen && reply.targetId == profilePeer) {
+                                            notesRequestedAtMs = 0
                                         }
                                         renderStatus()
                                     }

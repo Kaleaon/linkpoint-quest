@@ -296,9 +296,17 @@ fun profileAboutLabel(
     total: Int,
     page: Int,
     pageCount: Int,
+    showNotes: Boolean = false,
 ): String {
     val pages = maxOf(1, pageCount)
-    val base = if (showFirstLife) "1ST LIFE:" else "ABOUT:"
+    // Step 349 — the NOTES tab's block is the wearer's
+    // private notes, labelled as theirs, never the
+    // resident's about.
+    val base = when {
+        showNotes -> "MY NOTES:"
+        showFirstLife -> "1ST LIFE:"
+        else -> "ABOUT:"
+    }
     val counts = if (query.isNotBlank()) " ($matched/$total)" else ""
     val paging = if (pages > 1) " (${page.coerceIn(0, pages - 1) + 1}/$pages)" else ""
     return "$base$counts$paging"

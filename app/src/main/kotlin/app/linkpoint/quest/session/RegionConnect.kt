@@ -71,6 +71,7 @@ import app.linkpoint.quest.xr.PLACE_SEARCH_CATEGORY_ANY
 import app.linkpoint.quest.xr.ObjectDragEvent
 import app.linkpoint.quest.xr.ObjectTouchHit
 import app.linkpoint.quest.xr.OfferSend
+import app.linkpoint.quest.xr.AVATAR_NOTES_MAX_LENGTH
 import app.linkpoint.quest.xr.OWN_PROFILE_ABOUT_MAX_LENGTH
 import app.linkpoint.quest.xr.OWN_PROFILE_FIRST_LIFE_ABOUT_MAX_LENGTH
 import app.linkpoint.quest.xr.OWN_PROFILE_URL_MAX_LENGTH
@@ -922,6 +923,21 @@ class RegionConnect(
      * collection scope — the activity posts to the UI thread itself.
      */
     private val onProfile: ((Incoming.AvatarProperties) -> Unit)? = null,
+    /**
+     * Called with our private notes about a resident
+     * (M6 avatar notes, step 349 —
+     * docs/M6-AVATAR-NOTES.md): the decoded `Incoming
+     * .AvatarNotesReply` (AvatarNotesReply, Low 176), as
+     * the circuit delivers it. The simulator sends it in
+     * answer to the [requestAvatarNotes] this connect
+     * makes — the listener's model caches it by target
+     * id, blank included (the grid's "no notes" is an
+     * answer, not silence). Null means nobody listens:
+     * the reply is dropped, the connect itself is
+     * unaffected. Invoked on the circuit's collection
+     * scope — the activity posts to the UI thread itself.
+     */
+    private val onAvatarNotes: ((Incoming.AvatarNotesReply) -> Unit)? = null,
     /**
      * Called with an object's properties (M6 object
      * inspector, step 81 — docs/M6-OBJECT-INSPECT.md): the
@@ -2631,6 +2647,16 @@ class RegionConnect(
                 // without affecting the connection.
                 onProfile?.invoke(m)
             }
+            is Incoming.AvatarNotesReply -> {
+                // Our private notes about a resident (M6
+                // avatar notes, step 349 —
+                // docs/M6-AVATAR-NOTES.md): the reply goes to
+                // the listener (the activity's notes cache);
+                // the connect itself never answers notes on
+                // its own, and a missing listener drops the
+                // reply without affecting the connection.
+                onAvatarNotes?.invoke(m)
+            }
             is Incoming.ObjectPropertiesFamily -> {
                 // An object's properties (M6 object inspector,
                 // step 81 — docs/M6-OBJECT-INSPECT.md): the
@@ -3979,6 +4005,60 @@ class RegionConnect(
         c.send(
             Messages.avatarPropertiesRequest(
                 agentId(), sessionId(), avatarId,
+            ),
+        )
+        return true
+    }
+
+    /**
+     * Ask the dataserver for our private notes about one
+     * resident (M6 avatar notes, step 349 —
+     * docs/M6-AVATAR-NOTES.md): a reliable GenericMessage
+     * "avatarnotesrequest" carrying the avatar id as its
+     * one parameter — the base's avatarNotesRequest
+     * shape over the vendored genericMessage builder
+     * (its str1 parameter carries the trailing NUL the
+     * base appends by hand). The reply arrives as
+     * `Incoming.AvatarNotesReply` on the [onAvatarNotes]
+     * listener — the caller owns the cache (the activity
+     * marks the id loading before this returns, and
+     * failed when it returns false, so a failed send
+     * never reads as notes still coming). Returns false
+     * — and sends nothing — when not CONNECTED or with
+     * no circuit.
+     */
+    fun requestAvatarNotes(avatarId: UUID): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(
+            Messages.genericMessage(
+                agentId(), sessionId(), "avatarnotesrequest",
+                listOf(avatarId.toString()),
+            ),
+        )
+        return true
+    }
+
+    /**
+     * Store our private notes about one resident (M6
+     * avatar notes, step 349 — docs/M6-AVATAR-NOTES.md):
+     * a reliable AvatarNotesUpdate (Low 177) carrying
+     * the target id and the notes text, trimmed to the
+     * builder's Variable 2 cap. The dataserver sends no
+     * reply to an update; the caller echoes the text
+     * into its cache only after this returns true (the
+     * base's stored-copy rule), so a failed send never
+     * reads as saved. A blank text is a real edit — it
+     * clears the notes. Returns false — and sends
+     * nothing — when not CONNECTED or with no circuit.
+     */
+    fun updateAvatarNotes(avatarId: UUID, notes: String): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(
+            Messages.avatarNotesUpdate(
+                agentId(), sessionId(), avatarId,
+                notes.take(AVATAR_NOTES_MAX_LENGTH),
             ),
         )
         return true

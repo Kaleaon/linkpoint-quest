@@ -417,6 +417,17 @@ enum class LoginFormField {
      */
     FIRST_LIFE_ABOUT,
     /**
+     * The private-notes draft (step 349) — the VR
+     * keyboard's field when it types our notes about a
+     * resident, from the profile's NOTES tab. Same
+     * discipline as CHAT: no form rect, opened from the
+     * profile view, never from a form tap. A separate
+     * field from PROFILE_ABOUT so the notes never share
+     * state — notes typed after an about start prefilled
+     * with the current notes, not the about.
+     */
+    PROFILE_NOTES,
+    /**
      * The contents-filter draft (M6 step 205) — the VR
      * keyboard's field when it types the name/type
      * query narrowing one object's contents list. Same
@@ -1272,6 +1283,7 @@ object LoginFormLayout {
         LoginFormField.PROFILE_ABOUT -> "ABOUT"
         LoginFormField.PROFILE_URL -> "URL"
         LoginFormField.FIRST_LIFE_ABOUT -> "1ST LIFE"
+        LoginFormField.PROFILE_NOTES -> "NOTES"
         LoginFormField.TASK_CONTENTS_FILTER -> "FILTER"
         LoginFormField.INVENTORY_FILTER -> "FILTER"
         LoginFormField.MUTE_LIST_FILTER -> "FILTER"
@@ -1362,6 +1374,7 @@ object LoginFormLayout {
                 it != LoginFormField.PROFILE_ABOUT &&
                 it != LoginFormField.PROFILE_URL &&
                 it != LoginFormField.FIRST_LIFE_ABOUT &&
+                it != LoginFormField.PROFILE_NOTES &&
                 it != LoginFormField.TASK_CONTENTS_FILTER &&
                 it != LoginFormField.INVENTORY_FILTER &&
                 it != LoginFormField.MUTE_LIST_FILTER &&
@@ -1584,6 +1597,10 @@ object LoginFormLayout {
         // discipline as CHAT (the keyboard opens on it from
         // the profile view's first-life tab, M6 step 98).
         LoginFormField.FIRST_LIFE_ABOUT -> PanelRect(0f, 0f, 0f, 0f)
+        // PROFILE NOTES has no form rect either — same
+        // discipline as CHAT (the keyboard opens on it
+        // from the profile view's NOTES tab, step 349).
+        LoginFormField.PROFILE_NOTES -> PanelRect(0f, 0f, 0f, 0f)
         // TASK CONTENTS FILTER has no form rect either —
         // same discipline as CHAT (the keyboard opens on
         // it from the contents view, M6 step 205).

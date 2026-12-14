@@ -208,9 +208,27 @@ data class ProfilePanelState(
     val aboutFilterQuery: String = "",
     /** The about page standing (step 245) — clamped in the renderer and written back by the activity. */
     val aboutPage: Int = 0,
+    /**
+     * The NOTES tab (step 349 — docs/M6-AVATAR-NOTES.md):
+     * while it shows, the ABOUT block carries the
+     * wearer's private notes about this resident
+     * instead of their about text, labelled "MY
+     * NOTES:", wrapped / paged / filtered the same way.
+     * [notesText] is the cached notes, or null while the
+     * grid never answered; [notesLoading] while an ask
+     * is in flight, [notesFailed] when the last ask
+     * failed — cached notes win over both, the profile
+     * refresh rule. [editNotesArmed] while the notes
+     * arm is latched, so EDIT NOTES reads lit.
+     */
+    val showNotes: Boolean = false,
+    val notesText: String? = null,
+    val notesLoading: Boolean = false,
+    val notesFailed: Boolean = false,
+    val editNotesArmed: Boolean = false,
 )
 
-/** One hit of the profile view — BACK, OFFER TELEPORT, MUTE, PAY, ADD FRIEND, EDIT ABOUT, EDIT URL, EDIT 1ST LIFE, RETRY, REFRESH, 1ST LIFE, PUBLISH, MATURE, PARTNER, FILTER, PREV, or NEXT. */
+/** One hit of the profile view — BACK, OFFER TELEPORT, MUTE, PAY, ADD FRIEND, EDIT ABOUT, EDIT URL, EDIT 1ST LIFE, RETRY, REFRESH, 1ST LIFE, PUBLISH, MATURE, PARTNER, FILTER, PREV, NEXT, NOTES, or EDIT NOTES. */
 sealed interface ProfilePanelHit {
     /** BACK — returns to the IM thread. */
     object Back : ProfilePanelHit
@@ -402,6 +420,27 @@ sealed interface ProfilePanelHit {
     object Filter : ProfilePanelHit
 
     /** PREV — one about page back (a no-op on the first page, step 245). */
+    /**
+     * NOTES — the private-notes tab toggle (step 349):
+     * flips the ABOUT block between the resident's
+     * about and the wearer's notes about them, asking
+     * the grid for the notes on the way in. The button
+     * draws only while a peer's record stands
+     * ([profileNotesVisible]) — our own profile never
+     * offers notes about ourselves.
+     */
+    object Notes : ProfilePanelHit
+    /**
+     * EDIT NOTES — rewrites our private notes about
+     * this resident (step 349): the own-about arm's
+     * shape on the notes — first tap opens the VR
+     * keyboard prefilled, DONE leaves the draft
+     * standing, second tap sends AvatarNotesUpdate.
+     * The button draws only while the NOTES tab shows
+     * ([profileEditNotesVisible]), halving the band
+     * with REFRESH.
+     */
+    object EditNotes : ProfilePanelHit
     object Prev : ProfilePanelHit
 
     /** NEXT — one about page forward (a no-op on the last page, step 245). */
@@ -631,6 +670,18 @@ object ProfilePanelLayout {
      * ([profileFirstLifeVisible]).
      */
     val firstLifeButton = PanelRect(0.0469f, 0.0313f, 0.1875f, 0.0625f)
+    /**
+     * NOTES — the private-notes tab toggle (step 349):
+     * the title row's right button, 212x32 px at the
+     * default panel size (x 600..812, y 16..48) — right
+     * of the centred "PROFILE" title (x 428..596) and
+     * 12 px clear of the picture box (x 824), so it
+     * covers nothing the view already draws. Lit while
+     * the NOTES tab shows, plain teal otherwise. It
+     * draws only while a peer's record stands
+     * ([profileNotesVisible]).
+     */
+    val notesButton = PanelRect(0.5859f, 0.0313f, 0.2070f, 0.0625f)
     /**
      * FILTER / PREV / NEXT — the about paging band
      * (step 245 — docs/M6-PROFILE-ABOUT-FILTER.md):
@@ -870,10 +921,16 @@ object ProfilePanelLayout {
      * The defaults (false) are the loaded states the older
      * checks pin. A non-finite UV is no hit, never a crash.
      */
-    fun hitAt(u: Float, v: Float, retryVisible: Boolean = false, refreshVisible: Boolean = false, firstLifeVisible: Boolean = false, editFirstLifeVisible: Boolean = false, publishTogglesVisible: Boolean = false, editFirstLifePictureVisible: Boolean = false, editProfilePictureVisible: Boolean = false, ownRefreshVisible: Boolean = false, showFirstLife: Boolean = false, partnerJumpable: Boolean = false, aboutFilterVisible: Boolean = false): ProfilePanelHit? {
+    fun hitAt(u: Float, v: Float, retryVisible: Boolean = false, refreshVisible: Boolean = false, firstLifeVisible: Boolean = false, editFirstLifeVisible: Boolean = false, publishTogglesVisible: Boolean = false, editFirstLifePictureVisible: Boolean = false, editProfilePictureVisible: Boolean = false, ownRefreshVisible: Boolean = false, showFirstLife: Boolean = false, partnerJumpable: Boolean = false, aboutFilterVisible: Boolean = false, notesVisible: Boolean = false, editNotesVisible: Boolean = false): ProfilePanelHit? {
         if (!u.isFinite() || !v.isFinite()) return null
         if (ImPanelLayout.backButton.contains(u, v)) return ProfilePanelHit.Back
         if (firstLifeVisible && firstLifeButton.contains(u, v)) return ProfilePanelHit.FirstLife
+        // NOTES (step 349): the title row's right button,
+        // live exactly while a peer's record stands — the
+        // rect touches no other hit (the title ends left
+        // of it, the picture box starts 12 px right), so
+        // the order is only a guard.
+        if (notesVisible && notesButton.contains(u, v)) return ProfilePanelHit.Notes
         // FILTER / PREV / NEXT (step 245): the label
         // band's buttons, live exactly while a record
         // stands — the rects touch no other hit (the
@@ -899,6 +956,14 @@ object ProfilePanelLayout {
         // wins its own area on our own profile too.
         if (partnerJumpable && partnerRow.contains(u, v) && !pictureBox.contains(u, v)) return ProfilePanelHit.Partner
         if (retryVisible && retryButton.contains(u, v)) return ProfilePanelHit.Retry
+        // EDIT NOTES + REFRESH (step 349): while the NOTES
+        // tab shows, the band halves — EDIT NOTES the left
+        // half, REFRESH the right — checked before the
+        // full-width REFRESH they overlap, so a tap in the
+        // band edits or refreshes instead of reaching the
+        // full-width button that is not drawn.
+        if (editNotesVisible && editAboutButton.contains(u, v)) return ProfilePanelHit.EditNotes
+        if (editNotesVisible && editUrlButton.contains(u, v)) return ProfilePanelHit.Refresh
         if (refreshVisible && retryButton.contains(u, v)) return ProfilePanelHit.Refresh
         if (editFirstLifeVisible && editAboutButton.contains(u, v)) return ProfilePanelHit.EditFirstLifeAbout
         if (editFirstLifeVisible && editUrlButton.contains(u, v)) return ProfilePanelHit.Refresh
@@ -993,6 +1058,30 @@ fun renderProfilePanelPixels(
         }
         val firstLifeY = ty + (th - 7 * valueScale) / 2
         drawTextCentred(pixels, width, height, "1ST LIFE", valueScale, tx + tw / 2, firstLifeY, BUTTON_TEXT)
+    }
+
+    // NOTES (step 349): the private-notes tab toggle,
+    // title row right — drawn only while a peer's record
+    // stands, so our own profile and a loading profile
+    // never offer it. Lit while the NOTES tab shows,
+    // plain teal otherwise; "NOTES" is 5 chars and the
+    // rect is 212 px at the default panel size, so it
+    // fits at value type.
+    if (profileNotesVisible(state.entry, state.isOwn)) {
+        val (tx, ty, tw, th) = intArrayOf(
+            (ProfilePanelLayout.notesButton.x * width).toInt(),
+            (ProfilePanelLayout.notesButton.y * height).toInt(),
+            (ProfilePanelLayout.notesButton.w * width).toInt(),
+            (ProfilePanelLayout.notesButton.h * height).toInt(),
+        )
+        val notesHovered = state.hover?.let { ProfilePanelLayout.notesButton.contains(it.u, it.v) } ?: false
+        val notesFill = if (state.showNotes) BUTTON_FILL_HOVER else BUTTON_FILL
+        fillRect(pixels, width, height, tx, ty, tw, th, if (notesHovered) BUTTON_FILL_HOVER else notesFill)
+        if (notesHovered) {
+            drawRectOutline(pixels, width, height, tx, ty, tw, th, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val notesY = ty + (th - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, "NOTES", valueScale, tx + tw / 2, notesY, BUTTON_TEXT)
     }
 
     // The rows' area — the log's area, so the loading / failed
@@ -1133,13 +1222,25 @@ fun renderProfilePanelPixels(
             // the page "(p/n)" while the text pages, fitted (step 335)
             // to the label space left of FILTER so counts
             // never run under the button.
-            val aboutText = if (state.showFirstLife) entry.flAboutText else entry.aboutText
+            // Step 349 — the NOTES tab swaps the block's
+            // text for the wearer's private notes (or its
+            // loading / failed narration while nothing is
+            // cached); the wrap, paging and filter below
+            // are the about's, unchanged.
+            val aboutText = when {
+                state.showNotes -> avatarNotesBlockText(
+                    state.notesText, state.notesLoading, state.notesFailed,
+                )
+                state.showFirstLife -> entry.flAboutText
+                else -> entry.aboutText
+            }
             val aboutWrapped = profileAboutLines(aboutText, maxChars)
             val aboutMatched = profileAboutFilter(aboutWrapped, state.aboutFilterQuery)
             val aboutPages = profileAboutPageCount(aboutMatched)
             val aboutLabel = profileAboutLabel(
                 state.showFirstLife, state.aboutFilterQuery,
                 aboutMatched.size, aboutWrapped.size, state.aboutPage, aboutPages,
+                showNotes = state.showNotes,
             )
             // The label fits whole (step 335): the space
             // left of FILTER holds only 29 chars at line
@@ -1539,6 +1640,49 @@ fun renderProfilePanelPixels(
         }
         val retryY = ry + (rh - 7 * valueScale) / 2
         drawTextCentred(pixels, width, height, "RETRY", valueScale, rx + rw / 2, retryY, BUTTON_TEXT)
+    } else if (profileEditNotesVisible(state.entry, state.isOwn, state.showNotes)) {
+        // EDIT NOTES + REFRESH (step 349): the two halves
+        // of the free band while the NOTES tab shows —
+        // EDIT NOTES the left half, REFRESH the right,
+        // the first-life band's shape. The edit lit while
+        // its arm is latched, REFRESH dimmed while a
+        // profile or notes request is in flight. On the
+        // profile tab the band keeps REFRESH full width
+        // below. "EDIT NOTES" is 10 chars, so it fits its
+        // half at value type, and "REFRESH" 7.
+        val (ex, ey, ew, eh) = intArrayOf(
+            (ProfilePanelLayout.editAboutButton.x * width).toInt(),
+            (ProfilePanelLayout.editAboutButton.y * height).toInt(),
+            (ProfilePanelLayout.editAboutButton.w * width).toInt(),
+            (ProfilePanelLayout.editAboutButton.h * height).toInt(),
+        )
+        val editNotesHovered = state.hover?.let { ProfilePanelLayout.editAboutButton.contains(it.u, it.v) } ?: false
+        val editNotesFill = if (state.editNotesArmed) BUTTON_FILL_HOVER else BUTTON_FILL
+        fillRect(pixels, width, height, ex, ey, ew, eh, if (editNotesHovered) BUTTON_FILL_HOVER else editNotesFill)
+        if (editNotesHovered) {
+            drawRectOutline(pixels, width, height, ex, ey, ew, eh, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val editNotesY = ey + (eh - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, "EDIT NOTES", valueScale, ex + ew / 2, editNotesY, BUTTON_TEXT)
+        val (rx, ry, rw, rh) = intArrayOf(
+            (ProfilePanelLayout.editUrlButton.x * width).toInt(),
+            (ProfilePanelLayout.editUrlButton.y * height).toInt(),
+            (ProfilePanelLayout.editUrlButton.w * width).toInt(),
+            (ProfilePanelLayout.editUrlButton.h * height).toInt(),
+        )
+        val notesRefreshBusy = state.loading || state.notesLoading
+        val refreshHovered = state.hover?.let { ProfilePanelLayout.editUrlButton.contains(it.u, it.v) } ?: false
+        val refreshFill = when {
+            notesRefreshBusy -> BUTTON_FILL_BUSY
+            refreshHovered -> BUTTON_FILL_HOVER
+            else -> BUTTON_FILL
+        }
+        fillRect(pixels, width, height, rx, ry, rw, rh, refreshFill)
+        if (refreshHovered && !notesRefreshBusy) {
+            drawRectOutline(pixels, width, height, rx, ry, rw, rh, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val refreshY = ry + (rh - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, "REFRESH", valueScale, rx + rw / 2, refreshY, BUTTON_TEXT)
     } else if (profileRefreshVisible(state.entry, state.isOwn)) {
         // REFRESH (M6 step 94): full width in the free band
         // between BACK and the status line, the inspector's

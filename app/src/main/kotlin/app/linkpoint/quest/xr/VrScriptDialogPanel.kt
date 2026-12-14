@@ -441,7 +441,6 @@ fun renderScriptDialogPanelPixels(
     require(width > 0) { "panel pixel width must be positive, was $width" }
     require(height > 0) { "panel pixel height must be positive, was $height" }
     val pixels = ByteArray(width * height * 4)
-    val titleScale = pxScale(4, height)
     val lineScale = pxScale(2, height)
     val valueScale = pxScale(3, height)
     val statusScale = pxScale(2, height)
@@ -465,8 +464,19 @@ fun renderScriptDialogPanelPixels(
         )
         else -> dialogMessageTitle(state.messagePage, titlePages)
     }
+    // The title fits whole (step 337): the match
+    // counts and page on its tail are unbounded (a
+    // long grid message wraps to as many lines as
+    // it likes), so the bare title ran off both
+    // panel edges at fixed title type. It steps
+    // down via panelTitleScale, clipping only at
+    // the scale-1 floor; a short title draws
+    // exactly as before.
+    val fittedTitleScale = panelTitleScale(title, width, height)
     drawTextCentred(
-        pixels, width, height, title, titleScale,
+        pixels, width, height,
+        title.take(panelTitleMaxChars(width, fittedTitleScale)),
+        fittedTitleScale,
         width / 2, (0.039f * height).toInt(), TITLE_TEXT,
     )
 

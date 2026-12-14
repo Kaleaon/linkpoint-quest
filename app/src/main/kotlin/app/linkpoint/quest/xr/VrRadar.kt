@@ -718,7 +718,6 @@ fun renderRadarPanelPixels(
     require(width > 0) { "panel pixel width must be positive, was $width" }
     require(height > 0) { "panel pixel height must be positive, was $height" }
     val pixels = ByteArray(width * height * 4)
-    val titleScale = pxScale(4, height)
     val lineScale = pxScale(2, height)
     val valueScale = pxScale(3, height)
     val statusScale = pxScale(2, height)
@@ -726,11 +725,26 @@ fun renderRadarPanelPixels(
     // The shared background: gradient + accent border.
     drawPanelBackground(pixels, width, height)
 
-    // Title, centred.
+    // Title, centred. The title fits whole (step
+    // 337): the match counts and page on its tail
+    // are unbounded, so a large enough resident
+    // list ran the bare title off both panel edges
+    // at fixed title type. It steps down via
+    // panelTitleScale, clipping only at the
+    // scale-1 floor; a short title draws exactly
+    // as before.
+    val radarTitleText = radarTitle(
+        state.page, state.pageCount, state.filterQuery,
+        state.matchedCount, state.listedCount,
+    )
+    val fittedRadarTitleScale =
+        panelTitleScale(radarTitleText, width, height)
     drawTextCentred(
         pixels, width, height,
-        radarTitle(state.page, state.pageCount, state.filterQuery, state.matchedCount, state.listedCount),
-        titleScale,
+        radarTitleText.take(
+            panelTitleMaxChars(width, fittedRadarTitleScale),
+        ),
+        fittedRadarTitleScale,
         width / 2, (0.039f * height).toInt(), TITLE_TEXT,
     )
 

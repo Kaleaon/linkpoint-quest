@@ -215,4 +215,5 @@ internal fun rowFitSectionChecks() {
     lastStatusFitChecks()
     countLabelFitChecks()
     listTitleFitChecks()
+    detailTitleFitChecks()
 }

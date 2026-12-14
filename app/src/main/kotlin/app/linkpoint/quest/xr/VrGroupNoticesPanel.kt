@@ -518,7 +518,6 @@ fun renderGroupNoticesPanelPixels(
     require(width > 0) { "panel pixel width must be positive, was $width" }
     require(height > 0) { "panel pixel height must be positive, was $height" }
     val pixels = ByteArray(width * height * 4)
-    val titleScale = pxScale(4, height)
     val lineScale = pxScale(2, height)
     val valueScale = pxScale(3, height)
     val statusScale = pxScale(2, height)
@@ -549,8 +548,23 @@ fun renderGroupNoticesPanelPixels(
             )
             else -> noticeBodyTitle(state.bodyPage, detailPages)
         }
+        // The detail title fits whole (step 337):
+        // the body match counts and page on its tail
+        // are unbounded (a long notice body wraps to
+        // as many lines as it likes), so the bare
+        // title ran off both panel edges at fixed
+        // title type. It steps down via
+        // panelTitleScale, clipping only at the
+        // scale-1 floor; a short title draws exactly
+        // as before.
+        val fittedDetailTitleScale =
+            panelTitleScale(detailTitle, width, height)
         drawTextCentred(
-            pixels, width, height, detailTitle, titleScale,
+            pixels, width, height,
+            detailTitle.take(
+                panelTitleMaxChars(width, fittedDetailTitleScale),
+            ),
+            fittedDetailTitleScale,
             width / 2, (0.039f * height).toInt(), TITLE_TEXT,
         )
         // FILTER — top-left, lit while a body query

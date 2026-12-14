@@ -1037,8 +1037,7 @@ fun renderProfilePanelPixels(
             // span, vertically centred in the pitch; a
             // line of 64 or fewer draws exactly as before,
             // and a longer line clips only at the scale-1
-            // floor (128 held). BORN is a short grid date
-            // and keeps line type.
+            // floor (128 held).
             val fieldWidthPx = fieldMaxChars * 6 * lineScale
             val nameScale = centredTextScale(nameLine, fieldWidthPx, height, 2)
             val nameY = (ProfilePanelLayout.nameRow.y * height).toInt() +
@@ -1048,11 +1047,26 @@ fun renderProfilePanelPixels(
                 nameLine.take(centredTitleMaxChars(fieldWidthPx, nameScale)),
                 nameScale, lx, nameY, VALUE_TEXT,
             )
+            // BORN fits whole (step 337): the born-on
+            // string is grid-supplied and uncapped on
+            // the wire like NAME / PARTNER, so a long
+            // one clipped its tail at fixed line type
+            // on the very profile opened to read it.
+            // It steps down via centredTextScale over
+            // the same field span, vertically centred
+            // in the pitch; a line inside the row
+            // draws exactly as before, and a longer
+            // one clips only at the scale-1 floor.
+            val bornScale =
+                centredTextScale(bornLine, fieldWidthPx, height, 2)
             val bornY = (ProfilePanelLayout.bornRow.y * height).toInt() +
-                (linePitch - 7 * lineScale) / 2
+                (linePitch - 7 * bornScale) / 2
             drawText(
-                pixels, width, height, bornLine.take(fieldMaxChars),
-                lineScale, lx, bornY, VALUE_TEXT,
+                pixels, width, height,
+                bornLine.take(
+                    centredTitleMaxChars(fieldWidthPx, bornScale),
+                ),
+                bornScale, lx, bornY, VALUE_TEXT,
             )
             // PARTNER — one line in the layout's row. A
             // partner reads "-" when the grid named none (the

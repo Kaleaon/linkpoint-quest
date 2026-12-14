@@ -1,6 +1,6 @@
 # M6 step 333 — radar names stand whole
 
-Landed Dec 13, 2026. Remote: pending.
+Landed Dec 13, 2026. Remote: af30a23a.
 
 ## Why this step
 

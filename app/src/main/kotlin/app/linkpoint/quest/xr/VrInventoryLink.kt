@@ -72,6 +72,18 @@ import java.util.UUID
  *   value: the loop thread holds it in one var, so one
  *   write swaps the whole arm — no torn reads.
  *
+ * M6 parity, step 350 — the link destination picker's
+ * FILTER band (docs/M6-INVENTORY.md): step 348 left the
+ * picker paging nine rows a page with no filter, the
+ * last shared-renderer picker without one. The filter
+ * below mirrors the copy picker's (step 227) exactly,
+ * adapted to this picker's listed rows: an item target
+ * lists every folder (its own included) and a folder
+ * target lists every folder minus itself and its known
+ * descendants, keeping its parent — the filter narrows
+ * whichever list stands and never resurrects an
+ * excluded destination.
+ *
  * Everything here is UNVERIFIED-ON-DEVICE until a real
  * Quest runs it.
  */
@@ -237,3 +249,159 @@ fun validateItemLink(item: InventoryItem): String? =
     } else {
         null
     }
+
+/** The longest link-folder-filter query the keyboard takes (step 350 — docs/M6-INVENTORY.md): the longest entry name, the copy-folder filter's cap. */
+const val LINK_FOLDER_FILTER_MAX_LENGTH: Int = 63
+
+/**
+ * The destination rows narrowed to [query] (step
+ * 350): the picker already pages nine rows a page
+ * (step 348) but had no filter, so finding one
+ * folder among many meant paging through all of
+ * it. A blank query is the identity — the whole
+ * listed list, the sorted order untouched,
+ * whichever target listed it ([linkItemTargets]
+ * excludes nothing, [linkFolderTargets] excludes
+ * the folder itself and its known descendants
+ * and keeps its parent — filtering never brings
+ * an excluded destination back). Otherwise the
+ * query is trimmed and matched case-insensitively
+ * as a substring of exactly what the row
+ * displays: the label — the name, with the parent
+ * riding a shared name ("NAME — in PARENT", so
+ * "in parent" narrows too) and the root reading
+ * "INVENTORY". The folder id is never a
+ * haystack. Order preserved. Purely local: no
+ * wire, no re-fetch.
+ */
+fun linkFolderFilter(
+    rows: List<MoveFolderRow>,
+    query: String,
+): List<MoveFolderRow> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return rows
+    return rows.filter { row -> row.label.contains(needle, ignoreCase = true) }
+}
+
+/** What a tap on the FILTER button means (step 350). */
+sealed interface LinkFolderFilterTap {
+    /** No query stands — open the keyboard for one. */
+    object OpenKeyboard : LinkFolderFilterTap
+    /** A query stands — the tap clears it, the arms' toggle shape: a lit FILTER tapped again stands down. */
+    object Clear : LinkFolderFilterTap
+}
+
+/**
+ * One FILTER tap, gated (step 350): with no query
+ * standing the keyboard opens (draft blank); with
+ * one standing the tap clears it and the whole
+ * listed list returns — the arms' toggle, so
+ * clearing never means backspacing a query away.
+ * DONE on the keyboard with a blank draft clears
+ * the same way ([linkFolderFilterApply]).
+ */
+fun linkFolderFilterTap(query: String): LinkFolderFilterTap =
+    if (query.isBlank()) LinkFolderFilterTap.OpenKeyboard
+    else LinkFolderFilterTap.Clear
+
+/**
+ * The query a keyboard DONE applies (step 350):
+ * the draft trimmed, capped at
+ * [LINK_FOLDER_FILTER_MAX_LENGTH] — a blank
+ * draft applies blank, which is the clear.
+ */
+fun linkFolderFilterApply(draft: String): String =
+    draft.trim().take(LINK_FOLDER_FILTER_MAX_LENGTH)
+
+/**
+ * The status line when a filter applies (step
+ * 350) — the query and the match count against
+ * the whole listed list; a blank query (the
+ * clear) reads empty.
+ */
+fun linkFolderFilterStatus(query: String, matched: Int, total: Int): String =
+    if (query.isBlank()) "" else "FILTER \"$query\": $matched OF $total"
+
+/**
+ * The link picker's title: [base] ("LINK TO"),
+ * with its page when there is more than one —
+ * the step-348 shape. Filtered (step 350), the
+ * count is matches against the listed list —
+ * "(3/40)", even at zero matches — before the
+ * page, so a filtered list never reads as the
+ * whole picker. The counts' longest realistic
+ * form, "(255/255) (29/29)", is 18 chars after
+ * "LINK TO", inside the title's 42-character
+ * clip at 1024 wide. The renderer calls the
+ * shared [moveFolderTitle] with a blank query
+ * for every mode but the filtered pickers, so
+ * their titles stay exact.
+ */
+fun linkFolderTitle(
+    base: String,
+    page: Int,
+    pageCount: Int,
+    filterQuery: String = "",
+    matchedCount: Int = 0,
+    listedCount: Int = 0,
+): String = moveFolderTitle(base, page, pageCount, filterQuery, matchedCount, listedCount)
+
+/** One hit of the link-folder picker with its filter — a folder row (by visible index), FILTER, or a footer button (step 350). */
+sealed interface LinkFolderFilterHit {
+    /** A tap on the [index]-th visible folder row — creates the link there. */
+    data class FolderRow(val index: Int) : LinkFolderFilterHit
+    /** PREV — one page back (a no-op on the first page). */
+    object Prev : LinkFolderFilterHit
+    /** NEXT — one page forward (a no-op on the last page). */
+    object Next : LinkFolderFilterHit
+    /** BACK — closes the picker back to the inventory view. */
+    object Back : LinkFolderFilterHit
+    /** FILTER — opens the keyboard for a query, or clears the standing one (M6, step 350). */
+    object Filter : LinkFolderFilterHit
+}
+
+/**
+ * The link picker's own hit test (step 350) —
+ * the shared-renderer trap avoided by
+ * construction: the rows and footer are shared
+ * with the move, copy, task move/copy,
+ * notice-attachment and picture pickers, but
+ * FILTER is the link picker's own here, so
+ * [MoveFolderPanelLayout.hitAt] and
+ * [MoveFolderHit] stay untouched and every
+ * other picker keeps its exact hits (the free
+ * band stays no-hit for them). Here the FILTER
+ * rect is checked first and every other hit
+ * maps from the shared test, so the lists still
+ * can never drift.
+ */
+object LinkFolderFilterPanelLayout {
+    /**
+     * FILTER — full width in the free band between
+     * the rows and the footer (M6, step 350): the
+     * rows end at y 0.586 and the footer sits at
+     * y 0.7656, so the band at y 0.6641..0.75 sits
+     * in the gap with room either side, wholly
+     * free on this picker before this step.
+     */
+    val filterButton = PanelRect(0.0469f, 0.6641f, 0.9062f, 0.0859f)
+
+    /**
+     * The picker hit at a click's UV, or null when
+     * the click lands on no hit (title, gaps,
+     * status line). A non-finite UV is no hit,
+     * never a crash — the shared test's rule,
+     * kept here before the FILTER check.
+     */
+    fun hitAt(u: Float, v: Float): LinkFolderFilterHit? {
+        if (!u.isFinite() || !v.isFinite()) return null
+        if (filterButton.contains(u, v)) return LinkFolderFilterHit.Filter
+        return when (val hit = MoveFolderPanelLayout.hitAt(u, v)) {
+            null -> null
+            MoveFolderHit.Back -> LinkFolderFilterHit.Back
+            MoveFolderHit.Prev -> LinkFolderFilterHit.Prev
+            MoveFolderHit.Next -> LinkFolderFilterHit.Next
+            is MoveFolderHit.FolderRow -> LinkFolderFilterHit.FolderRow(hit.index)
+        }
+    }
+}

@@ -873,6 +873,14 @@ import app.linkpoint.quest.xr.LinkPendingKind
 import app.linkpoint.quest.xr.MovePendingKind
 import app.linkpoint.quest.xr.linkFolderTargets
 import app.linkpoint.quest.xr.linkItemTargets
+import app.linkpoint.quest.xr.LINK_FOLDER_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.LinkFolderFilterHit
+import app.linkpoint.quest.xr.LinkFolderFilterPanelLayout
+import app.linkpoint.quest.xr.LinkFolderFilterTap
+import app.linkpoint.quest.xr.linkFolderFilter
+import app.linkpoint.quest.xr.linkFolderFilterApply
+import app.linkpoint.quest.xr.linkFolderFilterStatus
+import app.linkpoint.quest.xr.linkFolderFilterTap
 import app.linkpoint.quest.xr.moveFolderTargets
 import app.linkpoint.quest.xr.validateFolderLink
 import app.linkpoint.quest.xr.validateFolderMove
@@ -888,8 +896,6 @@ import app.linkpoint.quest.xr.NEW_FOLDER_NAME_MAX_LENGTH
 import app.linkpoint.quest.xr.validateNewFolderName
 import app.linkpoint.core.model.InventoryFolder
 import app.linkpoint.core.model.PaymentValidationResult
-import app.linkpoint.quest.xr.MoveFolderHit
-import app.linkpoint.quest.xr.MoveFolderPanelLayout
 import app.linkpoint.quest.xr.MoveFolderPanelState
 import app.linkpoint.quest.xr.moveFolderPageCount
 import app.linkpoint.quest.xr.moveFolderPageRows
@@ -5629,6 +5635,25 @@ class QuestVrActivity : Activity() {
     private var linkFolderStatusError: Boolean = false
 
     /**
+     * The link-folder filter query standing
+     * (step 350) — blank is no filter. Cleared on
+     * picker open / BACK out of the picker / the
+     * link / panel close / fresh login (both
+     * blocks) / every inventory path that closes
+     * the picker, all through
+     * [clearLinkFolderFilter]; STANDS across a
+     * refused link (the picker has no sub-visit —
+     * a row tap links and closes, a send with
+     * nowhere to go leaves it open on the narrowed
+     * list), page clamped. Draft + cursor on
+     * LINK_FOLDER_FILTER. [linkFolderPage] pages
+     * the matches.
+     */
+    private var linkFolderFilterQuery: String = ""
+    private var linkFolderFilterDraft: String = ""
+    private var linkFolderFilterCursor: Int = 0
+
+    /**
      * The last link-folder pixels rendered for the panel +
      * the state they were rendered from (M6 step 348) —
      * loop-thread only, the link-folder half of the
@@ -8196,6 +8221,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.GIVE_RECIPIENT_FILTER -> giveRecipientFilterDraft
                     LoginFormField.MOVE_FOLDER_FILTER -> moveFolderFilterDraft
                     LoginFormField.COPY_FOLDER_FILTER -> copyFolderFilterDraft
+                    LoginFormField.LINK_FOLDER_FILTER -> linkFolderFilterDraft
                     LoginFormField.TASK_DESTINATION_FILTER -> taskDestinationFilterDraft
                     LoginFormField.NOTICE_ATTACH_FILTER -> noticeAttachFilterDraft
                     LoginFormField.PROFILE_PICTURE_FILTER -> profilePictureFilterDraft
@@ -8293,6 +8319,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.GIVE_RECIPIENT_FILTER -> giveRecipientFilterCursor
                     LoginFormField.MOVE_FOLDER_FILTER -> moveFolderFilterCursor
                     LoginFormField.COPY_FOLDER_FILTER -> copyFolderFilterCursor
+                    LoginFormField.LINK_FOLDER_FILTER -> linkFolderFilterCursor
                     LoginFormField.TASK_DESTINATION_FILTER -> taskDestinationFilterCursor
                     LoginFormField.NOTICE_ATTACH_FILTER -> noticeAttachFilterCursor
                     LoginFormField.PROFILE_PICTURE_FILTER -> profilePictureFilterCursor
@@ -10591,17 +10618,31 @@ class QuestVrActivity : Activity() {
             // picked row still marked. The title reads "LINK
             // TO": the move picker's shape, the link verb.
             val all = linkDestinationRows()
-            val count = moveFolderPageCount(all)
+            // Filter narrows before paging (step 350),
+            // page clamped against the live list and
+            // written back. showFilter is set here and
+            // in every other picker sharing this
+            // state (link joined last). Whichever
+            // target listed the rows — an item lists
+            // every folder, a folder target excludes
+            // its subtree — filtering never brings an
+            // excluded destination back.
+            val filtered = linkFolderFilter(all, linkFolderFilterQuery)
+            val count = moveFolderPageCount(filtered)
             val page = linkFolderPage.coerceIn(0, count - 1)
             linkFolderPage = page
             val state = MoveFolderPanelState(
                 title = "LINK TO",
-                rows = moveFolderPageRows(all, page),
+                rows = moveFolderPageRows(filtered, page),
                 page = page,
                 pageCount = count,
                 hover = hover,
                 status = linkFolderStatus,
                 statusError = linkFolderStatusError,
+                showFilter = true,
+                filterQuery = linkFolderFilterQuery,
+                listedCount = all.size,
+                matchedCount = filtered.size,
             )
             val cached = lastLinkFolderPixels
             if (cached != null && lastLinkFolderState == state) return cached
@@ -12964,31 +13005,68 @@ class QuestVrActivity : Activity() {
         // (step 230) pickers keep their exact hits.
         // The link-folder picker (M6 step 348): the
         // destination folders for the picked item or
-        // folder. A folder row creates the link there;
-        // PREV / NEXT walk the pages; BACK returns to the
-        // inventory view with the pick standing, so the
-        // wearer can pick a different folder instead of
-        // starting over. The shared move-picker hit test —
-        // no FILTER band on this picker yet, so the band
-        // stays no-hit exactly as the shared test leaves it.
+        // folder — but only when the keyboard is not up
+        // from it (FILTER is the one keyboard it opens,
+        // step 350). A folder row creates the link
+        // there; PREV / NEXT walk the pages; BACK
+        // returns to the inventory view with the pick
+        // standing, so the wearer can pick a different
+        // folder instead of starting over. The hit test
+        // is the picker's own wrapper
+        // (`LinkFolderFilterPanelLayout.hitAt`, step
+        // 350): FILTER is its own rect, everything else
+        // maps from the shared test untouched, so the
+        // other pickers keep their exact hits.
         if (linkFolderOpen && keyboardField == null) {
             val pendingId = inventoryLink.pendingId
-            when (val hit = MoveFolderPanelLayout.hitAt(click.u, click.v)) {
+            when (val hit = LinkFolderFilterPanelLayout.hitAt(click.u, click.v)) {
                 null -> return
-                MoveFolderHit.Back -> {
+                LinkFolderFilterHit.Filter -> {
+                    // FILTER (step 350): keyboard for a
+                    // query, or clear the standing one.
+                    when (linkFolderFilterTap(linkFolderFilterQuery)) {
+                        LinkFolderFilterTap.OpenKeyboard -> {
+                            linkFolderFilterDraft = ""
+                            linkFolderFilterCursor = 0
+                            this.keyboardField = LoginFormField.LINK_FOLDER_FILTER
+                            keyboard.reset()
+                            linkFolderStatus = "TYPE FOLDER NAME"
+                            linkFolderStatusError = false
+                        }
+                        LinkFolderFilterTap.Clear -> {
+                            linkFolderFilterQuery = ""
+                            linkFolderPage = 0
+                            linkFolderStatus = ""
+                            linkFolderStatusError = false
+                        }
+                    }
+                }
+                LinkFolderFilterHit.Back -> {
                     linkFolderOpen = false
+                    clearLinkFolderFilter()
                     linkFolderStatus = ""
                     linkFolderStatusError = false
                 }
-                MoveFolderHit.Prev -> {
+                LinkFolderFilterHit.Prev -> {
                     linkFolderPage = (linkFolderPage - 1).coerceAtLeast(0)
                 }
-                MoveFolderHit.Next -> {
+                LinkFolderFilterHit.Next -> {
+                    // NEXT walks the FILTERED pages (step 350).
+                    val rows = linkFolderFilter(
+                        linkDestinationRows(), linkFolderFilterQuery,
+                    )
                     linkFolderPage = (linkFolderPage + 1)
-                        .coerceAtMost(moveFolderPageCount(linkDestinationRows()) - 1)
+                        .coerceAtMost(moveFolderPageCount(rows) - 1)
                 }
-                is MoveFolderHit.FolderRow -> {
-                    val rows = linkDestinationRows()
+                is LinkFolderFilterHit.FolderRow -> {
+                    // Resolve against the FILTERED page
+                    // (step 350); picking still links
+                    // into the picked folder id, and a
+                    // refused link leaves the query
+                    // standing.
+                    val rows = linkFolderFilter(
+                        linkDestinationRows(), linkFolderFilterQuery,
+                    )
                     val count = moveFolderPageCount(rows)
                     val page = linkFolderPage.coerceIn(0, count - 1)
                     val row = moveFolderPageRows(rows, page).getOrNull(hit.index) ?: return
@@ -13032,6 +13110,7 @@ class QuestVrActivity : Activity() {
                 CopyFolderFilterHit.Back -> {
                     copyFolderOpen = false
                     linkFolderOpen = false
+                    clearLinkFolderFilter()
                     clearCopyFolderFilter()
                     copyFolderStatus = ""
                     copyFolderStatusError = false
@@ -14093,6 +14172,7 @@ class QuestVrActivity : Activity() {
                     clearMoveFolderFilter()
                     copyFolderOpen = false
                     linkFolderOpen = false
+                    clearLinkFolderFilter()
                     clearCopyFolderFilter()
                     giveRecipientOpen = false
                     clearGiveRecipientFilter()
@@ -14125,6 +14205,7 @@ class QuestVrActivity : Activity() {
                     newFolderCursor = 0
                     copyFolderOpen = false
                     linkFolderOpen = false
+                    clearLinkFolderFilter()
                     clearCopyFolderFilter()
                     giveRecipientOpen = false
                     clearGiveRecipientFilter()
@@ -14222,6 +14303,7 @@ class QuestVrActivity : Activity() {
                     clearMoveFolderFilter()
                     copyFolderOpen = false
                     linkFolderOpen = false
+                    clearLinkFolderFilter()
                     clearCopyFolderFilter()
                     inventoryStatus =
                         if (inventoryGive.armed) "GIVE ARMED — TAP AN ITEM" else ""
@@ -14277,6 +14359,7 @@ class QuestVrActivity : Activity() {
                         clearMoveFolderFilter()
                         copyFolderOpen = false
                         linkFolderOpen = false
+                        clearLinkFolderFilter()
                         clearCopyFolderFilter()
                         giveRecipientOpen = false
                         clearGiveRecipientFilter()
@@ -14322,6 +14405,7 @@ class QuestVrActivity : Activity() {
                             clearMoveFolderFilter()
                             copyFolderOpen = false
                             linkFolderOpen = false
+                            clearLinkFolderFilter()
                             clearCopyFolderFilter()
                             giveRecipientOpen = false
                             clearGiveRecipientFilter()
@@ -14425,6 +14509,7 @@ class QuestVrActivity : Activity() {
                         clearMoveFolderFilter()
                         copyFolderOpen = false
                         linkFolderOpen = false
+                        clearLinkFolderFilter()
                         clearCopyFolderFilter()
                         giveRecipientOpen = false
                         clearGiveRecipientFilter()
@@ -14577,6 +14662,8 @@ class QuestVrActivity : Activity() {
                                                 is InventoryLinkTap.Picked -> {
                                                     linkFolderOpen = true
                                                     linkFolderPage = 0
+                                                    // Fresh visit: whole list, first page (step 350).
+                                                    clearLinkFolderFilter()
                                                     linkFolderStatus = "PICK THE DESTINATION FOLDER"
                                                     linkFolderStatusError = false
                                                     return
@@ -14670,6 +14757,8 @@ class QuestVrActivity : Activity() {
                                             is InventoryLinkTap.Picked -> {
                                                 linkFolderOpen = true
                                                 linkFolderPage = 0
+                                                // Fresh visit: whole list, first page (step 350).
+                                                clearLinkFolderFilter()
                                                 linkFolderStatus = "PICK THE DESTINATION FOLDER"
                                                 linkFolderStatusError = false
                                                 return
@@ -20959,6 +21048,21 @@ class QuestVrActivity : Activity() {
                         )
                         copyFolderStatusError = false
                     }
+                    if (keyboardField == LoginFormField.LINK_FOLDER_FILTER) {
+                        // DONE applies query (step 350): trimmed,
+                        // blank clears, page 0, status counts
+                        // against the standing pick's list.
+                        linkFolderFilterQuery =
+                            linkFolderFilterApply(linkFolderFilterDraft)
+                        linkFolderPage = 0
+                        val all = linkDestinationRows()
+                        linkFolderStatus = linkFolderFilterStatus(
+                            linkFolderFilterQuery,
+                            linkFolderFilter(all, linkFolderFilterQuery).size,
+                            all.size,
+                        )
+                        linkFolderStatusError = false
+                    }
                     if (keyboardField == LoginFormField.TASK_DESTINATION_FILTER) {
                         // DONE applies query (step 228): trimmed,
                         // blank clears, page 0, status counts.
@@ -22325,6 +22429,16 @@ class QuestVrActivity : Activity() {
                             result.cursor.coerceAtMost(copyFolderFilterDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.LINK_FOLDER_FILTER) {
+                        val result = applyKeyboardEdit(
+                            linkFolderFilterDraft, linkFolderFilterCursor, edit,
+                        ) ?: return
+                        linkFolderFilterDraft =
+                            result.text.take(LINK_FOLDER_FILTER_MAX_LENGTH)
+                        linkFolderFilterCursor =
+                            result.cursor.coerceAtMost(linkFolderFilterDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.TASK_DESTINATION_FILTER) {
                         val result = applyKeyboardEdit(
                             taskDestinationFilterDraft, taskDestinationFilterCursor, edit,
@@ -23032,6 +23146,10 @@ class QuestVrActivity : Activity() {
                 // too (M6 step 227): keyboard opens from
                 // the copy-picker view, never a form tap.
                 LoginFormField.COPY_FOLDER_FILTER -> {}
+                // LINK FOLDER FILTER unreachable here
+                // too (M6 step 350): keyboard opens from
+                // the link-picker view, never a form tap.
+                LoginFormField.LINK_FOLDER_FILTER -> {}
                 // TASK DESTINATION FILTER unreachable
                 // here too (M6 step 228): keyboard opens
                 // from the task destination-picker view,
@@ -31616,6 +31734,7 @@ class QuestVrActivity : Activity() {
         inventoryLink = inventoryLink.clearPending()
         copyFolderOpen = false
         linkFolderOpen = false
+        clearLinkFolderFilter()
         clearCopyFolderFilter()
         copyFolderStatus = ""
         copyFolderStatusError = false
@@ -31631,9 +31750,9 @@ class QuestVrActivity : Activity() {
      * is legitimate, the copy rule); a folder target
      * lists every folder minus itself and its known
      * descendants, keeping its current parent. One
-     * reader for the pixels, the paging and the row tap,
-     * so the three can never list different destinations
-     * for the same pick.
+     * reader for the pixels, the paging, the row tap and
+     * the filter DONE, so the four can never list
+     * different destinations for the same pick.
      */
     private fun linkDestinationRows() =
         inventoryLink.pendingId?.let { pendingId ->
@@ -31684,6 +31803,7 @@ class QuestVrActivity : Activity() {
         }
         inventoryLink = inventoryLink.clearPending()
         linkFolderOpen = false
+        clearLinkFolderFilter()
         linkFolderStatus = ""
         linkFolderStatusError = false
         inventoryStatus = "LINKED $name IN $folderLabel"
@@ -31722,6 +31842,7 @@ class QuestVrActivity : Activity() {
         }
         inventoryLink = inventoryLink.clearPending()
         linkFolderOpen = false
+        clearLinkFolderFilter()
         linkFolderStatus = ""
         linkFolderStatusError = false
         inventoryStatus = "LINKED $name IN $folderLabel"
@@ -31742,6 +31863,21 @@ class QuestVrActivity : Activity() {
         copyFolderFilterQuery = ""
         copyFolderFilterDraft = ""
         copyFolderFilterCursor = 0
+    }
+
+    /**
+     * Clears the link-folder filter (step 350):
+     * query, draft and cursor together, so a query
+     * never stands while the picker is closed and
+     * a stale draft never reopens. Called on open,
+     * BACK, the link, panel close, fresh login and
+     * every inventory path that closes the picker;
+     * a refused link does not call it.
+     */
+    private fun clearLinkFolderFilter() {
+        linkFolderFilterQuery = ""
+        linkFolderFilterDraft = ""
+        linkFolderFilterCursor = 0
     }
 
     /**
@@ -32966,6 +33102,7 @@ class QuestVrActivity : Activity() {
         // the same way.
         copyFolderOpen = false
         linkFolderOpen = false
+        clearLinkFolderFilter()
         clearCopyFolderFilter()
         copyFolderStatus = ""
         // The contents-copy destination picker goes with it
@@ -35288,6 +35425,8 @@ class QuestVrActivity : Activity() {
                         clearMoveFolderFilter()
                         // Copy-folder filter too (step 227).
                         clearCopyFolderFilter()
+                        // Link-folder filter too (step 350).
+                        clearLinkFolderFilter()
                         // Task destination filter too (step 228).
                         clearTaskDestinationFilter()
                         // Notice-attach filter too (step 229).
@@ -35614,6 +35753,7 @@ class QuestVrActivity : Activity() {
                         inventoryLink = InventoryLink.EMPTY
                         copyFolderOpen = false
                         linkFolderOpen = false
+                        clearLinkFolderFilter()
                         clearCopyFolderFilter()
                         copyFolderStatus = ""
                         copyFolderStatusError = false
@@ -35825,6 +35965,8 @@ class QuestVrActivity : Activity() {
                         clearMoveFolderFilter()
                         // Copy-folder filter too (step 227).
                         clearCopyFolderFilter()
+                        // Link-folder filter too (step 350).
+                        clearLinkFolderFilter()
                         // Task destination filter too (step 228).
                         clearTaskDestinationFilter()
                         // Notice-attach filter too (step 229).

@@ -1,4 +1,4 @@
-# M6 parity — the inventory skeleton, step 12, folder contents, step 13, the inventory view, step 14, and wearing items from the view, step 15, and wearing clothing / body parts via the wearables flow, step 16, and the attachment-point picker, step 17, and detaching attachments worn before this login, step 18, and deleting inventory items from the view, step 38, and moving inventory items from the view, step 40, and renaming inventory items from the view, step 41, and creating a new inventory folder from the view, step 42, and renaming inventory folders from the view, step 43, and copying inventory items from the view, step 44, and giving inventory items to another resident from the view, step 45, and moving inventory folders from the view, step 346, and deleting inventory folders from the view, step 347, and creating inventory links from the view, step 348
+# M6 parity — the inventory skeleton, step 12, folder contents, step 13, the inventory view, step 14, and wearing items from the view, step 15, and wearing clothing / body parts via the wearables flow, step 16, and the attachment-point picker, step 17, and detaching attachments worn before this login, step 18, and deleting inventory items from the view, step 38, and moving inventory items from the view, step 40, and renaming inventory items from the view, step 41, and creating a new inventory folder from the view, step 42, and renaming inventory folders from the view, step 43, and copying inventory items from the view, step 44, and giving inventory items to another resident from the view, step 45, and moving inventory folders from the view, step 346, and deleting inventory folders from the view, step 347, and creating inventory links from the view, step 348, and filtering the link destination picker, step 350
 
 Landed Dec 5, 2026 (remote 8099ab12 for step 12; remote
 bf0cd7a2 for step 13; remote 0b117959 for step 14; remote
@@ -22,6 +22,117 @@ nothing here has run on a Quest.
 Step 346 landed Dec 14, 2026 (remote ac8e08a01272c78cf9ed50c6416eea12cdfff99c).
 Step 347 landed Dec 14, 2026 (remote df32ee7aa4231a8d6a0b9feddeb906ff32280e37).
 Step 348 landed Dec 14, 2026 (remote b0117dd9a549bb9736184e42090e21802bcefd3c).
+Step 350 landed Dec 14, 2026.
+
+## Step 350 — filtering the link destination picker
+
+Step 348 left the link destination picker paging nine
+rows a page with no FILTER band — the last picker on
+the shared move-folder renderer without one, the
+shared hit test leaving the band no-hit. This step is
+that band, mirroring the copy picker's filter (step
+227, docs/M6-COPY-FOLDER-FILTER.md) exactly. No wire,
+no re-fetch.
+
+- **The band** — wholly free here: the rows end at
+  y 0.586 and PREV / BACK / NEXT hold the footer at
+  y 0.7656, so FILTER holds the band full width
+  (x 0.0469, w 0.9062, y 0.6641, h 0.0859), lit while
+  a query stands, like every sibling picker.
+- **The shared-renderer trap** — this picker's state,
+  renderer and hit test (`MoveFolderPanelState` /
+  `renderMoveFolderPanelPixels` /
+  `MoveFolderPanelLayout.hitAt` / `MoveFolderHit`)
+  are shared with the move, copy, task move/copy,
+  notice-attachment and picture pickers. So the
+  filter rides the step-226 gate:
+  `MoveFolderPanelState.showFilter` defaults off and
+  the link picker now sets it like every other mode —
+  with the gate off the renderer draws no FILTER, no
+  title counts and the mode's own empty text,
+  whatever the query fields hold, so a mode that does
+  not set it stays exact (harness-pinned). The shared
+  hit test and hit type are untouched, and the link
+  picker wraps them in its own
+  `LinkFolderFilterPanelLayout` /
+  `LinkFolderFilterHit`: its own FILTER rect is
+  checked first and every other hit maps from the
+  shared test, so the lists still can never drift and
+  the band stays no-hit for every other picker. The
+  harness pins that.
+- **The model** — `VrInventoryLink.kt`:
+  `linkFolderFilter(rows, query)` — blank is the
+  identity, sorted order untouched; otherwise
+  trimmed, case-insensitive substring of exactly what
+  the row displays: the label — the name, with the
+  parent riding a shared name ("NAME — in PARENT", so
+  "in parent" narrows too) and the root reading
+  "INVENTORY". The folder id is never a haystack.
+  Whichever target listed the rows stands: an item
+  target lists every folder (its own included — a
+  link beside its target is legitimate) and a folder
+  target excludes itself and its known descendants
+  while keeping its parent, and filtering never
+  resurrects an excluded destination.
+  `linkFolderFilterTap` / `linkFolderFilterApply`
+  (63 cap) / `linkFolderFilterStatus`
+  (`FILTER "q": N OF M`), `linkFolderTitle`
+  ("LINK TO (m/t) (p/n)" filtered — matches against
+  the listed list, page after it; the step-348 shape
+  kept unfiltered; the counts' longest realistic
+  form, "(255/255) (29/29)", is 18 characters after
+  "LINK TO", inside the title's 42-character clip at
+  1024 wide).
+- **The keyboard field** is `LINK_FOLDER_FILTER` —
+  zero form rect, own draft + cursor, label FILTER.
+  Prompt "TYPE FOLDER NAME".
+- **The activity** — the filtered list drives page
+  rows, page count, matched count and row dispatch
+  (picking a folder resolves against the filtered
+  page, still links into the picked folder id; NEXT
+  walks the filtered pages; the page clamps against
+  the live list and writes back), a second FILTER tap
+  clears and a blank DONE clears the same way, page
+  resets to 0 on apply/clear. The query clears on
+  open, BACK out of the picker, the link, panel
+  close, fresh login (both blocks) and every
+  inventory path that closes the picker (all thirteen
+  `linkFolderOpen = false` sites, through
+  `clearLinkFolderFilter`), and STANDS across a
+  refused link (the picker has no sub-visit — a row
+  tap links and closes, a send with nowhere to go or
+  a validation refusal leaves it open on the narrowed
+  list). An empty match reads "NO MATCHES", never
+  "NO FOLDERS YET", which stays the no-folders state
+  — including a query standing over an emptied list
+  (listed count 0), the shared renderer's count gate.
+  No new wire, no trunk change, so no SEAM entry is
+  owed.
+
+Harness section 404 (`tools/ProbeHarnessLinkFolderFilter.kt`,
+10 checks, 4777 total): filter matching (label /
+parent riding the label, "in parent", the root's
+"INVENTORY", blank identity, trimmed
+case-insensitive, folder id never a haystack, order
+kept); filtering the listed targets (an item
+target's own folder kept, a folder target's excluded
+subtree never resurrected, its parent matchable); tap
+toggle + DONE apply (trimmed, blank-clears, 63 cap,
+status words); full-width band clear of the rows and
+the footer with FILTER hits across it and the gap
+above it no hit, the shared hit test pinned
+unchanged (band no-hit, footer and rows intact),
+keyboard field zero rect and FILTER label; filtered
+title counts, NO MATCHES distinct from NO FOLDERS
+YET (emptied list included), FILTER lit vs unlit; the
+other shared modes' pixels exact with the gate off
+(gate on differing); filtered paging and row
+resolution walking the matches (fourteen matches, two
+pages filtered, three unfiltered, page clamp); a
+filtered row linking into its own folder, the item's
+own folder included; clearing restoring the whole
+listed list; the band rect pinned to the siblings'.
+UNVERIFIED-ON-DEVICE: nothing here has run on a Quest.
 
 ## Step 348 — creating inventory links from the view
 
@@ -96,9 +207,9 @@ radio.
 - **Honesty** — the status names the request
   ("LINKED <name> IN <folder>") the moment the send
   succeeds, the move/copy request-side wording; it
-  never claims the grid accepted. The picker has no
+  never claims the grid accepted. The picker had no
   FILTER band yet (the shared hit test leaves the band
-  no-hit) — a later step if the list wants it.
+  no-hit) — landed at step 350, above.
   UNVERIFIED-ON-DEVICE: nothing here has run on a
   Quest. Harness section 402, 10 checks — 4757 total.
 

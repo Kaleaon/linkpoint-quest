@@ -49,7 +49,8 @@ import kotlin.math.max
  * [MoveFolderPanelState.showFilter] defaults off
  * and each picker sets it as its filter lands
  * (move, copy, task destination, notice-attach,
- * and at step 230 the picture pickers last) —
+ * at step 230 the picture pickers, and at step
+ * 350 the link destination picker last) —
  * a mode that does not set it stays exact
  * — and the move picker wraps the shared hit test
  * in its own [MoveFolderFilterPanelLayout] /
@@ -105,8 +106,9 @@ data class MoveFolderPanelState(
      * step 227, task destination step 228,
      * notice-attach step 229): default off, set
      * only by the inventory move, copy, task
-     * destination, notice-attach and (step 230)
-     * profile / first-life picture pickers — every
+     * destination, notice-attach, (step 230)
+     * profile / first-life picture and (step 350)
+     * link destination pickers — every
      * mode sharing this state now sets it, so the
      * gate is what keeps a mode that does not set
      * it exact: no FILTER, no title counts,
@@ -117,7 +119,8 @@ data class MoveFolderPanelState(
     /**
      * The filter query standing (step 226 move,
      * step 227 copy, step 228 task, step 229
-     * notice-attach, step 230 picture): blank is
+     * notice-attach, step 230 picture, step 350
+     * link): blank is
      * no filter.
      * Non-blank (and [showFilter] on), [rows] is one page of the
      * [matchedCount] matches against the

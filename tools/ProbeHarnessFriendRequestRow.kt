@@ -228,4 +228,5 @@ internal fun rowFitSectionChecks() {
     folderDeleteChecks()
     inventoryLinkChecks()
     avatarNotesChecks()
+    linkFolderFilterChecks()
 }

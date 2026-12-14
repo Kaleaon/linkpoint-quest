@@ -1,6 +1,6 @@
 # M6 step 337 — detail titles + BORN fit whole
 
-Landed Dec 14, 2026. Remote: pending.
+Landed Dec 14, 2026. Remote: 350b6a15.
 
 ## Why this step
 

@@ -220,4 +220,5 @@ internal fun rowFitSectionChecks() {
     buttonLabelFitChecks()
     groupPayLabelFitChecks()
     buyLabelFitChecks()
+    scrollbackLabelFitChecks()
 }

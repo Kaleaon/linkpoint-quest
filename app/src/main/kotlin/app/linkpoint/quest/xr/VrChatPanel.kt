@@ -1170,18 +1170,44 @@ fun renderChatPanelPixels(
             drawTextCentred(pixels, width, height, "FILTER", lineScale, fvx + fvw / 2, filterY, BUTTON_TEXT)
         }
 
-        val labelY = pvy + (pvh - 7 * lineScale) / 2
         // With FILTER in the band the label centres in
         // the band's right half (x 512..728 at 1024
         // wide); without it, centred as before.
         val labelX = if (state.showLogFilter) (0.6055f * width).toInt() else width / 2
+        val scrollLabel = chatScrollbackLabel(
+            page, state.pageCount,
+            state.filterQuery, state.matchedCount, state.totalCount,
+        )
+        // The label fits whole (step 342): with FILTER
+        // standing its band is only 216 px at the
+        // default panel, holding 18 chars at line type,
+        // while the page count runs over wrapped rows
+        // (step 260) of grid-supplied lines the shell
+        // never caps — "(50/50) PAGE 100/100" is 20
+        // chars and ran bare under FILTER and NEXT,
+        // drawTextCentred clipping nothing. It steps
+        // down via centredTextScale from base type 2
+        // over the band (the whole centre span without
+        // FILTER, 448 px holding 37 — past even the
+        // Int-maximum "PAGE" label's 26, so that shape
+        // draws exactly as before), capped at that
+        // scale's span, vertically centred in the row;
+        // a label the band already holds draws exactly
+        // as before, and the filtered maximum stands
+        // whole at scale 1 (36 held).
+        val labelSpanPx = if (state.showLogFilter) {
+            nvx - (ChatPanelLayout.scrollFilterButton.x * width).toInt() -
+                (ChatPanelLayout.scrollFilterButton.w * width).toInt() -
+                2 * pxScale(8, height)
+        } else {
+            nvx - (pvx + pvw)
+        }
+        val labelScale = centredTextScale(scrollLabel, labelSpanPx, height, 2)
+        val labelY = pvy + (pvh - 7 * labelScale) / 2
         drawTextCentred(
             pixels, width, height,
-            chatScrollbackLabel(
-                page, state.pageCount,
-                state.filterQuery, state.matchedCount, state.totalCount,
-            ),
-            lineScale, labelX, labelY, LABEL_TEXT,
+            scrollLabel.take(centredTitleMaxChars(labelSpanPx, labelScale)),
+            labelScale, labelX, labelY, LABEL_TEXT,
         )
     }
 

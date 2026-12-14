@@ -223,4 +223,5 @@ internal fun rowFitSectionChecks() {
     scrollbackLabelFitChecks()
     emptyHintGateChecks()
     kickUserChecks()
+    logoutChecks()
 }

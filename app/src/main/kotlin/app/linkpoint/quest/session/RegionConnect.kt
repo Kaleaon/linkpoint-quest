@@ -286,6 +286,16 @@ fun kickStatusText(avatarName: String, reason: String): String =
     "Logged in as $avatarName — ${kickReason(reason)} (log in again to reconnect)."
 
 /**
+ * How long [RegionConnect.logout] waits for the
+ * LogoutReply before disconnecting anyway (M6 step
+ * 345 — docs/M6-LOGOUT.md): the trunk's 5 s
+ * (`ViewerSession.logout`'s `withTimeoutOrNull(5_000)`).
+ * A simulator that never answers must not hold the
+ * teardown hostage.
+ */
+const val LOGOUT_REPLY_TIMEOUT_MS: Long = 5_000
+
+/**
  * The circuit surface [RegionConnect] needs. The real circuit is
  * the vendored trunk [Circuit] (see [CircuitRegionAdapter]); the
  * harness drives a fake behind the same interface, so the
@@ -1657,6 +1667,13 @@ class RegionConnect(
     /** The camera position the next connect starts from (a crossing's position, or null for the region default). */
     private var startPosition: FloatArray? = null
     private var movementDone: CompletableDeferred<RegionConnectResult>? = null
+    /**
+     * The logout in flight (M6 step 345 —
+     * docs/M6-LOGOUT.md): completed by the
+     * LogoutReply arm, awaited by [logout] with the
+     * trunk's 5 s budget. Null when no logout stands.
+     */
+    private var logoutDone: CompletableDeferred<Unit>? = null
     private var handshake: Incoming.RegionHandshake? = null
     private var facts: RegionFacts? = null
     private var cameraPosition = floatArrayOf(128f, 128f, 30f)
@@ -1816,6 +1833,46 @@ class RegionConnect(
         teleportRetry = TeleportRetryState.EMPTY
         closeCircuit()
         state = RegionConnectState.DISCONNECTED
+    }
+
+    /**
+     * Log out gracefully (M6 step 345 —
+     * docs/M6-LOGOUT.md): the trunk's `logout()` shape —
+     * send LogoutRequest (Low 252, the vendored builder
+     * this shell never called), wait for the
+     * simulator's LogoutReply up to [timeoutMs] (the
+     * trunk's 5 s), then [disconnect]. Without it the
+     * avatar ghosts in-world until the simulator times
+     * the dead circuit out, and a re-login's old session
+     * lingers the same way. Only a CONNECTED session
+     * has an agent in the region to log out; anything
+     * else just disconnects, sending nothing — and
+     * [disconnect] itself never sends one, so a kick,
+     * the silence watchdog and a region re-enter (which
+     * closes the circuit directly) stay logout-free.
+     * A second call while one stands awaits the same
+     * reply instead of sending twice. The wait rides
+     * the circuit's collection scope, so the caller
+     * must not be that scope's only thread.
+     */
+    suspend fun logout(timeoutMs: Long = LOGOUT_REPLY_TIMEOUT_MS) {
+        val standing = logoutDone
+        if (standing != null) {
+            withTimeoutOrNull(timeoutMs) { standing.await() }
+            disconnect()
+            return
+        }
+        val c = circuit
+        if (state != RegionConnectState.CONNECTED || c == null || facts == null) {
+            disconnect()
+            return
+        }
+        val done = CompletableDeferred<Unit>()
+        logoutDone = done
+        c.send(Messages.logoutRequest(agentId(), sessionId()))
+        withTimeoutOrNull(timeoutMs) { done.await() }
+        if (logoutDone === done) logoutDone = null
+        disconnect()
     }
 
     private fun closeCircuit() {
@@ -2259,6 +2316,14 @@ class RegionConnect(
                     disconnect()
                     onKicked?.invoke(reason)
                 }
+            }
+            is Incoming.LogoutReply -> {
+                // The simulator's logout answer (M6 step
+                // 345 — docs/M6-LOGOUT.md): completes the
+                // logout in flight, the trunk's arm. A
+                // reply with no logout standing (stale, or
+                // a duplicate) changes nothing.
+                logoutDone?.complete(Unit)
             }
             is Incoming.ChatFromSimulator -> {
                 // In-world chat (M6 chat, step 1 — docs/M6-CHAT.md):

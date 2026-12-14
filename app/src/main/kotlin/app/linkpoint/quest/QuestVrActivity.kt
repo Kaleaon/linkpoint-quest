@@ -179,6 +179,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import java.io.File
 import java.util.UUID
 import app.linkpoint.quest.xr.AndroidQuestProbe
@@ -7749,7 +7750,17 @@ class QuestVrActivity : Activity() {
         // outlives the activity.
         parcelMusicPlayer?.release()
         parcelMusicPlayer = null
-        regionConnect?.disconnect()
+        // A graceful logout before the scope dies (M6
+        // step 345 — docs/M6-LOGOUT.md): LogoutRequest
+        // out, LogoutReply awaited (the trunk's 5 s
+        // cap), then the circuit closes — the avatar
+        // leaves the grid at once instead of ghosting
+        // until the simulator times the dead circuit
+        // out. Blocking here is bounded by that cap and
+        // the reply normally lands in milliseconds; the
+        // collection scope is the IO region scope, so
+        // the wait cannot starve it.
+        regionConnect?.let { rc -> runBlocking { rc.logout() } }
         regionScope.cancel()
         super.onDestroy()
     }
@@ -33928,7 +33939,19 @@ class QuestVrActivity : Activity() {
                         // just closes.
                         soundOpen = false
                         soundStatus = ""
-                        regionConnect?.disconnect()
+                        // The old login logs out gracefully
+                        // (M6 step 345 — docs/M6-LOGOUT.md):
+                        // its LogoutRequest goes out and
+                        // the reply is awaited on the
+                        // region scope, so the old session
+                        // ends on the grid instead of
+                        // ghosting beside the new one. The
+                        // new login gets its own connect
+                        // below; the old one's teardown
+                        // never blocks it.
+                        regionConnect?.let { old ->
+                            regionScope.launch { old.logout() }
+                        }
                         // The world sounds go with it (M6, step
                         // 182): the sounds belong to the old login's
                         // region — a fresh login starts silent, and

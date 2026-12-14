@@ -1,6 +1,6 @@
 # M6 step 344 — a simulator kick disconnects with the reason
 
-Landed Dec 14, 2026. Remote: pending.
+Landed Dec 14, 2026. Remote: 5ab6965d.
 
 ## Why this step
 

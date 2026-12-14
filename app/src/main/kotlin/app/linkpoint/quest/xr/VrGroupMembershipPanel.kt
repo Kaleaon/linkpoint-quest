@@ -963,20 +963,39 @@ fun renderMembershipPanelPixels(
                 lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
             )
         } else {
-            val maxChars = max(1, lw / (6 * lineScale))
             val shown = state.rows.take(MEMBERSHIP_PANEL_VISIBLE_ROWS)
             shown.forEachIndexed { i, row ->
-                val y = ly + i * linePitch + (linePitch - 7 * lineScale) / 2
                 val text = buildString {
                     append(row.displayName)
                     if (row.hasSession) append(" (CHAT)")
                     if (row.isActive) append(" (ACTIVE)")
                 }
+                // Membership rows fit whole (step 330):
+                // the list area holds only 77 chars at
+                // line type at the default panel, while
+                // the group name is grid-supplied and
+                // uncapped and the (CHAT) / (ACTIVE)
+                // marks ride after it, so a long name
+                // lost its tail -- and the marks with
+                // it -- on the row the wearer taps to
+                // open that group. The row steps down
+                // via centredTextScale from base type 2
+                // over the 928 px list span, capped at
+                // that scale's span, vertically centred
+                // in the pitch; a row of 77 or fewer
+                // draws exactly as before, and a longer
+                // row clips only at the scale-1 floor
+                // (154 held), as the radar rows do
+                // (step 329). The empty hint keeps line
+                // type -- a short fixed line.
+                val rowScale = centredTextScale(text, lw, height, 2)
+                val y = ly + i * linePitch + (linePitch - 7 * rowScale) / 2
                 // Every row draws bright: every row opens a
                 // detail, so none of them is inert.
                 drawText(
-                    pixels, width, height, text.take(maxChars),
-                    lineScale, lx, y, VALUE_TEXT,
+                    pixels, width, height,
+                    text.take(centredTitleMaxChars(lw, rowScale)),
+                    rowScale, lx, y, VALUE_TEXT,
                 )
             }
         }

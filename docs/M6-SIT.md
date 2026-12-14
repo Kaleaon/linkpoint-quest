@@ -249,6 +249,8 @@ claiming the avatar stands.
 
 ## Step 351 — the object-sit handshake completes (Dec 14, 2026)
 
+Step 351 landed Dec 14, 2026 (remote e094167a40be25fca030126d7ea55741d65db69b).
+
 Survey: the never-called outbound builders re-run (44
 with no caller outside Messages.kt). Most are trunk-unused
 too (object-build, parcel, classified/pick edit family —

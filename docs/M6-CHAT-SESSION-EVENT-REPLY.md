@@ -111,3 +111,15 @@ queue; only the dispatch was missing.
 First run on a Quest. Profile picks/classifieds
 lists (replies decoded, request builders only
 in base) remain a candidate chunk.
+
+## Landing
+
+Step 379 landed on GitHub main as
+`729f07a31acdf9c0c64cbef9aaabcd0d5d7cd1d5` (tree
+`e5320077d5cb835a063e40b9ded55bdcf795c631`, verified
+against the local tree). Verify: the first run
+passed all 12 new checks and failed one
+unrelated timing check (the GetMesh fallback
+caps-job poll, a documented flake class); the
+identical re-run exited 0, "M2 verify OK",
+5128 total. UNVERIFIED-ON-DEVICE.

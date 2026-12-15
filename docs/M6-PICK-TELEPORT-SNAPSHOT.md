@@ -73,3 +73,14 @@ First run on a Quest. Classified teleport/snapshot
 from the profile classified detail (step 382's
 detail, reusing steps 360-361 the same way) is the
 named next piece.
+
+## Landing
+
+Step landed Dec 15, 2026: remote
+f873c17f565b685b7f5eef3afb9001dd110df120, tree
+fd8fe4ca96763373706382baa7f4a7e3e31f62f6 verified
+local = remote, sync gate OK, patch_ref 200, head
+re-read separately. Verify: one run exit 0, "M2
+verify OK", harness section 437 (16 checks), 5187
+total. No vendored-trunk change, no SEAM entry
+owed. UNVERIFIED-ON-DEVICE.

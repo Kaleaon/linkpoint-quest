@@ -30,9 +30,10 @@ import java.util.UUID
  * the grid's fresh reply is the truth (a refused
  * edit — not the parcel's owner — reads back
  * unchanged, never as a removal that happened).
- * Adding is deliberately absent: there is no
+ * Adding was deliberately absent here — no
  * resident picker on this surface to name who to
- * add, and inventing one is its own step.
+ * add; step 362 lands it over the friend-add
+ * name resolution (VrParcelAccessAdd.kt).
  * Session-only, like the
  * covenant record: a fresh login starts empty, a
  * reply replaces its list whole, and a failed

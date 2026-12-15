@@ -121,7 +121,7 @@ internal fun parcelAccessEditChecks() {
             ParcelAccessPanelHit.Row(8) &&
             ParcelAccessPanelLayout.itemAt(0.02f, 0.30f) == null &&
             ParcelAccessPanelLayout.itemAt(0.5f, 0.70f) ==
-            ParcelAccessPanelHit.Refresh &&
+            ParcelAccessPanelHit.AddBanned &&
             ParcelAccessPanelLayout.rowRect(0).contains(0.5f, 0.21f) &&
             !ParcelAccessPanelLayout.rowRect(0).contains(0.5f, 0.30f)
     }

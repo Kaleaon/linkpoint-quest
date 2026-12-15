@@ -340,6 +340,16 @@ enum class LoginFormField {
      */
     CLASSIFIED_SEARCH_NAME,
     /**
+     * The parcel-access add draft (M6 step 362) — the
+     * VR keyboard's field when it types the name to
+     * add to a parcel access list. Same discipline as
+     * FRIEND_ADD_NAME: no form rect, opened from the
+     * parcel access view, never from a form tap. A
+     * separate field so the resident-name drafts
+     * never share state.
+     */
+    PARCEL_ACCESS_ADD_NAME,
+    /**
      * The people-search draft (M6 step 135) — the VR
      * keyboard's field when it types the name to search
      * the people directory for. Same discipline as
@@ -1307,6 +1317,7 @@ object LoginFormLayout {
         LoginFormField.EVENT_SEARCH_NAME -> "NAME"
         LoginFormField.PLACE_SEARCH_NAME -> "NAME"
         LoginFormField.CLASSIFIED_SEARCH_NAME -> "NAME"
+        LoginFormField.PARCEL_ACCESS_ADD_NAME -> "NAME"
         LoginFormField.PEOPLE_SEARCH_NAME -> "NAME"
         LoginFormField.GROUP_INVITE_NAME -> "NAME"
         LoginFormField.AREA_SEARCH_NAME -> "NAME"
@@ -1401,6 +1412,7 @@ object LoginFormLayout {
                 it != LoginFormField.EVENT_SEARCH_NAME &&
                 it != LoginFormField.PLACE_SEARCH_NAME &&
                 it != LoginFormField.CLASSIFIED_SEARCH_NAME &&
+                it != LoginFormField.PARCEL_ACCESS_ADD_NAME &&
                 it != LoginFormField.PEOPLE_SEARCH_NAME &&
                 it != LoginFormField.GROUP_INVITE_NAME &&
                 it != LoginFormField.AREA_SEARCH_NAME &&
@@ -1606,6 +1618,10 @@ object LoginFormLayout {
         // — same discipline as CHAT (the keyboard opens
         // on it from the teleport view, M6 step 358).
         LoginFormField.CLASSIFIED_SEARCH_NAME -> PanelRect(0f, 0f, 0f, 0f)
+        // PARCEL ACCESS ADD NAME has no form rect either
+        // — same discipline as CHAT (the keyboard opens
+        // on it from the parcel access view, M6 step 362).
+        LoginFormField.PARCEL_ACCESS_ADD_NAME -> PanelRect(0f, 0f, 0f, 0f)
         // PEOPLE SEARCH NAME has no form rect either — same
         // discipline as CHAT (the keyboard opens on it from
         // the friends list, M6 step 135).

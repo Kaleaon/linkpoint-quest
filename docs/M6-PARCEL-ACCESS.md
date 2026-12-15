@@ -146,3 +146,60 @@ parcel access list adding (needs a resident
 picker), object select full properties, or
 another parity survey. First Quest run still
 owed; Asset Blacklist is Joe's call.
+
+## Step 362 — adding to the lists
+
+The step step 356 named: a resident picker to
+name who to add. The picker is the one this
+shell already owns — the friend-add-by-name
+resolution (step 104) — so no new wire, no trunk
+change, no SEAM entry.
+
+## What landed
+
+- The REFRESH band splits into thirds (the
+  teleport HISTORY band's geometry): ADD ALLOWED /
+  ADD BANNED / REFRESH. Footer unmoved.
+- First ADD tap arms that list (button lit,
+  removal arm disarmed) and opens the VR keyboard
+  on the new PARCEL_ACCESS_ADD_NAME field; DONE
+  returns with the draft standing and the status
+  naming resident + list; second tap on the same
+  list resolves. A tap on the other list re-arms
+  there with a fresh draft — a name typed for one
+  list never rides onto the other.
+- Resolution is friend-add's exactly: a unique
+  display-name-cache hit adds at once; otherwise
+  the people directory (DirFindQuery PEOPLE) and
+  only its exact legacy-name match counts — NO
+  MATCH FOR <name>, NO PERSON ID for a null-id
+  hit, NO ANSWER past fifteen seconds, a late
+  reply dropped by query id. The search carries
+  the list kind and the parcel it was armed for
+  (the group-invite search carrying its group,
+  step 151): a reply after moving parcels adds
+  nobody there (PARCEL CHANGED - REFRESH FIRST).
+- Send-first, grid-echo truth, as removal: the
+  whole list plus the new entry over
+  ParcelAccessListUpdate (Low 217), survivors'
+  time/flags intact, then a re-ask; status reads
+  ADD SENT, never ADDED. The new entry rides
+  time 0 / flags 0 — no timed-ban term is typed
+  or claimed on this surface; the grid's reply
+  carries whatever term it set.
+- Refused whole, nothing sent, in field order:
+  NO PARCEL YET, ASK STILL OUT - WAIT, LIST NOT
+  LOADED - REFRESH FIRST (adding to an unanswered
+  list would replace it with one entry), NO
+  PERSON ID, ALREADY ON <list> LIST, LIST FULL
+  (255, the wire's count byte). Inert while a
+  list ask or an add search is out. The flow
+  clears on open, BACK, panel close and fresh
+  login.
+
+Harness section 416, 12 checks, 4916 total.
+UNVERIFIED-ON-DEVICE until a real Quest runs it.
+
+Next: autopilot walk-to-sit, or another parity
+survey. First Quest run still owed; Asset
+Blacklist is Joe's call.

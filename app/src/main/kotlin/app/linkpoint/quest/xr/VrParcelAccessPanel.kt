@@ -23,7 +23,11 @@ import java.util.UUID
  * TAP AGAIN tail, the friend-remove discipline),
  * a second tap on the same row confirms, a tap on
  * a different row re-arms there instead — never a
- * cross-row confirm.
+ * cross-row confirm. Step 362 splits the REFRESH
+ * band into thirds — ADD ALLOWED / ADD BANNED /
+ * REFRESH, the teleport HISTORY band's geometry —
+ * the add arm lit while its name is typed or its
+ * search runs.
  *
  * The layout is the single source of truth for both
  * the pixels and the hit test, the other views'
@@ -38,10 +42,14 @@ import java.util.UUID
  * real Quest runs it.
  */
 
-/** One clickable item of the access view — a row, REFRESH, PREV, NEXT or BACK. */
+/** One clickable item of the access view — a row, ADD ALLOWED, ADD BANNED, REFRESH, PREV, NEXT or BACK. */
 sealed interface ParcelAccessPanelHit {
     /** The [index]-th visible row — arms its removal, or confirms it (step 356). */
     data class Row(val index: Int) : ParcelAccessPanelHit
+    /** Arms adding to the Allowed list by typed name (step 362; lit while armed/searching). */
+    data object AddAllowed : ParcelAccessPanelHit
+    /** Arms adding to the Banned list by typed name (step 362; lit while armed/searching). */
+    data object AddBanned : ParcelAccessPanelHit
     /** Re-asks the grid for both lists (dimmed while an ask is out). */
     data object Refresh : ParcelAccessPanelHit
     /** One page back through the rows (dimmed on the first page). */
@@ -58,8 +66,9 @@ sealed interface ParcelAccessPanelHit {
  * .DEFAULT); the fractions are the 1024x512 pixel
  * layout (title at y 20, the parcel line at y 52,
  * the counts at y 76, nine rows from y 104 at 26 px
- * pitch ending y 338, REFRESH at y 340..384 — the
- * teleport HISTORY band's row, full width — PREV /
+ * pitch ending y 338, ADD ALLOWED / ADD BANNED /
+ * REFRESH at y 340..384 — the teleport HISTORY
+ * band's row and thirds geometry (step 362) — PREV /
  * BACK / NEXT at y 392..436, BACK the chat DONE's
  * spot with the mute list's paging geometry either
  * side, and the status line at y 478), so the
@@ -68,8 +77,12 @@ sealed interface ParcelAccessPanelHit {
  * rows' clearance.
  */
 object ParcelAccessPanelLayout {
-    /** REFRESH — full width in the band between the rows and BACK. */
-    val refreshButton = PanelRect(0.0469f, 0.6641f, 0.9062f, 0.0859f)
+    /** ADD ALLOWED — the band's left third (step 362), the teleport thirds' geometry. */
+    val addAllowedButton = PanelRect(0.0469f, 0.6641f, 0.2864f, 0.0859f)
+    /** ADD BANNED — the band's middle third (step 362). */
+    val addBannedButton = PanelRect(0.3567f, 0.6641f, 0.2864f, 0.0859f)
+    /** REFRESH — the band's right third (step 362; full width before it). */
+    val refreshButton = PanelRect(0.6665f, 0.6641f, 0.2864f, 0.0859f)
     /** PREV — bottom-left, the mute list's paging geometry. */
     val prevButton = PanelRect(0.0469f, 0.7656f, 0.2344f, 0.0859f)
     /** BACK — centred, the chat DONE's spot. */
@@ -79,6 +92,8 @@ object ParcelAccessPanelLayout {
 
     fun rect(hit: ParcelAccessPanelHit): PanelRect = when (hit) {
         is ParcelAccessPanelHit.Row -> rowRect(hit.index)
+        ParcelAccessPanelHit.AddAllowed -> addAllowedButton
+        ParcelAccessPanelHit.AddBanned -> addBannedButton
         ParcelAccessPanelHit.Refresh -> refreshButton
         ParcelAccessPanelHit.Prev -> prevButton
         ParcelAccessPanelHit.Next -> nextButton
@@ -104,6 +119,8 @@ object ParcelAccessPanelLayout {
      */
     fun itemAt(u: Float, v: Float): ParcelAccessPanelHit? {
         if (!u.isFinite() || !v.isFinite()) return null
+        if (addAllowedButton.contains(u, v)) return ParcelAccessPanelHit.AddAllowed
+        if (addBannedButton.contains(u, v)) return ParcelAccessPanelHit.AddBanned
         if (refreshButton.contains(u, v)) return ParcelAccessPanelHit.Refresh
         if (prevButton.contains(u, v)) return ParcelAccessPanelHit.Prev
         if (nextButton.contains(u, v)) return ParcelAccessPanelHit.Next
@@ -133,6 +150,10 @@ data class ParcelAccessPanelState(
     val page: Int = 0,
     /** The row armed for removal (step 356) — draws lit, second tap confirms. */
     val pendingRemoval: ParcelAccessRow? = null,
+    /** The list an add is armed for (step 362) — its ADD button draws lit. */
+    val addArmedKind: ParcelAccessKind? = null,
+    /** An add name search is in flight (step 362) — both ADD buttons dim, taps inert. */
+    val addSearching: Boolean = false,
     val hover: LoginFormHover? = null,
     val status: String = "",
     val statusError: Boolean = false,
@@ -265,8 +286,25 @@ fun renderParcelAccessPanelPixels(
         )
     }
 
-    // REFRESH: teal, dimmed while an ask is out — a
-    // tap then is inert (the activity's guard).
+    // ADD ALLOWED / ADD BANNED (step 362): lit while
+    // armed for that list, dimmed while a list ask
+    // or an add search is out — a tap then is inert
+    // (the activity's guard). REFRESH: teal, dimmed
+    // while an ask is out.
+    drawParcelAccessButton(
+        pixels, width, height, state,
+        ParcelAccessPanelLayout.addAllowedButton, "ADD ALLOWED",
+        valueScale,
+        enabled = !state.access.loading && !state.addSearching,
+        lit = state.addArmedKind == ParcelAccessKind.ALLOWED,
+    )
+    drawParcelAccessButton(
+        pixels, width, height, state,
+        ParcelAccessPanelLayout.addBannedButton, "ADD BANNED",
+        valueScale,
+        enabled = !state.access.loading && !state.addSearching,
+        lit = state.addArmedKind == ParcelAccessKind.BANNED,
+    )
     drawParcelAccessButton(
         pixels, width, height, state,
         ParcelAccessPanelLayout.refreshButton, "REFRESH",
@@ -317,6 +355,7 @@ private fun drawParcelAccessButton(
     label: String,
     valueScale: Int,
     enabled: Boolean,
+    lit: Boolean = false,
 ) {
     val (x, y, w, h) = intArrayOf(
         (rect.x * width).toInt(),
@@ -326,8 +365,8 @@ private fun drawParcelAccessButton(
     )
     val hovered = state.hover?.let { rect.contains(it.u, it.v) } ?: false
     val fill = when {
-        !enabled -> BUTTON_FILL_BUSY
-        hovered -> BUTTON_FILL_HOVER
+        !enabled && !lit -> BUTTON_FILL_BUSY
+        hovered || lit -> BUTTON_FILL_HOVER
         else -> BUTTON_FILL
     }
     fillRect(pixels, width, height, x, y, w, h, fill)

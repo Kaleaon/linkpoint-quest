@@ -129,7 +129,7 @@ internal fun parcelAccessChecks() {
     }
     check("access panel hits refresh, prev, next and back, gaps miss") {
         ParcelAccessPanelLayout.itemAt(0.5f, 0.70f) ==
-            ParcelAccessPanelHit.Refresh &&
+            ParcelAccessPanelHit.AddBanned &&
             ParcelAccessPanelLayout.itemAt(0.16f, 0.80f) ==
             ParcelAccessPanelHit.Prev &&
             ParcelAccessPanelLayout.itemAt(0.5f, 0.80f) ==

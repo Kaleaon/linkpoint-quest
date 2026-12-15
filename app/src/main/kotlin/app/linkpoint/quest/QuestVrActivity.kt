@@ -1390,6 +1390,9 @@ import app.linkpoint.quest.xr.EstateCovenantPanelLayout
 import app.linkpoint.quest.xr.EstateCovenantPanelState
 import app.linkpoint.quest.xr.VrEstateCovenant
 import app.linkpoint.quest.xr.renderEstateCovenantPanelPixels
+import app.linkpoint.quest.xr.ParcelAccessAddReply
+import app.linkpoint.quest.xr.ParcelAccessAddSearch
+import app.linkpoint.quest.xr.ParcelAccessKind
 import app.linkpoint.quest.xr.ParcelAccessPanelHit
 import app.linkpoint.quest.xr.ParcelAccessPanelLayout
 import app.linkpoint.quest.xr.ParcelAccessListEntry
@@ -1399,6 +1402,10 @@ import app.linkpoint.quest.xr.VrParcelAccess
 import app.linkpoint.quest.xr.listedParcelAccessRows
 import app.linkpoint.quest.xr.parcelAccessFlags
 import app.linkpoint.quest.xr.parcelAccessPageRows
+import app.linkpoint.quest.xr.parcelAccessAddRefusal
+import app.linkpoint.quest.xr.parcelAccessAddSentLine
+import app.linkpoint.quest.xr.parcelAccessAddTimedOut
+import app.linkpoint.quest.xr.parcelAccessAddition
 import app.linkpoint.quest.xr.parcelAccessRemoval
 import app.linkpoint.quest.xr.parcelAccessPageCount
 import app.linkpoint.quest.xr.renderParcelAccessPanelPixels
@@ -3888,6 +3895,28 @@ class QuestVrActivity : Activity() {
      * fire later by surprise. Loop-thread only.
      */
     private var parcelAccessPendingRemoval: ParcelAccessRow? = null
+
+    /**
+     * The parcel-access add flow (M6 step 362): the
+     * list ADD is armed for (null while unarmed), the
+     * name draft the VR keyboard types on
+     * PARCEL_ACCESS_ADD_NAME, plus the people search
+     * in flight and the reply it stashed — the
+     * friend-add flow's shape, with the list kind
+     * and parcel riding the search so a reply after
+     * moving parcels adds nobody. Arm/draft/cursor
+     * loop-thread only; search/reply @Volatile (the
+     * region scope writes them, the frame tick
+     * applies). Cleared on open, BACK, panel close
+     * and fresh login.
+     */
+    private var parcelAccessAddArmedKind: ParcelAccessKind? = null
+    private var parcelAccessAddDraft: String = ""
+    private var parcelAccessAddCursor: Int = 0
+    @Volatile
+    private var parcelAccessAddSearch: ParcelAccessAddSearch? = null
+    @Volatile
+    private var parcelAccessAddReply: ParcelAccessAddReply? = null
 
     /**
      * The transactions filter query standing
@@ -8525,6 +8554,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.EVENT_SEARCH_NAME -> eventSearchDraft
                     LoginFormField.PLACE_SEARCH_NAME -> placeSearchDraft
                     LoginFormField.CLASSIFIED_SEARCH_NAME -> classifiedSearchDraft
+                    LoginFormField.PARCEL_ACCESS_ADD_NAME -> parcelAccessAddDraft
                     LoginFormField.PROFILE_ABOUT -> ownAboutDraft
                     LoginFormField.PROFILE_NOTES -> notesDraft
                     LoginFormField.PROFILE_URL -> ownUrlDraft
@@ -8625,6 +8655,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.EVENT_SEARCH_NAME -> eventSearchCursor
                     LoginFormField.PLACE_SEARCH_NAME -> placeSearchCursor
                     LoginFormField.CLASSIFIED_SEARCH_NAME -> classifiedSearchCursor
+                    LoginFormField.PARCEL_ACCESS_ADD_NAME -> parcelAccessAddCursor
                     LoginFormField.PROFILE_ABOUT -> ownAboutCursor
                     LoginFormField.PROFILE_NOTES -> notesCursor
                     LoginFormField.PROFILE_URL -> ownUrlCursor
@@ -11998,6 +12029,9 @@ class QuestVrActivity : Activity() {
                 names = regionConnect?.displayNames?.names ?: emptyMap(),
                 page = parcelAccessPage,
                 pendingRemoval = parcelAccessPendingRemoval,
+                addArmedKind = parcelAccessAddArmedKind
+                    ?: parcelAccessAddSearch?.kind,
+                addSearching = parcelAccessAddSearch != null,
                 hover = hover,
                 status = parcelAccessStatus,
                 statusError = parcelAccessStatusError,
@@ -18953,15 +18987,19 @@ class QuestVrActivity : Activity() {
             return
         }
         if (parcelAccessOpen && keyboardField == null) {
-            // The parcel access view (M6 steps 355-356):
-            // a row tap arms its removal, a second tap
-            // on the same row confirms it, a different
-            // row re-arms (inert while an ask is out —
-            // the standing list may be stale); REFRESH
-            // re-asks (inert while an ask is out) and
-            // disarms; PREV / NEXT page the rows (inert
-            // past either end) and disarm; BACK returns
-            // to the teleport view.
+            // The parcel access view (M6 steps 355-356,
+            // 362): a row tap arms its removal, a second
+            // tap on the same row confirms it, a
+            // different row re-arms (inert while an ask
+            // is out — the standing list may be stale);
+            // ADD ALLOWED / ADD BANNED arm adding to
+            // that list by typed name (first tap opens
+            // the keyboard, second resolves and adds;
+            // inert while an ask or a search is out);
+            // REFRESH re-asks (inert while an ask is
+            // out) and disarms; PREV / NEXT page the
+            // rows (inert past either end) and disarm;
+            // BACK returns to the teleport view.
             when (val hit = ParcelAccessPanelLayout.itemAt(click.u, click.v)) {
                 null -> return
                 is ParcelAccessPanelHit.Row -> {
@@ -18986,6 +19024,10 @@ class QuestVrActivity : Activity() {
                         }
                     }
                 }
+                ParcelAccessPanelHit.AddAllowed ->
+                    tapParcelAccessAdd(ParcelAccessKind.ALLOWED)
+                ParcelAccessPanelHit.AddBanned ->
+                    tapParcelAccessAdd(ParcelAccessKind.BANNED)
                 ParcelAccessPanelHit.Refresh -> {
                     if (!parcelAccess.loading) {
                         parcelAccessPendingRemoval = null
@@ -19010,6 +19052,7 @@ class QuestVrActivity : Activity() {
                 ParcelAccessPanelHit.Back -> {
                     parcelAccessOpen = false
                     parcelAccessPendingRemoval = null
+                    clearParcelAccessAdd()
                     parcelAccessStatus = ""
                     parcelAccessStatusError = false
                 }
@@ -19586,6 +19629,7 @@ class QuestVrActivity : Activity() {
                     parcelAccessOpen = true
                     parcelAccessPage = 0
                     parcelAccessPendingRemoval = null
+                    clearParcelAccessAdd()
                     parcelAccessStatus = ""
                     parcelAccessStatusError = false
                     refreshParcelAccess()
@@ -22225,6 +22269,27 @@ class QuestVrActivity : Activity() {
                         teleportStatusError =
                             !classifiedSearchTextValid(classifiedSearchDraft)
                     }
+                    if (keyboardField == LoginFormField.PARCEL_ACCESS_ADD_NAME) {
+                        // DONE on the parcel-access-add-name
+                        // keyboard returns to the access view
+                        // with the draft standing (M6 step
+                        // 362): the status names the resident
+                        // and list to add, so the wearer sees
+                        // both before the second ADD tap — or
+                        // the refusal, when the draft is
+                        // blank.
+                        val kind = parcelAccessAddArmedKind
+                        parcelAccessStatus = when {
+                            !friendAddNameValid(parcelAccessAddDraft) ->
+                                "TYPE A NAME"
+                            kind != null ->
+                                "ADD ${parcelAccessAddDraft.trim()} TO ${kind.name}?"
+                            else -> "TYPE A NAME"
+                        }
+                        parcelAccessStatusError =
+                            !friendAddNameValid(parcelAccessAddDraft) ||
+                                kind == null
+                    }
                     if (keyboardField == LoginFormField.PROFILE_ABOUT) {
                         // DONE on the own-about keyboard returns to
                         // the profile view with the draft standing
@@ -23445,6 +23510,23 @@ class QuestVrActivity : Activity() {
                             result.cursor.coerceAtMost(classifiedSearchDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.PARCEL_ACCESS_ADD_NAME) {
+                        // The parcel-access-add-name draft, on
+                        // the PARCEL_ACCESS_ADD_NAME field (M6
+                        // step 362): the edit applies here, on
+                        // the loop thread. DONE returns to the
+                        // access view. The draft is trimmed
+                        // to the longest legacy full name as
+                        // typed, the friend-add cap.
+                        val result = applyKeyboardEdit(
+                            parcelAccessAddDraft, parcelAccessAddCursor, edit,
+                        ) ?: return
+                        parcelAccessAddDraft =
+                            result.text.take(FRIEND_ADD_NAME_MAX_LENGTH)
+                        parcelAccessAddCursor =
+                            result.cursor.coerceAtMost(parcelAccessAddDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.PROFILE_ABOUT) {
                         // The own-about draft is the same, on the
                         // PROFILE_ABOUT field (M6 step 86): the edit
@@ -24033,6 +24115,12 @@ class QuestVrActivity : Activity() {
                 // (M6 step 358): the keyboard opens on it from
                 // the teleport view, never from a form tap.
                 LoginFormField.CLASSIFIED_SEARCH_NAME -> {}
+                // PARCEL ACCESS ADD NAME is unreachable here
+                // too — the same zero-rect discipline as
+                // CHAT (M6 step 362): the keyboard opens on
+                // it from the parcel access view, never
+                // from a form tap.
+                LoginFormField.PARCEL_ACCESS_ADD_NAME -> {}
                 // PROFILE ABOUT is unreachable here too — the same
                 // zero-rect discipline as CHAT (M6 step 86):
                 // the keyboard opens on it from the profile
@@ -26660,6 +26748,169 @@ class QuestVrActivity : Activity() {
         }
     }
 
+    /**
+     * An ADD ALLOWED / ADD BANNED tap (M6 step 362)
+     * — loop thread. Inert while a list ask or an
+     * add search is out (the standing list may be
+     * stale; the button stays lit while the search
+     * runs). The first tap for a list latches the
+     * arm and opens the keyboard on
+     * PARCEL_ACCESS_ADD_NAME (the draft starts
+     * blank, a standing removal arm disarms); a tap
+     * for the other list re-arms there with a fresh
+     * draft, never carrying a name typed for one
+     * list onto the other; the second tap on the
+     * armed list — the draft standing after DONE —
+     * resolves the name and adds.
+     */
+    private fun tapParcelAccessAdd(kind: ParcelAccessKind) {
+        if (parcelAccess.loading || parcelAccessAddSearch != null) return
+        if (parcelAccessAddArmedKind != kind) {
+            parcelAccessAddArmedKind = kind
+            parcelAccessAddDraft = ""
+            parcelAccessAddCursor = 0
+            parcelAccessPendingRemoval = null
+            this.keyboardField = LoginFormField.PARCEL_ACCESS_ADD_NAME
+            keyboard.reset()
+            parcelAccessStatus = "TYPE A NAME"
+            parcelAccessStatusError = false
+            return
+        }
+        searchParcelAccessAddByName(kind)
+    }
+
+    /**
+     * Resolves the add draft to an entry (M6 step
+     * 362) — loop thread, the second ADD tap, the
+     * friend-add resolution exactly: a blank draft
+     * refuses "TYPE A NAME" and stays armed; a name
+     * the shell already knows — one id in the
+     * display-name cache carrying it — adds at once,
+     * no search; otherwise the people-directory
+     * search goes out carrying the list kind and
+     * the parcel it was armed for, and the reply
+     * lands on the onPeopleSearchResults listener,
+     * which stashes the exact match for the frame
+     * tick to add. A search that never went out
+     * ("NOT CONNECTED") stays armed with the draft
+     * standing; a search that went out disarms and
+     * clears the draft — the name rides in the
+     * pending search now.
+     */
+    private fun searchParcelAccessAddByName(kind: ParcelAccessKind) {
+        val name = parcelAccessAddDraft.trim()
+        if (!friendAddNameValid(name)) {
+            parcelAccessStatus = "TYPE A NAME"
+            parcelAccessStatusError = true
+            return
+        }
+        if (parcelAccessAddSearch != null) return
+        val names = regionConnect?.displayNames?.names ?: emptyMap()
+        val cached = friendAddCachedId(name, names)
+        if (cached != null) {
+            addParcelAccessEntry(
+                kind, name, cached,
+                parcelAccess.regionName, parcelAccess.parcelLocalId,
+            )
+            return
+        }
+        val queryId = regionConnect?.searchPeopleByName(name)
+        if (queryId == null) {
+            parcelAccessStatus = "NOT CONNECTED"
+            parcelAccessStatusError = true
+            return
+        }
+        parcelAccessAddSearch = ParcelAccessAddSearch(
+            queryId, kind, parcelAccess.regionName,
+            parcelAccess.parcelLocalId, name,
+            System.currentTimeMillis(),
+        )
+        parcelAccessAddArmedKind = null
+        parcelAccessAddDraft = ""
+        parcelAccessAddCursor = 0
+        parcelAccessStatus = FRIEND_ADD_STATUS_SEARCHING
+        parcelAccessStatusError = false
+    }
+
+    /**
+     * Adds one resolved resident to [kind] (M6 step
+     * 362) — loop thread. The whole list goes back
+     * plus the new entry over ParcelAccessListUpdate
+     * (Low 217), survivors' time/flags intact,
+     * send-first — the standing lists do not change
+     * here; a re-ask follows at once and the grid's
+     * fresh reply is the truth, so a refused edit
+     * (not the parcel's owner) reads back unchanged.
+     * Refused whole, nothing sent, when the parcel
+     * underfoot is no longer the parcel the add was
+     * armed for, or the pure validation refuses
+     * (ask out, list unanswered, already listed,
+     * list full) — the refusal names itself. The
+     * arm clears either way.
+     */
+    private fun addParcelAccessEntry(
+        kind: ParcelAccessKind,
+        name: String,
+        agentId: UUID,
+        regionName: String,
+        parcelLocalId: Int,
+    ) {
+        parcelAccessAddArmedKind = null
+        parcelAccessAddDraft = ""
+        parcelAccessAddCursor = 0
+        val parcel = regionConnect?.parcelInfo
+        if (parcel == null || parcel.localId != parcelLocalId ||
+            parcelAccess.parcelLocalId != parcelLocalId ||
+            parcelAccess.regionName != regionName ||
+            regionName != (regionConnect?.region?.name ?: "")
+        ) {
+            parcelAccessStatus = "PARCEL CHANGED - REFRESH FIRST"
+            parcelAccessStatusError = true
+            return
+        }
+        val refusal = parcelAccessAddRefusal(parcelAccess, kind, agentId)
+        val replacement = parcelAccessAddition(parcelAccess, kind, agentId)
+        if (refusal != null || replacement == null) {
+            parcelAccessStatus = refusal ?: "LIST NOT LOADED - REFRESH FIRST"
+            parcelAccessStatusError = true
+            return
+        }
+        val sent = regionConnect?.updateParcelAccessList(
+            parcelAccess.parcelLocalId,
+            parcelAccessFlags(kind),
+            replacement,
+        ) == true
+        if (!sent) {
+            parcelAccessStatus = "NOT CONNECTED"
+            parcelAccessStatusError = true
+            return
+        }
+        refreshParcelAccess()
+        if (!parcelAccess.failed) {
+            parcelAccessStatus = parcelAccessAddSentLine(name, kind)
+            parcelAccessStatusError = false
+        }
+    }
+
+    /**
+     * Clears the parcel-access add flow (M6 step
+     * 362) — loop thread. The arm disarms and the
+     * draft, the search and the reply clear
+     * together: a standing name can never fire
+     * later by surprise, and a reply landing after
+     * the close finds no pending search and drops.
+     * Called from every site that closes the access
+     * view (open, BACK, the panel closing, a fresh
+     * login), the friend-add clear's discipline.
+     */
+    private fun clearParcelAccessAdd() {
+        parcelAccessAddArmedKind = null
+        parcelAccessAddDraft = ""
+        parcelAccessAddCursor = 0
+        parcelAccessAddSearch = null
+        parcelAccessAddReply = null
+    }
+
     private fun refreshObjectInspect() {
         val objectId = inspectObjectId ?: return
         // Step 84 — the refresh: a cached entry re-asks on
@@ -26962,6 +27213,53 @@ class QuestVrActivity : Activity() {
             friendAddSearch = null
             friendListStatus = FRIEND_ADD_STATUS_NO_ANSWER
             friendListStatusError = true
+        }
+    }
+
+
+    /**
+     * Applies the parcel-access add search on the
+     * frame tick (M6 step 362) — loop thread, the
+     * friend-add tick's shape: the region scope
+     * stashes the resolved reply when it lands; this
+     * tick picks it up on the next frame — a match
+     * adds at once (the parcel it was armed for is
+     * re-checked there), no match refuses "NO MATCH
+     * FOR <name>", a name answered with no id
+     * refuses "NO PERSON ID" — then a search that
+     * outlives its fifteen seconds ages out with
+     * "NO ANSWER" and the pending search clears, so
+     * a late reply drops by query id. Closing the
+     * view clears the stash, so a reply for a
+     * closed view never adds.
+     */
+    private fun onParcelAccessAddTick() {
+        val reply = parcelAccessAddReply
+        if (reply != null) {
+            parcelAccessAddReply = null
+            val match = reply.matchId
+            if (match == null) {
+                parcelAccessStatus = if (reply.matchHasNoId) {
+                    FRIEND_ADD_STATUS_NO_PERSON_ID
+                } else {
+                    "NO MATCH FOR ${reply.name}"
+                }
+                parcelAccessStatusError = true
+            } else {
+                addParcelAccessEntry(
+                    reply.kind, reply.name, match,
+                    reply.regionName, reply.parcelLocalId,
+                )
+            }
+            return
+        }
+        val pending = parcelAccessAddSearch
+        if (pending != null &&
+            parcelAccessAddTimedOut(pending, System.currentTimeMillis())
+        ) {
+            parcelAccessAddSearch = null
+            parcelAccessStatus = FRIEND_ADD_STATUS_NO_ANSWER
+            parcelAccessStatusError = true
         }
     }
 
@@ -33799,6 +34097,7 @@ class QuestVrActivity : Activity() {
         parcelAccessOpen = false
         parcelAccessPage = 0
         parcelAccessPendingRemoval = null
+        clearParcelAccessAdd()
         parcelAccessStatus = ""
         parcelAccessStatusError = false
         // The transactions filter too (step 231).
@@ -36138,7 +36437,7 @@ class QuestVrActivity : Activity() {
                                         // (M6 step 106) a manual balance
                                         // refresh whose reply never comes
                                         // times out the same way.
-                                        onFrameTick = { onRecordRequestTick(); onTakeTick(); onDeleteTick(); onReturnTick(); onTypingResendTick(); onWorldSoundTick(); onFollowTick(); onFriendAddTick(); onGroupInviteTick(); onGroupSearchTick(); onPeopleSearchTick(); onEventSearchTick(); onPlaceSearchTick(); onClassifiedSearchTick(); onPlaceTeleportTick(); onEventTeleportTick(); onBalanceRefreshTick() },
+                                        onFrameTick = { onRecordRequestTick(); onTakeTick(); onDeleteTick(); onReturnTick(); onTypingResendTick(); onWorldSoundTick(); onFollowTick(); onFriendAddTick(); onParcelAccessAddTick(); onGroupInviteTick(); onGroupSearchTick(); onPeopleSearchTick(); onEventSearchTick(); onPlaceSearchTick(); onClassifiedSearchTick(); onPlaceTeleportTick(); onEventTeleportTick(); onBalanceRefreshTick() },
                                         // The world snapshot's
                                         // objects, for the object-
                                         // touch ray (M6 step 23) —
@@ -37349,6 +37648,7 @@ class QuestVrActivity : Activity() {
                         parcelAccess = VrParcelAccess.EMPTY
                         parcelAccessPage = 0
                         parcelAccessPendingRemoval = null
+                        clearParcelAccessAdd()
                         parcelAccessStatus = ""
                         parcelAccessStatusError = false
                         // The contents view goes with it too (M6
@@ -38170,6 +38470,28 @@ class QuestVrActivity : Activity() {
                                                 invitePending.name,
                                                 exactPeopleMatch(invitePending.name, reply.results),
                                                 exactPeopleMatchHasNoId(invitePending.name, reply.results),
+                                            )
+                                        }
+                                        // A parcel-access add search
+                                        // (M6, step 362 — docs/M6-
+                                        // PARCEL-ACCESS.md): the same
+                                        // dispatch, by query id — the
+                                        // reply stashes the resolved
+                                        // add (the list kind and
+                                        // parcel ride with it, so a
+                                        // reply landing after moving
+                                        // parcels adds nobody there)
+                                        // for the frame tick to add.
+                                        val addPending = parcelAccessAddSearch
+                                        if (addPending != null && reply.queryId == addPending.queryId) {
+                                            parcelAccessAddSearch = null
+                                            parcelAccessAddReply = ParcelAccessAddReply(
+                                                addPending.kind,
+                                                addPending.regionName,
+                                                addPending.parcelLocalId,
+                                                addPending.name,
+                                                exactPeopleMatch(addPending.name, reply.results),
+                                                exactPeopleMatchHasNoId(addPending.name, reply.results),
                                             )
                                         }
                                     }

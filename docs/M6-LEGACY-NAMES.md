@@ -63,3 +63,12 @@ Harness section 425 (`tools/ProbeHarnessLegacyNames.kt`),
 merge fill/blank, unasked ignored + no overwrite, named
 never re-asked, group twin discipline, clear, apply by
 group id, rename-on-truth. 5026 total expected.
+
+## Landing
+
+Step 371 landed on GitHub main as
+`66567eab9fe1ff8a817f9da3a48d60a35eea40a7` (tree
+`d4c46f395082c44c9fe916daac68a6362fae98aa`, verified
+against the local tree). Verify: one run, exit 0,
+"M2 verify OK", all 10 new checks PASS, 5026 total.
+UNVERIFIED-ON-DEVICE.

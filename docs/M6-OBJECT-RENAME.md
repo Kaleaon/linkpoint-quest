@@ -76,3 +76,14 @@ Harness section 421 (`tools/ProbeHarnessObjectRename.kt`),
 order, the applied name's trim/cap, blank/unchanged
 validation, the apply/sent lines, the slot hit and its
 clearance, and the render (shown/armed apart).
+
+## Landing
+
+Step 367 landed on GitHub main as
+`f757e62928659d83cf4e3fa8aae064d832e7a11e` (tree
+`fe119f2de7a3c5d3bee01ab81a91a8b5d1746a6f`, verified against
+the local tree). Verify: run 1 SIGTERM during the Android
+compile (all 13 new checks PASS), run 2
+`MethodTooLargeException` on `onPanelClick` (fixed by the
+`handleInspectClick` extraction above), run 3 exit 0,
+"M2 verify OK". UNVERIFIED-ON-DEVICE.

@@ -97,10 +97,10 @@ internal fun estateCovenantChecks() {
             EstateCovenantPanelLayout.itemAt(0.5f, 0.30f) == null &&
             EstateCovenantPanelLayout.itemAt(Float.NaN, 0.70f) == null
     }
-    check("covenant teleport band halves: history left, covenant right") {
-        TeleportPanelLayout.itemAt(0.25f, 0.70f) == TeleportPanelItem.HISTORY &&
-            TeleportPanelLayout.itemAt(0.75f, 0.70f) == TeleportPanelItem.COVENANT &&
-            TeleportPanelLayout.itemAt(0.50f, 0.70f) == null
+    check("covenant teleport band thirds since step 355: covenant middle") {
+        TeleportPanelLayout.itemAt(0.19f, 0.70f) == TeleportPanelItem.HISTORY &&
+            TeleportPanelLayout.itemAt(0.50f, 0.70f) == TeleportPanelItem.COVENANT &&
+            TeleportPanelLayout.itemAt(0.34f, 0.70f) == null
     }
     check("covenant render draws record rows, loading differs from loaded") {
         val loaded = renderEstateCovenantPanelPixels(

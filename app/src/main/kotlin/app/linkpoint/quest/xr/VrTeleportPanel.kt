@@ -129,6 +129,14 @@ enum class TeleportPanelItem {
      * COVENANT right (the LURES / REQUESTS geometry).
      */
     COVENANT,
+    /**
+     * Opens the parcel access view (M6, step 355) —
+     * the current parcel's Allowed / Banned resident
+     * lists. A sub-view of the teleport view the way
+     * the covenant view is: the HISTORY band thirds,
+     * HISTORY / COVENANT / ACCESS.
+     */
+    ACCESS,
     /** Closes the teleport view and returns to the chat view. */
     BACK,
 }
@@ -201,14 +209,20 @@ object TeleportPanelLayout {
      * 320 and ends at y 334, BACK starts at y 392), so the
      * button never covers anything the view already draws.
      */
-    val historyButton = PanelRect(0.0469f, 0.6641f, 0.4375f, 0.0859f)
+    val historyButton = PanelRect(0.0469f, 0.6641f, 0.2864f, 0.0859f)
     /**
-     * COVENANT — the right half of the HISTORY band (M6,
-     * step 354): opens the estate covenant view. The band
-     * halves the LURES / REQUESTS way, the quarters' gap
-     * between them.
+     * COVENANT — the middle third of the HISTORY band
+     * (M6, step 354; thirds since step 355): opens the
+     * estate covenant view.
      */
-    val covenantButton = PanelRect(0.5157f, 0.6641f, 0.4375f, 0.0859f)
+    val covenantButton = PanelRect(0.3567f, 0.6641f, 0.2864f, 0.0859f)
+    /**
+     * ACCESS — the right third of the HISTORY band
+     * (M6, step 355): opens the parcel access view.
+     * The band thirds the inspector band's geometry,
+     * the quarters' gap between them.
+     */
+    val accessButton = PanelRect(0.6665f, 0.6641f, 0.2864f, 0.0859f)
     /**
      * EVENTS — top-right in the title row, the membership
      * SEARCH button's geometry mirrored (M6 step 118:
@@ -246,6 +260,7 @@ object TeleportPanelLayout {
         TeleportPanelItem.REQUESTS -> requestsButton
         TeleportPanelItem.HISTORY -> historyButton
         TeleportPanelItem.COVENANT -> covenantButton
+        TeleportPanelItem.ACCESS -> accessButton
         TeleportPanelItem.EVENTS -> eventsButton
         TeleportPanelItem.PLACES -> placesButton
         TeleportPanelItem.BACK -> backButton
@@ -405,7 +420,7 @@ fun renderTeleportPanelPixels(
         TeleportPanelLayout.requestsButton, requestLabel, valueScale,
     )
 
-    // HISTORY: teal, the left half of the free band between the
+    // HISTORY: teal, the left third of the free band between the
     // cross-region hint and BACK (M6, step 60) — badged with
     // the recorded count while any arrival stands, like
     // LURES above it.
@@ -419,11 +434,18 @@ fun renderTeleportPanelPixels(
         TeleportPanelLayout.historyButton, historyLabel, valueScale,
     )
 
-    // COVENANT: teal, the HISTORY band's right half (M6,
-    // step 354) — opens the estate covenant view.
+    // COVENANT: teal, the HISTORY band's middle third
+    // (M6, step 354) — opens the estate covenant view.
     drawTeleportButton(
         pixels, width, height, state,
         TeleportPanelLayout.covenantButton, "COVENANT", valueScale,
+    )
+
+    // ACCESS: teal, the HISTORY band's right third
+    // (M6, step 355) — opens the parcel access view.
+    drawTeleportButton(
+        pixels, width, height, state,
+        TeleportPanelLayout.accessButton, "ACCESS", valueScale,
     )
 
     // The cross-region hint, centred between the action row and

@@ -68,6 +68,8 @@ import app.linkpoint.quest.xr.noticeAttachmentBucket
 import app.linkpoint.quest.xr.sitResponseOutcome
 import app.linkpoint.quest.xr.soundEventOf
 import app.linkpoint.quest.xr.packEventSearchText
+import app.linkpoint.quest.xr.PARCEL_ACCESS_ALLOWED
+import app.linkpoint.quest.xr.PARCEL_ACCESS_BANNED
 import app.linkpoint.quest.xr.PLACE_SEARCH_CATEGORY_ANY
 import app.linkpoint.quest.xr.ObjectDragEvent
 import app.linkpoint.quest.xr.ObjectTouchHit
@@ -1002,6 +1004,22 @@ class RegionConnect(
      * the UI thread itself.
      */
     private val onEstateCovenant: ((Incoming.EstateCovenantReply) -> Unit)? = null,
+    /**
+     * Called with one of the current parcel's access
+     * lists (M6 parcel access, step 355 —
+     * docs/M6-PARCEL-ACCESS.md): the decoded
+     * `Incoming.ParcelAccessListReply`
+     * (ParcelAccessListReply, Low 216), as the circuit
+     * delivers it. The simulator sends one per list
+     * asked — Allowed (flags 1) and Banned (flags 2)
+     * answer separately — in answer to the
+     * [requestParcelAccessLists] this connect makes.
+     * Null means nobody listens: the reply is dropped,
+     * the connect itself is unaffected. Invoked on the
+     * circuit's collection scope — the activity posts
+     * to the UI thread itself.
+     */
+    private val onParcelAccessList: ((Incoming.ParcelAccessListReply) -> Unit)? = null,
     /**
      * Called with a group's profile (M6 group-profile
      * lookup, step 52 — docs/M6-GROUP-PROFILE.md): the
@@ -2761,6 +2779,17 @@ class RegionConnect(
                 // without affecting the connection.
                 onEstateCovenant?.invoke(m)
             }
+            is Incoming.ParcelAccessListReply -> {
+                // One of the parcel's access lists (M6
+                // parcel access, step 355 —
+                // docs/M6-PARCEL-ACCESS.md): the reply
+                // goes to the listener (the activity's
+                // access record); the connect itself
+                // never answers a list on its own, and
+                // a missing listener drops the reply
+                // without affecting the connection.
+                onParcelAccessList?.invoke(m)
+            }
             is Incoming.SoundTrigger,
             is Incoming.AttachedSound,
             is Incoming.AttachedSoundGainChange,
@@ -4482,6 +4511,42 @@ class RegionConnect(
         val c = circuit ?: return false
         if (state != RegionConnectState.CONNECTED) return false
         c.send(Messages.estateCovenantRequest(agentId(), sessionId()))
+        return true
+    }
+
+    /**
+     * Ask the simulator for both of parcel
+     * [parcelLocalId]'s access lists (M6 parcel
+     * access, step 355 — docs/M6-PARCEL-ACCESS.md):
+     * two reliable ParcelAccessListRequests (Low
+     * 215), Allowed (flags 1) then Banned (flags 2),
+     * the vendored trunk builder the flat viewer's
+     * parcel tools send. Each list answers separately
+     * as `Incoming.ParcelAccessListReply` on the
+     * [onParcelAccessList] listener — the caller owns
+     * the record (the activity marks both pending
+     * before this returns, and failed when it returns
+     * false, so a failed send never reads as lists
+     * still coming). Returns false — and sends
+     * nothing — when not CONNECTED, with no circuit,
+     * or with no parcel to ask for (a negative local
+     * id is the ParcelProperties feed not having
+     * named a parcel yet).
+     */
+    fun requestParcelAccessLists(parcelLocalId: Int): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        if (parcelLocalId < 0) return false
+        c.send(
+            Messages.parcelAccessListRequest(
+                agentId(), sessionId(), parcelLocalId, PARCEL_ACCESS_ALLOWED,
+            ),
+        )
+        c.send(
+            Messages.parcelAccessListRequest(
+                agentId(), sessionId(), parcelLocalId, PARCEL_ACCESS_BANNED,
+            ),
+        )
         return true
     }
 

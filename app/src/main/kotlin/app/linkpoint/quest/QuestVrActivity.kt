@@ -1350,6 +1350,13 @@ import app.linkpoint.quest.xr.EstateCovenantPanelLayout
 import app.linkpoint.quest.xr.EstateCovenantPanelState
 import app.linkpoint.quest.xr.VrEstateCovenant
 import app.linkpoint.quest.xr.renderEstateCovenantPanelPixels
+import app.linkpoint.quest.xr.ParcelAccessPanelHit
+import app.linkpoint.quest.xr.ParcelAccessPanelLayout
+import app.linkpoint.quest.xr.ParcelAccessPanelState
+import app.linkpoint.quest.xr.VrParcelAccess
+import app.linkpoint.quest.xr.listedParcelAccessRows
+import app.linkpoint.quest.xr.parcelAccessPageCount
+import app.linkpoint.quest.xr.renderParcelAccessPanelPixels
 import app.linkpoint.quest.xr.VrSitState
 import app.linkpoint.quest.xr.renderSitPanelPixels
 import app.linkpoint.quest.xr.animationEntryOf
@@ -3694,6 +3701,35 @@ class QuestVrActivity : Activity() {
     private var covenantStatusError: Boolean = false
 
     /**
+     * The parcel access view is up (M6 step 355 —
+     * docs/M6-PARCEL-ACCESS.md): a sub-view of the
+     * teleport view — BACK returns there, and the
+     * panel closing closes it. Volatile, the covenant
+     * flag's discipline.
+     */
+    @Volatile
+    var parcelAccessOpen: Boolean = false
+        private set
+
+    /**
+     * This login's parcel access lists (M6 step 355)
+     * — volatile: the region scope writes it (the
+     * access listener) while the loop thread reads it
+     * (the pixels provider) and writes it too
+     * (opening marks it loading) — one swap, no torn
+     * reads, the covenant record's discipline.
+     */
+    @Volatile
+    private var parcelAccess: VrParcelAccess = VrParcelAccess.EMPTY
+
+    /** The access view's rows page (M6 step 355) — loop-thread only. */
+    private var parcelAccessPage: Int = 0
+
+    /** The access view's status line (M6 step 355) — loop-thread only. */
+    private var parcelAccessStatus: String = ""
+    private var parcelAccessStatusError: Boolean = false
+
+    /**
      * The transactions filter query standing
      * (step 231) — own query + draft + cursor on
      * TRANSACTIONS_FILTER, narrows the current
@@ -3834,6 +3870,10 @@ class QuestVrActivity : Activity() {
     /** The last covenant pixels + state (M6 step 354) — loop-thread only, the ledger cache's shape. */
     private var lastCovenantPixels: ByteArray? = null
     private var lastCovenantState: EstateCovenantPanelState? = null
+
+    /** The last parcel-access pixels + state (M6 step 355) — loop-thread only, the covenant cache's shape. */
+    private var lastParcelAccessPixels: ByteArray? = null
+    private var lastParcelAccessState: ParcelAccessPanelState? = null
 
     /**
      * The last area-search pixels rendered for the panel +
@@ -11623,6 +11663,29 @@ class QuestVrActivity : Activity() {
             lastCovenantState = state
             return pixels
         }
+        if (parcelAccessOpen) {
+            // The parcel access lists (M6 step 355):
+            // the lists read fresh each frame, row names
+            // resolving live from the display-name
+            // cache, so a row renames itself the frame
+            // the name lands — the covenant's discipline.
+            val state = ParcelAccessPanelState(
+                access = parcelAccess,
+                names = regionConnect?.displayNames?.names ?: emptyMap(),
+                page = parcelAccessPage,
+                hover = hover,
+                status = parcelAccessStatus,
+                statusError = parcelAccessStatusError,
+            )
+            val cached = lastParcelAccessPixels
+            if (cached != null && lastParcelAccessState == state) return cached
+            val pixels = renderParcelAccessPanelPixels(
+                state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+            )
+            lastParcelAccessPixels = pixels
+            lastParcelAccessState = state
+            return pixels
+        }
         if (teleportOpen) {
             // The teleport view (M6 step 19): the region +
             // coordinates the wearer types, with the status of
@@ -18563,6 +18626,34 @@ class QuestVrActivity : Activity() {
             }
             return
         }
+        if (parcelAccessOpen && keyboardField == null) {
+            // The parcel access view (M6 step 355):
+            // REFRESH re-asks (inert while an ask is
+            // out), PREV / NEXT page the rows (inert
+            // past either end), BACK returns to the
+            // teleport view.
+            when (ParcelAccessPanelLayout.itemAt(click.u, click.v)) {
+                null -> return
+                ParcelAccessPanelHit.Refresh -> {
+                    if (!parcelAccess.loading) refreshParcelAccess()
+                }
+                ParcelAccessPanelHit.Prev -> {
+                    if (parcelAccessPage > 0) parcelAccessPage--
+                }
+                ParcelAccessPanelHit.Next -> {
+                    val pages = parcelAccessPageCount(
+                        listedParcelAccessRows(parcelAccess).size,
+                    )
+                    if (parcelAccessPage < pages - 1) parcelAccessPage++
+                }
+                ParcelAccessPanelHit.Back -> {
+                    parcelAccessOpen = false
+                    parcelAccessStatus = ""
+                    parcelAccessStatusError = false
+                }
+            }
+            return
+        }
         if (historyOpen && keyboardField == null) {
             val hit = TeleportHistoryPanelLayout.hitAt(click.u, click.v) ?: return
             when (hit) {
@@ -19022,6 +19113,21 @@ class QuestVrActivity : Activity() {
                     covenantStatus = ""
                     covenantStatusError = false
                     refreshEstateCovenant()
+                }
+                TeleportPanelItem.ACCESS -> {
+                    // The parcel access view (M6, step
+                    // 355) — the panel switches from the
+                    // teleport view to the current
+                    // parcel's Allowed / Banned lists;
+                    // BACK returns here. Opening asks at
+                    // once (the flat viewer's parcel-tools
+                    // rule), so the lists are this
+                    // parcel's, never a stale visit's.
+                    parcelAccessOpen = true
+                    parcelAccessPage = 0
+                    parcelAccessStatus = ""
+                    parcelAccessStatusError = false
+                    refreshParcelAccess()
                 }
                 TeleportPanelItem.PLACES -> {
                     // PLACES (M6, step 119): opens the places
@@ -25904,6 +26010,45 @@ class QuestVrActivity : Activity() {
         }
     }
 
+    /**
+     * Asks the grid for the current parcel's Allowed
+     * and Banned lists (M6 step 355 —
+     * docs/M6-PARCEL-ACCESS.md) — loop thread, on
+     * opening the access view and on its REFRESH. The
+     * parcel is the ParcelProperties feed's standing
+     * parcel; with no parcel named yet there is
+     * nothing to ask for, and the view says NO PARCEL
+     * YET instead of asking for parcel -1. The lists
+     * mark loading first (kept on show while they are
+     * this parcel's, dropped after moving elsewhere —
+     * the model's rule); a send with nowhere to go
+     * marks them failed and says NOT CONNECTED, so a
+     * dead ask never reads as lists still coming.
+     */
+    private fun refreshParcelAccess() {
+        val parcel = regionConnect?.parcelInfo
+        if (parcel == null || parcel.localId < 0) {
+            parcelAccess = parcelAccess.markFailed()
+            parcelAccessStatus = "NO PARCEL YET"
+            parcelAccessStatusError = true
+            return
+        }
+        val hadLists = parcelAccess.answered &&
+            parcelAccess.regionName == (regionConnect?.region?.name ?: "") &&
+            parcelAccess.parcelLocalId == parcel.localId
+        parcelAccess = parcelAccess.markLoading(
+            regionConnect?.region?.name ?: "", parcel.localId, parcel.name,
+        )
+        parcelAccessStatus =
+            if (hadLists) RECORD_STATUS_REFRESHING else RECORD_STATUS_LOADING
+        parcelAccessStatusError = false
+        if (regionConnect?.requestParcelAccessLists(parcel.localId) != true) {
+            parcelAccess = parcelAccess.markFailed()
+            parcelAccessStatus = "NOT CONNECTED"
+            parcelAccessStatusError = true
+        }
+    }
+
     private fun refreshObjectInspect() {
         val objectId = inspectObjectId ?: return
         // Step 84 — the refresh: a cached entry re-asks on
@@ -32660,6 +32805,14 @@ class QuestVrActivity : Activity() {
         covenantOpen = false
         covenantStatus = ""
         covenantStatusError = false
+        // The parcel access view too (M6 step 355) —
+        // a sub-view of the teleport view, it closes
+        // with the panel; the lists stand for the
+        // login, the page resets.
+        parcelAccessOpen = false
+        parcelAccessPage = 0
+        parcelAccessStatus = ""
+        parcelAccessStatusError = false
         // The transactions filter too (step 231).
         clearTransactionsFilter()
         transactionsStatus = ""
@@ -36189,6 +36342,15 @@ class QuestVrActivity : Activity() {
                         estateCovenant = VrEstateCovenant.EMPTY
                         covenantStatus = ""
                         covenantStatusError = false
+                        // The parcel access lists go with
+                        // the login too (M6 step 355): a
+                        // new account never reads the old
+                        // one's parcel.
+                        parcelAccessOpen = false
+                        parcelAccess = VrParcelAccess.EMPTY
+                        parcelAccessPage = 0
+                        parcelAccessStatus = ""
+                        parcelAccessStatusError = false
                         // The contents view goes with it too (M6
                         // step 189): it closes with the thread
                         // list — and the cache clears, so a new
@@ -37929,6 +38091,43 @@ class QuestVrActivity : Activity() {
                                         )
                                         covenantStatus = statusText
                                         covenantStatusError = statusError
+                                        renderStatus()
+                                    }
+                                },
+                                // One parcel access list (M6
+                                // step 355): the list replaces
+                                // whole by its flags, entries
+                                // with no name yet ask for one
+                                // now (the inspector's rule),
+                                // and the loading narration
+                                // clears once both lists landed
+                                // — one list alone never clears
+                                // it, the other is still out.
+                                onParcelAccessList = { reply ->
+                                    parcelAccess = parcelAccess.withReply(
+                                        reply.localId, reply.flags,
+                                        reply.entries.map { it.agentId },
+                                    )
+                                    val unnamed = reply.entries
+                                        .map { it.agentId }
+                                        .filter {
+                                            it != UUID(0, 0) &&
+                                                regionConnect?.displayNames?.names?.get(it) == null
+                                        }
+                                        .toSet()
+                                    if (unnamed.isNotEmpty()) {
+                                        regionScope.launch {
+                                            regionConnect?.resolveDisplayNames(unnamed)
+                                        }
+                                    }
+                                    runOnUiThread {
+                                        val (statusText, statusError) = recordStatusAfterLanding(
+                                            parcelAccessStatus,
+                                            parcelAccessStatusError,
+                                            parcelAccessOpen && !parcelAccess.loading,
+                                        )
+                                        parcelAccessStatus = statusText
+                                        parcelAccessStatusError = statusError
                                         renderStatus()
                                     }
                                 },

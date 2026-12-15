@@ -140,3 +140,14 @@ contents gap and overrun aborts; truncated
 contents EOF with no abort; abandon aborts and
 the counter keeps moving; abandon before any
 download sends nothing. UNVERIFIED-ON-DEVICE.
+
+## Landing
+
+Step 373 landed on GitHub main as
+`2cb99f35defe8f01f6da8ebbb0618d769f49a401` (tree
+`1aa81e298a31db89fa23d343982ee00c8f7bc145`, verified
+against the local tree). Verify: run 1 exit 1 —
+the two truncated-EOF checks caught that the
+confirm was dropped on that path, fixed in-step;
+run 2 exit 0, "M2 verify OK", all 12 new checks
+PASS, 5050 total. UNVERIFIED-ON-DEVICE.

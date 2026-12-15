@@ -109,3 +109,12 @@ session with its reason — the natural next
 chunk). Profile picks/classifieds lists
 (replies decoded, request builders only in
 base) remain a candidate chunk.
+
+## Landing
+
+Step 378 landed on GitHub main as
+`10f52bdb91b3f90e58e37a48baa22667aceddc42` (tree
+`a8d507d4ba4600da11622cfd9f76608443be4871`, verified
+against the local tree). Verify: one run exited 0,
+"M2 verify OK", all 14 new checks PASS, 5116 total.
+UNVERIFIED-ON-DEVICE.

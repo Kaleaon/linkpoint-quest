@@ -84,3 +84,15 @@ order, the applied description's trim/cap, blank-clear
 and unchanged validation, the apply/sent lines, the
 slot hit and its clearance from NEXT and the rows, and
 the render (shown/armed apart).
+
+## Landing
+
+Step 368 landed on GitHub main as
+`5bffc714ac352f6fe57033a6b3523b0a4413a0c8` (tree
+`34097879c16144edd470516652b4fd653155d06d`, verified
+against the local tree). Verify: run 1 one harness
+failure (the slot check compared the label band's float
+bottom against the description area's float top —
+0.21095 vs 0.2109375, the same 108 px row; the check
+now compares pixel rows), run 2 exit 0, "M2 verify OK".
+UNVERIFIED-ON-DEVICE.

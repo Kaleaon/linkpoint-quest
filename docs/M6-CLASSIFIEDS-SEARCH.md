@@ -134,3 +134,54 @@ and no SEAM entry is owed.
   and no teleport is claimed from this view.
 
 Harness section 413, 12 checks, 4880 total.
+
+## Step 360 — classified teleport
+
+Step 360 landed Dec 15, 2026 (remote
+fcae298c773832341748857b4ccd1757925100da).
+
+UNVERIFIED-ON-DEVICE: no Quest hardware here;
+verified by the probe harness + Android compile
+only.
+
+The follow-up step 359 named. The detail record
+already carried what a teleport needs — region name
+(`simName`) and global position (`posGlobalX/Y/Z`)
+— so no new wire and no trunk change: the send
+rides the step-19 machinery exactly as the teleport
+form's own send does.
+
+- TELEPORT full width in the detail view's free
+  band (the search list's FILTER rect; footer rects
+  unmoved), dimmed while a lookup/send is in flight,
+  a second tap then inert.
+- Pure `VrClassifiedTeleport`: the destination is
+  the step-19 `TeleportDestination` — region name
+  trimmed, local X/Y the globals modulo one 256 m
+  region tile (a tile boundary reads as that tile's
+  origin), Z the global Z as sent — validated
+  against the form's ranges (X/Y 0..256, Z 0..4096)
+  rather than clamped into a spot the grid never
+  named.
+- Refusals send nothing and name themselves on the
+  detail status line, in field order: "NO DETAIL
+  YET" while no record has answered (ask out or
+  aged out), "NO REGION" for a blank region name
+  (the lookup is by name; the position alone is
+  never turned into a guessed handle), "NO
+  POSITION" for an absent (all-zero), non-finite,
+  negative, or Z-out-of-range position.
+- Send-first, like every action in this shell: the
+  activity looks the name up (`lookupRegionHandle`)
+  then sends (`teleportTo`); only the send is
+  claimed, and TeleportStart/Progress/Failed/Local/
+  Finish narrate through the standing listeners,
+  routed to the detail view while it is open (the
+  place/event rule). A detail closed or replaced
+  while the lookup is out drops the send
+  ("TELEPORT CANCELLED") instead of firing from a
+  view the wearer backed away from. Not connected,
+  an unknown region, and a timed-out lookup read
+  exactly as the form's send reads them.
+
+Harness section 414, 12 checks, 4892 total.

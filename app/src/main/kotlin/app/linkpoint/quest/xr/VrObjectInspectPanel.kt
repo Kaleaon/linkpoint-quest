@@ -316,6 +316,17 @@ data class ObjectInspectPanelState(
     /** While a rename draft stands on this object (M6 step 367 — RENAME lit then). */
     val renamePending: Boolean = false,
     /**
+     * While the wearer owns this object (M6 step
+     * 368 — the EDIT button shows then, on the
+     * DESCRIPTION label band right of NEXT; the
+     * activity computes it from the entry's owner
+     * id against our own id — the take's rule,
+     * shared with RENAME).
+     */
+    val descriptionEditVisible: Boolean = false,
+    /** While a description draft stands on this object (M6 step 368 — EDIT lit then). */
+    val descriptionEditPending: Boolean = false,
+    /**
      * While this session derendered this object (M6 step
      * 150 — the HIDE button reads SHOW then, so the
      * inspector is the way to show it again).
@@ -456,6 +467,19 @@ sealed interface ObjectInspectPanelHit {
      * rect moves.
      */
     object Rename : ObjectInspectPanelHit
+    /**
+     * EDIT — edits this object's description (M6
+     * step 368): the first tap arms it and opens
+     * the VR keyboard prefilled with the standing
+     * description, DONE returns with the draft
+     * standing, the second tap sends the
+     * ObjectDescription. Drawn only while the
+     * wearer owns the object
+     * ([descriptionEditVisible]) — on the
+     * DESCRIPTION label band right of NEXT, so no
+     * rect moves.
+     */
+    object EditDescription : ObjectInspectPanelHit
     /**
      * HIDE / SHOW — hides this object for the rest of the
      * session, or shows it again (M6 step 150): the
@@ -775,6 +799,20 @@ object ObjectInspectPanelLayout {
     val descriptionPrevButton = PanelRect(0.5352f, 0.15625f, 0.1172f, 0.0547f)
     /** NEXT — one description page forward (step 250), the label band's right button. */
     val descriptionNextButton = PanelRect(0.6758f, 0.15625f, 0.1172f, 0.0547f)
+    /**
+     * EDIT — the description edit (M6 step 368):
+     * the DESCRIPTION label band's free span right
+     * of NEXT — x 836..976 at 1024 wide, the
+     * composer's 24 px gap after NEXT (ending x
+     * 812), ending at the rows' right edge (976),
+     * the label band's own y and 28 px height.
+     * The label "EDIT" is 4 characters at value
+     * type — 72 px inside its 140 px width. Drawn
+     * only while [ObjectInspectPanelState
+     * .descriptionEditVisible] holds; the title
+     * row and the band below never move for it.
+     */
+    val descriptionEditButton = PanelRect(0.8164f, 0.15625f, 0.1367f, 0.0547f)
 
     /**
      * The inspector hit at a click's UV, or null when the click
@@ -828,7 +866,7 @@ object ObjectInspectPanelLayout {
      * mirrored left. A non-finite UV
      * is no hit, never a crash.
      */
-    fun hitAt(u: Float, v: Float, buyVisible: Boolean = false, payVisible: Boolean = false, hideVisible: Boolean = false, takeVisible: Boolean = false, takeCopyVisible: Boolean = false, deleteVisible: Boolean = false, returnVisible: Boolean = false, contentsVisible: Boolean = false, descriptionFilterVisible: Boolean = false, duplicateVisible: Boolean = false, renameVisible: Boolean = false): ObjectInspectPanelHit? {
+    fun hitAt(u: Float, v: Float, buyVisible: Boolean = false, payVisible: Boolean = false, hideVisible: Boolean = false, takeVisible: Boolean = false, takeCopyVisible: Boolean = false, deleteVisible: Boolean = false, returnVisible: Boolean = false, contentsVisible: Boolean = false, descriptionFilterVisible: Boolean = false, duplicateVisible: Boolean = false, renameVisible: Boolean = false, descriptionEditVisible: Boolean = false): ObjectInspectPanelHit? {
         if (!u.isFinite() || !v.isFinite()) return null
         if (ImPanelLayout.backButton.contains(u, v)) return ObjectInspectPanelHit.Back
         if (hideVisible && hideButton.contains(u, v)) return ObjectInspectPanelHit.Hide
@@ -845,6 +883,7 @@ object ObjectInspectPanelLayout {
         if (descriptionFilterVisible && descriptionFilterButton.contains(u, v)) return ObjectInspectPanelHit.Filter
         if (descriptionFilterVisible && descriptionPrevButton.contains(u, v)) return ObjectInspectPanelHit.Prev
         if (descriptionFilterVisible && descriptionNextButton.contains(u, v)) return ObjectInspectPanelHit.Next
+        if (descriptionEditVisible && descriptionEditButton.contains(u, v)) return ObjectInspectPanelHit.EditDescription
         val actionShows = takeVisible || buyVisible
         if (takeCopyVisible && buyVisible && payVisible) {
             if (payButtonQuarter.contains(u, v)) return ObjectInspectPanelHit.Pay
@@ -1133,6 +1172,18 @@ fun renderObjectInspectPanelPixels(
                 ObjectInspectPanelLayout.descriptionNextButton, "NEXT",
                 lit = false, dimmed = clampedDescriptionPage >= descriptionPages - 1,
             )
+            // EDIT (M6 step 368): the label band's
+            // free span right of NEXT, drawn only for
+            // an object the wearer owns; lit while a
+            // description draft stands on it; the
+            // label stays plain "EDIT" — the status
+            // line names the draft.
+            if (state.descriptionEditVisible) {
+                drawDescriptionButton(
+                    ObjectInspectPanelLayout.descriptionEditButton, "EDIT",
+                    lit = state.descriptionEditPending, dimmed = false,
+                )
+            }
         }
         state.loading -> {
             drawTextCentred(

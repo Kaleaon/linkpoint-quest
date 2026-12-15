@@ -246,4 +246,5 @@ internal fun rowFitSectionChecks() {
     trashPurgeChecks()
     objectDuplicateChecks()
     objectRenameChecks()
+    objectDescriptionEditChecks()
 }

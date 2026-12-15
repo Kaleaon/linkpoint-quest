@@ -5693,6 +5693,36 @@ class RegionConnect(
     }
 
     /**
+     * Edit an object's description (M6 step 368 —
+     * docs/M6-OBJECT-DESCRIPTION-EDIT.md): a
+     * reliable ObjectDescription (Low 108)
+     * carrying the object's LOCAL id and the new
+     * [description] (trimmed and capped by the
+     * caller; the builder caps at 127 again; an
+     * empty description clears, a state the panel
+     * already draws). The trunk builder sat
+     * vendored with no caller in this shell until
+     * this step. The caller proves ownership
+     * before arming and again at confirm, and
+     * resolves the local id fresh from the live
+     * snapshot — a tap's local id goes stale on a
+     * region crossing. Whether the description
+     * changes is the grid's word (modify
+     * permission is its to enforce); nothing here
+     * claims it stands afterwards, and no local
+     * echo rewrites the inspector's DESCRIPTION
+     * rows — REFRESH re-asks the truth. Returns
+     * false — and sends nothing — when not
+     * CONNECTED or with no circuit.
+     */
+    fun setObjectDescription(localId: Long, description: String): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(Messages.objectDescription(agentId(), sessionId(), localId, description))
+        return true
+    }
+
+    /**
      * Mute one object on the grid (M6 step 35 —
      * docs/M6-MUTE.md): a reliable UpdateMuteListEntry
      * (Low 263) with muteType 2 (object — the trunk

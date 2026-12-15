@@ -558,6 +558,14 @@ import app.linkpoint.quest.xr.renameApplyLine
 import app.linkpoint.quest.xr.renameRefusal
 import app.linkpoint.quest.xr.renameVisible
 import app.linkpoint.quest.xr.validateObjectRename
+import app.linkpoint.quest.xr.DESCRIPTION_SENT_LINE
+import app.linkpoint.quest.xr.DESCRIPTION_TYPE_LINE
+import app.linkpoint.quest.xr.OBJECT_DESCRIPTION_MAX_LENGTH
+import app.linkpoint.quest.xr.descriptionApplyLine
+import app.linkpoint.quest.xr.descriptionEditRefusal
+import app.linkpoint.quest.xr.descriptionEditVisible
+import app.linkpoint.quest.xr.objectDescriptionApplied
+import app.linkpoint.quest.xr.validateObjectDescription
 import app.linkpoint.quest.xr.ObjectTakeArm
 import app.linkpoint.quest.xr.ObjectTakeCopyArm
 import app.linkpoint.quest.xr.ObjectTakeCopyTap
@@ -2531,6 +2539,24 @@ class QuestVrActivity : Activity() {
     private var renameArmedFor: UUID? = null
     private var objectNameDraft: String = ""
     private var objectNameCursor: Int = 0
+
+    /**
+     * The description draft on the inspector (M6
+     * object description edit, step 368 —
+     * docs/M6-OBJECT-DESCRIPTION-EDIT.md): which
+     * object id the draft stands on, the draft
+     * itself, and its cursor. The rename draft's
+     * discipline, on the description: the first
+     * EDIT tap arms it and opens the keyboard
+     * prefilled with the standing description,
+     * DONE returns with the draft standing, the
+     * second tap sends. BACK, REFRESH, closing
+     * the inspector, opening another object,
+     * panel close or a fresh login clear it.
+     */
+    private var descriptionEditArmedFor: UUID? = null
+    private var objectDescriptionDraft: String = ""
+    private var objectDescriptionCursor: Int = 0
 
     /**
      * The one return in flight (M6 object return, step 170
@@ -8654,6 +8680,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.PROFILE_ABOUT -> ownAboutDraft
                     LoginFormField.PROFILE_NOTES -> notesDraft
                     LoginFormField.OBJECT_NAME -> objectNameDraft
+                    LoginFormField.OBJECT_DESCRIPTION -> objectDescriptionDraft
                     LoginFormField.PROFILE_URL -> ownUrlDraft
                     LoginFormField.FIRST_LIFE_ABOUT -> ownFirstLifeDraft
                     LoginFormField.NOTICE_SUBJECT -> noticeSubjectDraft
@@ -8756,6 +8783,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.PROFILE_ABOUT -> ownAboutCursor
                     LoginFormField.PROFILE_NOTES -> notesCursor
                     LoginFormField.OBJECT_NAME -> objectNameCursor
+                    LoginFormField.OBJECT_DESCRIPTION -> objectDescriptionCursor
                     LoginFormField.PROFILE_URL -> ownUrlCursor
                     LoginFormField.FIRST_LIFE_ABOUT -> ownFirstLifeCursor
                     LoginFormField.NOTICE_SUBJECT -> noticeSubjectCursor
@@ -9079,6 +9107,15 @@ class QuestVrActivity : Activity() {
                     // then).
                     renameVisible = renameVisible(entry, viewerSession?.agentUuid),
                     renamePending = renameArmedFor == id,
+                    // M6 step 368 — whether the wearer
+                    // owns this object (the EDIT button
+                    // shows then, on the DESCRIPTION
+                    // label band right of NEXT — the
+                    // take's rule, shared), and whether
+                    // a description draft stands on it
+                    // (EDIT lit then).
+                    descriptionEditVisible = descriptionEditVisible(entry, viewerSession?.agentUuid),
+                    descriptionEditPending = descriptionEditArmedFor == id,
                     // M6 step 150 — whether this session
                     // derendered this object (the HIDE button
                     // reads SHOW then).
@@ -22453,6 +22490,26 @@ class QuestVrActivity : Activity() {
                         }
                         inspectStatusError = entry == null || refusal != null
                     }
+                    if (keyboardField == LoginFormField.OBJECT_DESCRIPTION) {
+                        // DONE on the object-description
+                        // keyboard returns to the inspector
+                        // with the draft standing (step
+                        // 368): the status names the edit
+                        // to apply — a blank draft names
+                        // the clear — or the refusal, read
+                        // from the live cache.
+                        val entry = inspectObjectId?.let { objectInspect.entryFor(it) }
+                        val refusal = entry?.let {
+                            descriptionEditRefusal(it, viewerSession?.agentUuid)
+                                ?: validateObjectDescription(it.description, objectDescriptionDraft)
+                        }
+                        inspectStatus = when {
+                            entry == null -> "OBJECT NO LONGER HERE"
+                            refusal != null -> refusal
+                            else -> descriptionApplyLine(objectDescriptionDraft)
+                        }
+                        inspectStatusError = entry == null || refusal != null
+                    }
                     if (keyboardField == LoginFormField.PROFILE_URL) {
                         // DONE on the own-URL keyboard returns to
                         // the profile view with the draft standing
@@ -23689,6 +23746,20 @@ class QuestVrActivity : Activity() {
                         objectNameCursor = result.cursor.coerceAtMost(objectNameDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.OBJECT_DESCRIPTION) {
+                        // The object-description draft is
+                        // the same, on the
+                        // OBJECT_DESCRIPTION field (step
+                        // 368): trimmed to the builder's
+                        // 127-char cap as it is typed, so
+                        // the text the wearer sees is the
+                        // text the grid gets. DONE returns
+                        // to the inspector, not the form.
+                        val result = applyKeyboardEdit(objectDescriptionDraft, objectDescriptionCursor, edit) ?: return
+                        objectDescriptionDraft = result.text.take(OBJECT_DESCRIPTION_MAX_LENGTH)
+                        objectDescriptionCursor = result.cursor.coerceAtMost(objectDescriptionDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.PROFILE_URL) {
                         // The own-URL draft is the same, on the
                         // PROFILE_URL field (M6 step 87): the edit
@@ -24279,6 +24350,11 @@ class QuestVrActivity : Activity() {
                 // inspector's RENAME button, never a
                 // form tap.
                 LoginFormField.OBJECT_NAME -> {}
+                // OBJECT DESCRIPTION unreachable here too
+                // (step 368): keyboard opens from the
+                // inspector's EDIT button, never a form
+                // tap.
+                LoginFormField.OBJECT_DESCRIPTION -> {}
                 // NOTICE SUBJECT is unreachable here too — the
                 // same zero-rect discipline as CHAT (M6 step 61):
                 // the keyboard opens on it from the notice
@@ -26301,6 +26377,7 @@ class QuestVrActivity : Activity() {
         // M6 step 367 — the rename draft never carries
         // into another object's inspector either.
         clearObjectRename()
+        clearObjectDescriptionEdit()
         // M6 step 109 — a new object is a new pay view: the
         // pay view never carries a selection or a draft into
         // another object's inspector.
@@ -27909,6 +27986,7 @@ class QuestVrActivity : Activity() {
         duplicateArm = duplicateArm.disarm()
         // M6 step 367 — the rename draft goes with the view.
         clearObjectRename()
+        clearObjectDescriptionEdit()
         // M6 step 109 — the pay view goes with the view: it
         // is the inspector's sub-view, so closing the
         // inspector closes it and clears its selection and
@@ -28306,7 +28384,7 @@ class QuestVrActivity : Activity() {
     private fun handleInspectClick(click: PanelClick) {
         val inspectEntry = inspectObjectId?.let { objectInspect.entryFor(it) }
         val inspectPayPrice = inspectObjectId?.let { objectInspect.payPriceFor(it) }
-        when (ObjectInspectPanelLayout.hitAt(click.u, click.v, buyVisible(inspectEntry), payObjectVisible(inspectPayPrice), hideVisible = inspectEntry != null, takeVisible = takeVisible(inspectEntry, viewerSession?.agentUuid), takeCopyVisible = takeCopyVisible(inspectEntry, viewerSession?.agentUuid), deleteVisible = deleteVisible(inspectEntry, viewerSession?.agentUuid), returnVisible = returnVisible(inspectEntry, viewerSession?.agentUuid), contentsVisible = inspectEntry != null, descriptionFilterVisible = inspectEntry != null, duplicateVisible = duplicateVisible(inspectEntry, viewerSession?.agentUuid), renameVisible = renameVisible(inspectEntry, viewerSession?.agentUuid))) {
+        when (ObjectInspectPanelLayout.hitAt(click.u, click.v, buyVisible(inspectEntry), payObjectVisible(inspectPayPrice), hideVisible = inspectEntry != null, takeVisible = takeVisible(inspectEntry, viewerSession?.agentUuid), takeCopyVisible = takeCopyVisible(inspectEntry, viewerSession?.agentUuid), deleteVisible = deleteVisible(inspectEntry, viewerSession?.agentUuid), returnVisible = returnVisible(inspectEntry, viewerSession?.agentUuid), contentsVisible = inspectEntry != null, descriptionFilterVisible = inspectEntry != null, duplicateVisible = duplicateVisible(inspectEntry, viewerSession?.agentUuid), renameVisible = renameVisible(inspectEntry, viewerSession?.agentUuid), descriptionEditVisible = descriptionEditVisible(inspectEntry, viewerSession?.agentUuid))) {
             null -> return
             ObjectInspectPanelHit.Back -> closeInspectPanel()
             ObjectInspectPanelHit.Filter -> {
@@ -28424,6 +28502,7 @@ class QuestVrActivity : Activity() {
                     // clears with the tap for the same
                     // reason.
                     clearObjectRename()
+                    clearObjectDescriptionEdit()
                     refreshObjectInspect()
                 }
             }
@@ -28461,6 +28540,11 @@ class QuestVrActivity : Activity() {
                 val id = inspectObjectId
                 val entry = id?.let { objectInspect.entryFor(it) }
                 if (id != null && entry != null) renameFromInspect(id, entry)
+            }
+            ObjectInspectPanelHit.EditDescription -> {
+                val id = inspectObjectId
+                val entry = id?.let { objectInspect.entryFor(it) }
+                if (id != null && entry != null) describeFromInspect(id, entry)
             }
             ObjectInspectPanelHit.Pay -> {
                 val id = inspectObjectId
@@ -28562,6 +28646,92 @@ class QuestVrActivity : Activity() {
         }
         clearObjectRename()
         inspectStatus = RENAME_SENT_LINE
+        inspectStatusError = false
+    }
+
+    /** Drops the description draft outright — closing the view, a fresh login, a refresh, a sent edit (step 368). */
+    private fun clearObjectDescriptionEdit() {
+        descriptionEditArmedFor = null
+        objectDescriptionDraft = ""
+        objectDescriptionCursor = 0
+    }
+
+    /**
+     * Edits the open inspector's object's
+     * description (M6 object description edit,
+     * step 368 — docs/M6-OBJECT-DESCRIPTION-
+     * EDIT.md) — loop thread. The rename's shape,
+     * on the description: ownership is re-checked
+     * against the standing record on every tap, so
+     * an ownership change under a standing draft
+     * refuses by name and clears instead of
+     * sending. The first EDIT tap arms it and
+     * opens the VR keyboard on OBJECT_DESCRIPTION,
+     * prefilled with the standing description;
+     * DONE returns with the draft standing and the
+     * status naming the edit to apply (a blank
+     * draft names the clear), or the refusal. The
+     * second tap validates the draft against the
+     * standing description (unchanged refuses,
+     * draft kept — tapping EDIT with an unchanged
+     * draft standing reopens the keyboard on it;
+     * blank clears, it never refuses as blank),
+     * resolves the local id fresh from the live
+     * snapshot — "OBJECT GONE" when the snapshot
+     * no longer carries it, draft kept — sends
+     * through `setObjectDescription`, "NOT
+     * CONNECTED" when the send has nowhere to go
+     * and the draft staying armed, then clears and
+     * says DESCRIPTION SENT — never a claim it
+     * stands: modify permission is the grid's to
+     * arbitrate, no local echo rewrites the
+     * DESCRIPTION rows, and REFRESH re-asks the
+     * truth.
+     */
+    private fun describeFromInspect(objectId: UUID, entry: ObjectInspectEntry) {
+        val refusal = descriptionEditRefusal(entry, viewerSession?.agentUuid)
+        if (refusal != null) {
+            clearObjectDescriptionEdit()
+            inspectStatus = refusal
+            inspectStatusError = true
+            return
+        }
+        if (descriptionEditArmedFor != objectId) {
+            descriptionEditArmedFor = objectId
+            objectDescriptionDraft = entry.description.take(OBJECT_DESCRIPTION_MAX_LENGTH)
+            objectDescriptionCursor = objectDescriptionDraft.length
+            this.keyboardField = LoginFormField.OBJECT_DESCRIPTION
+            keyboard.reset()
+            inspectStatus = DESCRIPTION_TYPE_LINE
+            inspectStatusError = false
+            return
+        }
+        val draftRefusal = validateObjectDescription(entry.description, objectDescriptionDraft)
+        if (draftRefusal != null) {
+            this.keyboardField = LoginFormField.OBJECT_DESCRIPTION
+            keyboard.reset()
+            inspectStatus = draftRefusal
+            inspectStatusError = true
+            return
+        }
+        val localId = viewerSession?.snapshotProvider?.snapshot()?.objects
+            ?.firstOrNull { it.fullId == objectId }?.localId
+        if (localId == null) {
+            inspectStatus = "OBJECT GONE"
+            inspectStatusError = true
+            return
+        }
+        val sent = regionConnect?.setObjectDescription(
+            localId,
+            objectDescriptionApplied(objectDescriptionDraft),
+        ) ?: false
+        if (!sent) {
+            inspectStatus = "NOT CONNECTED"
+            inspectStatusError = true
+            return
+        }
+        clearObjectDescriptionEdit()
+        inspectStatus = DESCRIPTION_SENT_LINE
         inspectStatusError = false
     }
 
@@ -34882,6 +35052,7 @@ class QuestVrActivity : Activity() {
         // view (a rename already sent has no in-flight
         // record to keep — the send was the event).
         clearObjectRename()
+        clearObjectDescriptionEdit()
         // Step 91 — the timeout's clock goes with the view.
         inspectRequestedAtMs = 0
         // M6 step 189 — the contents view goes with the
@@ -38393,6 +38564,7 @@ class QuestVrActivity : Activity() {
                         // account never sends the old
                         // one's rename.
                         clearObjectRename()
+                        clearObjectDescriptionEdit()
                         // An object payment in flight and its
                         // notice go with it too (M6 step 109):
                         // a new account never confirms the old

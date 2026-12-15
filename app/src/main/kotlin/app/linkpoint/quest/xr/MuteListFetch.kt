@@ -77,8 +77,40 @@ import java.util.UUID
  *   larger than 1 MiB fails instead of growing
  *   memory without bound.
  *
+ * Step 373 (docs/M6-XFER-ABORT.md): a download this
+ * fetch abandons mid-transfer — a gap, a first packet
+ * with no size prefix, an out-of-range size, an
+ * overrun, the 1 MiB guard — now sends the vendored
+ * `Messages.abortXfer` (AbortXfer, Low 157, reliable)
+ * for its xfer id instead of leaving the simulator
+ * retransmitting unconfirmed packets until its retry
+ * window ends the transfer. The rule is exact: abort
+ * rides every abandonment where the final packet was
+ * NOT confirmed; a truncated EOF is confirmed first
+ * and then failed, so no abort follows it — the
+ * simulator already finished. A simulator abort is
+ * never echoed back. The contents fetch
+ * ([TaskInventoryFetch]) shares the rule and the
+ * helper below.
+ *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
+
+/**
+ * The Result word our AbortXfer carries (step 373):
+ * the message layout (message_template.msg / the SL
+ * wiki's AbortXfer page) is XferID + Result with no
+ * code table vendored anywhere in this tree, and no
+ * code is claimed here — 0, rather than an invented
+ * reason. The simulator ends the transfer on the id;
+ * nothing in this shell reads a Result back (the
+ * inbound arm keys on the id alone).
+ */
+const val XFER_ABORT_RESULT: Int = 0
+
+/** The AbortXfer send for an abandoned download (step 373) — reliable, [XFER_ABORT_RESULT]. */
+fun xferAbortSend(xferId: Long): Outgoing =
+    Messages.abortXfer(xferId, XFER_ABORT_RESULT)
 
 /** The grid's mute list, reduced to what VR suppresses: the object-type and resident-type entries. */
 data class MuteListSeed(
@@ -221,9 +253,10 @@ class MuteListFetch {
      * or when no download runs — is ignored. A
      * duplicate is re-confirmed, never appended
      * twice. A gap fails the fetch: no seed, no
-     * partial list, and a later request starts clean
-     * (no abort is sent — the simulator's own retry
-     * window ends the transfer). The EOF packet
+     * partial list, and a later request starts clean;
+     * step 373 sends AbortXfer for the abandoned
+     * download, as every unconfirmed abandonment in
+     * this method does. The EOF packet
      * completes the seed only when the bytes landed
      * match the size packet 0 announced.
      */
@@ -241,6 +274,7 @@ class MuteListFetch {
         if (packet.packetNum > nextPacket) {
             state = State.IDLE
             return MuteListFetchResult(
+                sends = listOf(xferAbortSend(downloadXferId)),
                 failed = "out-of-order Xfer packet ${packet.packetNum} (expected $nextPacket)",
             )
         }
@@ -248,12 +282,18 @@ class MuteListFetch {
         if (nextPacket == 0) {
             if (data.size < 4) {
                 state = State.IDLE
-                return MuteListFetchResult(failed = "first Xfer packet has no size prefix")
+                return MuteListFetchResult(
+                    sends = listOf(xferAbortSend(downloadXferId)),
+                    failed = "first Xfer packet has no size prefix",
+                )
             }
             val size = ByteBuffer.wrap(data, 0, 4).order(ByteOrder.LITTLE_ENDIAN).int
             if (size < 0 || size > MAX_MUTE_LIST_BYTES) {
                 state = State.IDLE
-                return MuteListFetchResult(failed = "mute list size $size is out of range")
+                return MuteListFetchResult(
+                    sends = listOf(xferAbortSend(downloadXferId)),
+                    failed = "mute list size $size is out of range",
+                )
             }
             expectedSize = size
             data = data.copyOfRange(4, data.size)
@@ -263,11 +303,17 @@ class MuteListFetch {
         val expected = expectedSize
         if (expected != null && total > expected) {
             state = State.IDLE
-            return MuteListFetchResult(failed = "mute list overran its announced size")
+            return MuteListFetchResult(
+                sends = listOf(xferAbortSend(downloadXferId)),
+                failed = "mute list overran its announced size",
+            )
         }
         if (total > MAX_MUTE_LIST_BYTES) {
             state = State.IDLE
-            return MuteListFetchResult(failed = "mute list exceeds $MAX_MUTE_LIST_BYTES bytes")
+            return MuteListFetchResult(
+                sends = listOf(xferAbortSend(downloadXferId)),
+                failed = "mute list exceeds $MAX_MUTE_LIST_BYTES bytes",
+            )
         }
         val sends = listOf(Messages.confirmXferPacket(packet.xferId, packet.packetNum.toLong()))
         nextPacket++
@@ -275,6 +321,7 @@ class MuteListFetch {
         if (expected != null && total != expected) {
             state = State.IDLE
             return MuteListFetchResult(
+                sends = sends,
                 failed = "truncated mute list: $total of $expected bytes",
             )
         }

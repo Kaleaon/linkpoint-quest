@@ -198,9 +198,11 @@ class TaskInventoryFetch {
      * or when no download runs — is ignored. A
      * duplicate is re-confirmed, never appended
      * twice. A gap fails the fetch: no contents, no
-     * partial list, and a later request starts clean
-     * (no abort is sent — the simulator's own retry
-     * window ends the transfer). The EOF packet
+     * partial list, and a later request starts clean;
+     * step 373 (docs/M6-XFER-ABORT.md) sends AbortXfer
+     * for the abandoned download, as every unconfirmed
+     * abandonment in this method does — the mute
+     * fetch's rule, shared. The EOF packet
      * completes the list only when the bytes landed
      * match the size packet 0 announced.
      */
@@ -218,6 +220,7 @@ class TaskInventoryFetch {
         if (packet.packetNum > nextPacket) {
             state = State.IDLE
             return TaskInventoryFetchResult(
+                sends = listOf(xferAbortSend(downloadXferId)),
                 failed = "out-of-order Xfer packet ${packet.packetNum} (expected $nextPacket)",
             )
         }
@@ -225,12 +228,18 @@ class TaskInventoryFetch {
         if (nextPacket == 0) {
             if (data.size < 4) {
                 state = State.IDLE
-                return TaskInventoryFetchResult(failed = "first Xfer packet has no size prefix")
+                return TaskInventoryFetchResult(
+                    sends = listOf(xferAbortSend(downloadXferId)),
+                    failed = "first Xfer packet has no size prefix",
+                )
             }
             val size = ByteBuffer.wrap(data, 0, 4).order(ByteOrder.LITTLE_ENDIAN).int
             if (size < 0 || size > MAX_TASK_INVENTORY_BYTES) {
                 state = State.IDLE
-                return TaskInventoryFetchResult(failed = "contents size $size is out of range")
+                return TaskInventoryFetchResult(
+                    sends = listOf(xferAbortSend(downloadXferId)),
+                    failed = "contents size $size is out of range",
+                )
             }
             expectedSize = size
             data = data.copyOfRange(4, data.size)
@@ -241,12 +250,14 @@ class TaskInventoryFetch {
         if (expected != null && total > expected) {
             state = State.IDLE
             return TaskInventoryFetchResult(
+                sends = listOf(xferAbortSend(downloadXferId)),
                 failed = "contents overran its announced size",
             )
         }
         if (total > MAX_TASK_INVENTORY_BYTES) {
             state = State.IDLE
             return TaskInventoryFetchResult(
+                sends = listOf(xferAbortSend(downloadXferId)),
                 failed = "contents exceeds $MAX_TASK_INVENTORY_BYTES bytes",
             )
         }
@@ -256,6 +267,7 @@ class TaskInventoryFetch {
         if (expected != null && total != expected) {
             state = State.IDLE
             return TaskInventoryFetchResult(
+                sends = sends,
                 failed = "truncated contents: $total of $expected bytes",
             )
         }
@@ -299,6 +311,29 @@ class TaskInventoryFetch {
         expectedSize = null
         nextPacket = 0
         received.reset()
+    }
+
+    /**
+     * Abandon an in-flight fetch while the circuit
+     * still stands (step 373 — the wearer opened
+     * another object's contents): a download in
+     * flight gets its AbortXfer send so the simulator
+     * stops retransmitting it; a request not yet
+     * answered has no xfer to abort and sends nothing.
+     * Either way the fetch resets, counter unmoved
+     * back — the abandoned download's stale packets
+     * can never match the next download's id. The
+     * circuit-teardown path keeps [reset]: there is
+     * no circuit left to abort on.
+     */
+    fun abandon(): TaskInventoryFetchResult {
+        val sends = if (state == State.DOWNLOADING) {
+            listOf(xferAbortSend(downloadXferId))
+        } else {
+            emptyList()
+        }
+        reset()
+        return TaskInventoryFetchResult(sends = sends)
     }
 }
 

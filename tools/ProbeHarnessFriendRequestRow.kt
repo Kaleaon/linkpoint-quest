@@ -251,4 +251,5 @@ internal fun rowFitSectionChecks() {
     objectDelinkChecks()
     legacyNamesChecks()
     classifiedEditChecks()
+    xferAbortChecks()
 }

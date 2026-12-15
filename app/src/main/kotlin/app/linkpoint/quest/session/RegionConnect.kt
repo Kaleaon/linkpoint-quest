@@ -6399,8 +6399,10 @@ class RegionConnect(
      * object's own fetch is already in flight (the view
      * is already loading — the caller shows it instead of
      * re-asking). A fetch in flight for ANOTHER object is
-     * abandoned first (reset, so its stale packets can
-     * never match the new download's id — the counter
+     * abandoned first (step 373: abandon() sends AbortXfer
+     * for its download so the simulator stops
+     * retransmitting it, and resets so its stale packets
+     * can never match the new download's id — the counter
      * keeps moving across the reset), and the caller
      * marks that object failed, so its view retries on
      * reopen instead of reading LOADING... forever.
@@ -6412,7 +6414,7 @@ class RegionConnect(
         if (taskInventoryFetch.state != TaskInventoryFetch.State.IDLE &&
             taskInventoryObjectId != objectId
         ) {
-            taskInventoryFetch.reset()
+            deliverTaskFetch(taskInventoryFetch.abandon())
         }
         val result = taskInventoryFetch.request(agentId(), sessionId(), localId)
         if (result.sends.isEmpty()) return false

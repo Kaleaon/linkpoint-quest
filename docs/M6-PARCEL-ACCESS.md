@@ -89,6 +89,8 @@ UNVERIFIED-ON-DEVICE until a real Quest runs it.
 
 # M6 step 356 — parcel access list editing (Dec 14, 2026)
 
+Step 356 landed Dec 14, 2026 (remote caca12347e19e6c01c1b757f07f5a6a6fa23a531).
+
 The follow-up step 355 explicitly left. The
 vendored trunk already carried
 `Messages.parcelAccessListUpdate`

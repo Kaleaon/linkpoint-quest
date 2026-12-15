@@ -83,3 +83,18 @@ First run on a Quest. Pick snapshot picture and
 teleport-to-pick are the named next pieces if
 wanted; classified teleport/snapshot from the
 profile detail ride after them.
+
+## Landing
+
+Step landed Dec 15, 2026 (recovery landing: written
+uncommitted by a prior run, this run re-verified and
+landed it): remote
+6141257bdd9df009b4240ea3dc1d1b925d9fccfc, tree
+67cf5ad9152ecb8b846b48358892a47e9c526b85 verified
+local = remote, sync gate OK, patch_ref 200, head
+re-read separately. Verify: run 1 all 15 new checks
+PASS, then SIGTERM during the Android compile phase
+(no exit code); identical run 2 exit 0, "M2 verify
+OK", harness section 436 (15 checks), 5171 total.
+No vendored-trunk change, no SEAM entry owed.
+UNVERIFIED-ON-DEVICE.

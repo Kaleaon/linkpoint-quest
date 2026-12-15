@@ -241,8 +241,10 @@ data class GroupPanelState(
      * (M6 step 376): the CHAT INV button on the
      * session list's title row wears the count,
      * and DISMISS draws opposite it while any
-     * wait. [chatInviteArmed] says the arm is
-     * live for the latest, so the button reads
+     * wait. [chatInviteArmed] says an arm is
+     * live for a pending invitation (step 377:
+     * selected in the pending list, which the
+     * button opens), so the button reads
      * ACCEPT? lit. List-only.
      */
     val chatInviteCount: Int = 0,

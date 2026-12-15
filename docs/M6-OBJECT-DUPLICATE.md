@@ -56,3 +56,11 @@ refusals and their order, the offset and arm line, the arm's
 tap shape, the sent line, the slot hit, and the render
 (shown/armed apart, label fits, slot clear of title and
 HIDE).
+
+## Landing
+
+Step 366 landed on GitHub main as
+`a23601ed587b334be204e4ec81e78f71dcad0e5d` (tree
+`2cbb61b6f1afbf80be3704b962de02ae5716c6c6`, verified against
+the local tree). Verify run 1 exit 0, "M2 verify OK", all 12
+new checks PASS. UNVERIFIED-ON-DEVICE.

@@ -1,5 +1,7 @@
 # M6 step 357 — object select, full properties, the creator row
 
+Step 357 landed Dec 14, 2026 (remote 5d02984dc3886a9e346c6935336a3de1a751e604).
+
 UNVERIFIED-ON-DEVICE: no Quest hardware here; verified
 by the probe harness + Android compile only.
 

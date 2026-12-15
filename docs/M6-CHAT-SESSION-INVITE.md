@@ -86,3 +86,13 @@ candidate chunks. ChatterBoxSessionStartReply
 remains undispatched, so a session the grid
 refuses after a 2xx accept stands locally
 until its traffic — or silence — tells.
+
+## Landing
+
+Step 376 landed on GitHub main as
+`dfc1096e125d2da6d4b66d91d945f538a5e4d94a` (tree
+`b5d1ca09e6b022b22b5671fcff37288c5566c64f`, verified
+against the local tree). Verify: run 1 one new
+check failed on a harness bound (fixed), run 2
+exit 0, "M2 verify OK", all 14 new checks
+PASS, 5088 total. UNVERIFIED-ON-DEVICE.

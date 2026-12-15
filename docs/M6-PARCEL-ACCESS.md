@@ -203,3 +203,6 @@ UNVERIFIED-ON-DEVICE until a real Quest runs it.
 Next: autopilot walk-to-sit, or another parity
 survey. First Quest run still owed; Asset
 Blacklist is Joe's call.
+
+Step 362 landed Dec 15, 2026 (remote
+8aa03ab8ae4624fb9a88fcd700a4b6df837d210f).

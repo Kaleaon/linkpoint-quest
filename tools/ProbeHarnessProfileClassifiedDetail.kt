@@ -228,22 +228,34 @@ internal fun profileClassifiedDetailChecks() {
                 classifiedDetailShowing = true,
             ) == null
     }
-    check("the detail band halves into BACK TO CLASSIFIEDS and REFRESH") {
-        val bandY = ProfilePanelLayout.editAboutButton.y +
-            ProfilePanelLayout.editAboutButton.h / 2
-        val leftX = ProfilePanelLayout.editAboutButton.x +
-            ProfilePanelLayout.editAboutButton.w / 2
-        val rightX = ProfilePanelLayout.editUrlButton.x +
-            ProfilePanelLayout.editUrlButton.w / 2
+    check("the detail band quarters into BACK/TELEPORT/SNAPSHOT/REFRESH") {
+        // Step 384 quartered the halves step 382
+        // drew (BACK label shortened, destination
+        // unchanged); the full quarter/gap pins live
+        // in section 438.
+        fun centre(rect: app.linkpoint.quest.xr.PanelRect) =
+            (rect.x + rect.w / 2) to (rect.y + rect.h / 2)
+        val (backX, bandY) = centre(ProfilePanelLayout.classifiedBackButton)
+        val (teleportX, _) = centre(ProfilePanelLayout.classifiedTeleportButton)
+        val (snapshotX, _) = centre(ProfilePanelLayout.classifiedSnapshotButton)
+        val (refreshX, _) = centre(ProfilePanelLayout.classifiedRefreshButton)
         ProfilePanelLayout.hitAt(
-            leftX, bandY, listTabShowing = true,
+            backX, bandY, listTabShowing = true,
             classifiedDetailShowing = true,
         ) == ProfilePanelHit.ClassifiedBack &&
             ProfilePanelLayout.hitAt(
-                rightX, bandY, listTabShowing = true,
+                teleportX, bandY, listTabShowing = true,
+                classifiedDetailShowing = true,
+            ) == ProfilePanelHit.ClassifiedTeleport &&
+            ProfilePanelLayout.hitAt(
+                snapshotX, bandY, listTabShowing = true,
+                classifiedDetailShowing = true,
+            ) == ProfilePanelHit.ClassifiedSnapshot &&
+            ProfilePanelLayout.hitAt(
+                refreshX, bandY, listTabShowing = true,
                 classifiedDetailShowing = true,
             ) == ProfilePanelHit.Refresh &&
-            ProfilePanelLayout.hitAt(leftX, bandY, listTabShowing = true) ==
+            ProfilePanelLayout.hitAt(backX, bandY, listTabShowing = true) ==
             ProfilePanelHit.Refresh
     }
     check("the ask is a reliable ClassifiedInfoRequest for the id") {

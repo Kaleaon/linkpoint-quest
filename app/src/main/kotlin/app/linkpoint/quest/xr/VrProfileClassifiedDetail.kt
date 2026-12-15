@@ -30,9 +30,12 @@ import app.linkpoint.core.model.AvatarClassifiedDetail
  *
  * The detail stands in the ABOUT block labelled
  * "CLASSIFIED:" under the same wrap, four-line
- * paging and filter; the edit band halves into
- * BACK TO CLASSIFIEDS and REFRESH. BACK TO
- * CLASSIFIEDS returns to the list; leaving the
+ * paging and filter; the edit band quarters into
+ * BACK / TELEPORT / SNAPSHOT / REFRESH (step 384,
+ * docs/M6-PROFILE-CLASSIFIED-TELEPORT-SNAPSHOT.md —
+ * TELEPORT and SNAPSHOT reuse the standing pure
+ * models of steps 360/361 whole). BACK returns
+ * to the list; leaving the
  * classifieds tab, the profile or the login clears
  * the detail with it. The line-to-entry mapping is
  * step 381's profileListEntryAtLine, counted over

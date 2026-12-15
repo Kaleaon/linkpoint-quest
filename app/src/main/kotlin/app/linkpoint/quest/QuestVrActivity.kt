@@ -2350,6 +2350,32 @@ class QuestVrActivity : Activity() {
     private var profileClassifiedRequestedAtMs: Long = 0
 
     /**
+     * The profile classified detail's TELEPORT /
+     * SNAPSHOT (M6 step 384 —
+     * docs/M6-PROFILE-CLASSIFIED-TELEPORT-SNAPSHOT.md):
+     * a teleport lookup in flight (its token drops
+     * the send when the detail closes or is replaced
+     * mid-lookup, the pick detail's rule) and the
+     * snapshot picture open over the profile. Loop
+     * thread only, like [profileClassifiedOpenId];
+     * [clearProfileClassifiedDetail] clears both
+     * whole. Distinct from the search view's
+     * classifiedDetailTeleporting / classifiedSnapshot*
+     * state, so the two details never paint over
+     * each other.
+     */
+    private var profileClassifiedTeleporting: Boolean = false
+    private var profileClassifiedTeleportToken: Int = 0
+    private var profileClassifiedSnapshotOpen: Boolean = false
+    private var profileClassifiedSnapshotTexture: TextureData? = null
+    private var profileClassifiedSnapshotLoading: Boolean = false
+    private var profileClassifiedSnapshotFailed: Boolean = false
+    private var profileClassifiedSnapshotStatus: String = ""
+    private var profileClassifiedSnapshotStatusError: Boolean = false
+    private var lastProfileClassifiedSnapshotPixels: ByteArray? = null
+    private var lastProfileClassifiedSnapshotState: TexturePreviewPanelState? = null
+
+    /**
      * The inspected objects this login (M6 object inspector,
      * step 81 — docs/M6-OBJECT-INSPECT.md): the properties the
      * grid sent, by object id, fed by the region connect's
@@ -7618,10 +7644,13 @@ class QuestVrActivity : Activity() {
      * the first open one), so the order is only a guard.
      */
     private fun setTeleportStatus(status: String, error: Boolean) {
-        if (profileOpen && pickDetailOpenId != null) {
-            // M6 step 383 — a teleport sent from the
-            // pick detail writes where the wearer
-            // tapped, the classified detail's rule.
+        if (profileOpen &&
+            (pickDetailOpenId != null || profileClassifiedOpenId != null)
+        ) {
+            // M6 steps 383/384 — a teleport sent from
+            // the pick or profile classified detail
+            // writes where the wearer tapped, the
+            // search classified detail's rule.
             profileStatus = status
             profileStatusError = error
         } else if (classifiedSearchOpen && classifiedDetailOpenId != null) {
@@ -10093,6 +10122,61 @@ class QuestVrActivity : Activity() {
             lastPickSnapshotState = state
             return pixels
         }
+        if (profileOpen && profileClassifiedOpenId != null &&
+            profileClassifiedSnapshotOpen
+        ) {
+            // The profile classified snapshot view (M6,
+            // step 384): the open classified's snapshot
+            // picture, fitted into the list area on
+            // the texture preview's panel — the
+            // profile and its classified detail stay
+            // open underneath; BACK returns to them
+            // standing. The fetch tick is the pick
+            // snapshot's shape: request once (the
+            // fetcher dedups), peek each frame, so the
+            // picture lands the frame it decodes — and
+            // a failed fetch reads "COULD NOT LOAD" at
+            // once instead of retrying every frame. A
+            // blank classified name reads "SNAPSHOT",
+            // never a blank title.
+            val previewAssetId = classifiedSnapshotId(profileClassifiedDetail)
+            if (previewAssetId != null &&
+                profileClassifiedSnapshotTexture == null &&
+                !profileClassifiedSnapshotFailed
+            ) {
+                val fetcher = regionConnect?.textureFetcher
+                fetcher?.request(previewAssetId)
+                val decoded = fetcher?.peek(previewAssetId)
+                if (decoded != null) {
+                    profileClassifiedSnapshotTexture = decoded
+                    profileClassifiedSnapshotLoading = false
+                } else if (fetcher?.failure(previewAssetId) != null) {
+                    profileClassifiedSnapshotFailed = true
+                    profileClassifiedSnapshotLoading = false
+                    profileClassifiedSnapshotStatus = "COULD NOT LOAD"
+                    profileClassifiedSnapshotStatusError = true
+                }
+            }
+            val state = TexturePreviewPanelState(
+                title = classifiedSnapshotTitle(profileClassifiedDetail),
+                texture = profileClassifiedSnapshotTexture,
+                loading = profileClassifiedSnapshotLoading,
+                failed = profileClassifiedSnapshotFailed,
+                hover = hover,
+                status = profileClassifiedSnapshotStatus,
+                statusError = profileClassifiedSnapshotStatusError,
+            )
+            val cached = lastProfileClassifiedSnapshotPixels
+            if (cached != null && lastProfileClassifiedSnapshotState == state) {
+                return cached
+            }
+            val pixels = renderTexturePreviewPanelPixels(
+                state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+            )
+            lastProfileClassifiedSnapshotPixels = pixels
+            lastProfileClassifiedSnapshotState = state
+            return pixels
+        }
         if (profileOpen) {
             // The resident profile (M6 step 46): the peer's
             // cached profile, or the loading / failed state
@@ -10261,6 +10345,7 @@ profileBlockText(entry, peer),
                     profileClassifiedDetail?.creatorId?.let { names[it] } ?: "",
                 classifiedDetailLoading = profileClassifiedFetch != null,
                 classifiedDetailFailed = profileClassifiedFailed,
+                classifiedTeleporting = profileClassifiedTeleporting,
             )
             val cached = lastProfilePixels
             if (cached != null && lastProfileState == state) return cached
@@ -13088,6 +13173,567 @@ profileBlockText(entry, peer),
      * region lookup, then the request), HOME sends the
      * teleport-home request, and BACK returns to the chat view.
      */
+    /**
+     * The profile click branches (pick/classified snapshot
+     * sub-views + resident profile), extracted from
+     * [onPanelClick] at step 384: the dispatcher had grown
+     * past the JVM 64 KB method limit (MethodTooLarge in
+     * the Android compile), so this whole branch moves
+     * verbatim behind one call. Returns true when a
+     * profile branch took the click (the dispatcher's
+     * old `return`), false to fall through.
+     */
+    private fun handleProfileClick(click: PanelClick): Boolean {
+        // The pick snapshot view (M6 step 383) — a
+        // sub-view of the profile's pick detail, so
+        // this branch runs first: BACK closes only
+        // the picture and the detail stands
+        // underneath; the picture itself is never a
+        // hit, the texture preview's rule.
+        if (profileOpen && pickDetailOpenId != null &&
+            pickSnapshotOpen && keyboardField == null
+        ) {
+            when (TexturePreviewPanelLayout.hitAt(click.u, click.v)) {
+                TexturePreviewPanelHit.Back -> clearPickSnapshot()
+                null -> Unit
+            }
+            return true
+        }
+        // The profile classified snapshot view (M6
+        // step 384) — a sub-view of the profile's
+        // classified detail, so this branch runs
+        // first: BACK closes only the picture and
+        // the detail stands underneath; the picture
+        // itself is never a hit, the texture
+        // preview's rule.
+        if (profileOpen && profileClassifiedOpenId != null &&
+            profileClassifiedSnapshotOpen && keyboardField == null
+        ) {
+            when (TexturePreviewPanelLayout.hitAt(click.u, click.v)) {
+                TexturePreviewPanelHit.Back -> clearProfileClassifiedSnapshot()
+                null -> Unit
+            }
+            return true
+        }
+        // The resident profile (M6 step 46): BACK returns to
+        // the view that opened it — the IM thread, the member
+        // detail (M6, step 67), or the inventory view (M6
+        // step 179 — a calling card opens it over the
+        // inventory) — the profile is a sub-view of each, so
+        // the opener stands underneath. The branch runs
+        // before the members view's, the inventory view's
+        // and the IM view's: while the profile is up, no
+        // click reaches the view underneath it.
+        if (profileOpen && keyboardField == null) {
+            // M6 step 93 — RETRY shows exactly while the open
+            // profile has no record and has failed, so the hit
+            // test carries the same rule the renderer draws on.
+            val retryPeer = profilePeer
+            val retryVisible = retryPeer != null &&
+                profileRetryVisible(profiles.entryFor(retryPeer), profiles.hasFailed(retryPeer))
+            // M6 step 94 — REFRESH shows exactly while the
+            // open profile has a record and is not our own, so
+            // the hit test carries the same rule the renderer
+            // draws on — the pixels provider's isOwn, read
+            // live each frame from the agent id, so the two
+            // can never disagree about whose profile is open.
+            val refreshVisible = retryPeer != null &&
+                profileRefreshVisible(profiles.entryFor(retryPeer), retryPeer == viewerSession?.agentUuid)
+            // M6 step 122 — our own REFRESH shows exactly
+            // while the open profile has a record and is our
+            // own, the peer rule's mirror: the band thirds on
+            // the profile tab and halves on the first-life
+            // tab, so the hit test carries this rule and the
+            // open tab beside it, the same live isOwn.
+            val ownRefreshVisible = retryPeer != null &&
+                profileOwnRefreshVisible(profiles.entryFor(retryPeer), retryPeer == viewerSession?.agentUuid)
+            // M6 step 97 — 1ST LIFE shows exactly while the
+            // open profile has a record, so the hit test
+            // carries the same rule the renderer draws on.
+            val firstLifeVisible = retryPeer != null &&
+                profileFirstLifeVisible(profiles.entryFor(retryPeer))
+            // M6 step 98 — EDIT 1ST LIFE shows exactly while
+            // the open profile is our own AND the first-life
+            // tab shows, so the hit test carries the same rule
+            // the renderer draws on. This was missing until
+            // step 99: the dispatch passed only the first
+            // three flags, so the button drew but its tap
+            // fell through to the halves — silent on the
+            // first-life tab — and the first-life edit could
+            // never fire from the live panel.
+            val editFirstLifeVisible = retryPeer != null &&
+                profileEditFirstLifeVisible(
+                    profiles.entryFor(retryPeer),
+                    retryPeer == viewerSession?.agentUuid,
+                    profileShowFirstLife,
+                )
+            // M6 step 99 — PUBLISH / MATURE show exactly while
+            // the open profile is our own with a record on
+            // show, so the hit test carries the same rule the
+            // renderer draws on.
+            val publishTogglesVisible = retryPeer != null &&
+                profilePublishTogglesVisible(
+                    profiles.entryFor(retryPeer),
+                    retryPeer == viewerSession?.agentUuid,
+                )
+            // M6 step 100 — the picture box opens the picker
+            // exactly while the open profile is our own AND
+            // the first-life tab shows, so the hit test
+            // carries the same rule the renderer draws on.
+            val editFirstLifePictureVisible = retryPeer != null &&
+                profileEditFirstLifePictureVisible(
+                    profiles.entryFor(retryPeer),
+                    retryPeer == viewerSession?.agentUuid,
+                    profileShowFirstLife,
+                )
+            // M6 step 101 — the same box opens the profile
+            // picture picker exactly while the open profile
+            // is our own AND the profile tab shows — the two
+            // rules are disjoint by tab, so the hit test
+            // carries both and the dispatch picks by tab.
+            val editProfilePictureVisible = retryPeer != null &&
+                profileEditProfilePictureVisible(
+                    profiles.entryFor(retryPeer),
+                    retryPeer == viewerSession?.agentUuid,
+                    profileShowFirstLife,
+                )
+            // M6 step 140 — the PARTNER row jumps exactly
+            // while the open profile names a partner, so the
+            // hit test carries the same rule the renderer
+            // draws on — the pixels provider's entry, read
+            // live each frame, so the two can never disagree
+            // about whether the row is a link.
+            val partnerJumpable = retryPeer != null &&
+                profilePartnerJumpable(profiles.entryFor(retryPeer))
+            // Step 349 — NOTES shows exactly while a peer's
+            // record stands, and EDIT NOTES halves the band
+            // while the NOTES tab shows, so the hit test
+            // carries the same rules the renderer draws on.
+            val notesVisible = retryPeer != null &&
+                profileNotesVisible(
+                    profiles.entryFor(retryPeer),
+                    retryPeer == viewerSession?.agentUuid,
+                )
+            val editNotesVisible = retryPeer != null &&
+                profileEditNotesVisible(
+                    profiles.entryFor(retryPeer),
+                    retryPeer == viewerSession?.agentUuid,
+                    profileShowNotes,
+                )
+            // Step 380 — the PICKS cycle shows exactly
+            // while a record stands, and a standing list
+            // tab takes the band for REFRESH, so the hit
+            // test carries both rules the renderer draws on.
+            val picksVisible = retryPeer != null &&
+                profileListsVisible(profiles.entryFor(retryPeer))
+            when (val hit = ProfilePanelLayout.hitAt(click.u, click.v, retryVisible, refreshVisible, firstLifeVisible, editFirstLifeVisible, publishTogglesVisible, editFirstLifePictureVisible, editProfilePictureVisible, ownRefreshVisible, profileShowFirstLife, partnerJumpable, retryPeer != null && profiles.entryFor(retryPeer) != null, notesVisible, editNotesVisible, picksVisible, profileListTab != ProfileListTab.NONE, pickDetailOpenId != null, profileClassifiedOpenId != null)) {
+                null -> return true
+                ProfilePanelHit.Back -> {
+                    profileOpen = false
+                    profilePeer = null
+                    profileStatus = ""
+                    // Step 91 — the timeout's clock goes with
+                    // the view, so a closed view can never time
+                    // out a request it no longer shows.
+                    profileRequestedAtMs = 0
+                    // M6 step 97 — the first-life tab goes with
+                    // the view too, so a reopened profile always
+                    // opens on the profile tab.
+                    profileShowFirstLife = false
+                    // Step 349 — the NOTES tab and its arm go
+                    // with the view too: a reopened profile
+                    // opens on the profile tab, and a standing
+                    // notes draft can never fire later.
+                    profileShowNotes = false
+                    notesArmed = false
+                    notesDraft = ""
+                    notesCursor = 0
+                    notesRequestedAtMs = 0
+                    // Step 380 — the list tab goes with
+                    // the view too; the cache stands.
+                    profileListTab = ProfileListTab.NONE
+                    picksRequestedAtMs = 0
+                    classifiedsRequestedAtMs = 0
+                    // Step 381 — the open pick goes with
+                    // the view too.
+                    clearPickDetail()
+                    clearProfileClassifiedDetail()
+                    // The about filter goes with it too
+                    // (step 245): the query belonged to
+                    // this profile's tab.
+                    clearProfileAboutFilter()
+                    // The pay arm goes with the profile (M6
+                    // step 49): a standing draft can never
+                    // fire later by surprise — a payment in
+                    // flight, already sent, is untouched (its
+                    // confirmation still lands on the flat
+                    // status line).
+                    payArmed = false
+                    payDraft = ""
+                    payCursor = 0
+                    payMemoDraft = ""
+                    payMemoCursor = 0
+                    // The lure arm goes with it too (M6 step
+                    // 79): a standing message can never fire
+                    // later by surprise either.
+                    lureArmed = false
+                    lureTarget = null
+                    lureTargetName = ""
+                    lureFromRadar = false
+                    lureDraft = ""
+                    lureCursor = 0
+                    // The request arm goes with it too (M6
+                    // step 123): a standing message can never
+                    // fire later by surprise either.
+                    requestArmed = false
+                    requestTarget = null
+                    requestTargetName = ""
+                    requestDraft = ""
+                    requestCursor = 0
+                    // The friend-request arm goes with it too
+                    // (M6 step 80): a standing message can
+                    // never fire later by surprise either.
+                    friendRequestArmed = false
+                    friendRequestDraft = ""
+                    friendRequestCursor = 0
+                    // The own-about arm goes with it too (M6
+                    // step 86): a standing about can never
+                    // fire later by surprise either.
+                    ownAboutArmed = false
+                    ownAboutDraft = ""
+                    ownAboutCursor = 0
+                    // The own-URL arm goes with it too (M6
+                    // step 87): a standing URL can never
+                    // fire later by surprise either.
+                    ownUrlArmed = false
+                    ownUrlDraft = ""
+                    ownUrlCursor = 0
+                    // The own first-life-about arm goes with
+                    // it too (M6 step 98): a standing
+                    // first-life text can never fire later by
+                    // surprise either.
+                    ownFirstLifeArmed = false
+                    ownFirstLifeDraft = ""
+                    ownFirstLifeCursor = 0
+                    // The first-life picture picker goes with
+                    // it too (M6 step 100): it opened over
+                    // this profile, and the profile is gone.
+                    firstLifePictureOpen = false
+                    clearFirstLifePictureFilter()
+                    firstLifePictureFolderId = null
+                    firstLifePicturePage = 0
+                    firstLifePictureStatus = ""
+                    firstLifePictureStatusError = false
+                    firstLifePictureLoadingFolder = null
+                    // The profile picture picker goes with it
+                    // too (M6 step 101): it opened over this
+                    // profile, and the profile is gone.
+                    profilePictureOpen = false
+                    clearProfilePictureFilter()
+                    profilePictureFolderId = null
+                    profilePicturePage = 0
+                    profilePictureStatus = ""
+                    profilePictureStatusError = false
+                    profilePictureLoadingFolder = null
+                }
+                ProfilePanelHit.OfferTeleport -> offerTeleportFromProfile()
+                ProfilePanelHit.Mute -> muteResidentFromProfile()
+                ProfilePanelHit.Pay -> payFromProfile()
+                ProfilePanelHit.AddFriend -> offerFriendshipFromProfile()
+                ProfilePanelHit.FirstLife -> {
+                    // M6 step 97 — the first-life tab flips on
+                    // the tap, back on the next one; the hit
+                    // test already gated on a standing record,
+                    // so the toggle never opens a tab with
+                    // nothing to show.
+                    profileShowFirstLife = !profileShowFirstLife
+                    // Step 349 — the tabs are exclusive: the
+                    // first-life flip leaves the NOTES tab,
+                    // and its arm goes with it.
+                    if (profileShowFirstLife) {
+                        profileShowNotes = false
+                        notesArmed = false
+                        notesDraft = ""
+                        notesCursor = 0
+                        // Step 380 — the list tab leaves too.
+                        profileListTab = ProfileListTab.NONE
+                        picksRequestedAtMs = 0
+                        classifiedsRequestedAtMs = 0
+                        // Step 381 — the open pick leaves
+                        // with the picks tab.
+                        clearPickDetail()
+                        clearProfileClassifiedDetail()
+                    }
+                    // Step 245 — the about filter belongs
+                    // to one tab: the flip clears query
+                    // and page, so neither tab inherits
+                    // the other's narrowing.
+                    clearProfileAboutFilter()
+                }
+                ProfilePanelHit.Notes -> {
+                    // Step 349 — the NOTES tab flips on the
+                    // tap; opening it asks the grid for the
+                    // notes (cached text stays on show while
+                    // the ask is in flight), closing it
+                    // returns to the about and disarms the
+                    // edit. The hit test already gated on a
+                    // peer's standing record.
+                    profileShowNotes = !profileShowNotes
+                    clearProfileAboutFilter()
+                    if (profileShowNotes) {
+                        profileShowFirstLife = false
+                        // Step 380 — the list tab leaves too.
+                        profileListTab = ProfileListTab.NONE
+                        picksRequestedAtMs = 0
+                        classifiedsRequestedAtMs = 0
+                        // Step 381 — the open pick leaves
+                        // with the picks tab.
+                        clearPickDetail()
+                        clearProfileClassifiedDetail()
+                        refreshAvatarNotes()
+                    } else {
+                        notesArmed = false
+                        notesDraft = ""
+                        notesCursor = 0
+                        profileStatus = ""
+                        profileStatusError = false
+                    }
+                }
+                ProfilePanelHit.PicksAds -> {
+                    // Step 380 — the cycle walks the block
+                    // about → picks → classifieds → about,
+                    // asking the grid for each list on the
+                    // way in (cached names stay on show
+                    // while the ask is in flight). The tabs
+                    // are exclusive: a list tab leaves the
+                    // first-life and NOTES tabs, and the
+                    // notes arm goes with it. The hit test
+                    // already gated on a standing record.
+                    profileListTab = nextProfileListTab(profileListTab)
+                    // Step 381 — cycling off the picks
+                    // tab closes the open pick with it.
+                    clearPickDetail()
+                    clearProfileClassifiedDetail()
+                    clearProfileAboutFilter()
+                    picksRequestedAtMs = 0
+                    classifiedsRequestedAtMs = 0
+                    if (profileListTab != ProfileListTab.NONE) {
+                        profileShowFirstLife = false
+                        profileShowNotes = false
+                        notesArmed = false
+                        notesDraft = ""
+                        notesCursor = 0
+                        refreshProfileList()
+                    } else {
+                        profileStatus = ""
+                        profileStatusError = false
+                    }
+                }
+                is ProfilePanelHit.ListRow -> openListRowDetail(hit.line)
+                ProfilePanelHit.PickBack -> closePickDetailToList()
+                ProfilePanelHit.PickTeleport -> teleportFromPick()
+                ProfilePanelHit.PickSnapshot -> openPickSnapshot()
+                ProfilePanelHit.ClassifiedBack -> closeClassifiedDetailToList()
+                ProfilePanelHit.ClassifiedTeleport -> teleportFromProfileClassified()
+                ProfilePanelHit.ClassifiedSnapshot -> openProfileClassifiedSnapshot()
+                ProfilePanelHit.EditNotes -> {
+                    // Step 349 — the notes edit lives on the
+                    // NOTES tab: the button draws only there,
+                    // so a tap in the band elsewhere is
+                    // silence, never an edit of the wrong
+                    // text.
+                    if (profileShowNotes) editAvatarNotesFromProfile()
+                }
+                ProfilePanelHit.Filter -> {
+                    // FILTER (step 245): keyboard for an
+                    // about query, or clear the standing
+                    // one (page back to the top).
+                    when (profileAboutFilterTap(profileAboutFilterQuery)) {
+                        ProfileAboutFilterTap.OpenKeyboard -> {
+                            profileAboutFilterDraft = ""
+                            profileAboutFilterCursor = 0
+                            this.keyboardField = LoginFormField.PROFILE_ABOUT_FILTER
+                            keyboard.reset()
+                            profileStatus = "TYPE TEXT"
+                            profileStatusError = false
+                        }
+                        ProfileAboutFilterTap.Clear -> {
+                            clearProfileAboutFilter()
+                            profileStatus = ""
+                            profileStatusError = false
+                        }
+                    }
+                }
+                ProfilePanelHit.Prev -> {
+                    if (profileAboutPage > 0) profileAboutPage--
+                }
+                ProfilePanelHit.Next -> {
+                    // NEXT walks the FILTERED about pages
+                    // (step 245); no record is one page,
+                    // so NEXT is a no-op. Step 349 — on
+                    // the NOTES tab it walks the notes.
+                    val pages = retryPeer?.let { profiles.entryFor(it) }?.let { entry ->
+                        profileAboutPageCount(
+                            profileAboutFilter(
+                                profileAboutLines(
+profileBlockText(entry, retryPeer),
+                                    profileAboutMaxChars(
+                                        (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelWidth,
+                                        (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelHeight,
+                                    ),
+                                ),
+                                profileAboutFilterQuery,
+                            ),
+                        )
+                    } ?: 1
+                    if (profileAboutPage < pages - 1) profileAboutPage++
+                }
+                ProfilePanelHit.EditAbout -> {
+                    // M6 step 97 — the edit halves hide while
+                    // the first-life tab shows (they rewrite
+                    // the profile about, never the first-life
+                    // text), so a tap in the band then is
+                    // silence, never an edit of the wrong text.
+                    if (!profileShowFirstLife && profileListTab == ProfileListTab.NONE) editOwnAboutFromProfile()
+                }
+                ProfilePanelHit.EditUrl -> {
+                    // M6 step 97 — the same guard as EDIT
+                    // ABOUT: the URL half hides on the
+                    // first-life tab too.
+                    if (!profileShowFirstLife && profileListTab == ProfileListTab.NONE) editOwnUrlFromProfile()
+                }
+                ProfilePanelHit.EditFirstLifeAbout -> {
+                    // M6 step 98 — the first-life edit lives
+                    // on the first-life tab: the button draws
+                    // only there, so a tap in the band on the
+                    // profile tab is silence, never an edit
+                    // of the wrong text — the mirror of the
+                    // step-97 guards above it.
+                    if (profileShowFirstLife) editOwnFirstLifeAboutFromProfile()
+                }
+                ProfilePanelHit.TogglePublish -> {
+                    // M6 step 99 — one tap flips our own
+                    // allow-publish flag and sends the update;
+                    // the hit test already gated on our own
+                    // profile with a record, so the toggle
+                    // never flips a peer's flags.
+                    toggleOwnProfilePublishFlag(mature = false)
+                }
+                ProfilePanelHit.ToggleMaturePublish -> {
+                    // M6 step 99 — the allow toggle's mirror,
+                    // on the mature-publish flag instead.
+                    toggleOwnProfilePublishFlag(mature = true)
+                }
+                ProfilePanelHit.Picture -> {
+                    // M6 steps 100 + 101 — the picture box
+                    // opens the texture picker for the tab's
+                    // picture: the first-life picture on the
+                    // first-life tab, the profile picture on
+                    // the profile tab; the hit test already
+                    // gated on our own profile, so the tap
+                    // never opens a picker on a peer.
+                    if (profileShowFirstLife) openFirstLifePicturePicker()
+                    else openProfilePicturePicker()
+                }
+                ProfilePanelHit.Partner -> {
+                    // M6 step 140 — a tap on the PARTNER row
+                    // opens the partner's profile in place:
+                    // the same openProfile the thread's
+                    // PROFILE button and the member detail's
+                    // PROFILE button ride, so the view flips
+                    // to the profile tab and re-asks the grid
+                    // for the new peer. The hit test already
+                    // gated on a standing partner id, so the
+                    // dispatch guards on it again and a tap
+                    // with no partner is silence, never a
+                    // request for the zero UUID. BACK returns
+                    // to the view that opened the first
+                    // profile — the thread or the member
+                    // detail — not to the first profile; the
+                    // first profile stays cached and reopens
+                    // from there.
+                    val partnerId = retryPeer?.let { profiles.entryFor(it)?.partnerId }
+                        ?.takeIf { it != UUID(0, 0) }
+                    if (partnerId != null) openProfile(partnerId)
+                }
+                ProfilePanelHit.Retry -> {
+                    // M6 step 93 — RETRY re-asks the grid for
+                    // the open profile without closing the
+                    // view. A tap while a request is already
+                    // in flight is inert — the button is
+                    // dimmed then, so the tap promises nothing
+                    // (the inspector's REFRESH guard).
+                    val id = profilePeer
+                    if (id != null && !profiles.isLoading(id)) refreshProfile()
+                }
+                ProfilePanelHit.Refresh -> {
+                    // M6 step 94 — REFRESH re-asks the grid for
+                    // the open profile without closing the
+                    // view. A tap while a request is already
+                    // in flight is inert — the button is
+                    // dimmed then, so the tap promises nothing
+                    // (the inspector's REFRESH guard, the
+                    // RETRY dispatch's shape — the same
+                    // refreshProfile rides both buttons).
+                    // M6 step 122 — the same dispatch serves
+                    // our own REFRESH too: the thirds on the
+                    // profile tab and the right half on the
+                    // first-life tab land here, and the
+                    // in-flight guard is the same — a refresh
+                    // already out is a tap that does nothing,
+                    // whichever tab it came from.
+                    val id = profilePeer
+                    if (id != null && !profiles.isLoading(id)) refreshProfile()
+                    // Step 349 — on the NOTES tab the same
+                    // REFRESH re-asks the notes beside the
+                    // profile, so a failed notes ask retries
+                    // from the button it failed beside.
+                    if (profileShowNotes && id != null &&
+                        !avatarNotes.isLoading(id)
+                    ) {
+                        refreshAvatarNotes()
+                    }
+                    // Step 380 — on a list tab the same
+                    // REFRESH re-asks the standing list
+                    // beside the profile, so a failed list
+                    // ask retries from the button it
+                    // failed beside.
+                    // Step 381 — with a pick open the
+                    // same REFRESH re-asks that pick
+                    // beside the profile (the standing
+                    // detail stays on show while the ask
+                    // is in flight), and the list behind
+                    // it is not re-asked.
+                    if (pickDetailOpenId != null && id != null &&
+                        pickDetailFetch == null
+                    ) {
+                        refreshPickDetail()
+                    }
+                    // Step 382 — with a classified open
+                    // the same REFRESH re-asks that
+                    // classified beside the profile, the
+                    // pick rule mirrored.
+                    if (profileClassifiedOpenId != null && id != null &&
+                        profileClassifiedFetch == null
+                    ) {
+                        refreshProfileClassifiedDetail()
+                    }
+                    if (id != null && pickDetailOpenId == null &&
+                        profileClassifiedOpenId == null && when (profileListTab) {
+                            ProfileListTab.PICKS -> !profileLists.picksIsLoading(id)
+                            ProfileListTab.CLASSIFIEDS -> !profileLists.classifiedsIsLoading(id)
+                            ProfileListTab.NONE -> false
+                        }
+                    ) {
+                        refreshProfileList()
+                    }
+                }
+            }
+            return true
+        }
+        return false
+    }
+
     private fun onPanelClick(click: PanelClick) {
         // The script dialog view (M6 step 29): the queue's
         // current dialog — a button answers it, the textbox
@@ -14179,535 +14825,7 @@ profileBlockText(entry, peer),
             }
             return
         }
-        // The pick snapshot view (M6 step 383) — a
-        // sub-view of the profile's pick detail, so
-        // this branch runs first: BACK closes only
-        // the picture and the detail stands
-        // underneath; the picture itself is never a
-        // hit, the texture preview's rule.
-        if (profileOpen && pickDetailOpenId != null &&
-            pickSnapshotOpen && keyboardField == null
-        ) {
-            when (TexturePreviewPanelLayout.hitAt(click.u, click.v)) {
-                TexturePreviewPanelHit.Back -> clearPickSnapshot()
-                null -> Unit
-            }
-            return
-        }
-        // The resident profile (M6 step 46): BACK returns to
-        // the view that opened it — the IM thread, the member
-        // detail (M6, step 67), or the inventory view (M6
-        // step 179 — a calling card opens it over the
-        // inventory) — the profile is a sub-view of each, so
-        // the opener stands underneath. The branch runs
-        // before the members view's, the inventory view's
-        // and the IM view's: while the profile is up, no
-        // click reaches the view underneath it.
-        if (profileOpen && keyboardField == null) {
-            // M6 step 93 — RETRY shows exactly while the open
-            // profile has no record and has failed, so the hit
-            // test carries the same rule the renderer draws on.
-            val retryPeer = profilePeer
-            val retryVisible = retryPeer != null &&
-                profileRetryVisible(profiles.entryFor(retryPeer), profiles.hasFailed(retryPeer))
-            // M6 step 94 — REFRESH shows exactly while the
-            // open profile has a record and is not our own, so
-            // the hit test carries the same rule the renderer
-            // draws on — the pixels provider's isOwn, read
-            // live each frame from the agent id, so the two
-            // can never disagree about whose profile is open.
-            val refreshVisible = retryPeer != null &&
-                profileRefreshVisible(profiles.entryFor(retryPeer), retryPeer == viewerSession?.agentUuid)
-            // M6 step 122 — our own REFRESH shows exactly
-            // while the open profile has a record and is our
-            // own, the peer rule's mirror: the band thirds on
-            // the profile tab and halves on the first-life
-            // tab, so the hit test carries this rule and the
-            // open tab beside it, the same live isOwn.
-            val ownRefreshVisible = retryPeer != null &&
-                profileOwnRefreshVisible(profiles.entryFor(retryPeer), retryPeer == viewerSession?.agentUuid)
-            // M6 step 97 — 1ST LIFE shows exactly while the
-            // open profile has a record, so the hit test
-            // carries the same rule the renderer draws on.
-            val firstLifeVisible = retryPeer != null &&
-                profileFirstLifeVisible(profiles.entryFor(retryPeer))
-            // M6 step 98 — EDIT 1ST LIFE shows exactly while
-            // the open profile is our own AND the first-life
-            // tab shows, so the hit test carries the same rule
-            // the renderer draws on. This was missing until
-            // step 99: the dispatch passed only the first
-            // three flags, so the button drew but its tap
-            // fell through to the halves — silent on the
-            // first-life tab — and the first-life edit could
-            // never fire from the live panel.
-            val editFirstLifeVisible = retryPeer != null &&
-                profileEditFirstLifeVisible(
-                    profiles.entryFor(retryPeer),
-                    retryPeer == viewerSession?.agentUuid,
-                    profileShowFirstLife,
-                )
-            // M6 step 99 — PUBLISH / MATURE show exactly while
-            // the open profile is our own with a record on
-            // show, so the hit test carries the same rule the
-            // renderer draws on.
-            val publishTogglesVisible = retryPeer != null &&
-                profilePublishTogglesVisible(
-                    profiles.entryFor(retryPeer),
-                    retryPeer == viewerSession?.agentUuid,
-                )
-            // M6 step 100 — the picture box opens the picker
-            // exactly while the open profile is our own AND
-            // the first-life tab shows, so the hit test
-            // carries the same rule the renderer draws on.
-            val editFirstLifePictureVisible = retryPeer != null &&
-                profileEditFirstLifePictureVisible(
-                    profiles.entryFor(retryPeer),
-                    retryPeer == viewerSession?.agentUuid,
-                    profileShowFirstLife,
-                )
-            // M6 step 101 — the same box opens the profile
-            // picture picker exactly while the open profile
-            // is our own AND the profile tab shows — the two
-            // rules are disjoint by tab, so the hit test
-            // carries both and the dispatch picks by tab.
-            val editProfilePictureVisible = retryPeer != null &&
-                profileEditProfilePictureVisible(
-                    profiles.entryFor(retryPeer),
-                    retryPeer == viewerSession?.agentUuid,
-                    profileShowFirstLife,
-                )
-            // M6 step 140 — the PARTNER row jumps exactly
-            // while the open profile names a partner, so the
-            // hit test carries the same rule the renderer
-            // draws on — the pixels provider's entry, read
-            // live each frame, so the two can never disagree
-            // about whether the row is a link.
-            val partnerJumpable = retryPeer != null &&
-                profilePartnerJumpable(profiles.entryFor(retryPeer))
-            // Step 349 — NOTES shows exactly while a peer's
-            // record stands, and EDIT NOTES halves the band
-            // while the NOTES tab shows, so the hit test
-            // carries the same rules the renderer draws on.
-            val notesVisible = retryPeer != null &&
-                profileNotesVisible(
-                    profiles.entryFor(retryPeer),
-                    retryPeer == viewerSession?.agentUuid,
-                )
-            val editNotesVisible = retryPeer != null &&
-                profileEditNotesVisible(
-                    profiles.entryFor(retryPeer),
-                    retryPeer == viewerSession?.agentUuid,
-                    profileShowNotes,
-                )
-            // Step 380 — the PICKS cycle shows exactly
-            // while a record stands, and a standing list
-            // tab takes the band for REFRESH, so the hit
-            // test carries both rules the renderer draws on.
-            val picksVisible = retryPeer != null &&
-                profileListsVisible(profiles.entryFor(retryPeer))
-            when (val hit = ProfilePanelLayout.hitAt(click.u, click.v, retryVisible, refreshVisible, firstLifeVisible, editFirstLifeVisible, publishTogglesVisible, editFirstLifePictureVisible, editProfilePictureVisible, ownRefreshVisible, profileShowFirstLife, partnerJumpable, retryPeer != null && profiles.entryFor(retryPeer) != null, notesVisible, editNotesVisible, picksVisible, profileListTab != ProfileListTab.NONE, pickDetailOpenId != null, profileClassifiedOpenId != null)) {
-                null -> return
-                ProfilePanelHit.Back -> {
-                    profileOpen = false
-                    profilePeer = null
-                    profileStatus = ""
-                    // Step 91 — the timeout's clock goes with
-                    // the view, so a closed view can never time
-                    // out a request it no longer shows.
-                    profileRequestedAtMs = 0
-                    // M6 step 97 — the first-life tab goes with
-                    // the view too, so a reopened profile always
-                    // opens on the profile tab.
-                    profileShowFirstLife = false
-                    // Step 349 — the NOTES tab and its arm go
-                    // with the view too: a reopened profile
-                    // opens on the profile tab, and a standing
-                    // notes draft can never fire later.
-                    profileShowNotes = false
-                    notesArmed = false
-                    notesDraft = ""
-                    notesCursor = 0
-                    notesRequestedAtMs = 0
-                    // Step 380 — the list tab goes with
-                    // the view too; the cache stands.
-                    profileListTab = ProfileListTab.NONE
-                    picksRequestedAtMs = 0
-                    classifiedsRequestedAtMs = 0
-                    // Step 381 — the open pick goes with
-                    // the view too.
-                    clearPickDetail()
-                    clearProfileClassifiedDetail()
-                    // The about filter goes with it too
-                    // (step 245): the query belonged to
-                    // this profile's tab.
-                    clearProfileAboutFilter()
-                    // The pay arm goes with the profile (M6
-                    // step 49): a standing draft can never
-                    // fire later by surprise — a payment in
-                    // flight, already sent, is untouched (its
-                    // confirmation still lands on the flat
-                    // status line).
-                    payArmed = false
-                    payDraft = ""
-                    payCursor = 0
-                    payMemoDraft = ""
-                    payMemoCursor = 0
-                    // The lure arm goes with it too (M6 step
-                    // 79): a standing message can never fire
-                    // later by surprise either.
-                    lureArmed = false
-                    lureTarget = null
-                    lureTargetName = ""
-                    lureFromRadar = false
-                    lureDraft = ""
-                    lureCursor = 0
-                    // The request arm goes with it too (M6
-                    // step 123): a standing message can never
-                    // fire later by surprise either.
-                    requestArmed = false
-                    requestTarget = null
-                    requestTargetName = ""
-                    requestDraft = ""
-                    requestCursor = 0
-                    // The friend-request arm goes with it too
-                    // (M6 step 80): a standing message can
-                    // never fire later by surprise either.
-                    friendRequestArmed = false
-                    friendRequestDraft = ""
-                    friendRequestCursor = 0
-                    // The own-about arm goes with it too (M6
-                    // step 86): a standing about can never
-                    // fire later by surprise either.
-                    ownAboutArmed = false
-                    ownAboutDraft = ""
-                    ownAboutCursor = 0
-                    // The own-URL arm goes with it too (M6
-                    // step 87): a standing URL can never
-                    // fire later by surprise either.
-                    ownUrlArmed = false
-                    ownUrlDraft = ""
-                    ownUrlCursor = 0
-                    // The own first-life-about arm goes with
-                    // it too (M6 step 98): a standing
-                    // first-life text can never fire later by
-                    // surprise either.
-                    ownFirstLifeArmed = false
-                    ownFirstLifeDraft = ""
-                    ownFirstLifeCursor = 0
-                    // The first-life picture picker goes with
-                    // it too (M6 step 100): it opened over
-                    // this profile, and the profile is gone.
-                    firstLifePictureOpen = false
-                    clearFirstLifePictureFilter()
-                    firstLifePictureFolderId = null
-                    firstLifePicturePage = 0
-                    firstLifePictureStatus = ""
-                    firstLifePictureStatusError = false
-                    firstLifePictureLoadingFolder = null
-                    // The profile picture picker goes with it
-                    // too (M6 step 101): it opened over this
-                    // profile, and the profile is gone.
-                    profilePictureOpen = false
-                    clearProfilePictureFilter()
-                    profilePictureFolderId = null
-                    profilePicturePage = 0
-                    profilePictureStatus = ""
-                    profilePictureStatusError = false
-                    profilePictureLoadingFolder = null
-                }
-                ProfilePanelHit.OfferTeleport -> offerTeleportFromProfile()
-                ProfilePanelHit.Mute -> muteResidentFromProfile()
-                ProfilePanelHit.Pay -> payFromProfile()
-                ProfilePanelHit.AddFriend -> offerFriendshipFromProfile()
-                ProfilePanelHit.FirstLife -> {
-                    // M6 step 97 — the first-life tab flips on
-                    // the tap, back on the next one; the hit
-                    // test already gated on a standing record,
-                    // so the toggle never opens a tab with
-                    // nothing to show.
-                    profileShowFirstLife = !profileShowFirstLife
-                    // Step 349 — the tabs are exclusive: the
-                    // first-life flip leaves the NOTES tab,
-                    // and its arm goes with it.
-                    if (profileShowFirstLife) {
-                        profileShowNotes = false
-                        notesArmed = false
-                        notesDraft = ""
-                        notesCursor = 0
-                        // Step 380 — the list tab leaves too.
-                        profileListTab = ProfileListTab.NONE
-                        picksRequestedAtMs = 0
-                        classifiedsRequestedAtMs = 0
-                        // Step 381 — the open pick leaves
-                        // with the picks tab.
-                        clearPickDetail()
-                        clearProfileClassifiedDetail()
-                    }
-                    // Step 245 — the about filter belongs
-                    // to one tab: the flip clears query
-                    // and page, so neither tab inherits
-                    // the other's narrowing.
-                    clearProfileAboutFilter()
-                }
-                ProfilePanelHit.Notes -> {
-                    // Step 349 — the NOTES tab flips on the
-                    // tap; opening it asks the grid for the
-                    // notes (cached text stays on show while
-                    // the ask is in flight), closing it
-                    // returns to the about and disarms the
-                    // edit. The hit test already gated on a
-                    // peer's standing record.
-                    profileShowNotes = !profileShowNotes
-                    clearProfileAboutFilter()
-                    if (profileShowNotes) {
-                        profileShowFirstLife = false
-                        // Step 380 — the list tab leaves too.
-                        profileListTab = ProfileListTab.NONE
-                        picksRequestedAtMs = 0
-                        classifiedsRequestedAtMs = 0
-                        // Step 381 — the open pick leaves
-                        // with the picks tab.
-                        clearPickDetail()
-                        clearProfileClassifiedDetail()
-                        refreshAvatarNotes()
-                    } else {
-                        notesArmed = false
-                        notesDraft = ""
-                        notesCursor = 0
-                        profileStatus = ""
-                        profileStatusError = false
-                    }
-                }
-                ProfilePanelHit.PicksAds -> {
-                    // Step 380 — the cycle walks the block
-                    // about → picks → classifieds → about,
-                    // asking the grid for each list on the
-                    // way in (cached names stay on show
-                    // while the ask is in flight). The tabs
-                    // are exclusive: a list tab leaves the
-                    // first-life and NOTES tabs, and the
-                    // notes arm goes with it. The hit test
-                    // already gated on a standing record.
-                    profileListTab = nextProfileListTab(profileListTab)
-                    // Step 381 — cycling off the picks
-                    // tab closes the open pick with it.
-                    clearPickDetail()
-                    clearProfileClassifiedDetail()
-                    clearProfileAboutFilter()
-                    picksRequestedAtMs = 0
-                    classifiedsRequestedAtMs = 0
-                    if (profileListTab != ProfileListTab.NONE) {
-                        profileShowFirstLife = false
-                        profileShowNotes = false
-                        notesArmed = false
-                        notesDraft = ""
-                        notesCursor = 0
-                        refreshProfileList()
-                    } else {
-                        profileStatus = ""
-                        profileStatusError = false
-                    }
-                }
-                is ProfilePanelHit.ListRow -> openListRowDetail(hit.line)
-                ProfilePanelHit.PickBack -> closePickDetailToList()
-                ProfilePanelHit.PickTeleport -> teleportFromPick()
-                ProfilePanelHit.PickSnapshot -> openPickSnapshot()
-                ProfilePanelHit.ClassifiedBack -> closeClassifiedDetailToList()
-                ProfilePanelHit.EditNotes -> {
-                    // Step 349 — the notes edit lives on the
-                    // NOTES tab: the button draws only there,
-                    // so a tap in the band elsewhere is
-                    // silence, never an edit of the wrong
-                    // text.
-                    if (profileShowNotes) editAvatarNotesFromProfile()
-                }
-                ProfilePanelHit.Filter -> {
-                    // FILTER (step 245): keyboard for an
-                    // about query, or clear the standing
-                    // one (page back to the top).
-                    when (profileAboutFilterTap(profileAboutFilterQuery)) {
-                        ProfileAboutFilterTap.OpenKeyboard -> {
-                            profileAboutFilterDraft = ""
-                            profileAboutFilterCursor = 0
-                            this.keyboardField = LoginFormField.PROFILE_ABOUT_FILTER
-                            keyboard.reset()
-                            profileStatus = "TYPE TEXT"
-                            profileStatusError = false
-                        }
-                        ProfileAboutFilterTap.Clear -> {
-                            clearProfileAboutFilter()
-                            profileStatus = ""
-                            profileStatusError = false
-                        }
-                    }
-                }
-                ProfilePanelHit.Prev -> {
-                    if (profileAboutPage > 0) profileAboutPage--
-                }
-                ProfilePanelHit.Next -> {
-                    // NEXT walks the FILTERED about pages
-                    // (step 245); no record is one page,
-                    // so NEXT is a no-op. Step 349 — on
-                    // the NOTES tab it walks the notes.
-                    val pages = retryPeer?.let { profiles.entryFor(it) }?.let { entry ->
-                        profileAboutPageCount(
-                            profileAboutFilter(
-                                profileAboutLines(
-profileBlockText(entry, retryPeer),
-                                    profileAboutMaxChars(
-                                        (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelWidth,
-                                        (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelHeight,
-                                    ),
-                                ),
-                                profileAboutFilterQuery,
-                            ),
-                        )
-                    } ?: 1
-                    if (profileAboutPage < pages - 1) profileAboutPage++
-                }
-                ProfilePanelHit.EditAbout -> {
-                    // M6 step 97 — the edit halves hide while
-                    // the first-life tab shows (they rewrite
-                    // the profile about, never the first-life
-                    // text), so a tap in the band then is
-                    // silence, never an edit of the wrong text.
-                    if (!profileShowFirstLife && profileListTab == ProfileListTab.NONE) editOwnAboutFromProfile()
-                }
-                ProfilePanelHit.EditUrl -> {
-                    // M6 step 97 — the same guard as EDIT
-                    // ABOUT: the URL half hides on the
-                    // first-life tab too.
-                    if (!profileShowFirstLife && profileListTab == ProfileListTab.NONE) editOwnUrlFromProfile()
-                }
-                ProfilePanelHit.EditFirstLifeAbout -> {
-                    // M6 step 98 — the first-life edit lives
-                    // on the first-life tab: the button draws
-                    // only there, so a tap in the band on the
-                    // profile tab is silence, never an edit
-                    // of the wrong text — the mirror of the
-                    // step-97 guards above it.
-                    if (profileShowFirstLife) editOwnFirstLifeAboutFromProfile()
-                }
-                ProfilePanelHit.TogglePublish -> {
-                    // M6 step 99 — one tap flips our own
-                    // allow-publish flag and sends the update;
-                    // the hit test already gated on our own
-                    // profile with a record, so the toggle
-                    // never flips a peer's flags.
-                    toggleOwnProfilePublishFlag(mature = false)
-                }
-                ProfilePanelHit.ToggleMaturePublish -> {
-                    // M6 step 99 — the allow toggle's mirror,
-                    // on the mature-publish flag instead.
-                    toggleOwnProfilePublishFlag(mature = true)
-                }
-                ProfilePanelHit.Picture -> {
-                    // M6 steps 100 + 101 — the picture box
-                    // opens the texture picker for the tab's
-                    // picture: the first-life picture on the
-                    // first-life tab, the profile picture on
-                    // the profile tab; the hit test already
-                    // gated on our own profile, so the tap
-                    // never opens a picker on a peer.
-                    if (profileShowFirstLife) openFirstLifePicturePicker()
-                    else openProfilePicturePicker()
-                }
-                ProfilePanelHit.Partner -> {
-                    // M6 step 140 — a tap on the PARTNER row
-                    // opens the partner's profile in place:
-                    // the same openProfile the thread's
-                    // PROFILE button and the member detail's
-                    // PROFILE button ride, so the view flips
-                    // to the profile tab and re-asks the grid
-                    // for the new peer. The hit test already
-                    // gated on a standing partner id, so the
-                    // dispatch guards on it again and a tap
-                    // with no partner is silence, never a
-                    // request for the zero UUID. BACK returns
-                    // to the view that opened the first
-                    // profile — the thread or the member
-                    // detail — not to the first profile; the
-                    // first profile stays cached and reopens
-                    // from there.
-                    val partnerId = retryPeer?.let { profiles.entryFor(it)?.partnerId }
-                        ?.takeIf { it != UUID(0, 0) }
-                    if (partnerId != null) openProfile(partnerId)
-                }
-                ProfilePanelHit.Retry -> {
-                    // M6 step 93 — RETRY re-asks the grid for
-                    // the open profile without closing the
-                    // view. A tap while a request is already
-                    // in flight is inert — the button is
-                    // dimmed then, so the tap promises nothing
-                    // (the inspector's REFRESH guard).
-                    val id = profilePeer
-                    if (id != null && !profiles.isLoading(id)) refreshProfile()
-                }
-                ProfilePanelHit.Refresh -> {
-                    // M6 step 94 — REFRESH re-asks the grid for
-                    // the open profile without closing the
-                    // view. A tap while a request is already
-                    // in flight is inert — the button is
-                    // dimmed then, so the tap promises nothing
-                    // (the inspector's REFRESH guard, the
-                    // RETRY dispatch's shape — the same
-                    // refreshProfile rides both buttons).
-                    // M6 step 122 — the same dispatch serves
-                    // our own REFRESH too: the thirds on the
-                    // profile tab and the right half on the
-                    // first-life tab land here, and the
-                    // in-flight guard is the same — a refresh
-                    // already out is a tap that does nothing,
-                    // whichever tab it came from.
-                    val id = profilePeer
-                    if (id != null && !profiles.isLoading(id)) refreshProfile()
-                    // Step 349 — on the NOTES tab the same
-                    // REFRESH re-asks the notes beside the
-                    // profile, so a failed notes ask retries
-                    // from the button it failed beside.
-                    if (profileShowNotes && id != null &&
-                        !avatarNotes.isLoading(id)
-                    ) {
-                        refreshAvatarNotes()
-                    }
-                    // Step 380 — on a list tab the same
-                    // REFRESH re-asks the standing list
-                    // beside the profile, so a failed list
-                    // ask retries from the button it
-                    // failed beside.
-                    // Step 381 — with a pick open the
-                    // same REFRESH re-asks that pick
-                    // beside the profile (the standing
-                    // detail stays on show while the ask
-                    // is in flight), and the list behind
-                    // it is not re-asked.
-                    if (pickDetailOpenId != null && id != null &&
-                        pickDetailFetch == null
-                    ) {
-                        refreshPickDetail()
-                    }
-                    // Step 382 — with a classified open
-                    // the same REFRESH re-asks that
-                    // classified beside the profile, the
-                    // pick rule mirrored.
-                    if (profileClassifiedOpenId != null && id != null &&
-                        profileClassifiedFetch == null
-                    ) {
-                        refreshProfileClassifiedDetail()
-                    }
-                    if (id != null && pickDetailOpenId == null &&
-                        profileClassifiedOpenId == null && when (profileListTab) {
-                            ProfileListTab.PICKS -> !profileLists.picksIsLoading(id)
-                            ProfileListTab.CLASSIFIEDS -> !profileLists.classifiedsIsLoading(id)
-                            ProfileListTab.NONE -> false
-                        }
-                    ) {
-                        refreshProfileList()
-                    }
-                }
-            }
-            return
-        }
+        if (handleProfileClick(click)) return
         // The inventory view (M6 step 14): one folder's
         // entries — the click goes to its hits instead, and
         // never to the keyboard (the inventory view has no
@@ -27424,7 +27542,8 @@ profileBlockText(entry, notesPeer),
     }
 
     /**
-     * BACK TO CLASSIFIEDS (step 382) — loop thread:
+     * BACK (step 382, label shortened step 384) —
+     * loop thread:
      * the detail closes, the list stands as it was,
      * filter and page whole again from the top.
      */
@@ -27437,6 +27556,9 @@ profileBlockText(entry, notesPeer),
 
     private fun openProfileClassifiedDetail(classifiedId: UUID) {
         clearPickDetail()
+        // A replaced detail drops its teleport send
+        // and picture whole (step 384).
+        clearProfileClassifiedDetail()
         profileClassifiedOpenId = classifiedId
         profileClassifiedDetail = null
         profileClassifiedFailed = false
@@ -27493,11 +27615,181 @@ profileBlockText(entry, notesPeer),
      * never shows the last classified.
      */
     private fun clearProfileClassifiedDetail() {
+        clearProfileClassifiedSnapshot()
+        profileClassifiedTeleportToken++
+        profileClassifiedTeleporting = false
         profileClassifiedOpenId = null
         profileClassifiedFetch = null
         profileClassifiedDetail = null
         profileClassifiedFailed = false
         profileClassifiedRequestedAtMs = 0
+    }
+
+    /**
+     * Closes only the profile classified snapshot
+     * picture (M6 step 384) — loop thread. Called
+     * from the picture's BACK and from
+     * [clearProfileClassifiedDetail]: the detail
+     * underneath stands untouched, and a fetch
+     * landing after the close paints nothing — the
+     * tick only runs while the picture is open, and
+     * reopening re-asks (the fetcher dedups; a failed
+     * fetch retries on reopen, the pick snapshot's
+     * rule).
+     */
+    private fun clearProfileClassifiedSnapshot() {
+        profileClassifiedSnapshotOpen = false
+        profileClassifiedSnapshotTexture = null
+        profileClassifiedSnapshotLoading = false
+        profileClassifiedSnapshotFailed = false
+        profileClassifiedSnapshotStatus = ""
+        profileClassifiedSnapshotStatusError = false
+    }
+
+    /**
+     * Opens the open profile classified detail's
+     * snapshot picture (M6 step 384 —
+     * docs/M6-PROFILE-CLASSIFIED-TELEPORT-SNAPSHOT.md)
+     * — loop thread, the detail's SNAPSHOT tap. A
+     * refusal — no record answered yet, or the record
+     * carries no snapshot id (the standing pure
+     * model, step 361) — names itself on the profile
+     * status line and opens nothing; the null id is
+     * never fetched. Otherwise the picture opens
+     * over the standing detail saying "LOADING...",
+     * the pick snapshot's refusals at once on its
+     * own status line: no region connect, and no
+     * GetTexture capability. The fetch rides the
+     * pixels provider's tick: the fetcher dedups the
+     * request, so asking every frame costs nothing,
+     * and the picture lands the frame it decodes.
+     */
+    private fun openProfileClassifiedSnapshot() {
+        val detail = profileClassifiedDetail
+        val refusal = classifiedSnapshotRefusal(detail)
+        val assetId = classifiedSnapshotId(detail)
+        if (refusal != null || assetId == null) {
+            profileStatus = refusal ?: "NO SNAPSHOT"
+            profileStatusError = true
+            return
+        }
+        profileClassifiedSnapshotOpen = true
+        profileClassifiedSnapshotTexture = null
+        profileClassifiedSnapshotLoading = true
+        profileClassifiedSnapshotFailed = false
+        profileClassifiedSnapshotStatus = ""
+        profileClassifiedSnapshotStatusError = false
+        val rc = regionConnect ?: run {
+            profileClassifiedSnapshotLoading = false
+            profileClassifiedSnapshotFailed = true
+            profileClassifiedSnapshotStatus = "NOT CONNECTED"
+            profileClassifiedSnapshotStatusError = true
+            return
+        }
+        if (rc.textureCapability == null) {
+            profileClassifiedSnapshotLoading = false
+            profileClassifiedSnapshotFailed = true
+            profileClassifiedSnapshotStatus = "NO GETTEXTURE CAPABILITY"
+            profileClassifiedSnapshotStatusError = true
+            return
+        }
+        rc.textureFetcher?.request(assetId)
+    }
+
+    /**
+     * Teleports to the open profile classified
+     * detail's location (M6 step 384 —
+     * docs/M6-PROFILE-CLASSIFIED-TELEPORT-SNAPSHOT.md)
+     * — loop thread, the detail's TELEPORT tap. The
+     * destination is the standing pure model's
+     * [classifiedTeleportDestination] (step 360); a
+     * refusal names itself on the profile status
+     * line and sends nothing. A tap while a lookup
+     * is already out is inert (the button draws
+     * dimmed). The send rides the step-19 machinery
+     * exactly as [teleportFromPick] does — send-first:
+     * only the send is claimed, arrival narrates
+     * through the standing teleport listeners routed
+     * back to this view by [setTeleportStatus]. A
+     * detail closed or replaced while the lookup is
+     * out drops the send ("TELEPORT CANCELLED")
+     * instead of firing from a view the wearer
+     * backed away from — the token catches a
+     * close-and-reopen of the same classified, the
+     * open id a replacement.
+     */
+    private fun teleportFromProfileClassified() {
+        if (profileClassifiedTeleporting) return
+        val detail = profileClassifiedDetail
+        val refusal = classifiedTeleportRefusal(detail)
+        val destination = classifiedTeleportDestination(detail)
+        if (refusal != null || destination == null) {
+            profileStatus = refusal ?: "CANNOT TELEPORT"
+            profileStatusError = true
+            return
+        }
+        val openId = profileClassifiedOpenId
+        val token = ++profileClassifiedTeleportToken
+        profileClassifiedTeleporting = true
+        val currentRegion = regionConnect?.region?.name ?: ""
+        val crossRegion = isCrossRegion(destination.region, currentRegion)
+        setTeleportStatus("TELEPORTING...", false)
+        runOnUiThread { renderStatus() }
+        regionScope.launch {
+            try {
+                when (val lookup = regionConnect?.lookupRegionHandle(destination.region)) {
+                    null, RegionLookup.NotConnected -> {
+                        setTeleportStatus("NOT CONNECTED", true)
+                    }
+                    RegionLookup.TimedOut -> {
+                        setTeleportStatus("REGION LOOKUP TIMED OUT", true)
+                    }
+                    RegionLookup.NoSuchRegion -> {
+                        setTeleportStatus(
+                            "NO REGION NAMED ${destination.region.uppercase()}", true,
+                        )
+                    }
+                    is RegionLookup.Found -> {
+                        if (profileClassifiedOpenId != openId ||
+                            profileClassifiedTeleportToken != token
+                        ) {
+                            setTeleportStatus("TELEPORT CANCELLED", true)
+                        } else {
+                            val sent = regionConnect?.teleportTo(
+                                lookup.regionHandle,
+                                destination.x, destination.y, destination.z,
+                            ) ?: false
+                            if (sent) {
+                                teleportToResidentPeer = null
+                                teleportToResidentName = null
+                            }
+                            if (!sent) {
+                                setTeleportStatus("NOT CONNECTED", true)
+                            } else if (crossRegion) {
+                                setTeleportStatus(
+                                    if (regionConnect?.eventQueueRunning == true) {
+                                        "TELEPORTING TO " +
+                                            "${destination.region.uppercase()}..."
+                                    } else {
+                                        "TELEPORTING TO " +
+                                            "${destination.region.uppercase()} - " +
+                                            "LOG IN AGAIN AFTER THE MOVE"
+                                    },
+                                    false,
+                                )
+                            } else {
+                                setTeleportStatus("TELEPORTING...", false)
+                            }
+                        }
+                    }
+                }
+            } finally {
+                if (profileClassifiedTeleportToken == token) {
+                    profileClassifiedTeleporting = false
+                }
+            }
+            runOnUiThread { renderStatus() }
+        }
     }
 
     /**

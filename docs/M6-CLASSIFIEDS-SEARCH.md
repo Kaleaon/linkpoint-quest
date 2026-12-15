@@ -185,3 +185,55 @@ form's own send does.
   exactly as the form's send reads them.
 
 Harness section 414, 12 checks, 4892 total.
+
+## Step 361 — classified snapshot
+
+Step 361 landed Dec 15, 2026 (remote
+acab02c4a85b57cca73e833b3fb785263b952a5e).
+
+UNVERIFIED-ON-DEVICE: no Quest hardware here;
+verified by the probe harness + Android compile
+only.
+
+The other half of what step 359 decoded and left
+unrendered. The detail record already carried the
+snapshot asset id, and the texture-preview panel
+plus the trunk `TextureFetcher` over the region's
+`GetTexture` capability already existed (the
+inventory snapshot preview's path), so no new
+wire, no trunk change, and no SEAM entry: the
+picture is fetched and drawn exactly as that
+preview's is.
+
+- The detail view's free band splits into halves:
+  TELEPORT left (step 360's button, half width),
+  SNAPSHOT right, the quarters' gap between them
+  inert; footer rects unmoved. Teleporting dims
+  only its own half; SNAPSHOT is never dimmed —
+  its refusals name themselves on tap.
+- Pure `VrClassifiedSnapshot`: the asset id is the
+  record's own `snapshotId`, read from the
+  standing detail each frame so the picture can
+  never outlive the record it came from; the
+  picture's title is the classified's name as
+  sent, or "SNAPSHOT" when none was sent.
+- Refusals open and fetch nothing and name
+  themselves on the detail status line, in field
+  order: "NO DETAIL YET" while no record has
+  answered, "NO SNAPSHOT" for a null snapshot id
+  (never fetched, never drawn as a blank picture).
+- The picture opens over the standing detail on
+  the texture-preview panel: LOADING... while the
+  fetcher works, the fitted picture when it lands,
+  "COULD NOT LOAD" on a failed fetch (reopening
+  retries; the fetcher dedups). Not connected and
+  a region offering no `GetTexture` capability
+  refuse on the picture's own status line
+  ("NOT CONNECTED" / "NO GETTEXTURE CAPABILITY")
+  instead of loading forever. BACK closes only
+  the picture, back to the detail; closing the
+  detail, the search, or the panel, or a fresh
+  login, clears the picture with them. The parcel
+  id is still decoded but not rendered.
+
+Harness section 415, 12 checks, 4904 total.

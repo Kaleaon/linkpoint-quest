@@ -544,6 +544,12 @@ import app.linkpoint.quest.xr.ObjectDeleteArm
 import app.linkpoint.quest.xr.ObjectDeleteTap
 import app.linkpoint.quest.xr.ObjectReturnArm
 import app.linkpoint.quest.xr.ObjectReturnTap
+import app.linkpoint.quest.xr.DUPLICATE_ARM_LINE
+import app.linkpoint.quest.xr.DUPLICATE_SENT_LINE
+import app.linkpoint.quest.xr.ObjectDuplicateArm
+import app.linkpoint.quest.xr.ObjectDuplicateTap
+import app.linkpoint.quest.xr.duplicateRefusal
+import app.linkpoint.quest.xr.duplicateVisible
 import app.linkpoint.quest.xr.ObjectTakeArm
 import app.linkpoint.quest.xr.ObjectTakeCopyArm
 import app.linkpoint.quest.xr.ObjectTakeCopyTap
@@ -2481,6 +2487,22 @@ class QuestVrActivity : Activity() {
      * armed on.
      */
     private var returnArm: ObjectReturnArm = ObjectReturnArm.EMPTY
+
+    /**
+     * The duplicate arm on the inspector (M6
+     * object duplicate, step 366 —
+     * docs/M6-OBJECT-DUPLICATE.md): whether
+     * DUPLICATE is latched and which object id is
+     * waiting for its confirming second tap.
+     * Loop-thread only, like the return arm: the
+     * first DUPLICATE tap arms it, the second
+     * confirms and sends. BACK, REFRESH, closing
+     * the inspector, opening another object, or a
+     * fresh login disarm it — a refresh re-asks
+     * the properties, so an armed confirm must not
+     * outlive the ownership it was armed on.
+     */
+    private var duplicateArm: ObjectDuplicateArm = ObjectDuplicateArm.EMPTY
 
     /**
      * The one return in flight (M6 object return, step 170
@@ -9007,6 +9029,16 @@ class QuestVrActivity : Activity() {
                     returnVisible = returnVisible(entry, viewerSession?.agentUuid),
                     returnPending = returnArm.pendingId == id,
                     returnInFlight = pendingReturn?.objectId == id,
+                    // M6 step 366 — whether the wearer
+                    // owns this object (the DUPLICATE
+                    // button shows then, in the
+                    // title-row slot RETURN takes for
+                    // another's object — the take's
+                    // rule, shared), and whether the
+                    // duplicate arm is pending on it
+                    // (DUPLICATE lit then).
+                    duplicateVisible = duplicateVisible(entry, viewerSession?.agentUuid),
+                    duplicatePending = duplicateArm.pendingId == id,
                     // M6 step 150 — whether this session
                     // derendered this object (the HIDE button
                     // reads SHOW then).
@@ -12734,7 +12766,7 @@ class QuestVrActivity : Activity() {
         if (inspectOpen && keyboardField == null) {
             val inspectEntry = inspectObjectId?.let { objectInspect.entryFor(it) }
             val inspectPayPrice = inspectObjectId?.let { objectInspect.payPriceFor(it) }
-            when (ObjectInspectPanelLayout.hitAt(click.u, click.v, buyVisible(inspectEntry), payObjectVisible(inspectPayPrice), hideVisible = inspectEntry != null, takeVisible = takeVisible(inspectEntry, viewerSession?.agentUuid), takeCopyVisible = takeCopyVisible(inspectEntry, viewerSession?.agentUuid), deleteVisible = deleteVisible(inspectEntry, viewerSession?.agentUuid), returnVisible = returnVisible(inspectEntry, viewerSession?.agentUuid), contentsVisible = inspectEntry != null, descriptionFilterVisible = inspectEntry != null)) {
+            when (ObjectInspectPanelLayout.hitAt(click.u, click.v, buyVisible(inspectEntry), payObjectVisible(inspectPayPrice), hideVisible = inspectEntry != null, takeVisible = takeVisible(inspectEntry, viewerSession?.agentUuid), takeCopyVisible = takeCopyVisible(inspectEntry, viewerSession?.agentUuid), deleteVisible = deleteVisible(inspectEntry, viewerSession?.agentUuid), returnVisible = returnVisible(inspectEntry, viewerSession?.agentUuid), contentsVisible = inspectEntry != null, descriptionFilterVisible = inspectEntry != null, duplicateVisible = duplicateVisible(inspectEntry, viewerSession?.agentUuid))) {
                 null -> return
                 ObjectInspectPanelHit.Back -> closeInspectPanel()
                 ObjectInspectPanelHit.Filter -> {
@@ -12844,6 +12876,10 @@ class QuestVrActivity : Activity() {
                         // armed on: the return arm disarms with
                         // the tap.
                         returnArm = returnArm.disarm()
+                        // M6 step 366 — the duplicate arm
+                        // disarms with the tap for the same
+                        // reason.
+                        duplicateArm = duplicateArm.disarm()
                         refreshObjectInspect()
                     }
                 }
@@ -12871,6 +12907,11 @@ class QuestVrActivity : Activity() {
                     val id = inspectObjectId
                     val entry = id?.let { objectInspect.entryFor(it) }
                     if (id != null && entry != null && returnVisible(entry, viewerSession?.agentUuid)) returnFromInspect(id, entry)
+                }
+                ObjectInspectPanelHit.Duplicate -> {
+                    val id = inspectObjectId
+                    val entry = id?.let { objectInspect.entryFor(it) }
+                    if (id != null && entry != null) duplicateFromInspect(id, entry)
                 }
                 ObjectInspectPanelHit.Pay -> {
                     val id = inspectObjectId
@@ -26323,6 +26364,10 @@ class QuestVrActivity : Activity() {
         // return arm never carries a pending confirm into
         // another object's inspector.
         returnArm = returnArm.disarm()
+        // M6 step 366 — the duplicate arm never carries
+        // a pending confirm into another object's
+        // inspector either.
+        duplicateArm = duplicateArm.disarm()
         // M6 step 109 — a new object is a new pay view: the
         // pay view never carries a selection or a draft into
         // another object's inspector.
@@ -27927,6 +27972,8 @@ class QuestVrActivity : Activity() {
         deleteArm = deleteArm.disarm()
         // M6 step 170 — the return arm goes with the view.
         returnArm = returnArm.disarm()
+        // M6 step 366 — the duplicate arm goes with the view.
+        duplicateArm = duplicateArm.disarm()
         // M6 step 109 — the pay view goes with the view: it
         // is the inspector's sub-view, so closing the
         // inspector closes it and clears its selection and
@@ -28246,6 +28293,68 @@ class QuestVrActivity : Activity() {
                 pendingReturn = PendingReturn(objectId, entry.name, regionHandle, System.currentTimeMillis())
                 returnArm = returnArm.disarm()
                 inspectStatus = "RETURNING..."
+                inspectStatusError = false
+            }
+        }
+    }
+
+    /**
+     * Duplicates the open inspector's object
+     * in-world (M6 object duplicate, step 366 —
+     * docs/M6-OBJECT-DUPLICATE.md) — loop thread.
+     * Ownership is re-checked against the standing
+     * record on every tap, so an ownership change
+     * under a standing arm refuses by name and
+     * disarms instead of sending. The arm's first
+     * tap reads the arm line (the copy's offset
+     * named), the confirm resolves the local id
+     * fresh from the live snapshot — "OBJECT GONE"
+     * when the snapshot no longer carries it —
+     * sends through `duplicateObject`, "NOT
+     * CONNECTED" when the send has nowhere to go
+     * and the arm staying armed, then disarms and
+     * says DUPLICATE SENT — never DUPLICATED: the
+     * grid arbitrates, no local echo is drawn, and
+     * the copy arrives as a new snapshot object.
+     * The send itself rides the circuit's
+     * thread-safe `send`, so the loop thread may
+     * call it.
+     */
+    private fun duplicateFromInspect(objectId: UUID, entry: ObjectInspectEntry) {
+        val refusal = duplicateRefusal(entry, viewerSession?.agentUuid)
+        if (refusal != null) {
+            duplicateArm = duplicateArm.disarm()
+            inspectStatus = refusal
+            inspectStatusError = true
+            return
+        }
+        val (arm, tap) = duplicateArm.tap(objectId)
+        duplicateArm = arm
+        when (tap) {
+            ObjectDuplicateTap.NotArmed -> return
+            is ObjectDuplicateTap.FirstTap -> {
+                inspectStatus = DUPLICATE_ARM_LINE
+                inspectStatusError = false
+            }
+            is ObjectDuplicateTap.Confirm -> {
+                val localId = viewerSession?.snapshotProvider?.snapshot()?.objects
+                    ?.firstOrNull { it.fullId == objectId }?.localId
+                if (localId == null) {
+                    inspectStatus = "OBJECT GONE"
+                    inspectStatusError = true
+                    return
+                }
+                val sent = regionConnect?.duplicateObject(
+                    localId,
+                    groupId = activeGroup.activeId ?: UUID(0, 0),
+                ) ?: false
+                if (!sent) {
+                    inspectStatus = "NOT CONNECTED"
+                    inspectStatusError = true
+                    return
+                }
+                duplicateArm = duplicateArm.disarm()
+                inspectStatus = DUPLICATE_SENT_LINE
                 inspectStatusError = false
             }
         }
@@ -34560,6 +34669,10 @@ class QuestVrActivity : Activity() {
         // its confirmation still lands on the flat status
         // line from the frame tick).
         returnArm = returnArm.disarm()
+        // M6 step 366 — the duplicate arm goes with the
+        // view (a duplicate already sent has no in-flight
+        // record to keep — the send was the event).
+        duplicateArm = duplicateArm.disarm()
         // Step 91 — the timeout's clock goes with the view.
         inspectRequestedAtMs = 0
         // M6 step 189 — the contents view goes with the
@@ -38061,6 +38174,11 @@ class QuestVrActivity : Activity() {
                         pendingReturn = null
                         returnNotice = ReturnNotice.None
                         returnArm = returnArm.disarm()
+                        // M6 step 366 — the duplicate arm
+                        // disarms with the inspector: a new
+                        // account never confirms the old
+                        // one's duplicate.
+                        duplicateArm = duplicateArm.disarm()
                         // An object payment in flight and its
                         // notice go with it too (M6 step 109):
                         // a new account never confirms the old

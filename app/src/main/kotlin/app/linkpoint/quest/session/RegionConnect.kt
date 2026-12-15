@@ -91,6 +91,7 @@ import app.linkpoint.quest.xr.TAKE_COPY_DESTINATION
 import app.linkpoint.quest.xr.TAKE_DESTINATION
 import app.linkpoint.quest.xr.DELETE_DESTINATION
 import app.linkpoint.quest.xr.RETURN_DESTINATION
+import app.linkpoint.quest.xr.DUPLICATE_OFFSET
 import app.linkpoint.quest.xr.TELEPORT_MAP_LOOKUP_TIMEOUT_MS
 import app.linkpoint.quest.xr.TELEPORT_RETRY_DELAY_MS
 import app.linkpoint.quest.xr.TYPING_NOTICE_TEXT
@@ -5624,6 +5625,40 @@ class RegionConnect(
             Messages.deRezObject(
                 agentId(), sessionId(), listOf(localId),
                 destination = RETURN_DESTINATION, groupId = groupId,
+            ),
+        )
+        return true
+    }
+
+    /**
+     * Duplicate an object in-world (M6 step 366 —
+     * docs/M6-OBJECT-DUPLICATE.md): a reliable
+     * ObjectDuplicate (Low 90) carrying the
+     * object's LOCAL id, the active group id, and
+     * [DUPLICATE_OFFSET] — one metre east of the
+     * original, the offset the arm line named
+     * before the confirm. The trunk builder sat
+     * vendored with no caller in this shell, the
+     * trunk or base until this step. The caller
+     * proves ownership before arming and again at
+     * confirm, and resolves the local id fresh
+     * from the live snapshot — a tap's local id
+     * goes stale on a region crossing. What the
+     * grid copies is the grid's word (copy
+     * permission and parcel rights are its to
+     * enforce); nothing here claims a copy stands
+     * afterwards, and no local echo is drawn — the
+     * copy arrives as a new snapshot object.
+     * Returns false — and sends nothing — when not
+     * CONNECTED or with no circuit.
+     */
+    fun duplicateObject(localId: Long, groupId: UUID): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(
+            Messages.objectDuplicate(
+                agentId(), sessionId(), listOf(localId),
+                DUPLICATE_OFFSET, groupId = groupId,
             ),
         )
         return true

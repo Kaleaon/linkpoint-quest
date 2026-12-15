@@ -153,6 +153,17 @@ import kotlin.math.max
  * draw only while a record stands; FILTER lit while
  * a query stands, PREV / NEXT dimmed past either end.
  *
+ * Step 366 (docs/M6-OBJECT-DUPLICATE.md) adds
+ * DUPLICATE for an object the wearer owns: it
+ * takes the title-row slot RETURN takes for
+ * another's object (widened 16 px left so the
+ * 9-char label fits at value type, still clear
+ * of the centred title), lit while the arm is
+ * pending, the label plain "DUPLICATE" — the arm
+ * line names the copy's offset. DUPLICATE and
+ * RETURN never show together: ownership decides
+ * between them.
+ *
  * Pure Kotlin, no Android imports: the tap on an in-world
  * object (M6 steps 23/24) becomes something the wearer can
  * read while in-world. A tap opens this view for the object
@@ -272,6 +283,18 @@ data class ObjectInspectPanelState(
     /** While a return of this object is in flight (M6 step 170 — RETURN dimmed then). */
     val returnInFlight: Boolean = false,
     /**
+     * While the wearer owns this object (M6 step
+     * 366 — the DUPLICATE button shows then, in the
+     * title-row slot RETURN takes for another's
+     * object; the activity computes it from the
+     * entry's owner id against our own id — the
+     * take's rule, shared, so DUPLICATE never shows
+     * with RETURN).
+     */
+    val duplicateVisible: Boolean = false,
+    /** While the duplicate arm is pending on this object (M6 step 366 — DUPLICATE lit then). */
+    val duplicatePending: Boolean = false,
+    /**
      * While this session derendered this object (M6 step
      * 150 — the HIDE button reads SHOW then, so the
      * inspector is the way to show it again).
@@ -387,6 +410,19 @@ sealed interface ObjectInspectPanelHit {
      * whenever the object is another's.
      */
     object Return : ObjectInspectPanelHit
+    /**
+     * DUPLICATE — duplicates this object in-world,
+     * one metre east (M6 step 366): the first tap
+     * arms the two-tap duplicate arm (the button
+     * lights, the status names the offset), the
+     * second confirms and sends the
+     * ObjectDuplicate. Drawn only while the wearer
+     * owns the object ([duplicateVisible]) — in the
+     * title row, left of HIDE, the slot RETURN
+     * takes for another's object, so the two never
+     * show together and no band rect moves.
+     */
+    object Duplicate : ObjectInspectPanelHit
     /**
      * HIDE / SHOW — hides this object for the rest of the
      * session, or shows it again (M6 step 150): the
@@ -637,6 +673,22 @@ object ObjectInspectPanelLayout {
     val returnButton = PanelRect(0.5938f, 0.0312f, 0.1562f, 0.0625f)
 
     /**
+     * DUPLICATE — top-right in the title row, left
+     * of HIDE (M6 step 366): RETURN's slot for an
+     * object the wearer owns, widened 16 px left
+     * (x 592..767 at 1024 wide) so the 9-character
+     * label — 162 px at value type — fits its
+     * 175 px width; the centred title ("OBJECT",
+     * ending at x 584) keeps an 8 px gap, and HIDE
+     * keeps its 17 px gap. Drawn only while
+     * [ObjectInspectPanelState.duplicateVisible]
+     * holds; RETURN and DUPLICATE never draw
+     * together, so the wider rect never covers a
+     * drawn RETURN.
+     */
+    val duplicateButton = PanelRect(0.5781f, 0.0312f, 0.1709f, 0.0625f)
+
+    /**
      * CONTENTS — top-left in the title row (M6 step 189):
      * the friends list's SEARCH geometry (M6 step 117:
      * 192×32 px at x 784..976, y 16..48) mirrored left —
@@ -729,11 +781,12 @@ object ObjectInspectPanelLayout {
      * mirrored left. A non-finite UV
      * is no hit, never a crash.
      */
-    fun hitAt(u: Float, v: Float, buyVisible: Boolean = false, payVisible: Boolean = false, hideVisible: Boolean = false, takeVisible: Boolean = false, takeCopyVisible: Boolean = false, deleteVisible: Boolean = false, returnVisible: Boolean = false, contentsVisible: Boolean = false, descriptionFilterVisible: Boolean = false): ObjectInspectPanelHit? {
+    fun hitAt(u: Float, v: Float, buyVisible: Boolean = false, payVisible: Boolean = false, hideVisible: Boolean = false, takeVisible: Boolean = false, takeCopyVisible: Boolean = false, deleteVisible: Boolean = false, returnVisible: Boolean = false, contentsVisible: Boolean = false, descriptionFilterVisible: Boolean = false, duplicateVisible: Boolean = false): ObjectInspectPanelHit? {
         if (!u.isFinite() || !v.isFinite()) return null
         if (ImPanelLayout.backButton.contains(u, v)) return ObjectInspectPanelHit.Back
         if (hideVisible && hideButton.contains(u, v)) return ObjectInspectPanelHit.Hide
         if (returnVisible && returnButton.contains(u, v)) return ObjectInspectPanelHit.Return
+        if (duplicateVisible && duplicateButton.contains(u, v)) return ObjectInspectPanelHit.Duplicate
         if (contentsVisible && contentsButton.contains(u, v)) return ObjectInspectPanelHit.Contents
         // FILTER / PREV / NEXT (step 250): the label
         // band's buttons, live exactly while a record
@@ -1389,6 +1442,33 @@ fun renderObjectInspectPanelPixels(
         }
         val returnY = ry2 + (rh2 - 7 * valueScale) / 2
         drawTextCentred(pixels, width, height, label, valueScale, rx2 + rw2 / 2, returnY, BUTTON_TEXT)
+    }
+
+    // DUPLICATE (M6 step 366): top-right in the
+    // title row, left of HIDE — RETURN's slot for
+    // an object the wearer owns, drawn only then.
+    // Teal while idle, lit while the arm is pending
+    // (the inventory arms' rule); the label stays
+    // plain "DUPLICATE" — the arm line names the
+    // offset, so the confirm's tap is the tap on
+    // the lit button. No in-flight dim: the grid
+    // sends no reply and the copy arrives as a new
+    // snapshot object.
+    if (state.duplicateVisible) {
+        val (dx2, dy2, dw2, dh2) = intArrayOf(
+            (ObjectInspectPanelLayout.duplicateButton.x * width).toInt(),
+            (ObjectInspectPanelLayout.duplicateButton.y * height).toInt(),
+            (ObjectInspectPanelLayout.duplicateButton.w * width).toInt(),
+            (ObjectInspectPanelLayout.duplicateButton.h * height).toInt(),
+        )
+        val duplicateHovered = state.hover?.let { ObjectInspectPanelLayout.duplicateButton.contains(it.u, it.v) } ?: false
+        val duplicateFill = if (state.duplicatePending || duplicateHovered) BUTTON_FILL_HOVER else BUTTON_FILL
+        fillRect(pixels, width, height, dx2, dy2, dw2, dh2, duplicateFill)
+        if (duplicateHovered) {
+            drawRectOutline(pixels, width, height, dx2, dy2, dw2, dh2, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val duplicateY = dy2 + (dh2 - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, "DUPLICATE", valueScale, dx2 + dw2 / 2, duplicateY, BUTTON_TEXT)
     }
 
     // CONTENTS (M6 step 189): top-left in the title row —

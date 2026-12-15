@@ -109,6 +109,8 @@ object SitPanelLayout {
  */
 data class SitPanelState(
     val sit: VrSitState = VrSitState.EMPTY,
+    /** The walk-to-sit standing for the touched object (step 369), or null — its button reads STOP WALK. */
+    val walkToSit: WalkToSitState? = null,
     val alwaysRun: VrAlwaysRun = VrAlwaysRun.EMPTY,
     val hover: LoginFormHover? = null,
     val status: String = "",
@@ -185,7 +187,10 @@ fun renderSitPanelPixels(
     // the reason, not silence).
     drawSitButton(
         pixels, width, height, state,
-        SitPanelLayout.objectButton, state.sit.objectButtonLabel, valueScale,
+        SitPanelLayout.objectButton,
+        walkToSitButtonLabel(state.walkToSit, state.sit.touchedObjectLocalId)
+            ?: state.sit.objectButtonLabel,
+        valueScale,
         enabled = state.sit.touchedObjectLocalId != null,
     )
 

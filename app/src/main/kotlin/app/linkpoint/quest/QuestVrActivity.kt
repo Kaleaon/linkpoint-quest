@@ -721,7 +721,15 @@ import app.linkpoint.quest.xr.FollowStatus
 import app.linkpoint.quest.xr.followButtonLabel
 import app.linkpoint.quest.xr.followButtonLit
 import app.linkpoint.quest.xr.followLine
+import app.linkpoint.quest.xr.WalkToSitOutcome
+import app.linkpoint.quest.xr.WalkToSitState
 import app.linkpoint.quest.xr.followTick
+import app.linkpoint.quest.xr.startWalkToSit
+import app.linkpoint.quest.xr.walkToSitEndedStatus
+import app.linkpoint.quest.xr.walkToSitLine
+import app.linkpoint.quest.xr.walkToSitNeeded
+import app.linkpoint.quest.xr.walkToSitStatus
+import app.linkpoint.quest.xr.walkToSitTick
 import app.linkpoint.quest.xr.startFollow
 import app.linkpoint.quest.xr.TELEPORT_TO_RESIDENT_LABEL
 import app.linkpoint.quest.xr.residentTeleportTarget
@@ -3426,6 +3434,34 @@ class QuestVrActivity : Activity() {
     /** Whether the follow tick is running this frame (past [FOLLOW_RUN_M]) — the flat line's "(running)". */
     @Volatile
     private var followRunning: Boolean = false
+
+    /**
+     * The walk-to-sit autopilot (M6, step 369 —
+     * docs/M6-WALK-TO-SIT.md): the touched object the
+     * avatar is walking to before the sit request goes
+     * out, or null. Volatile like [followState]; shares
+     * [followControl] as the one steering slot — starting
+     * either autopilot cancels the other. Ends on arrival
+     * (the sit send), stick, a second SIT tap, the object
+     * vanishing, and everywhere the follow ends.
+     */
+    @Volatile
+    private var walkToSitState: WalkToSitState? = null
+
+    /** Whether the walk-to-sit tick waits for a steerable fix — the flat line's "(waiting)". */
+    @Volatile
+    private var walkToSitWaiting: Boolean = false
+
+    /** Whether the walk-to-sit tick runs this frame — the flat line's "(running)". */
+    @Volatile
+    private var walkToSitRunning: Boolean = false
+
+    /** End any walk-to-sit where it stands — no sit request. The follow's clears call this too. */
+    private fun cancelWalkToSit() {
+        walkToSitState = null
+        walkToSitWaiting = false
+        walkToSitRunning = false
+    }
 
     /**
      * The resident a teleport-to-resident is in flight for
@@ -11636,6 +11672,7 @@ class QuestVrActivity : Activity() {
             // own — the last send's result.
             val state = SitPanelState(
                 sit = sitState,
+                walkToSit = walkToSitState,
                 alwaysRun = alwaysRun,
                 hover = hover,
                 status = sitStatus,
@@ -25578,6 +25615,8 @@ class QuestVrActivity : Activity() {
      * flat status line follows the pose through [sitLine].
      */
     private fun toggleSit() {
+        // Ground-sit / stand supersedes a walk-to-sit (step 369).
+        cancelWalkToSit()
         val rc = regionConnect
         val sitting = sitState.pose != SitPose.STANDING
         val sent = if (sitting) rc?.standUp() ?: false else rc?.sitOnGround() ?: false
@@ -25612,6 +25651,50 @@ class QuestVrActivity : Activity() {
             runOnUiThread { renderStatus() }
             return
         }
+        // Step 369: a second tap while walking to this very
+        // object stops the walk — the button reads STOP WALK.
+        if (walkToSitState?.targetId == target) {
+            cancelWalkToSit()
+            if (followState.status == FollowStatus.IDLE) followControl = null
+            sitStatus = walkToSitEndedStatus(WalkToSitOutcome.CANCELLED)
+            sitStatusError = false
+            runOnUiThread { renderStatus() }
+            return
+        }
+        // Far seat: walk first, sit on arrival (the stock
+        // autopilot's wearer-initiated half). Unknown
+        // distance keeps the immediate request below.
+        val objectPos = sitObjectPosition(target)
+        val ourPos = regionConnect?.avatarPosition()?.let { a ->
+            if (a.size == 3) Vec3(a[0], a[1], a[2]) else null
+        }
+        if (objectPos != null && walkToSitNeeded(ourPos, objectPos)) {
+            // One steering owner: the walk cancels any follow.
+            followState = FollowState.IDLE
+            followControl = null
+            followWaiting = false
+            followRunning = false
+            cancelWalkToSit()
+            walkToSitState = startWalkToSit(target, localId, objectPos, System.currentTimeMillis())
+            walkToSitWaiting = false
+            walkToSitRunning = false
+            sitStatus = walkToSitStatus(localId)
+            sitStatusError = false
+            runOnUiThread { renderStatus() }
+            return
+        }
+        sendSitOnObject(target, localId)
+    }
+
+    /** The touched object's region position from the scene store (linkset parents composed), or null while unknown. */
+    private fun sitObjectPosition(target: UUID): Vec3? {
+        val store = viewerSession?.store ?: return null
+        val obj = store.findByFullId(target) ?: return null
+        return store.worldTransform(obj)?.first
+    }
+
+    /** The sit request itself — near tap and walk arrival share it; pose records only after the send. */
+    private fun sendSitOnObject(target: UUID, localId: Long) {
         val sent = regionConnect?.requestSitOnObject(target) ?: false
         if (!sent) {
             sitStatus = "NOT CONNECTED"
@@ -25622,6 +25705,44 @@ class QuestVrActivity : Activity() {
             sitStatusError = false
         }
         runOnUiThread { renderStatus() }
+    }
+
+    /**
+     * The walk-to-sit tick (M6, step 369) — loop thread,
+     * beside the follow tick on the frame loop's hook.
+     * Same inputs and steering slot as the follow; the
+     * target's position refreshes from the scene store
+     * each frame. Arrival sends the sit request through
+     * [sendSitOnObject]; lost/cancelled name themselves
+     * on the sit view's status and send nothing.
+     */
+    private fun onWalkToSitTick(nowMs: Long = System.currentTimeMillis()) {
+        val state = walkToSitState ?: return
+        val ourPos = regionConnect?.avatarPosition()?.let { a ->
+            if (a.size == 3) Vec3(a[0], a[1], a[2]) else null
+        }
+        val pose = frameLoop?.lastSolved?.pose
+        val ourYaw = pose?.let { PoseAgentUpdate.bodyYawOf(it) }?.let { raw ->
+            raw + (frameLoop?.lastLocomotion?.yawOffsetRadians ?: 0f) +
+                poseCalibration.yawOffsetRadians
+        }
+        val stickMoving = (frameLoop?.lastLocomotion?.moveMagnitude ?: 0f) > 0f
+        val tick = walkToSitTick(
+            state, ourPos, ourYaw, sitObjectPosition(state.targetId), stickMoving, nowMs,
+        )
+        walkToSitState = tick.state
+        followControl = tick.control
+        walkToSitWaiting = tick.outcome == WalkToSitOutcome.WAITING
+        walkToSitRunning = tick.running
+        when (tick.outcome) {
+            WalkToSitOutcome.ARRIVED -> sendSitOnObject(state.targetId, state.localId)
+            WalkToSitOutcome.LOST, WalkToSitOutcome.CANCELLED -> {
+                sitStatus = walkToSitEndedStatus(tick.outcome)
+                sitStatusError = tick.outcome == WalkToSitOutcome.LOST
+                runOnUiThread { renderStatus() }
+            }
+            else -> {}
+        }
     }
 
     /**
@@ -25982,6 +26103,7 @@ class QuestVrActivity : Activity() {
             followControl = null
             followWaiting = false
             followRunning = false
+            cancelWalkToSit()
             imStatus = "STOPPED FOLLOWING $name"
             imStatusError = false
             runOnUiThread { renderStatus() }
@@ -25998,6 +26120,8 @@ class QuestVrActivity : Activity() {
             imStatusError = true
             return
         }
+        // One steering owner: the follow cancels any walk-to-sit (step 369).
+        cancelWalkToSit()
         followState = startFollow(peer, name, position, System.currentTimeMillis())
         followControl = null
         followWaiting = false
@@ -35904,6 +36028,7 @@ class QuestVrActivity : Activity() {
             lureLine() +
             requestLine() +
             followLine() +
+            walkToSitLine(walkToSitState, walkToSitWaiting, walkToSitRunning) +
             groupInviteLine() +
             groupNoticeLine() +
             dialogLine() +
@@ -36712,6 +36837,7 @@ class QuestVrActivity : Activity() {
                     followControl = null
                     followWaiting = false
                     followRunning = false
+                    cancelWalkToSit()
                     // The resident teleport's pending dies with
                     // the VR session (M6, step 139): no panel, no
                     // thread to name the arrival on — a re-entry
@@ -37199,7 +37325,7 @@ class QuestVrActivity : Activity() {
                                         // (M6 step 106) a manual balance
                                         // refresh whose reply never comes
                                         // times out the same way.
-                                        onFrameTick = { onRecordRequestTick(); onTakeTick(); onDeleteTick(); onReturnTick(); onTypingResendTick(); onWorldSoundTick(); onFollowTick(); onFriendAddTick(); onParcelAccessAddTick(); onGroupInviteTick(); onGroupSearchTick(); onPeopleSearchTick(); onEventSearchTick(); onPlaceSearchTick(); onClassifiedSearchTick(); onPlaceTeleportTick(); onEventTeleportTick(); onBalanceRefreshTick() },
+                                        onFrameTick = { onRecordRequestTick(); onTakeTick(); onDeleteTick(); onReturnTick(); onTypingResendTick(); onWorldSoundTick(); onFollowTick(); onWalkToSitTick(); onFriendAddTick(); onParcelAccessAddTick(); onGroupInviteTick(); onGroupSearchTick(); onPeopleSearchTick(); onEventSearchTick(); onPlaceSearchTick(); onClassifiedSearchTick(); onPlaceTeleportTick(); onEventTeleportTick(); onBalanceRefreshTick() },
                                         // The world snapshot's
                                         // objects, for the object-
                                         // touch ray (M6 step 23) —
@@ -37617,6 +37743,7 @@ class QuestVrActivity : Activity() {
                         followControl = null
                         followWaiting = false
                         followRunning = false
+                        cancelWalkToSit()
                         // The resident teleport's pending goes with
                         // it (M6, step 139): same rule — an arrival
                         // in the new region is not the old
@@ -38791,6 +38918,7 @@ class QuestVrActivity : Activity() {
                                     followControl = null
                                     followWaiting = false
                                     followRunning = false
+                                    cancelWalkToSit()
                                     // A region change stops the world sounds (M6, step 182): the old region's sounds never follow the wearer into the new one — the scene re-fills from the new region's events.
                                     worldSoundScene?.stopAll()
                                     // The parcel music stops with them (M6 step 185): the old parcel's stream never follows the wearer into the new region.
@@ -38836,6 +38964,7 @@ class QuestVrActivity : Activity() {
                                     followControl = null
                                     followWaiting = false
                                     followRunning = false
+                                    cancelWalkToSit()
                                     worldSoundScene?.stopAll()
                                     stopParcelMusic()
                                     runOnUiThread {
@@ -40906,6 +41035,7 @@ class QuestVrActivity : Activity() {
                                     followControl = null
                                     followWaiting = false
                                     followRunning = false
+                                    cancelWalkToSit()
                                     // The arrival stops the world sounds (M6, step 182): the old region's sounds never follow the wearer into the new one — the scene re-fills from the new region's events.
                                     worldSoundScene?.stopAll()
                                     // The parcel music stops with them (M6 step 185): the old parcel's stream never follows the wearer into the new region.

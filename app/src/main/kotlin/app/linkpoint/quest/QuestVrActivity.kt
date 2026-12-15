@@ -1304,7 +1304,13 @@ import app.linkpoint.quest.xr.ROLE_NAME_MAX_LENGTH
 import app.linkpoint.quest.xr.ROLE_TITLE_MAX_LENGTH
 import app.linkpoint.quest.xr.AVATAR_NOTES_MAX_LENGTH
 import app.linkpoint.quest.xr.OWN_PROFILE_ABOUT_MAX_LENGTH
+import app.linkpoint.quest.xr.ProfileEntry
+import app.linkpoint.quest.xr.ProfileListTab
 import app.linkpoint.quest.xr.VrAvatarNotes
+import app.linkpoint.quest.xr.VrProfileLists
+import app.linkpoint.quest.xr.nextProfileListTab
+import app.linkpoint.quest.xr.profileListBlockText
+import app.linkpoint.quest.xr.profileListsVisible
 import app.linkpoint.quest.xr.avatarNotesBlockText
 import app.linkpoint.quest.xr.profileEditNotesVisible
 import app.linkpoint.quest.xr.profileNotesVisible
@@ -2227,6 +2233,44 @@ class QuestVrActivity : Activity() {
      * only, like [profileRequestedAtMs].
      */
     private var notesRequestedAtMs: Long = 0
+
+    /**
+     * The profile picks / classifieds lists this login
+     * (M6 profile lists, step 380 —
+     * docs/M6-PROFILE-LISTS.md): one list per resident
+     * the grid answered for, fed by the region
+     * connect's onAvatarPicks / onAvatarClassifieds
+     * listeners. Volatile, like avatarNotes: the region
+     * scope writes it while the loop thread reads it
+     * (the pixels provider) and writes it too (opening
+     * a list tab marks it loading). A fresh login
+     * starts an empty cache; a disconnect clears it
+     * with the session.
+     */
+    @Volatile
+    private var profileLists: VrProfileLists = VrProfileLists.EMPTY
+
+    /**
+     * Which profile list tab shows (step 380): the
+     * ABOUT block carries that list's numbered names
+     * while it stands, and the edit band holds REFRESH
+     * full width. Loop thread only, like
+     * [profileShowFirstLife], and it resets whenever
+     * the profile closes or a fresh login starts, so a
+     * reopened profile always opens on the about.
+     */
+    private var profileListTab: ProfileListTab = ProfileListTab.NONE
+
+    /**
+     * When the open profile's picks / classifieds ask
+     * went out (step 380), epoch ms, or 0 when none is
+     * outstanding — the record timeout's clocks for the
+     * list asks, beside the notes', so a list reply
+     * that never comes marks the list failed instead
+     * of narrating forever. Loop thread only.
+     */
+    private var picksRequestedAtMs: Long = 0
+    private var classifiedsRequestedAtMs: Long = 0
 
     /**
      * The inspected objects this login (M6 object inspector,
@@ -9961,18 +10005,7 @@ class QuestVrActivity : Activity() {
                 // the open tab's text, the renderer's
                 // own wrap width.
                 val wrapped = profileAboutLines(
-                    when {
-                        // Step 349 — the NOTES tab's block
-                        // clamps against the notes text the
-                        // renderer draws, narration included.
-                        profileShowNotes -> avatarNotesBlockText(
-                            peer?.let { avatarNotes.notesFor(it) },
-                            peer != null && avatarNotes.isLoading(peer),
-                            peer != null && avatarNotes.hasFailed(peer),
-                        )
-                        profileShowFirstLife -> entry.flAboutText
-                        else -> entry.aboutText
-                    },
+profileBlockText(entry, peer),
                     profileAboutMaxChars(
                         panel.geometry.pixelWidth, panel.geometry.pixelHeight,
                     ),
@@ -10062,6 +10095,18 @@ class QuestVrActivity : Activity() {
                 notesLoading = peer != null && avatarNotes.isLoading(peer),
                 notesFailed = peer != null && avatarNotes.hasFailed(peer),
                 editNotesArmed = notesArmed,
+                // The list tabs (step 380) ride the state
+                // the same way: the cached names read
+                // live each frame, so a reply landing
+                // while the tab is open fills the block
+                // the same frame.
+                listTab = profileListTab,
+                picksNames = peer?.let { profileLists.picksFor(it) }?.map { it.name },
+                picksLoading = peer != null && profileLists.picksIsLoading(peer),
+                picksFailed = peer != null && profileLists.picksHasFailed(peer),
+                classifiedsNames = peer?.let { profileLists.classifiedsFor(it) }?.map { it.name },
+                classifiedsLoading = peer != null && profileLists.classifiedsIsLoading(peer),
+                classifiedsFailed = peer != null && profileLists.classifiedsHasFailed(peer),
             )
             val cached = lastProfilePixels
             if (cached != null && lastProfileState == state) return cached
@@ -14085,7 +14130,13 @@ class QuestVrActivity : Activity() {
                     retryPeer == viewerSession?.agentUuid,
                     profileShowNotes,
                 )
-            when (val hit = ProfilePanelLayout.hitAt(click.u, click.v, retryVisible, refreshVisible, firstLifeVisible, editFirstLifeVisible, publishTogglesVisible, editFirstLifePictureVisible, editProfilePictureVisible, ownRefreshVisible, profileShowFirstLife, partnerJumpable, retryPeer != null && profiles.entryFor(retryPeer) != null, notesVisible, editNotesVisible)) {
+            // Step 380 — the PICKS cycle shows exactly
+            // while a record stands, and a standing list
+            // tab takes the band for REFRESH, so the hit
+            // test carries both rules the renderer draws on.
+            val picksVisible = retryPeer != null &&
+                profileListsVisible(profiles.entryFor(retryPeer))
+            when (val hit = ProfilePanelLayout.hitAt(click.u, click.v, retryVisible, refreshVisible, firstLifeVisible, editFirstLifeVisible, publishTogglesVisible, editFirstLifePictureVisible, editProfilePictureVisible, ownRefreshVisible, profileShowFirstLife, partnerJumpable, retryPeer != null && profiles.entryFor(retryPeer) != null, notesVisible, editNotesVisible, picksVisible, profileListTab != ProfileListTab.NONE)) {
                 null -> return
                 ProfilePanelHit.Back -> {
                     profileOpen = false
@@ -14108,6 +14159,11 @@ class QuestVrActivity : Activity() {
                     notesDraft = ""
                     notesCursor = 0
                     notesRequestedAtMs = 0
+                    // Step 380 — the list tab goes with
+                    // the view too; the cache stands.
+                    profileListTab = ProfileListTab.NONE
+                    picksRequestedAtMs = 0
+                    classifiedsRequestedAtMs = 0
                     // The about filter goes with it too
                     // (step 245): the query belonged to
                     // this profile's tab.
@@ -14205,6 +14261,10 @@ class QuestVrActivity : Activity() {
                         notesArmed = false
                         notesDraft = ""
                         notesCursor = 0
+                        // Step 380 — the list tab leaves too.
+                        profileListTab = ProfileListTab.NONE
+                        picksRequestedAtMs = 0
+                        classifiedsRequestedAtMs = 0
                     }
                     // Step 245 — the about filter belongs
                     // to one tab: the flip clears query
@@ -14224,11 +14284,41 @@ class QuestVrActivity : Activity() {
                     clearProfileAboutFilter()
                     if (profileShowNotes) {
                         profileShowFirstLife = false
+                        // Step 380 — the list tab leaves too.
+                        profileListTab = ProfileListTab.NONE
+                        picksRequestedAtMs = 0
+                        classifiedsRequestedAtMs = 0
                         refreshAvatarNotes()
                     } else {
                         notesArmed = false
                         notesDraft = ""
                         notesCursor = 0
+                        profileStatus = ""
+                        profileStatusError = false
+                    }
+                }
+                ProfilePanelHit.PicksAds -> {
+                    // Step 380 — the cycle walks the block
+                    // about → picks → classifieds → about,
+                    // asking the grid for each list on the
+                    // way in (cached names stay on show
+                    // while the ask is in flight). The tabs
+                    // are exclusive: a list tab leaves the
+                    // first-life and NOTES tabs, and the
+                    // notes arm goes with it. The hit test
+                    // already gated on a standing record.
+                    profileListTab = nextProfileListTab(profileListTab)
+                    clearProfileAboutFilter()
+                    picksRequestedAtMs = 0
+                    classifiedsRequestedAtMs = 0
+                    if (profileListTab != ProfileListTab.NONE) {
+                        profileShowFirstLife = false
+                        profileShowNotes = false
+                        notesArmed = false
+                        notesDraft = ""
+                        notesCursor = 0
+                        refreshProfileList()
+                    } else {
                         profileStatus = ""
                         profileStatusError = false
                     }
@@ -14273,15 +14363,7 @@ class QuestVrActivity : Activity() {
                         profileAboutPageCount(
                             profileAboutFilter(
                                 profileAboutLines(
-                                    when {
-                                        profileShowNotes -> avatarNotesBlockText(
-                                            retryPeer?.let { avatarNotes.notesFor(it) },
-                                            retryPeer != null && avatarNotes.isLoading(retryPeer),
-                                            retryPeer != null && avatarNotes.hasFailed(retryPeer),
-                                        )
-                                        profileShowFirstLife -> entry.flAboutText
-                                        else -> entry.aboutText
-                                    },
+profileBlockText(entry, retryPeer),
                                     profileAboutMaxChars(
                                         (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelWidth,
                                         (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelHeight,
@@ -14299,13 +14381,13 @@ class QuestVrActivity : Activity() {
                     // the profile about, never the first-life
                     // text), so a tap in the band then is
                     // silence, never an edit of the wrong text.
-                    if (!profileShowFirstLife) editOwnAboutFromProfile()
+                    if (!profileShowFirstLife && profileListTab == ProfileListTab.NONE) editOwnAboutFromProfile()
                 }
                 ProfilePanelHit.EditUrl -> {
                     // M6 step 97 — the same guard as EDIT
                     // ABOUT: the URL half hides on the
                     // first-life tab too.
-                    if (!profileShowFirstLife) editOwnUrlFromProfile()
+                    if (!profileShowFirstLife && profileListTab == ProfileListTab.NONE) editOwnUrlFromProfile()
                 }
                 ProfilePanelHit.EditFirstLifeAbout -> {
                     // M6 step 98 — the first-life edit lives
@@ -14397,6 +14479,19 @@ class QuestVrActivity : Activity() {
                         !avatarNotes.isLoading(id)
                     ) {
                         refreshAvatarNotes()
+                    }
+                    // Step 380 — on a list tab the same
+                    // REFRESH re-asks the standing list
+                    // beside the profile, so a failed list
+                    // ask retries from the button it
+                    // failed beside.
+                    if (id != null && when (profileListTab) {
+                            ProfileListTab.PICKS -> !profileLists.picksIsLoading(id)
+                            ProfileListTab.CLASSIFIEDS -> !profileLists.classifiedsIsLoading(id)
+                            ProfileListTab.NONE -> false
+                        }
+                    ) {
+                        refreshProfileList()
                     }
                 }
             }
@@ -21883,18 +21978,7 @@ class QuestVrActivity : Activity() {
                         val wrapped = notesPeer?.let { profiles.entryFor(it) }
                             ?.let { entry ->
                                 profileAboutLines(
-                                    when {
-                                        // Step 349 — on the NOTES
-                                        // tab the counts are the
-                                        // notes', the label's.
-                                        profileShowNotes -> avatarNotesBlockText(
-                                            notesPeer?.let { avatarNotes.notesFor(it) },
-                                            notesPeer != null && avatarNotes.isLoading(notesPeer),
-                                            notesPeer != null && avatarNotes.hasFailed(notesPeer),
-                                        )
-                                        profileShowFirstLife -> entry.flAboutText
-                                        else -> entry.aboutText
-                                    },
+profileBlockText(entry, notesPeer),
                                     profileAboutMaxChars(
                                         (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelWidth,
                                         (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelHeight,
@@ -26624,6 +26708,11 @@ class QuestVrActivity : Activity() {
         notesDraft = ""
         notesCursor = 0
         notesRequestedAtMs = 0
+        // Step 380 — the list tab likewise: a fresh
+        // profile opens on the about.
+        profileListTab = ProfileListTab.NONE
+        picksRequestedAtMs = 0
+        classifiedsRequestedAtMs = 0
         // Step 245 — a fresh profile starts whole: the
         // about filter and page belonged to the
         // profile (and tab) before it.
@@ -26700,6 +26789,86 @@ class QuestVrActivity : Activity() {
             // sets no timestamp, its "NOT CONNECTED" never
             // times out.
             profileRequestedAtMs = System.currentTimeMillis()
+        }
+    }
+
+    /**
+     * The open profile's ABOUT-block text for the tab
+     * standing (step 380) — loop thread: a list tab's
+     * numbered names, the NOTES tab's notes, the
+     * first-life about, or the profile about. The
+     * pixels provider's clamp, the NEXT dispatch and
+     * the filter DONE all count against this one text,
+     * so the counted lines are the drawn lines.
+     */
+    private fun profileBlockText(entry: ProfileEntry, peer: UUID?): String = when {
+        profileListTab == ProfileListTab.PICKS -> profileListBlockText(
+            peer?.let { profileLists.picksFor(it) }?.map { it.name },
+            peer != null && profileLists.picksIsLoading(peer),
+            peer != null && profileLists.picksHasFailed(peer),
+            "NO PICKS LISTED",
+        )
+        profileListTab == ProfileListTab.CLASSIFIEDS -> profileListBlockText(
+            peer?.let { profileLists.classifiedsFor(it) }?.map { it.name },
+            peer != null && profileLists.classifiedsIsLoading(peer),
+            peer != null && profileLists.classifiedsHasFailed(peer),
+            "NO CLASSIFIEDS LISTED",
+        )
+        profileShowNotes -> avatarNotesBlockText(
+            peer?.let { avatarNotes.notesFor(it) },
+            peer != null && avatarNotes.isLoading(peer),
+            peer != null && avatarNotes.hasFailed(peer),
+        )
+        profileShowFirstLife -> entry.flAboutText
+        else -> entry.aboutText
+    }
+
+    /**
+     * Asks the grid for the open profile's standing
+     * list (step 380 — docs/M6-PROFILE-LISTS.md) —
+     * loop thread. Entering a list tab rides it, and
+     * the tab's REFRESH beside the profile's own:
+     * cached names stay on show while the ask is in
+     * flight (markLoading keeps the entry), and the
+     * status line narrates only when nothing is
+     * cached. A request with nowhere to go (not
+     * connected) marks the list failed and says so on
+     * the status line. No list tab standing is a no-op.
+     */
+    private fun refreshProfileList() {
+        val peerId = profilePeer ?: return
+        when (profileListTab) {
+            ProfileListTab.NONE -> return
+            ProfileListTab.PICKS -> {
+                val had = profileLists.picksFor(peerId) != null
+                profileLists = profileLists.markPicksLoading(peerId)
+                if (!had) {
+                    profileStatus = RECORD_STATUS_LOADING
+                    profileStatusError = false
+                }
+                if (regionConnect?.requestAvatarPicks(peerId) != true) {
+                    profileLists = profileLists.markPicksFailed(peerId)
+                    profileStatus = "NOT CONNECTED"
+                    profileStatusError = true
+                } else {
+                    picksRequestedAtMs = System.currentTimeMillis()
+                }
+            }
+            ProfileListTab.CLASSIFIEDS -> {
+                val had = profileLists.classifiedsFor(peerId) != null
+                profileLists = profileLists.markClassifiedsLoading(peerId)
+                if (!had) {
+                    profileStatus = RECORD_STATUS_LOADING
+                    profileStatusError = false
+                }
+                if (regionConnect?.requestAvatarClassifieds(peerId) != true) {
+                    profileLists = profileLists.markClassifiedsFailed(peerId)
+                    profileStatus = "NOT CONNECTED"
+                    profileStatusError = true
+                } else {
+                    classifiedsRequestedAtMs = System.currentTimeMillis()
+                }
+            }
         }
     }
 
@@ -27755,6 +27924,30 @@ class QuestVrActivity : Activity() {
                 profileStatusError = notesError
                 notesRequestedAtMs = 0
                 profilePeer?.let { avatarNotes = avatarNotes.markFailed(it) }
+            }
+            // Step 380 — the list asks age out on their
+            // own clocks beside the notes': the same
+            // narration rule, marking the list failed
+            // (cached names stand) instead of the profile.
+            val (picksText, picksError) = recordStatusAfterTimeout(
+                profileStatus, profileStatusError, picksRequestedAtMs, nowMs,
+            )
+            if (picksText != profileStatus || picksError != profileStatusError) {
+                profileStatus = picksText
+                profileStatusError = picksError
+                picksRequestedAtMs = 0
+                profilePeer?.let { profileLists = profileLists.markPicksFailed(it) }
+            }
+            val (classifiedsText, classifiedsError) = recordStatusAfterTimeout(
+                profileStatus, profileStatusError, classifiedsRequestedAtMs, nowMs,
+            )
+            if (classifiedsText != profileStatus || classifiedsError != profileStatusError) {
+                profileStatus = classifiedsText
+                profileStatusError = classifiedsError
+                classifiedsRequestedAtMs = 0
+                profilePeer?.let {
+                    profileLists = profileLists.markClassifiedsFailed(it)
+                }
             }
         }
         if (inspectOpen) {
@@ -35923,6 +36116,11 @@ class QuestVrActivity : Activity() {
         notesDraft = ""
         notesCursor = 0
         notesRequestedAtMs = 0
+        // Step 380 — the list tab goes with the view
+        // too; the cache stands for the login.
+        profileListTab = ProfileListTab.NONE
+        picksRequestedAtMs = 0
+        classifiedsRequestedAtMs = 0
         // The about filter goes with it too (step 245).
         clearProfileAboutFilter()
         // Step 91 — the timeout's clock goes with the view.
@@ -39338,6 +39536,12 @@ class QuestVrActivity : Activity() {
                         notesDraft = ""
                         notesCursor = 0
                         notesRequestedAtMs = 0
+                        // Step 380 — the lists cache clears
+                        // with the login too.
+                        profileLists = VrProfileLists.EMPTY
+                        profileListTab = ProfileListTab.NONE
+                        picksRequestedAtMs = 0
+                        classifiedsRequestedAtMs = 0
                         profilePictures = VrProfilePictures.EMPTY
                         profileStatus = ""
                         profileStatusError = false
@@ -41251,6 +41455,55 @@ class QuestVrActivity : Activity() {
                                         profileStatusError = statusError
                                         if (profileOpen && reply.targetId == profilePeer) {
                                             notesRequestedAtMs = 0
+                                        }
+                                        renderStatus()
+                                    }
+                                },
+                                // A resident's profile picks /
+                                // classifieds (M6 profile lists,
+                                // step 380 — docs/M6-PROFILE-LISTS.md):
+                                // each reply joins this login's
+                                // lists cache by target id, empty
+                                // list included — the grid's
+                                // "none listed" is an answer the
+                                // tab reads in words, never a
+                                // failure. The notes listener's shape.
+                                onAvatarPicks = { reply ->
+                                    profileLists = profileLists.withPicks(
+                                        reply.targetId, reply.picks,
+                                    )
+                                    runOnUiThread {
+                                        val (statusText, statusError) = recordStatusAfterLanding(
+                                            profileStatus,
+                                            profileStatusError,
+                                            profileOpen &&
+                                                profileListTab == ProfileListTab.PICKS &&
+                                                reply.targetId == profilePeer,
+                                        )
+                                        profileStatus = statusText
+                                        profileStatusError = statusError
+                                        if (profileOpen && reply.targetId == profilePeer) {
+                                            picksRequestedAtMs = 0
+                                        }
+                                        renderStatus()
+                                    }
+                                },
+                                onAvatarClassifieds = { reply ->
+                                    profileLists = profileLists.withClassifieds(
+                                        reply.targetId, reply.classifieds,
+                                    )
+                                    runOnUiThread {
+                                        val (statusText, statusError) = recordStatusAfterLanding(
+                                            profileStatus,
+                                            profileStatusError,
+                                            profileOpen &&
+                                                profileListTab == ProfileListTab.CLASSIFIEDS &&
+                                                reply.targetId == profilePeer,
+                                        )
+                                        profileStatus = statusText
+                                        profileStatusError = statusError
+                                        if (profileOpen && reply.targetId == profilePeer) {
+                                            classifiedsRequestedAtMs = 0
                                         }
                                         renderStatus()
                                     }

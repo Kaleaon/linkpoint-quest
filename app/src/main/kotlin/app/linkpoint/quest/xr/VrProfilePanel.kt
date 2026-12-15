@@ -226,6 +226,25 @@ data class ProfilePanelState(
     val notesLoading: Boolean = false,
     val notesFailed: Boolean = false,
     val editNotesArmed: Boolean = false,
+    /**
+     * The picks / classifieds list tabs (step 380 —
+     * docs/M6-PROFILE-LISTS.md): while one shows, the
+     * ABOUT block carries that list's numbered names
+     * instead of the about text, wrapped / paged /
+     * filtered the same way, and the edit band holds
+     * REFRESH full width. [picksNames] /
+     * [classifiedsNames] are the cached names, or null
+     * while the grid never answered; the loading /
+     * failed flags are per list — cached names win
+     * over both, the profile refresh rule.
+     */
+    val listTab: ProfileListTab = ProfileListTab.NONE,
+    val picksNames: List<String>? = null,
+    val picksLoading: Boolean = false,
+    val picksFailed: Boolean = false,
+    val classifiedsNames: List<String>? = null,
+    val classifiedsLoading: Boolean = false,
+    val classifiedsFailed: Boolean = false,
 )
 
 /** One hit of the profile view — BACK, OFFER TELEPORT, MUTE, PAY, ADD FRIEND, EDIT ABOUT, EDIT URL, EDIT 1ST LIFE, RETRY, REFRESH, 1ST LIFE, PUBLISH, MATURE, PARTNER, FILTER, PREV, NEXT, NOTES, or EDIT NOTES. */
@@ -441,6 +460,18 @@ sealed interface ProfilePanelHit {
      * with REFRESH.
      */
     object EditNotes : ProfilePanelHit
+    /**
+     * PICKS / CLASSIFIEDS / PROFILE — the list-tab
+     * cycle (step 380): one title-row button walks
+     * the ABOUT block through the resident's picks,
+     * then their classifieds, then back to the about,
+     * asking the grid for each list on the way in.
+     * The label names where the next tap goes. It
+     * draws only while a record stands
+     * ([profileListsVisible]) — a peer's lists and
+     * our own alike.
+     */
+    object PicksAds : ProfilePanelHit
     object Prev : ProfilePanelHit
 
     /** NEXT — one about page forward (a no-op on the last page, step 245). */
@@ -683,6 +714,19 @@ object ProfilePanelLayout {
      */
     val notesButton = PanelRect(0.5859f, 0.0313f, 0.2070f, 0.0625f)
     /**
+     * PICKS / CLASSIFIEDS / PROFILE — the list-tab
+     * cycle button (step 380): the title row's free
+     * span, 164x32 px at the default panel size
+     * (x 252..416, y 16..48) — 12 px right of 1ST
+     * LIFE (x 48..240) and 12 px left of the centred
+     * "PROFILE" title (x 428..596), so it covers
+     * nothing the view already draws and no standing
+     * rect moves. Lit while a list tab shows, plain
+     * teal on the about. It draws only while a record
+     * stands ([profileListsVisible]).
+     */
+    val picksButton = PanelRect(0.2461f, 0.0313f, 0.1602f, 0.0625f)
+    /**
      * FILTER / PREV / NEXT — the about paging band
      * (step 245 — docs/M6-PROFILE-ABOUT-FILTER.md):
      * the title row's ends are taken (1ST LIFE
@@ -921,7 +965,7 @@ object ProfilePanelLayout {
      * The defaults (false) are the loaded states the older
      * checks pin. A non-finite UV is no hit, never a crash.
      */
-    fun hitAt(u: Float, v: Float, retryVisible: Boolean = false, refreshVisible: Boolean = false, firstLifeVisible: Boolean = false, editFirstLifeVisible: Boolean = false, publishTogglesVisible: Boolean = false, editFirstLifePictureVisible: Boolean = false, editProfilePictureVisible: Boolean = false, ownRefreshVisible: Boolean = false, showFirstLife: Boolean = false, partnerJumpable: Boolean = false, aboutFilterVisible: Boolean = false, notesVisible: Boolean = false, editNotesVisible: Boolean = false): ProfilePanelHit? {
+    fun hitAt(u: Float, v: Float, retryVisible: Boolean = false, refreshVisible: Boolean = false, firstLifeVisible: Boolean = false, editFirstLifeVisible: Boolean = false, publishTogglesVisible: Boolean = false, editFirstLifePictureVisible: Boolean = false, editProfilePictureVisible: Boolean = false, ownRefreshVisible: Boolean = false, showFirstLife: Boolean = false, partnerJumpable: Boolean = false, aboutFilterVisible: Boolean = false, notesVisible: Boolean = false, editNotesVisible: Boolean = false, picksVisible: Boolean = false, listTabShowing: Boolean = false): ProfilePanelHit? {
         if (!u.isFinite() || !v.isFinite()) return null
         if (ImPanelLayout.backButton.contains(u, v)) return ProfilePanelHit.Back
         if (firstLifeVisible && firstLifeButton.contains(u, v)) return ProfilePanelHit.FirstLife
@@ -931,6 +975,12 @@ object ProfilePanelLayout {
         // of it, the picture box starts 12 px right), so
         // the order is only a guard.
         if (notesVisible && notesButton.contains(u, v)) return ProfilePanelHit.Notes
+        // PICKS cycle (step 380): the title row's free
+        // span, live exactly while a record stands —
+        // the rect touches no other hit (1ST LIFE ends
+        // 12 px left, the title starts 12 px right),
+        // so the order is only a guard.
+        if (picksVisible && picksButton.contains(u, v)) return ProfilePanelHit.PicksAds
         // FILTER / PREV / NEXT (step 245): the label
         // band's buttons, live exactly while a record
         // stands — the rects touch no other hit (the
@@ -956,6 +1006,14 @@ object ProfilePanelLayout {
         // wins its own area on our own profile too.
         if (partnerJumpable && partnerRow.contains(u, v) && !pictureBox.contains(u, v)) return ProfilePanelHit.Partner
         if (retryVisible && retryButton.contains(u, v)) return ProfilePanelHit.Retry
+        // REFRESH on a list tab (step 380): while a
+        // list shows, the band holds REFRESH full
+        // width — the edits rewrite the about / URL /
+        // notes, never a list — checked before the
+        // halves and thirds it overlaps, so a tap in
+        // the band refreshes instead of reaching an
+        // edit button that is not drawn.
+        if (listTabShowing && retryButton.contains(u, v)) return ProfilePanelHit.Refresh
         // EDIT NOTES + REFRESH (step 349): while the NOTES
         // tab shows, the band halves — EDIT NOTES the left
         // half, REFRESH the right — checked before the
@@ -1082,6 +1140,34 @@ fun renderProfilePanelPixels(
         }
         val notesY = ty + (th - 7 * valueScale) / 2
         drawTextCentred(pixels, width, height, "NOTES", valueScale, tx + tw / 2, notesY, BUTTON_TEXT)
+    }
+
+    // PICKS cycle (step 380): the list-tab button,
+    // title row centre-left — drawn only while a
+    // record stands, so a loading or failed profile
+    // never offers lists with no resident to ask
+    // about. Lit while a list tab shows, plain teal
+    // on the about; the label names the next tap's
+    // destination — "CLASSIFIEDS" (11 chars) steps
+    // down to line type in the 164 px span, the
+    // shorter labels keep value type.
+    if (profileListsVisible(state.entry)) {
+        val (tx, ty, tw, th) = intArrayOf(
+            (ProfilePanelLayout.picksButton.x * width).toInt(),
+            (ProfilePanelLayout.picksButton.y * height).toInt(),
+            (ProfilePanelLayout.picksButton.w * width).toInt(),
+            (ProfilePanelLayout.picksButton.h * height).toInt(),
+        )
+        val picksHovered = state.hover?.let { ProfilePanelLayout.picksButton.contains(it.u, it.v) } ?: false
+        val picksFill = if (state.listTab != ProfileListTab.NONE) BUTTON_FILL_HOVER else BUTTON_FILL
+        fillRect(pixels, width, height, tx, ty, tw, th, if (picksHovered) BUTTON_FILL_HOVER else picksFill)
+        if (picksHovered) {
+            drawRectOutline(pixels, width, height, tx, ty, tw, th, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val picksLabel = profileListButtonLabel(state.listTab)
+        val picksScale = if (picksLabel.length * 6 * valueScale <= tw) valueScale else lineScale
+        val picksY = ty + (th - 7 * picksScale) / 2
+        drawTextCentred(pixels, width, height, picksLabel, picksScale, tx + tw / 2, picksY, BUTTON_TEXT)
     }
 
     // The rows' area — the log's area, so the loading / failed
@@ -1228,6 +1314,19 @@ fun renderProfilePanelPixels(
             // cached); the wrap, paging and filter below
             // are the about's, unchanged.
             val aboutText = when {
+                // Step 380 — a list tab swaps the block's
+                // text for the list's numbered names (or
+                // its loading / failed / none-listed
+                // narration); the wrap, paging and
+                // filter below are the about's, unchanged.
+                state.listTab == ProfileListTab.PICKS -> profileListBlockText(
+                    state.picksNames, state.picksLoading, state.picksFailed,
+                    "NO PICKS LISTED",
+                )
+                state.listTab == ProfileListTab.CLASSIFIEDS -> profileListBlockText(
+                    state.classifiedsNames, state.classifiedsLoading,
+                    state.classifiedsFailed, "NO CLASSIFIEDS LISTED",
+                )
                 state.showNotes -> avatarNotesBlockText(
                     state.notesText, state.notesLoading, state.notesFailed,
                 )
@@ -1241,6 +1340,8 @@ fun renderProfilePanelPixels(
                 state.showFirstLife, state.aboutFilterQuery,
                 aboutMatched.size, aboutWrapped.size, state.aboutPage, aboutPages,
                 showNotes = state.showNotes,
+                showPicks = state.listTab == ProfileListTab.PICKS,
+                showClassifieds = state.listTab == ProfileListTab.CLASSIFIEDS,
             )
             // The label fits whole (step 335): the space
             // left of FILTER holds only 29 chars at line
@@ -1640,6 +1741,35 @@ fun renderProfilePanelPixels(
         }
         val retryY = ry + (rh - 7 * valueScale) / 2
         drawTextCentred(pixels, width, height, "RETRY", valueScale, rx + rw / 2, retryY, BUTTON_TEXT)
+    } else if (state.entry != null && state.listTab != ProfileListTab.NONE) {
+        // REFRESH on a list tab (step 380): full width
+        // in the free band while a list shows — the
+        // edits rewrite the about / URL / notes, never
+        // a list, so the band's occupants give way to
+        // the one button that re-asks the profile and
+        // the standing list together. Dimmed while a
+        // profile or list request is in flight.
+        val (rx, ry, rw, rh) = intArrayOf(
+            (ProfilePanelLayout.retryButton.x * width).toInt(),
+            (ProfilePanelLayout.retryButton.y * height).toInt(),
+            (ProfilePanelLayout.retryButton.w * width).toInt(),
+            (ProfilePanelLayout.retryButton.h * height).toInt(),
+        )
+        val listRefreshBusy = state.loading ||
+            (state.listTab == ProfileListTab.PICKS && state.picksLoading) ||
+            (state.listTab == ProfileListTab.CLASSIFIEDS && state.classifiedsLoading)
+        val refreshHovered = state.hover?.let { ProfilePanelLayout.retryButton.contains(it.u, it.v) } ?: false
+        val refreshFill = when {
+            listRefreshBusy -> BUTTON_FILL_BUSY
+            refreshHovered -> BUTTON_FILL_HOVER
+            else -> BUTTON_FILL
+        }
+        fillRect(pixels, width, height, rx, ry, rw, rh, refreshFill)
+        if (refreshHovered && !listRefreshBusy) {
+            drawRectOutline(pixels, width, height, rx, ry, rw, rh, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val refreshY = ry + (rh - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, "REFRESH", valueScale, rx + rw / 2, refreshY, BUTTON_TEXT)
     } else if (profileEditNotesVisible(state.entry, state.isOwn, state.showNotes)) {
         // EDIT NOTES + REFRESH (step 349): the two halves
         // of the free band while the NOTES tab shows —

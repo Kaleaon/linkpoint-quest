@@ -297,12 +297,18 @@ fun profileAboutLabel(
     page: Int,
     pageCount: Int,
     showNotes: Boolean = false,
+    showPicks: Boolean = false,
+    showClassifieds: Boolean = false,
 ): String {
     val pages = maxOf(1, pageCount)
     // Step 349 — the NOTES tab's block is the wearer's
     // private notes, labelled as theirs, never the
-    // resident's about.
+    // resident's about. Step 380 — the list tabs'
+    // blocks are the resident's picks / classifieds,
+    // labelled as the lists they are.
     val base = when {
+        showPicks -> "PICKS:"
+        showClassifieds -> "CLASSIFIEDS:"
         showNotes -> "MY NOTES:"
         showFirstLife -> "1ST LIFE:"
         else -> "ABOUT:"

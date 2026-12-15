@@ -1081,6 +1081,29 @@ class RegionConnect(
      */
     private val onAvatarNotes: ((Incoming.AvatarNotesReply) -> Unit)? = null,
     /**
+     * Called with a resident's profile picks (M6
+     * profile lists, step 380 — docs/M6-PROFILE-LISTS.md):
+     * the decoded `Incoming.AvatarPicksReply`
+     * (AvatarPicksReply, Low 178), as the circuit
+     * delivers it. The simulator sends it in answer to
+     * the [requestAvatarPicks] this connect makes — the
+     * listener's model caches it by target id, empty
+     * list included (the grid's "none listed" is an
+     * answer, not silence). Null means nobody listens:
+     * the reply is dropped, the connect itself is
+     * unaffected. Invoked on the circuit's collection
+     * scope — the activity posts to the UI thread itself.
+     */
+    private val onAvatarPicks: ((Incoming.AvatarPicksReply) -> Unit)? = null,
+    /**
+     * Called with a resident's profile classifieds (M6
+     * profile lists, step 380): the decoded `Incoming
+     * .AvatarClassifiedReply` (AvatarClassifiedReply,
+     * Low 42) — [onAvatarPicks]'s mirror, answering
+     * [requestAvatarClassifieds].
+     */
+    private val onAvatarClassifieds: ((Incoming.AvatarClassifiedReply) -> Unit)? = null,
+    /**
      * Called with an object's properties (M6 object
      * inspector, step 81 — docs/M6-OBJECT-INSPECT.md): the
      * decoded `Incoming.ObjectPropertiesFamily`
@@ -2971,6 +2994,22 @@ class RegionConnect(
                 // reply without affecting the connection.
                 onAvatarNotes?.invoke(m)
             }
+            is Incoming.AvatarPicksReply -> {
+                // A resident's profile picks (M6 profile
+                // lists, step 380 — docs/M6-PROFILE-LISTS.md):
+                // the reply goes to the listener (the
+                // activity's lists cache); the connect
+                // itself never answers picks on its own,
+                // and a missing listener drops the reply
+                // without affecting the connection.
+                onAvatarPicks?.invoke(m)
+            }
+            is Incoming.AvatarClassifiedReply -> {
+                // A resident's profile classifieds (M6
+                // profile lists, step 380): the picks
+                // arm's mirror.
+                onAvatarClassifieds?.invoke(m)
+            }
             is Incoming.ObjectPropertiesFamily -> {
                 // An object's properties (M6 object inspector,
                 // step 81 — docs/M6-OBJECT-INSPECT.md): the
@@ -4524,6 +4563,58 @@ class RegionConnect(
         c.send(
             Messages.genericMessage(
                 agentId(), sessionId(), "avatarnotesrequest",
+                listOf(avatarId.toString()),
+            ),
+        )
+        return true
+    }
+
+    /**
+     * Ask the dataserver for the picks one resident
+     * lists in their profile (M6 profile lists, step
+     * 380 — docs/M6-PROFILE-LISTS.md): a reliable
+     * GenericMessage "avatarpicksrequest" carrying the
+     * avatar id as its one parameter — the base's
+     * avatarPicksRequest shape over the vendored
+     * genericMessage builder (its str1 parameter
+     * carries the trailing NUL the base appends by
+     * hand), the notes request's shape. The reply
+     * arrives as `Incoming.AvatarPicksReply` on the
+     * [onAvatarPicks] listener — the caller owns the
+     * cache (the activity marks the id loading before
+     * this returns, and failed when it returns false,
+     * so a failed send never reads as picks still
+     * coming). Returns false — and sends nothing —
+     * when not CONNECTED or with no circuit.
+     */
+    fun requestAvatarPicks(avatarId: UUID): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(
+            Messages.genericMessage(
+                agentId(), sessionId(), "avatarpicksrequest",
+                listOf(avatarId.toString()),
+            ),
+        )
+        return true
+    }
+
+    /**
+     * Ask the dataserver for the classifieds one
+     * resident lists in their profile (M6 profile
+     * lists, step 380): a reliable GenericMessage
+     * "avatarclassifiedsrequest" — the base's
+     * avatarClassifiedsRequest shape,
+     * [requestAvatarPicks]'s mirror. The reply arrives
+     * as `Incoming.AvatarClassifiedReply` on the
+     * [onAvatarClassifieds] listener.
+     */
+    fun requestAvatarClassifieds(avatarId: UUID): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(
+            Messages.genericMessage(
+                agentId(), sessionId(), "avatarclassifiedsrequest",
                 listOf(avatarId.toString()),
             ),
         )

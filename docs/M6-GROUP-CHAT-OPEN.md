@@ -91,3 +91,12 @@ invitation (ChatSessionRequest) remain
 unbuilt; profile picks/classifieds lists
 (replies decoded, request builders only in
 base) are a candidate chunk.
+
+## Landing
+
+Step 374 landed on GitHub main as
+`8905e4bd62308a40ad80bde89637fe80cc6d2fbd` (tree
+`b200e0d9d6be8537fe1e114bc5b2bf1489d2b792`, verified
+against the local tree). Verify: one run, exit 0,
+"M2 verify OK", all 12 new checks PASS, 5062
+total. UNVERIFIED-ON-DEVICE.

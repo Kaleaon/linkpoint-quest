@@ -240,6 +240,9 @@ Harness section 415, 12 checks, 4904 total.
 
 ## Step 364 — delete our own classified
 
+Step 364 landed Dec 15, 2026 (remote
+3b450dc50ce7cfb50489236a06b40e4cc4e9d9a0).
+
 UNVERIFIED-ON-DEVICE: no Quest hardware here;
 verified by the probe harness + Android compile
 only.

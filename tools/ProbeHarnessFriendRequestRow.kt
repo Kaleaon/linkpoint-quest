@@ -236,4 +236,5 @@ internal fun rowFitSectionChecks() {
     parcelAccessChecks()
     parcelAccessEditChecks()
     objectSelectChecks()
+    classifiedSearchChecks()
 }

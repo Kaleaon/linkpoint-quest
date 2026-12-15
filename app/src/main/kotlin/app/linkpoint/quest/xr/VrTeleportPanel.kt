@@ -137,6 +137,15 @@ enum class TeleportPanelItem {
      * HISTORY / COVENANT / ACCESS.
      */
     ACCESS,
+    /**
+     * Opens the classifieds directory search (M6, step
+     * 358) — the grid's classified ads by text, one row
+     * each. A sub-view of the teleport view the way
+     * PLACES / EVENTS are; its button sits left of BACK
+     * in the BACK row's free left band (the title row
+     * already flanks the title with PLACES / EVENTS).
+     */
+    CLASSIFIEDS,
     /** Closes the teleport view and returns to the chat view. */
     BACK,
 }
@@ -244,6 +253,14 @@ object TeleportPanelLayout {
      * before the fields, which start below the title row.
      */
     val placesButton = PanelRect(0.0469f, 0.0312f, 0.1875f, 0.0625f)
+    /**
+     * CLASSIFIEDS — left of BACK in the BACK row (M6,
+     * step 358: 320x44 px at x 48..368, y 392..436):
+     * the band left of the centred BACK was empty, so
+     * the button covers nothing the view already draws
+     * and every standing rect keeps its place.
+     */
+    val classifiedsButton = PanelRect(0.0469f, 0.7656f, 0.3125f, 0.0859f)
     /** BACK — centred, the chat DONE's spot. */
     val backButton = PanelRect(0.3828f, 0.7656f, 0.2344f, 0.0859f)
 
@@ -261,6 +278,7 @@ object TeleportPanelLayout {
         TeleportPanelItem.HISTORY -> historyButton
         TeleportPanelItem.COVENANT -> covenantButton
         TeleportPanelItem.ACCESS -> accessButton
+        TeleportPanelItem.CLASSIFIEDS -> classifiedsButton
         TeleportPanelItem.EVENTS -> eventsButton
         TeleportPanelItem.PLACES -> placesButton
         TeleportPanelItem.BACK -> backButton
@@ -304,6 +322,8 @@ data class TeleportPanelState(
     val eventSearchArmed: Boolean = false,
     /** True while the places-search arm is live, so the PLACES button draws lit (M6 step 119 — docs/M6-PLACE-SEARCH.md). */
     val placeSearchArmed: Boolean = false,
+    /** True while the classifieds-search arm is live, so the CLASSIFIEDS button draws lit (M6 step 358). */
+    val classifiedSearchArmed: Boolean = false,
 )
 
 /**
@@ -462,6 +482,15 @@ fun renderTeleportPanelPixels(
             labelScale, width / 2, (0.625f * height).toInt(), LABEL_TEXT,
         )
     }
+
+    // CLASSIFIEDS: teal, left of BACK in the BACK row
+    // (M6, step 358). Lit while the classifieds-search
+    // arm is live, the PLACES / EVENTS rule.
+    drawTeleportButton(
+        pixels, width, height, state,
+        TeleportPanelLayout.classifiedsButton, "CLASSIFIEDS", valueScale,
+        lit = state.classifiedSearchArmed,
+    )
 
     // BACK: teal, centred — the chat DONE's spot.
     drawTeleportButton(

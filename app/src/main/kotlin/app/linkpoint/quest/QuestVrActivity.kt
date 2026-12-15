@@ -20,6 +20,7 @@ import app.linkpoint.core.audio.SoundFetcher
 import app.linkpoint.core.audio.SoundScene
 import app.linkpoint.core.image.TextureData
 import app.linkpoint.core.model.CachedMuteList
+import app.linkpoint.core.model.DirClassifiedResult
 import app.linkpoint.core.model.DirEventResult
 import app.linkpoint.core.model.DirGroupResult
 import app.linkpoint.core.model.DirPeopleResult
@@ -1105,6 +1106,27 @@ import app.linkpoint.quest.xr.placeTeleportRefusal
 import app.linkpoint.quest.xr.placeTeleportTarget
 import app.linkpoint.quest.xr.placeTeleportTimedOut
 import app.linkpoint.quest.xr.renderPlaceSearchPanelPixels
+import app.linkpoint.quest.xr.CLASSIFIED_SEARCH_TEXT_MAX_LENGTH
+import app.linkpoint.quest.xr.CLASSIFIED_SEARCH_FILTER_MAX_LENGTH
+import app.linkpoint.quest.xr.CLASSIFIED_SEARCH_STATUS_NO_ANSWER
+import app.linkpoint.quest.xr.CLASSIFIED_SEARCH_STATUS_SEARCHING
+import app.linkpoint.quest.xr.ClassifiedSearchFilterTap
+import app.linkpoint.quest.xr.ClassifiedSearchPanelHit
+import app.linkpoint.quest.xr.ClassifiedSearchPanelLayout
+import app.linkpoint.quest.xr.ClassifiedSearchPanelState
+import app.linkpoint.quest.xr.ClassifiedSearchReply
+import app.linkpoint.quest.xr.ClassifiedSearchRow
+import app.linkpoint.quest.xr.ClassifiedSearchSearch
+import app.linkpoint.quest.xr.classifiedSearchDisplayName
+import app.linkpoint.quest.xr.classifiedSearchFilter
+import app.linkpoint.quest.xr.classifiedSearchFilterApply
+import app.linkpoint.quest.xr.classifiedSearchFilterStatus
+import app.linkpoint.quest.xr.classifiedSearchFilterTap
+import app.linkpoint.quest.xr.classifiedSearchPageCount
+import app.linkpoint.quest.xr.classifiedSearchPageRows
+import app.linkpoint.quest.xr.classifiedSearchTextValid
+import app.linkpoint.quest.xr.classifiedSearchTimedOut
+import app.linkpoint.quest.xr.renderClassifiedSearchPanelPixels
 import app.linkpoint.quest.xr.PEOPLE_SEARCH_NAME_MAX_LENGTH
 import app.linkpoint.quest.xr.PEOPLE_SEARCH_FILTER_MAX_LENGTH
 import app.linkpoint.quest.xr.PEOPLE_SEARCH_STATUS_NO_ANSWER
@@ -2919,6 +2941,50 @@ class QuestVrActivity : Activity() {
     /** The last search-view pixels and the last panel state rendered from them. */
     private var lastPlaceSearchPixels: ByteArray? = null
     private var lastPlaceSearchState: PlaceSearchPanelState? = null
+
+    /**
+     * The classifieds-search flow on the teleport view
+     * (M6 step 358 — docs/M6-CLASSIFIEDS-SEARCH.md):
+     * whether CLASSIFIEDS is latched and the text draft
+     * the VR keyboard types, plus the search in flight
+     * and the reply it stashed. Loop-thread only, like
+     * the place-search arm — except the search, the
+     * reply and the open flag, which are @Volatile: the
+     * region scope clears the search when the reply
+     * lands and stashes the resolved reply, while the
+     * loop thread writes the search when it goes out
+     * and applies the reply (and ages the search out)
+     * on the frame tick. The first CLASSIFIEDS tap
+     * latches the arm and opens the keyboard on
+     * CLASSIFIED_SEARCH_NAME; DONE returns with the
+     * draft standing; the second tap sends the
+     * classifieds-directory search (a blank draft
+     * refuses "TYPE SEARCH TEXT" — no browse claimed).
+     * Rows are read-only: no classified detail surface
+     * exists yet. BACK returns to the teleport view.
+     * Closing the teleport view (BACK, or the chat
+     * panel) closes the search view and clears the
+     * draft, the search, the reply and the filter; a
+     * fresh login clears it too.
+     */
+    private var classifiedSearchArmed: Boolean = false
+    private var classifiedSearchDraft: String = ""
+    private var classifiedSearchCursor: Int = 0
+    @Volatile
+    private var classifiedSearchSearch: ClassifiedSearchSearch? = null
+    @Volatile
+    private var classifiedSearchReply: ClassifiedSearchReply? = null
+    @Volatile
+    private var classifiedSearchOpen: Boolean = false
+    private var classifiedSearchResults: List<DirClassifiedResult> = emptyList()
+    private var classifiedSearchPage: Int = 0
+    private var classifiedSearchStatus: String = ""
+    private var classifiedSearchStatusError: Boolean = false
+    private var classifiedSearchFilterQuery: String = ""
+    private var classifiedSearchFilterDraft: String = ""
+    private var classifiedSearchFilterCursor: Int = 0
+    private var lastClassifiedSearchPixels: ByteArray? = null
+    private var lastClassifiedSearchState: ClassifiedSearchPanelState? = null
 
     /**
      * The own-about arm on the profile view (M6 own-profile
@@ -8349,6 +8415,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.ROLE_PICKER_FILTER -> rolePickerFilterDraft
                     LoginFormField.SAVED_ACCOUNTS_FILTER -> savedAccountsFilterDraft
                     LoginFormField.EVENT_SEARCH_FILTER -> eventSearchFilterDraft
+                    LoginFormField.CLASSIFIED_SEARCH_FILTER -> classifiedSearchFilterDraft
                     LoginFormField.EVENT_DETAIL_FILTER -> eventDetailFilterDraft
                     LoginFormField.GROUP_SEARCH_FILTER -> groupSearchFilterDraft
                     LoginFormField.PEOPLE_SEARCH_FILTER -> peopleSearchFilterDraft
@@ -8369,6 +8436,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.AREA_SEARCH_DESCRIPTION -> areaSearchDescriptionDraft
                     LoginFormField.EVENT_SEARCH_NAME -> eventSearchDraft
                     LoginFormField.PLACE_SEARCH_NAME -> placeSearchDraft
+                    LoginFormField.CLASSIFIED_SEARCH_NAME -> classifiedSearchDraft
                     LoginFormField.PROFILE_ABOUT -> ownAboutDraft
                     LoginFormField.PROFILE_NOTES -> notesDraft
                     LoginFormField.PROFILE_URL -> ownUrlDraft
@@ -8447,6 +8515,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.ROLE_PICKER_FILTER -> rolePickerFilterCursor
                     LoginFormField.SAVED_ACCOUNTS_FILTER -> savedAccountsFilterCursor
                     LoginFormField.EVENT_SEARCH_FILTER -> eventSearchFilterCursor
+                    LoginFormField.CLASSIFIED_SEARCH_FILTER -> classifiedSearchFilterCursor
                     LoginFormField.EVENT_DETAIL_FILTER -> eventDetailFilterCursor
                     LoginFormField.GROUP_SEARCH_FILTER -> groupSearchFilterCursor
                     LoginFormField.PEOPLE_SEARCH_FILTER -> peopleSearchFilterCursor
@@ -8467,6 +8536,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.AREA_SEARCH_DESCRIPTION -> areaSearchDescriptionCursor
                     LoginFormField.EVENT_SEARCH_NAME -> eventSearchCursor
                     LoginFormField.PLACE_SEARCH_NAME -> placeSearchCursor
+                    LoginFormField.CLASSIFIED_SEARCH_NAME -> classifiedSearchCursor
                     LoginFormField.PROFILE_ABOUT -> ownAboutCursor
                     LoginFormField.PROFILE_NOTES -> notesCursor
                     LoginFormField.PROFILE_URL -> ownUrlCursor
@@ -11672,6 +11742,50 @@ class QuestVrActivity : Activity() {
             lastEventSearchState = state
             return pixels
         }
+        if (classifiedSearchOpen) {
+            // The classifieds-search view (M6, step
+            // 358): the grid's last answer to the
+            // classifieds-directory search, read from
+            // the live values each frame, so a reply
+            // landing while the view is open replaces
+            // the rows at once. The search view sits
+            // above the teleport view, which stays open
+            // underneath it. Rows are read-only — no
+            // classified detail surface exists yet.
+            val matched = classifiedSearchFilter(
+                classifiedSearchResults, classifiedSearchFilterQuery,
+            )
+            val rows = classifiedSearchPageRows(matched, classifiedSearchPage).map {
+                ClassifiedSearchRow(
+                    id = it.classifiedId,
+                    displayName = classifiedSearchDisplayName(it.name),
+                    priceForListing = it.priceForListing,
+                    expirationDate = it.expirationDate,
+                )
+            }
+            val state = ClassifiedSearchPanelState(
+                rows = rows,
+                page = classifiedSearchPage.coerceIn(
+                    0, classifiedSearchPageCount(matched) - 1,
+                ),
+                pageCount = classifiedSearchPageCount(matched),
+                hover = hover,
+                status = classifiedSearchStatus,
+                statusError = classifiedSearchStatusError,
+                searching = classifiedSearchSearch != null,
+                filterQuery = classifiedSearchFilterQuery,
+                matchedCount = matched.size,
+                listedCount = classifiedSearchResults.size,
+            )
+            val cached = lastClassifiedSearchPixels
+            if (cached != null && lastClassifiedSearchState == state) return cached
+            val pixels = renderClassifiedSearchPanelPixels(
+                state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+            )
+            lastClassifiedSearchPixels = pixels
+            lastClassifiedSearchState = state
+            return pixels
+        }
         if (covenantOpen) {
             // The estate covenant (M6 step 354): the
             // record read fresh each frame, the owner name
@@ -11762,6 +11876,7 @@ class QuestVrActivity : Activity() {
                 // The PLACES button (M6, step 119): lit while the
                 // places-search arm is live, the EVENTS rule.
                 placeSearchArmed = placeSearchArmed,
+                classifiedSearchArmed = classifiedSearchArmed,
             )
             val cached = lastTeleportPixels
             if (cached != null && lastTeleportState == state) return cached
@@ -19083,6 +19198,52 @@ class QuestVrActivity : Activity() {
             }
             return
         }
+        // The classifieds-search view (M6 step 358) — a
+        // sub-view of the teleport view, so this branch
+        // runs before the teleport view's: PREV / NEXT
+        // walk the filtered pages, FILTER opens the
+        // keyboard for a row-text query or clears the
+        // standing one, BACK returns to the teleport
+        // view. Rows carry no hit (read-only).
+        if (classifiedSearchOpen && keyboardField == null) {
+            when (ClassifiedSearchPanelLayout.hitAt(click.u, click.v) ?: return) {
+                ClassifiedSearchPanelHit.Prev -> {
+                    classifiedSearchPage =
+                        (classifiedSearchPage - 1).coerceAtLeast(0)
+                }
+                ClassifiedSearchPanelHit.Next -> {
+                    classifiedSearchPage = (classifiedSearchPage + 1).coerceAtMost(
+                        classifiedSearchPageCount(
+                            classifiedSearchFilter(
+                                classifiedSearchResults,
+                                classifiedSearchFilterQuery,
+                            ),
+                        ) - 1,
+                    )
+                }
+                ClassifiedSearchPanelHit.Filter -> {
+                    when (classifiedSearchFilterTap(classifiedSearchFilterQuery)) {
+                        ClassifiedSearchFilterTap.OpenKeyboard -> {
+                            classifiedSearchFilterDraft = ""
+                            classifiedSearchFilterCursor = 0
+                            this.keyboardField =
+                                LoginFormField.CLASSIFIED_SEARCH_FILTER
+                            keyboard.reset()
+                            classifiedSearchStatus = "TYPE TEXT"
+                            classifiedSearchStatusError = false
+                        }
+                        ClassifiedSearchFilterTap.Clear -> {
+                            classifiedSearchFilterQuery = ""
+                            classifiedSearchPage = 0
+                            classifiedSearchStatus = ""
+                            classifiedSearchStatusError = false
+                        }
+                    }
+                }
+                ClassifiedSearchPanelHit.Back -> clearClassifiedSearch()
+            }
+            return
+        }
         if (teleportOpen && keyboardField == null) {
             val item = TeleportPanelLayout.itemAt(click.u, click.v) ?: return
             when (item) {
@@ -19250,6 +19411,28 @@ class QuestVrActivity : Activity() {
                         searchEventsByName()
                     }
                 }
+                TeleportPanelItem.CLASSIFIEDS -> {
+                    // CLASSIFIEDS (M6, step 358): opens the
+                    // classifieds search — the first tap
+                    // latches the arm and opens the keyboard
+                    // on CLASSIFIED_SEARCH_NAME; DONE returns
+                    // with the draft standing; the second tap
+                    // sends the classifieds-directory search.
+                    // A search in flight makes the tap inert.
+                    if (classifiedSearchSearch != null) return
+                    if (!classifiedSearchArmed) {
+                        classifiedSearchArmed = true
+                        classifiedSearchDraft = ""
+                        classifiedSearchCursor = 0
+                        this.keyboardField =
+                            LoginFormField.CLASSIFIED_SEARCH_NAME
+                        keyboard.reset()
+                        teleportStatus = "TYPE SEARCH TEXT"
+                        teleportStatusError = false
+                    } else {
+                        searchClassifiedsByText()
+                    }
+                }
                 TeleportPanelItem.BACK -> {
                     // BACK to the chat view — the search flows
                     // go with the view (M6 steps 118/119): a
@@ -19257,6 +19440,7 @@ class QuestVrActivity : Activity() {
                     // fire later by surprise.
                     clearEventSearch()
                     clearPlaceSearch()
+                    clearClassifiedSearch()
                     teleportOpen = false
                 }
             }
@@ -21559,6 +21743,24 @@ class QuestVrActivity : Activity() {
                         )
                         eventSearchStatusError = false
                     }
+                    if (keyboardField == LoginFormField.CLASSIFIED_SEARCH_FILTER) {
+                        // DONE applies query (step 358):
+                        // trimmed, blank clears, page 0,
+                        // status counts against the grid's
+                        // whole answer.
+                        classifiedSearchFilterQuery =
+                            classifiedSearchFilterApply(classifiedSearchFilterDraft)
+                        classifiedSearchPage = 0
+                        classifiedSearchStatus = classifiedSearchFilterStatus(
+                            classifiedSearchFilterQuery,
+                            classifiedSearchFilter(
+                                classifiedSearchResults,
+                                classifiedSearchFilterQuery,
+                            ).size,
+                            classifiedSearchResults.size,
+                        )
+                        classifiedSearchStatusError = false
+                    }
                     if (keyboardField == LoginFormField.GROUP_SEARCH_FILTER) {
                         // DONE applies query (step 236):
                         // trimmed, blank clears, page 0,
@@ -21776,6 +21978,22 @@ class QuestVrActivity : Activity() {
                             else -> "SEARCH ${placeSearchDraft.trim()}"
                         }
                         teleportStatusError = false
+                    }
+                    if (keyboardField == LoginFormField.CLASSIFIED_SEARCH_NAME) {
+                        // DONE on the classifieds-search-name
+                        // keyboard returns to the teleport
+                        // view with the draft standing: the
+                        // status names the text to search
+                        // for, so the wearer sees it before
+                        // tapping CLASSIFIEDS — or the
+                        // refusal, when the draft is blank.
+                        teleportStatus = when {
+                            !classifiedSearchTextValid(classifiedSearchDraft) ->
+                                "TYPE SEARCH TEXT"
+                            else -> "SEARCH ${classifiedSearchDraft.trim()}"
+                        }
+                        teleportStatusError =
+                            !classifiedSearchTextValid(classifiedSearchDraft)
                     }
                     if (keyboardField == LoginFormField.PROFILE_ABOUT) {
                         // DONE on the own-about keyboard returns to
@@ -22809,6 +23027,17 @@ class QuestVrActivity : Activity() {
                             result.cursor.coerceAtMost(eventSearchFilterDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.CLASSIFIED_SEARCH_FILTER) {
+                        val result = applyKeyboardEdit(
+                            classifiedSearchFilterDraft,
+                            classifiedSearchFilterCursor, edit,
+                        ) ?: return
+                        classifiedSearchFilterDraft =
+                            result.text.take(CLASSIFIED_SEARCH_FILTER_MAX_LENGTH)
+                        classifiedSearchFilterCursor =
+                            result.cursor.coerceAtMost(classifiedSearchFilterDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.GROUP_SEARCH_FILTER) {
                         val result = applyKeyboardEdit(
                             groupSearchFilterDraft, groupSearchFilterCursor, edit,
@@ -22968,6 +23197,22 @@ class QuestVrActivity : Activity() {
                         val result = applyKeyboardEdit(placeSearchDraft, placeSearchCursor, edit) ?: return
                         placeSearchDraft = result.text.take(PLACE_SEARCH_TEXT_MAX_LENGTH)
                         placeSearchCursor = result.cursor.coerceAtMost(placeSearchDraft.length)
+                        return
+                    }
+                    if (keyboardField == LoginFormField.CLASSIFIED_SEARCH_NAME) {
+                        // The classifieds-search-name draft, on
+                        // the CLASSIFIED_SEARCH_NAME field (M6
+                        // step 358): the edit applies here, on
+                        // the loop thread. DONE returns to the
+                        // teleport view. The draft is trimmed
+                        // to the shell's 64-char cap as typed.
+                        val result = applyKeyboardEdit(
+                            classifiedSearchDraft, classifiedSearchCursor, edit,
+                        ) ?: return
+                        classifiedSearchDraft =
+                            result.text.take(CLASSIFIED_SEARCH_TEXT_MAX_LENGTH)
+                        classifiedSearchCursor =
+                            result.cursor.coerceAtMost(classifiedSearchDraft.length)
                         return
                     }
                     if (keyboardField == LoginFormField.PROFILE_ABOUT) {
@@ -23483,6 +23728,10 @@ class QuestVrActivity : Activity() {
                 // from the event-search view, never a
                 // form tap.
                 LoginFormField.EVENT_SEARCH_FILTER -> {}
+                // CLASSIFIED SEARCH FILTER unreachable here
+                // too (M6 step 358): keyboard opens from the
+                // classifieds-search view, never a form tap.
+                LoginFormField.CLASSIFIED_SEARCH_FILTER -> {}
                 // GROUP SEARCH FILTER unreachable here
                 // too (M6 step 236): keyboard opens
                 // from the group-search view, never a
@@ -23549,6 +23798,11 @@ class QuestVrActivity : Activity() {
                 // the keyboard opens on it from the teleport
                 // view, never from a form tap.
                 LoginFormField.PLACE_SEARCH_NAME -> {}
+                // CLASSIFIED SEARCH NAME is unreachable here
+                // too — the same zero-rect discipline as CHAT
+                // (M6 step 358): the keyboard opens on it from
+                // the teleport view, never from a form tap.
+                LoginFormField.CLASSIFIED_SEARCH_NAME -> {}
                 // PROFILE ABOUT is unreachable here too — the same
                 // zero-rect discipline as CHAT (M6 step 86):
                 // the keyboard opens on it from the profile
@@ -26735,6 +26989,40 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * Applies the classifieds-directory reply the region
+     * scope stashed, or ages the pending search out (M6,
+     * step 358 — docs/M6-CLASSIFIEDS-SEARCH.md) — loop
+     * thread, on the frame tick after [onPlaceSearchTick].
+     * The reply's query id is matched to the pending
+     * search first: a reply for a search that already
+     * timed out or closed is dropped, never applied.
+     */
+    private fun onClassifiedSearchTick() {
+        val reply = classifiedSearchReply
+        if (reply != null) {
+            classifiedSearchReply = null
+            val pending = classifiedSearchSearch
+            if (pending != null && reply.queryId == pending.queryId) {
+                classifiedSearchSearch = null
+                classifiedSearchResults = reply.results
+                classifiedSearchPage = 0
+                classifiedSearchStatus =
+                    if (reply.results.isEmpty()) "NO CLASSIFIEDS FOUND" else ""
+                classifiedSearchStatusError = false
+            }
+            return
+        }
+        val pending = classifiedSearchSearch
+        if (pending != null &&
+            classifiedSearchTimedOut(pending, System.currentTimeMillis())
+        ) {
+            classifiedSearchSearch = null
+            classifiedSearchStatus = CLASSIFIED_SEARCH_STATUS_NO_ANSWER
+            classifiedSearchStatusError = true
+        }
+    }
+
+    /**
      * Applies the parcel-info reply the region scope stashed,
      * or ages the pending ask out (M6, step 120 —
      * docs/M6-PLACE-TELEPORT.md) — loop thread, on the frame
@@ -28761,6 +29049,81 @@ class QuestVrActivity : Activity() {
         placeDetailPage = 0
         placeSearchStatus = if (browse) PLACE_SEARCH_STATUS_BROWSING else PLACE_SEARCH_STATUS_SEARCHING
         placeSearchStatusError = false
+    }
+
+    /**
+     * Closes the classifieds-search view and clears the
+     * whole flow (M6 step 358 —
+     * docs/M6-CLASSIFIEDS-SEARCH.md) — loop thread.
+     * Called from the view's BACK, the teleport view's
+     * BACK, the chat panel closing, and a fresh login:
+     * a standing text, a standing arm, or a standing
+     * filter can never fire later by surprise, and a
+     * reply landing after the close finds no pending
+     * search and drops by query id.
+     */
+    private fun clearClassifiedSearch() {
+        classifiedSearchOpen = false
+        classifiedSearchArmed = false
+        classifiedSearchDraft = ""
+        classifiedSearchCursor = 0
+        classifiedSearchSearch = null
+        classifiedSearchReply = null
+        classifiedSearchResults = emptyList()
+        classifiedSearchPage = 0
+        classifiedSearchStatus = ""
+        classifiedSearchStatusError = false
+        classifiedSearchFilterQuery = ""
+        classifiedSearchFilterDraft = ""
+        classifiedSearchFilterCursor = 0
+    }
+
+    /**
+     * Sends the classifieds-directory search for the
+     * typed text (M6 step 358 —
+     * docs/M6-CLASSIFIEDS-SEARCH.md) — loop thread, the
+     * second CLASSIFIEDS tap. A blank draft refuses
+     * "TYPE SEARCH TEXT" and stays armed (no browse is
+     * claimed); a search already in flight makes the
+     * tap inert. Otherwise the search goes out (a
+     * reliable DirClassifiedQuery, Low 39) and the
+     * reply lands on the onClassifiedSearchResults
+     * listener, which stashes it for the frame tick to
+     * apply. A search that never went out ("NOT
+     * CONNECTED") stays armed with the draft standing,
+     * so the wearer retries; a search that went out
+     * disarms and clears the draft — the text rides in
+     * the pending search now — opens the search view
+     * over the teleport view, and says "SEARCHING..."
+     * until the grid answers.
+     */
+    private fun searchClassifiedsByText() {
+        val text = classifiedSearchDraft.trim()
+        if (!classifiedSearchTextValid(text)) {
+            teleportStatus = "TYPE SEARCH TEXT"
+            teleportStatusError = true
+            return
+        }
+        if (classifiedSearchSearch != null) return
+        val queryId = regionConnect?.searchClassifiedsByText(text)
+        if (queryId == null) {
+            teleportStatus = "NOT CONNECTED"
+            teleportStatusError = true
+            return
+        }
+        classifiedSearchSearch =
+            ClassifiedSearchSearch(queryId, text, System.currentTimeMillis())
+        classifiedSearchArmed = false
+        classifiedSearchDraft = ""
+        classifiedSearchCursor = 0
+        classifiedSearchOpen = true
+        classifiedSearchResults = emptyList()
+        classifiedSearchPage = 0
+        classifiedSearchFilterQuery = ""
+        classifiedSearchFilterDraft = ""
+        classifiedSearchFilterCursor = 0
+        classifiedSearchStatus = CLASSIFIED_SEARCH_STATUS_SEARCHING
+        classifiedSearchStatusError = false
     }
 
     /**
@@ -33223,6 +33586,9 @@ class QuestVrActivity : Activity() {
         // The place-search view goes with it too (M6, step
         // 119) — the same sub-view rule, the same close.
         clearPlaceSearch()
+        // The classifieds-search view goes with it too
+        // (M6, step 358) — the same sub-view rule.
+        clearClassifiedSearch()
         // The teleport-lure view goes with it too (M6, step
         // 47) — it is a sub-view of the teleport view, so it
         // closes with the chat panel; the log stands, and the
@@ -35293,7 +35659,7 @@ class QuestVrActivity : Activity() {
                                         // (M6 step 106) a manual balance
                                         // refresh whose reply never comes
                                         // times out the same way.
-                                        onFrameTick = { onRecordRequestTick(); onTakeTick(); onDeleteTick(); onReturnTick(); onTypingResendTick(); onWorldSoundTick(); onFollowTick(); onFriendAddTick(); onGroupInviteTick(); onGroupSearchTick(); onPeopleSearchTick(); onEventSearchTick(); onPlaceSearchTick(); onPlaceTeleportTick(); onEventTeleportTick(); onBalanceRefreshTick() },
+                                        onFrameTick = { onRecordRequestTick(); onTakeTick(); onDeleteTick(); onReturnTick(); onTypingResendTick(); onWorldSoundTick(); onFollowTick(); onFriendAddTick(); onGroupInviteTick(); onGroupSearchTick(); onPeopleSearchTick(); onEventSearchTick(); onPlaceSearchTick(); onClassifiedSearchTick(); onPlaceTeleportTick(); onEventTeleportTick(); onBalanceRefreshTick() },
                                         // The world snapshot's
                                         // objects, for the object-
                                         // touch ray (M6 step 23) —
@@ -35623,6 +35989,10 @@ class QuestVrActivity : Activity() {
                         // view too (M6 step 119): the same
                         // fresh-region rule.
                         clearPlaceSearch()
+                        // The classifieds-search flow goes
+                        // with the view too (M6 step 358):
+                        // the same fresh-region rule.
+                        clearClassifiedSearch()
                         groupPayMemoDraft = ""
                         groupPayMemoCursor = 0
                         // The offer log goes with it (M6 chat,
@@ -37392,6 +37762,32 @@ class QuestVrActivity : Activity() {
                                         placeSearchReply = PlaceSearchReply(
                                             pending.queryId, reply.results, reply.status,
                                         )
+                                    }
+                                },
+                                // Classifieds-directory replies
+                                // (M6, step 358 —
+                                // docs/M6-CLASSIFIEDS-SEARCH.md):
+                                // the reply goes to the
+                                // activity's classifieds-search
+                                // flow — the region scope clears
+                                // the pending search when the
+                                // reply lands and stashes the
+                                // resolved reply for the frame
+                                // tick to apply. A reply for a
+                                // search that is no longer
+                                // pending drops by query id — a
+                                // late reply never replaces the
+                                // rows.
+                                onClassifiedSearchResults = { reply ->
+                                    val pending = classifiedSearchSearch
+                                    if (pending != null &&
+                                        reply.queryId == pending.queryId
+                                    ) {
+                                        classifiedSearchSearch = null
+                                        classifiedSearchReply =
+                                            ClassifiedSearchReply(
+                                                pending.queryId, reply.results,
+                                            )
                                     }
                                 },
                                 // Parcel-info replies (M6, step 120 —

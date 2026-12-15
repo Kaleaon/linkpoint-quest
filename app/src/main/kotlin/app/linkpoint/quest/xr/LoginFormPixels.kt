@@ -330,6 +330,16 @@ enum class LoginFormField {
      */
     PLACE_SEARCH_NAME,
     /**
+     * The classifieds-search draft (M6 step 358) — the
+     * VR keyboard's field when it types the text to
+     * search the classifieds directory for. Same
+     * discipline as PLACE_SEARCH_NAME: no form rect,
+     * opened from the teleport view, never from a form
+     * tap. A separate field so the search drafts never
+     * share state.
+     */
+    CLASSIFIED_SEARCH_NAME,
+    /**
      * The people-search draft (M6 step 135) — the VR
      * keyboard's field when it types the name to search
      * the people directory for. Same discipline as
@@ -813,6 +823,16 @@ enum class LoginFormField {
     EVENT_SEARCH_FILTER,
 
     /**
+     * The classifieds-search filter (M6, step 358) —
+     * the VR keyboard's field when it types the
+     * row-text query narrowing the classifieds-search
+     * results. Same discipline as EVENT_SEARCH_FILTER:
+     * no form rect, opened from the classifieds-search
+     * view, never from a form tap.
+     */
+    CLASSIFIED_SEARCH_FILTER,
+
+    /**
      * The group-search filter (M6, step 236 —
      * docs/M6-GROUP-SEARCH-FILTER.md) — the VR keyboard's
      * field when it types the row-text query
@@ -1286,6 +1306,7 @@ object LoginFormLayout {
         LoginFormField.GROUP_SEARCH_NAME -> "NAME"
         LoginFormField.EVENT_SEARCH_NAME -> "NAME"
         LoginFormField.PLACE_SEARCH_NAME -> "NAME"
+        LoginFormField.CLASSIFIED_SEARCH_NAME -> "NAME"
         LoginFormField.PEOPLE_SEARCH_NAME -> "NAME"
         LoginFormField.GROUP_INVITE_NAME -> "NAME"
         LoginFormField.AREA_SEARCH_NAME -> "NAME"
@@ -1327,6 +1348,7 @@ object LoginFormLayout {
         LoginFormField.RADAR_FILTER -> "FILTER"
         LoginFormField.PLACE_SEARCH_FILTER -> "FILTER"
         LoginFormField.EVENT_SEARCH_FILTER -> "FILTER"
+        LoginFormField.CLASSIFIED_SEARCH_FILTER -> "FILTER"
         LoginFormField.GROUP_SEARCH_FILTER -> "FILTER"
         LoginFormField.PEOPLE_SEARCH_FILTER -> "FILTER"
         LoginFormField.NOTECARD_FILTER -> "FILTER"
@@ -1378,6 +1400,7 @@ object LoginFormLayout {
                 it != LoginFormField.GROUP_SEARCH_NAME &&
                 it != LoginFormField.EVENT_SEARCH_NAME &&
                 it != LoginFormField.PLACE_SEARCH_NAME &&
+                it != LoginFormField.CLASSIFIED_SEARCH_NAME &&
                 it != LoginFormField.PEOPLE_SEARCH_NAME &&
                 it != LoginFormField.GROUP_INVITE_NAME &&
                 it != LoginFormField.AREA_SEARCH_NAME &&
@@ -1419,6 +1442,7 @@ object LoginFormLayout {
                 it != LoginFormField.RADAR_FILTER &&
                 it != LoginFormField.PLACE_SEARCH_FILTER &&
                 it != LoginFormField.EVENT_SEARCH_FILTER &&
+                it != LoginFormField.CLASSIFIED_SEARCH_FILTER &&
                 it != LoginFormField.GROUP_SEARCH_FILTER &&
                 it != LoginFormField.PEOPLE_SEARCH_FILTER &&
                 it != LoginFormField.NOTECARD_FILTER &&
@@ -1578,6 +1602,10 @@ object LoginFormLayout {
         // discipline as CHAT (the keyboard opens on it from
         // the teleport view, M6 step 119).
         LoginFormField.PLACE_SEARCH_NAME -> PanelRect(0f, 0f, 0f, 0f)
+        // CLASSIFIED SEARCH NAME has no form rect either
+        // — same discipline as CHAT (the keyboard opens
+        // on it from the teleport view, M6 step 358).
+        LoginFormField.CLASSIFIED_SEARCH_NAME -> PanelRect(0f, 0f, 0f, 0f)
         // PEOPLE SEARCH NAME has no form rect either — same
         // discipline as CHAT (the keyboard opens on it from
         // the friends list, M6 step 135).
@@ -1760,6 +1788,11 @@ object LoginFormLayout {
         // keyboard opens on it from the
         // event-search view, M6 step 235).
         LoginFormField.EVENT_SEARCH_FILTER -> PanelRect(0f, 0f, 0f, 0f)
+        // CLASSIFIED SEARCH FILTER has no form rect
+        // either — same discipline as CHAT (the keyboard
+        // opens on it from the classifieds-search view,
+        // M6 step 358).
+        LoginFormField.CLASSIFIED_SEARCH_FILTER -> PanelRect(0f, 0f, 0f, 0f)
         // GROUP SEARCH FILTER has no form rect
         // either — same discipline as CHAT (the
         // keyboard opens on it from the

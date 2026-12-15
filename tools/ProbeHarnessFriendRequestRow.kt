@@ -256,4 +256,5 @@ internal fun rowFitSectionChecks() {
     groupChatLeaveChecks()
     chatSessionInviteChecks()
     chatSessionInviteListChecks()
+    chatSessionStartReplyChecks()
 }

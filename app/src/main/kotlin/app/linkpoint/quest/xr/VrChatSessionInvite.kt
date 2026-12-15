@@ -44,8 +44,13 @@ import java.util.UUID
  * created only on that answer. The status
  * reads ACCEPT SENT, never JOINED: a 2xx from
  * the capability is the grid accepting the
- * request, and the session's own traffic is
- * what proves the conversation.
+ * request. Since step 378 the session stands
+ * PENDING until the ChatterBoxSessionStartReply
+ * answers (VrChatSessionStartReply.kt) — its
+ * success is what says JOINED, its failure
+ * names the refusal and unblocks the retry —
+ * and the session's own traffic proves the
+ * conversation either way.
  *
  * Everything here is UNVERIFIED-ON-DEVICE until
  * a real Quest runs it.

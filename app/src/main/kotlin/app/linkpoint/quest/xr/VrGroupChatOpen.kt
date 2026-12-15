@@ -35,15 +35,21 @@ import java.util.UUID
  * session id, our avatar name as fromName. The
  * base notes the session locally at once (its
  * `noteSession`); the simulator confirms with a
- * ChatterBoxSessionStartReply caps event, which
- * this shell does not dispatch — so the status
- * reads OPEN CHAT SENT - GRID DECIDES, never
- * JOINED, and the local session is the place
- * the wearer's first line (and the group's
- * replies, keyed by that same session id in
- * practice) lands. No new wire, no trunk
- * change, no SEAM entry: dialog 15 and the
- * instantMessage builder were already vendored.
+ * ChatterBoxSessionStartReply caps event —
+ * undispatched when this step landed, so the
+ * status read OPEN CHAT SENT - GRID DECIDES,
+ * never JOINED. Step 378 dispatches the reply
+ * (VrChatSessionStartReply.kt): the local
+ * session stands PENDING until it answers,
+ * JOINED is said only on its success, and a
+ * refusal drops an empty session or marks one
+ * with lines REFUSED so the retry is offered.
+ * The local session is the place the wearer's
+ * first line (and the group's replies, keyed
+ * by that same session id in practice) lands.
+ * No new wire, no trunk change, no SEAM entry:
+ * dialog 15 and the instantMessage builder
+ * were already vendored.
  *
  * Everything here is UNVERIFIED-ON-DEVICE until
  * a real Quest runs it.
@@ -91,18 +97,36 @@ data class GroupChatOpen(val groupId: UUID) {
  * an empty session keyed by the group id,
  * named [groupName] when the grid gave one,
  * standing as the latest session so the group
- * list leads with it. A session for the group
- * already standing (under any key) returns the
- * log unchanged — opening never duplicates or
- * re-keys a conversation — and the zero group
- * id opens nothing. The empty session carries
- * no lines, so the persisted log (lines only)
- * does not resurrect it after a restart: an
- * unspoken-to chat is this login's only.
+ * list leads with it, PENDING the grid's start
+ * reply (step 378). A joined or pending session
+ * for the group already standing (under any
+ * key) returns the log unchanged — opening
+ * never duplicates or re-keys a conversation.
+ * A REFUSED session for the group is the retry
+ * (step 378): it re-opens in place under the
+ * group id, lines, unread and standing name
+ * kept, PENDING again — the history survives
+ * the refusal and the second start. The zero
+ * group id opens nothing. The empty session
+ * carries no lines, so the persisted log (lines
+ * only) does not resurrect it after a restart:
+ * an unspoken-to chat is this login's only.
  */
 fun VrGroupLog.openedGroupChat(groupId: UUID, groupName: String): VrGroupLog {
     if (groupId == UUID(0, 0)) return this
-    if (sessionForGroup(groupId) != null) return this
-    val session = GroupSession.forGroup(groupId, groupId).named(groupName)
-    return copy(sessions = sessions + (groupId to session), latestSessionId = groupId)
+    val existing = sessionForGroup(groupId)
+    if (existing != null && existing.joinState != ChatSessionJoinState.REFUSED) return this
+    val session = if (existing != null) {
+        existing.copy(
+            sessionId = groupId,
+            groupName = groupName.ifBlank { existing.groupName },
+            joinState = ChatSessionJoinState.PENDING,
+        )
+    } else {
+        GroupSession.forGroup(groupId, groupId)
+            .copy(joinState = ChatSessionJoinState.PENDING)
+            .named(groupName)
+    }
+    val kept = if (existing != null) sessions - existing.sessionId else sessions
+    return copy(sessions = kept + (groupId to session), latestSessionId = groupId)
 }

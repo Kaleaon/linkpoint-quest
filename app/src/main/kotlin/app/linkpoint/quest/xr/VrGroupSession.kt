@@ -154,6 +154,23 @@ data class GroupSession(
     val lines: List<GroupLine> = emptyList(),
     /** Incoming lines since [markRead]; own lines never count. */
     val unread: Int = 0,
+    /**
+     * Whether the grid has confirmed this session
+     * (M6 step 378 — docs/M6-CHAT-SESSION-START-REPLY.md).
+     * The default is [ChatSessionJoinState.JOINED]:
+     * a session traffic created and a session
+     * restored from the persisted log (which stores
+     * lines only, so only spoken-in sessions return)
+     * are proven by their lines, and neither must
+     * read as unjoined. Only a locally opened or
+     * accepted session starts PENDING, and only a
+     * ChatterBoxSessionStartReply moves it — to
+     * JOINED on success, REFUSED on failure. The
+     * state is this login's only: it is not a
+     * persisted field, so a refused session's lines
+     * restore as history, joined like any other.
+     */
+    val joinState: ChatSessionJoinState = ChatSessionJoinState.JOINED,
 ) {
     /** The latest line, or null when the session is empty. */
     val lastLine: GroupLine? get() = lines.lastOrNull()
@@ -206,7 +223,15 @@ data class GroupSession(
         if (own && last != null && last.own && last.text == line.text) {
             return this
         }
+        // A line arriving in the session is the
+        // grid's own proof the conversation stands
+        // (M6 step 378): a pending or refused
+        // session that starts receiving is joined,
+        // whatever the start reply said or never
+        // said. Our own logged send proves nothing
+        // and never flips the state.
         return append(line, countUnread = true)
+            .copy(joinState = ChatSessionJoinState.JOINED)
     }
 
     /**

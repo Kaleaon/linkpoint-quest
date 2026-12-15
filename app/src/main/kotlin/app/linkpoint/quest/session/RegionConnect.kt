@@ -53,9 +53,11 @@ import app.linkpoint.quest.xr.GroupInviteSend
 import app.linkpoint.quest.xr.GroupNoticeEntry
 import app.linkpoint.quest.xr.GroupRoleRow
 import app.linkpoint.quest.xr.ChatSessionInviteEntry
+import app.linkpoint.quest.xr.ChatSessionStartReply
 import app.linkpoint.quest.xr.chatSessionAcceptBody
 import app.linkpoint.quest.xr.groupListingFromEvent
 import app.linkpoint.quest.xr.parseChatSessionInvitation
+import app.linkpoint.quest.xr.parseChatSessionStartReply
 import app.linkpoint.quest.xr.InventoryOfferEntry
 import app.linkpoint.quest.xr.InventoryGiveSend
 import app.linkpoint.quest.xr.LANDMARK_ASSET_TYPE
@@ -955,6 +957,19 @@ class RegionConnect(
      * posts to the UI thread itself.
      */
     private val onChatSessionInvite: ((ChatSessionInviteEntry) -> Unit)? = null,
+    /**
+     * Called with each chat-session start reply
+     * (M6 step 378 — docs/M6-CHAT-SESSION-START-REPLY.md):
+     * the caps ChatterBoxSessionStartReply event
+     * decoded the base's way
+     * ([parseChatSessionStartReply]). An
+     * unparseable body never reaches here. Null
+     * means nobody listens: the reply is dropped,
+     * the connect itself is unaffected. Invoked
+     * on the event queue's scope — the activity
+     * posts to the UI thread itself.
+     */
+    private val onChatSessionStartReply: ((ChatSessionStartReply) -> Unit)? = null,
     /**
      * Called with the wearer's worn clothing / body parts (M6
      * inventory, step 16 — docs/M6-INVENTORY.md): the decoded
@@ -2405,6 +2420,16 @@ class RegionConnect(
                 val invite = parseChatSessionInvitation(event.body) ?: return
                 onChatSessionInvite?.invoke(invite)
             }
+            "ChatterBoxSessionStartReply" -> {
+                // The grid's answer to a chat-session
+                // start (M6 step 378): decoded the
+                // base's way and handed to the
+                // listener, which confirms or refuses
+                // the local session. An unparseable
+                // body is dropped — never guessed.
+                val reply = parseChatSessionStartReply(event.body) ?: return
+                onChatSessionStartReply?.invoke(reply)
+            }
             "ParcelProperties" -> {
                 // The parcel the wearer stands in (M6 parcel
                 // music, step 185 — docs/M6-PARCEL-MUSIC.md):
@@ -3518,8 +3543,9 @@ class RegionConnect(
      * session only when this returns true, so a
      * failed send never reads as an open chat.
      * The simulator's ChatterBoxSessionStartReply
-     * caps event is not dispatched here, so
-     * nothing claims the grid confirmed.
+     * caps event is dispatched to
+     * [onChatSessionStartReply] (step 378), so
+     * JOINED is claimed only on its success.
      */
     fun openGroupChat(groupId: UUID, fromName: String): Boolean {
         val c = circuit ?: return false

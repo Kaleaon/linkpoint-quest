@@ -810,6 +810,8 @@ import app.linkpoint.quest.xr.chatSessionInvitePageUp
 import app.linkpoint.quest.xr.listedChatSessionInvites
 import app.linkpoint.quest.xr.renderChatSessionInvitePanelPixels
 import app.linkpoint.quest.xr.resolvedChatSessionInviteSelection
+import app.linkpoint.quest.xr.appliedChatSessionStartReply
+import app.linkpoint.quest.xr.hasOpenSessionForGroup
 import app.linkpoint.quest.xr.selectLine
 import app.linkpoint.quest.xr.VrGroupInviteLog
 import app.linkpoint.quest.xr.VrGroupProfiles
@@ -10669,7 +10671,7 @@ class QuestVrActivity : Activity() {
                     mode = MembershipPanelMode.DETAIL,
                     row = MembershipRow(
                         entry.id, entry.displayName(),
-                        groupLog.sessionForGroup(entry.id) != null,
+                        groupLog.hasOpenSessionForGroup(entry.id),
                         isActive = activeGroup.isActive(entry.id),
                         acceptNotices = entry.acceptNotices,
                     ),
@@ -10747,7 +10749,7 @@ class QuestVrActivity : Activity() {
                 val allRows = groupMembership.listedMemberships().map {
                     MembershipRow(
                         it.id, it.displayName(),
-                        groupLog.sessionForGroup(it.id) != null,
+                        groupLog.hasOpenSessionForGroup(it.id),
                         isActive = activeGroup.isActive(it.id),
                     )
                 }
@@ -17827,7 +17829,7 @@ class QuestVrActivity : Activity() {
                             // untouched: independent
                             // buttons.
                             val refusal = groupChatOpenRefusal(
-                                entry.id, groupLog.sessionForGroup(entry.id) != null,
+                                entry.id, groupLog.hasOpenSessionForGroup(entry.id),
                             )
                             if (refusal != null) {
                                 membershipStatus = refusal
@@ -17863,7 +17865,7 @@ class QuestVrActivity : Activity() {
                             // so a restart does not
                             // resurrect a left chat.
                             val refusal = groupChatLeaveRefusal(
-                                entry.id, groupLog.sessionForGroup(entry.id) != null,
+                                entry.id, groupLog.hasOpenSessionForGroup(entry.id),
                             )
                             if (refusal != null) {
                                 membershipStatus = refusal
@@ -17996,7 +17998,7 @@ class QuestVrActivity : Activity() {
                     val allRows = groupMembership.listedMemberships().map {
                         MembershipRow(
                             it.id, it.displayName(),
-                            groupLog.sessionForGroup(it.id) != null,
+                            groupLog.hasOpenSessionForGroup(it.id),
                             isActive = activeGroup.isActive(it.id),
                         )
                     }
@@ -18015,7 +18017,7 @@ class QuestVrActivity : Activity() {
                     val allRows = groupMembership.listedMemberships().map {
                         MembershipRow(
                             it.id, it.displayName(),
-                            groupLog.sessionForGroup(it.id) != null,
+                            groupLog.hasOpenSessionForGroup(it.id),
                             isActive = activeGroup.isActive(it.id),
                         )
                     }
@@ -21613,7 +21615,7 @@ class QuestVrActivity : Activity() {
                         val all = groupMembership.listedMemberships().map {
                             MembershipRow(
                                 it.id, it.displayName(),
-                                groupLog.sessionForGroup(it.id) != null,
+                                groupLog.hasOpenSessionForGroup(it.id),
                                 isActive = activeGroup.isActive(it.id),
                             )
                         }
@@ -33826,7 +33828,8 @@ class QuestVrActivity : Activity() {
      * it — the base's noteSession), so a failed
      * accept keeps the invitation pending and
      * says NOT SENT. The status reads ACCEPT
-     * SENT, never JOINED. The selection then
+     * SENT, never JOINED — JOINED is the start
+     * reply's word (step 378). The selection then
      * resolves to the latest remaining, so the
      * list works invitation by invitation.
      */
@@ -40074,6 +40077,39 @@ class QuestVrActivity : Activity() {
                                 // the event queue's scope.
                                 onChatSessionInvite = { invite ->
                                     chatInviteLog = chatInviteLog.appended(invite)
+                                    runOnUiThread { renderStatus() }
+                                },
+                                // The grid's answer to a
+                                // chat-session start (M6
+                                // step 378): the reply
+                                // confirms the pending
+                                // session JOINED or names
+                                // the refusal — an empty
+                                // refused session drops so
+                                // OPEN CHAT offers the
+                                // retry, one with lines
+                                // stands marked REFUSED.
+                                // The outcome lands on
+                                // both status lines the
+                                // open and the accept
+                                // wrote SENT to, and the
+                                // persisted log writes
+                                // through (a dropped or
+                                // renamed session must not
+                                // resurrect stale). Fires
+                                // on the event queue's
+                                // scope.
+                                onChatSessionStartReply = { reply ->
+                                    val standingName = groupLog.session(reply.sessionId)?.groupName
+                                        ?: reply.tempSessionId?.let { groupLog.session(it)?.groupName }
+                                        ?: ""
+                                    groupLog = groupLog.appliedChatSessionStartReply(reply)
+                                    val line = reply.statusLine(standingName)
+                                    groupStatus = line
+                                    groupStatusError = !reply.success
+                                    membershipStatus = line
+                                    membershipStatusError = !reply.success
+                                    viewerSession?.agentUuid?.let { saveGroupLogExternal(it) }
                                     runOnUiThread { renderStatus() }
                                 },
                                 // The coarse nearby list (M6 radar,

@@ -76,7 +76,61 @@ was already vendored.
   filter, so a standing text can never fire later
   by surprise.
 
-Opening a classified's detail is the named next
-step, not silently dropped data claimed as shown.
+Opening a classified's detail was the named next
+step, not silently dropped data claimed as shown —
+landed as step 359 below.
 
 Harness section 412, 14 checks, 4868 total.
+
+## Step 359 — the classified detail
+
+Step 359 landed Dec 15, 2026 (remote
+14fbe37bda706bb61d10d4cfa9377835772b1b42).
+
+UNVERIFIED-ON-DEVICE: no Quest hardware here;
+verified by the probe harness + Android compile
+only.
+
+The follow-up step 358 named. The wire was already
+vendored whole — `Messages.classifiedInfoRequest`
+(ClassifiedInfoRequest, Low 43), the
+`Incoming.ClassifiedInfoReply` decode (Low 44) and
+the `AvatarClassifiedDetail` model — with no caller
+and no RegionConnect dispatch, so no trunk change
+and no SEAM entry is owed.
+
+- Search rows are tappable now and draw bright (the
+  tappable idiom; step 358 drew them dim while no
+  detail existed). A row tap asks send-first via
+  `RegionConnect.requestClassifiedInfo` — false,
+  sending nothing, when not CONNECTED or with no
+  circuit, and then nothing opens: the search view
+  reads "NOT CONNECTED" and the wearer re-taps.
+- The detail is a sub-view of the search view on
+  the same quad panel and footer geometry: BACK
+  closes only the detail, returning to the results
+  with filter and page standing; closing the
+  search (BACK, chat panel, fresh login) clears
+  the detail with it. While the ask is out the
+  view reads "LOADING..."; unanswered past the
+  family's 15 s it reads "NO ANSWER" and the ask
+  clears — a late reply, or one for a different
+  classified than the one open, drops by its
+  classified id.
+- Only fields the reply carries are shown, as
+  sent: name ("UNNAMED" when blank), creator from
+  the display-name cache ("-" while unresolved,
+  renaming live when the name lands), category as
+  its raw code (no category-name table is claimed
+  here), listing price, creation and expiry as UTC
+  dates ("-" when none sent), region and parcel
+  names ("-" when blank), the global position
+  rounded as sent ("-" per non-finite coordinate),
+  parent estate, flags, and the description
+  wrapped whole. Lines page nine at a time, so a
+  long description pages rather than clipping. The
+  snapshot and parcel ids are decoded but not
+  rendered — an id is not a picture or a place,
+  and no teleport is claimed from this view.
+
+Harness section 413, 12 checks, 4880 total.

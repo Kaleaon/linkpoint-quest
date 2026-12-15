@@ -1,5 +1,7 @@
 # M6 step 354 — the estate covenant (Dec 14, 2026)
 
+Step 354 landed Dec 14, 2026 (remote dae7088a76957d56da31d5405b9e540f253cf6c3).
+
 Survey: the outbound-builder survey re-run found 45
 vendored `Messages` builders this shell never calls
 (object-build / parcel / classified families mostly

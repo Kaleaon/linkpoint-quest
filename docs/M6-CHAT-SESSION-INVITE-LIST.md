@@ -98,3 +98,17 @@ traffic — or silence — tells. Profile
 picks/classifieds lists (replies decoded,
 request builders only in base) remain a
 candidate chunk.
+
+## Landing
+
+Step 377 landed on GitHub main as
+`a191cf98ae8fac73e4773b5a5f1e7ab66b094127` (tree
+`0c64b1eb20f188088e1b44ec0f5b1fedc489fbb9`, verified
+against the local tree). Verify: earlier runs
+caught one harness bound and one activity
+syntax error (both fixed in-step) and one run
+was interrupted by a restart during the
+Android compile with all checks PASS; the
+final run exited 0, "M2 verify OK", all 14
+new checks PASS, 5102 total.
+UNVERIFIED-ON-DEVICE.

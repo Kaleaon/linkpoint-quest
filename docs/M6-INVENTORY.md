@@ -26,6 +26,9 @@ Step 350 landed Dec 14, 2026 (remote fceb5c4cfdc86f9709374cc512ee1c8f255ec72b).
 
 ## Step 365 — emptying the trash from the view
 
+Step 365 landed Dec 15, 2026 (remote
+44e358a3b5cde525f39cddfda927339ef88f6bd6).
+
 Survey: 34 vendored `Messages` builders never
 called by this shell by this run's count (32 by
 step 364's count, helpers included differently);

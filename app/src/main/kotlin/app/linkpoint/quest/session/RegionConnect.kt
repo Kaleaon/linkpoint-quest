@@ -989,6 +989,20 @@ class RegionConnect(
      */
     private val onPayPrice: ((Incoming.PayPriceReply) -> Unit)? = null,
     /**
+     * Called with the region's estate covenant (M6 estate
+     * covenant, step 354 — docs/M6-ESTATE-COVENANT.md):
+     * the decoded `Incoming.EstateCovenantReply`
+     * (EstateCovenantReply, Low 204), as the circuit
+     * delivers it. The simulator sends it in answer to
+     * the [requestEstateCovenant] this connect makes —
+     * the listener's model replaces its record whole.
+     * Null means nobody listens: the reply is dropped,
+     * the connect itself is unaffected. Invoked on the
+     * circuit's collection scope — the activity posts to
+     * the UI thread itself.
+     */
+    private val onEstateCovenant: ((Incoming.EstateCovenantReply) -> Unit)? = null,
+    /**
      * Called with a group's profile (M6 group-profile
      * lookup, step 52 — docs/M6-GROUP-PROFILE.md): the
      * decoded `Incoming.GroupProfileReply`
@@ -2736,6 +2750,17 @@ class RegionConnect(
                 // connection.
                 onPayPrice?.invoke(m)
             }
+            is Incoming.EstateCovenantReply -> {
+                // The region's estate covenant (M6 estate
+                // covenant, step 354 —
+                // docs/M6-ESTATE-COVENANT.md): the reply
+                // goes to the listener (the activity's
+                // covenant record); the connect itself
+                // never answers a covenant on its own, and
+                // a missing listener drops the reply
+                // without affecting the connection.
+                onEstateCovenant?.invoke(m)
+            }
             is Incoming.SoundTrigger,
             is Incoming.AttachedSound,
             is Incoming.AttachedSoundGainChange,
@@ -4435,6 +4460,28 @@ class RegionConnect(
         val c = circuit ?: return false
         if (state != RegionConnectState.CONNECTED) return false
         c.send(Messages.requestPayPrice(objectId))
+        return true
+    }
+
+    /**
+     * Ask the simulator for the region's estate covenant
+     * (M6 estate covenant, step 354 —
+     * docs/M6-ESTATE-COVENANT.md): a reliable
+     * EstateCovenantRequest (Low 203) carrying our agent
+     * + session ids, the vendored trunk builder the flat
+     * viewer's `requestEstateCovenant` sends. The reply
+     * arrives as `Incoming.EstateCovenantReply` on the
+     * [onEstateCovenant] listener — the caller owns the
+     * record (the activity marks it loading before this
+     * returns, and failed when it returns false, so a
+     * failed send never reads as a covenant still
+     * coming). Returns false — and sends nothing — when
+     * not CONNECTED or with no circuit.
+     */
+    fun requestEstateCovenant(): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(Messages.estateCovenantRequest(agentId(), sessionId()))
         return true
     }
 

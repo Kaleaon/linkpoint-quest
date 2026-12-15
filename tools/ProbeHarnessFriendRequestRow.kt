@@ -232,4 +232,5 @@ internal fun rowFitSectionChecks() {
     sitHandshakeChecks()
     alwaysRunChecks()
     sitCameraChecks()
+    estateCovenantChecks()
 }

@@ -25198,7 +25198,11 @@ fun main(args: Array<String>) {
             entry.label == "Ahern - 128, 200, 30"
     }
     check("teleport view hitAt maps HISTORY on its rect and nothing in the gaps around it") {
-        TeleportPanelLayout.itemAt(0.5f, 0.7071f) == TeleportPanelItem.HISTORY &&
+        // Step 354 halves the band: HISTORY left,
+        // COVENANT right, the centre gap hits nothing.
+        TeleportPanelLayout.itemAt(0.2656f, 0.7071f) == TeleportPanelItem.HISTORY &&
+            TeleportPanelLayout.itemAt(0.7344f, 0.7071f) == TeleportPanelItem.COVENANT &&
+            TeleportPanelLayout.itemAt(0.5f, 0.7071f) == null &&
             TeleportPanelLayout.itemAt(0.2656f, 0.5664f) == TeleportPanelItem.LURES &&
             TeleportPanelLayout.itemAt(0.7344f, 0.5664f) == TeleportPanelItem.REQUESTS &&
             TeleportPanelLayout.itemAt(0.5f, 0.5664f) == null &&
@@ -25206,7 +25210,7 @@ fun main(args: Array<String>) {
             TeleportPanelLayout.itemAt(0.5f, 0.7578f) == null &&
             TeleportPanelLayout.itemAt(0.5f, 0.8086f) == TeleportPanelItem.BACK &&
             TeleportPanelLayout.rect(TeleportPanelItem.HISTORY) ==
-            PanelRect(0.0469f, 0.6641f, 0.9062f, 0.0859f) &&
+            PanelRect(0.0469f, 0.6641f, 0.4375f, 0.0859f) &&
             TeleportPanelState().historyCount == 0
     }
     check("history picker hitAt maps rows, PREV, NEXT and BACK, and nothing else") {

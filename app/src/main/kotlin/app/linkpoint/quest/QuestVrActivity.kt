@@ -1345,6 +1345,11 @@ import app.linkpoint.quest.xr.SIT_REFUSED_STATUS
 import app.linkpoint.quest.xr.SitPose
 import app.linkpoint.quest.xr.SitResponseOutcome
 import app.linkpoint.quest.xr.VrAlwaysRun
+import app.linkpoint.quest.xr.EstateCovenantPanelHit
+import app.linkpoint.quest.xr.EstateCovenantPanelLayout
+import app.linkpoint.quest.xr.EstateCovenantPanelState
+import app.linkpoint.quest.xr.VrEstateCovenant
+import app.linkpoint.quest.xr.renderEstateCovenantPanelPixels
 import app.linkpoint.quest.xr.VrSitState
 import app.linkpoint.quest.xr.renderSitPanelPixels
 import app.linkpoint.quest.xr.animationEntryOf
@@ -3662,6 +3667,33 @@ class QuestVrActivity : Activity() {
     private var transactionsStatusError: Boolean = false
 
     /**
+     * The estate covenant view is up (M6 step 354 —
+     * docs/M6-ESTATE-COVENANT.md): a sub-view of the
+     * teleport view — BACK returns there, and the panel
+     * closing closes it. Volatile, the ledger flag's
+     * discipline: the frame loop reads it (the pixels
+     * provider) while the loop thread writes it.
+     */
+    @Volatile
+    var covenantOpen: Boolean = false
+        private set
+
+    /**
+     * This login's covenant record (M6 step 354) —
+     * volatile: the region scope writes it (the covenant
+     * listener) while the loop thread reads it (the
+     * pixels provider) and writes it too (opening marks
+     * it loading) — one swap, no torn reads, the inspect
+     * cache's discipline.
+     */
+    @Volatile
+    private var estateCovenant: VrEstateCovenant = VrEstateCovenant.EMPTY
+
+    /** The covenant view's status line (M6 step 354) — loop-thread only. */
+    private var covenantStatus: String = ""
+    private var covenantStatusError: Boolean = false
+
+    /**
      * The transactions filter query standing
      * (step 231) — own query + draft + cursor on
      * TRANSACTIONS_FILTER, narrows the current
@@ -3798,6 +3830,10 @@ class QuestVrActivity : Activity() {
      */
     private var lastTransactionsPixels: ByteArray? = null
     private var lastTransactionsState: TransactionsPanelState? = null
+
+    /** The last covenant pixels + state (M6 step 354) — loop-thread only, the ledger cache's shape. */
+    private var lastCovenantPixels: ByteArray? = null
+    private var lastCovenantState: EstateCovenantPanelState? = null
 
     /**
      * The last area-search pixels rendered for the panel +
@@ -11564,6 +11600,29 @@ class QuestVrActivity : Activity() {
             lastEventSearchState = state
             return pixels
         }
+        if (covenantOpen) {
+            // The estate covenant (M6 step 354): the
+            // record read fresh each frame, the owner name
+            // resolving live from the display-name cache,
+            // so the OWNER row renames itself the frame
+            // the name lands — the inspector's discipline.
+            val names = regionConnect?.displayNames?.names ?: emptyMap()
+            val state = EstateCovenantPanelState(
+                covenant = estateCovenant,
+                ownerName = estateCovenant.info?.estateOwnerId?.let { names[it] } ?: "",
+                hover = hover,
+                status = covenantStatus,
+                statusError = covenantStatusError,
+            )
+            val cached = lastCovenantPixels
+            if (cached != null && lastCovenantState == state) return cached
+            val pixels = renderEstateCovenantPanelPixels(
+                state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+            )
+            lastCovenantPixels = pixels
+            lastCovenantState = state
+            return pixels
+        }
         if (teleportOpen) {
             // The teleport view (M6 step 19): the region +
             // coordinates the wearer types, with the status of
@@ -18487,6 +18546,23 @@ class QuestVrActivity : Activity() {
         // on an empty row (past the last arrival on the page)
         // does nothing — the row index resolves against the
         // visible entries, never past them.
+        if (covenantOpen && keyboardField == null) {
+            // The estate covenant view (M6 step 354):
+            // REFRESH re-asks (inert while an ask is out),
+            // BACK returns to the teleport view.
+            when (EstateCovenantPanelLayout.itemAt(click.u, click.v)) {
+                null -> return
+                EstateCovenantPanelHit.Refresh -> {
+                    if (!estateCovenant.loading) refreshEstateCovenant()
+                }
+                EstateCovenantPanelHit.Back -> {
+                    covenantOpen = false
+                    covenantStatus = ""
+                    covenantStatusError = false
+                }
+            }
+            return
+        }
         if (historyOpen && keyboardField == null) {
             val hit = TeleportHistoryPanelLayout.hitAt(click.u, click.v) ?: return
             when (hit) {
@@ -18933,6 +19009,19 @@ class QuestVrActivity : Activity() {
                     historyFilterQuery = ""
                     historyFilterDraft = ""
                     historyFilterCursor = 0
+                }
+                TeleportPanelItem.COVENANT -> {
+                    // The estate covenant view (M6, step
+                    // 354) — the panel switches from the
+                    // teleport view to the covenant record;
+                    // BACK returns here. Opening asks at
+                    // once (the flat viewer's estate-tools
+                    // rule), so the record is this region's,
+                    // never a stale visit's.
+                    covenantOpen = true
+                    covenantStatus = ""
+                    covenantStatusError = false
+                    refreshEstateCovenant()
                 }
                 TeleportPanelItem.PLACES -> {
                     // PLACES (M6, step 119): opens the places
@@ -25792,6 +25881,29 @@ class QuestVrActivity : Activity() {
      * the caller does — the REFRESH dispatch ignores a tap
      * while loading, and the reopen path re-asks by design.
      */
+    /**
+     * Asks the grid for this region's estate covenant
+     * (M6 step 354 — docs/M6-ESTATE-COVENANT.md) — loop
+     * thread, on opening the covenant view and on its
+     * REFRESH. The record marks loading first (kept on
+     * show while it is this region's, dropped after a
+     * teleport — the model's rule); a send with nowhere
+     * to go marks it failed and says NOT CONNECTED, so a
+     * dead ask never reads as a covenant still coming.
+     */
+    private fun refreshEstateCovenant() {
+        val hadRecord = estateCovenant.info != null &&
+            estateCovenant.regionName == (regionConnect?.region?.name ?: "")
+        estateCovenant = estateCovenant.markLoading(regionConnect?.region?.name ?: "")
+        covenantStatus = if (hadRecord) RECORD_STATUS_REFRESHING else RECORD_STATUS_LOADING
+        covenantStatusError = false
+        if (regionConnect?.requestEstateCovenant() != true) {
+            estateCovenant = estateCovenant.markFailed()
+            covenantStatus = "NOT CONNECTED"
+            covenantStatusError = true
+        }
+    }
+
     private fun refreshObjectInspect() {
         val objectId = inspectObjectId ?: return
         // Step 84 — the refresh: a cached entry re-asks on
@@ -32542,6 +32654,12 @@ class QuestVrActivity : Activity() {
         transactionsOpen = false
         transactionsPage = 0
         transactionsTab = TransactionTab.ALL
+        // The covenant view too (M6 step 354) — a
+        // sub-view of the teleport view, it closes with
+        // the panel; the record stands for the login.
+        covenantOpen = false
+        covenantStatus = ""
+        covenantStatusError = false
         // The transactions filter too (step 231).
         clearTransactionsFilter()
         transactionsStatus = ""
@@ -36063,6 +36181,14 @@ class QuestVrActivity : Activity() {
                         objectInspect = VrObjectInspect.EMPTY
                         inspectStatus = ""
                         inspectStatusError = false
+                        // The covenant record goes with the
+                        // login too (M6 step 354): a new
+                        // account never reads the old one's
+                        // estate.
+                        covenantOpen = false
+                        estateCovenant = VrEstateCovenant.EMPTY
+                        covenantStatus = ""
+                        covenantStatusError = false
                         // The contents view goes with it too (M6
                         // step 189): it closes with the thread
                         // list — and the cache clears, so a new
@@ -37779,6 +37905,32 @@ class QuestVrActivity : Activity() {
                                 onPayPrice = { reply ->
                                     objectInspect = objectInspect.withPayPrice(objectPayPriceOf(reply))
                                     runOnUiThread { renderStatus() }
+                                },
+                                // The estate covenant (M6 step
+                                // 354): the record replaces
+                                // whole, an owner with no name
+                                // yet asks for one now (the
+                                // inspector's rule), and the
+                                // loading narration clears on
+                                // the open view's status line.
+                                onEstateCovenant = { reply ->
+                                    estateCovenant = estateCovenant.withInfo(reply.info)
+                                    val owner = reply.info.estateOwnerId
+                                    if (owner != UUID(0, 0) &&
+                                        regionConnect?.displayNames?.names?.get(owner) == null
+                                    ) {
+                                        regionScope.launch { regionConnect?.resolveDisplayNames(setOf(owner)) }
+                                    }
+                                    runOnUiThread {
+                                        val (statusText, statusError) = recordStatusAfterLanding(
+                                            covenantStatus,
+                                            covenantStatusError,
+                                            covenantOpen,
+                                        )
+                                        covenantStatus = statusText
+                                        covenantStatusError = statusError
+                                        renderStatus()
+                                    }
                                 },
                                 // A group's profile (M6 group-profile
                                 // lookup, step 52 —

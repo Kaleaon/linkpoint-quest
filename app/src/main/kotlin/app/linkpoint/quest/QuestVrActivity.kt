@@ -550,6 +550,14 @@ import app.linkpoint.quest.xr.ObjectDuplicateArm
 import app.linkpoint.quest.xr.ObjectDuplicateTap
 import app.linkpoint.quest.xr.duplicateRefusal
 import app.linkpoint.quest.xr.duplicateVisible
+import app.linkpoint.quest.xr.OBJECT_NAME_MAX_LENGTH
+import app.linkpoint.quest.xr.RENAME_SENT_LINE
+import app.linkpoint.quest.xr.RENAME_TYPE_LINE
+import app.linkpoint.quest.xr.objectRenameApplied
+import app.linkpoint.quest.xr.renameApplyLine
+import app.linkpoint.quest.xr.renameRefusal
+import app.linkpoint.quest.xr.renameVisible
+import app.linkpoint.quest.xr.validateObjectRename
 import app.linkpoint.quest.xr.ObjectTakeArm
 import app.linkpoint.quest.xr.ObjectTakeCopyArm
 import app.linkpoint.quest.xr.ObjectTakeCopyTap
@@ -2503,6 +2511,26 @@ class QuestVrActivity : Activity() {
      * outlive the ownership it was armed on.
      */
     private var duplicateArm: ObjectDuplicateArm = ObjectDuplicateArm.EMPTY
+
+    /**
+     * The rename draft on the inspector (M6
+     * object rename, step 367 —
+     * docs/M6-OBJECT-RENAME.md): which object id
+     * the draft stands on, the draft itself, and
+     * its cursor. Loop-thread only, like the
+     * notes draft: the first RENAME tap arms it
+     * and opens the keyboard prefilled with the
+     * standing name, DONE returns with the draft
+     * standing, the second tap sends. BACK,
+     * REFRESH, closing the inspector, opening
+     * another object, panel close or a fresh
+     * login clear it — a refresh re-asks the
+     * properties, so a standing draft must not
+     * outlive the name it was typed over.
+     */
+    private var renameArmedFor: UUID? = null
+    private var objectNameDraft: String = ""
+    private var objectNameCursor: Int = 0
 
     /**
      * The one return in flight (M6 object return, step 170
@@ -8625,6 +8653,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.PARCEL_ACCESS_ADD_NAME -> parcelAccessAddDraft
                     LoginFormField.PROFILE_ABOUT -> ownAboutDraft
                     LoginFormField.PROFILE_NOTES -> notesDraft
+                    LoginFormField.OBJECT_NAME -> objectNameDraft
                     LoginFormField.PROFILE_URL -> ownUrlDraft
                     LoginFormField.FIRST_LIFE_ABOUT -> ownFirstLifeDraft
                     LoginFormField.NOTICE_SUBJECT -> noticeSubjectDraft
@@ -8726,6 +8755,7 @@ class QuestVrActivity : Activity() {
                     LoginFormField.PARCEL_ACCESS_ADD_NAME -> parcelAccessAddCursor
                     LoginFormField.PROFILE_ABOUT -> ownAboutCursor
                     LoginFormField.PROFILE_NOTES -> notesCursor
+                    LoginFormField.OBJECT_NAME -> objectNameCursor
                     LoginFormField.PROFILE_URL -> ownUrlCursor
                     LoginFormField.FIRST_LIFE_ABOUT -> ownFirstLifeCursor
                     LoginFormField.NOTICE_SUBJECT -> noticeSubjectCursor
@@ -9039,6 +9069,16 @@ class QuestVrActivity : Activity() {
                     // (DUPLICATE lit then).
                     duplicateVisible = duplicateVisible(entry, viewerSession?.agentUuid),
                     duplicatePending = duplicateArm.pendingId == id,
+                    // M6 step 367 — whether the wearer
+                    // owns this object (the RENAME
+                    // button shows then, in the title
+                    // row between CONTENTS and the
+                    // title — the take's rule,
+                    // shared), and whether a rename
+                    // draft stands on it (RENAME lit
+                    // then).
+                    renameVisible = renameVisible(entry, viewerSession?.agentUuid),
+                    renamePending = renameArmedFor == id,
                     // M6 step 150 — whether this session
                     // derendered this object (the HIDE button
                     // reads SHOW then).
@@ -12764,164 +12804,11 @@ class QuestVrActivity : Activity() {
             return
         }
         if (inspectOpen && keyboardField == null) {
-            val inspectEntry = inspectObjectId?.let { objectInspect.entryFor(it) }
-            val inspectPayPrice = inspectObjectId?.let { objectInspect.payPriceFor(it) }
-            when (ObjectInspectPanelLayout.hitAt(click.u, click.v, buyVisible(inspectEntry), payObjectVisible(inspectPayPrice), hideVisible = inspectEntry != null, takeVisible = takeVisible(inspectEntry, viewerSession?.agentUuid), takeCopyVisible = takeCopyVisible(inspectEntry, viewerSession?.agentUuid), deleteVisible = deleteVisible(inspectEntry, viewerSession?.agentUuid), returnVisible = returnVisible(inspectEntry, viewerSession?.agentUuid), contentsVisible = inspectEntry != null, descriptionFilterVisible = inspectEntry != null, duplicateVisible = duplicateVisible(inspectEntry, viewerSession?.agentUuid))) {
-                null -> return
-                ObjectInspectPanelHit.Back -> closeInspectPanel()
-                ObjectInspectPanelHit.Filter -> {
-                    // FILTER (step 250): keyboard for a
-                    // description query, or clear the
-                    // standing one (page back to the
-                    // top).
-                    when (objectDescriptionFilterTap(objectDescriptionFilterQuery)) {
-                        ObjectDescriptionFilterTap.OpenKeyboard -> {
-                            objectDescriptionFilterDraft = ""
-                            objectDescriptionFilterCursor = 0
-                            this.keyboardField = LoginFormField.OBJECT_DESCRIPTION_FILTER
-                            keyboard.reset()
-                            inspectStatus = "TYPE TEXT"
-                            inspectStatusError = false
-                        }
-                        ObjectDescriptionFilterTap.Clear -> {
-                            clearObjectDescriptionFilter()
-                            inspectStatus = ""
-                            inspectStatusError = false
-                        }
-                    }
-                }
-                ObjectInspectPanelHit.Prev -> {
-                    if (objectDescriptionPage > 0) objectDescriptionPage--
-                }
-                ObjectInspectPanelHit.Next -> {
-                    // NEXT walks the FILTERED
-                    // description pages (step 250); no
-                    // entry is one page, so NEXT is a
-                    // no-op.
-                    val pages = inspectEntry?.let { entry ->
-                        objectDescriptionPageCount(
-                            objectDescriptionFilter(
-                                objectInspectDescriptionLines(
-                                    entry.description,
-                                    objectDescriptionMaxChars(
-                                        (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelWidth,
-                                        (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelHeight,
-                                    ),
-                                ),
-                                objectDescriptionFilterQuery,
-                            ),
-                        )
-                    } ?: 1
-                    if (objectDescriptionPage < pages - 1) objectDescriptionPage++
-                }
-                ObjectInspectPanelHit.Contents -> {
-                    // M6 step 189 — the contents view: the
-                    // scripts and notecards (and everything
-                    // else) inside this object. A record must
-                    // stand — without one there is no object
-                    // whose contents to ask for — so the tap is
-                    // inert while loading.
-                    val id = inspectObjectId
-                    if (id != null && inspectEntry != null) openTaskContents(id)
-                }
-                ObjectInspectPanelHit.Hide -> {
-                    // M6 step 150 — the derender toggle, local
-                    // only: no wire rides the tap, the world
-                    // sync stops drawing the id on its next
-                    // sync (within 500 ms). A record must stand
-                    // — without one there is no object to hide
-                    // — so the tap is inert while loading.
-                    val id = inspectObjectId
-                    val entry = id?.let { objectInspect.entryFor(it) }
-                    if (id != null && entry != null) {
-                        if (derendered.isDerendered(id)) {
-                            derendered = derendered.underender(id)
-                            inspectStatus = underenderStatusLine(entry.name)
-                        } else {
-                            derendered = derendered.derender(id)
-                            inspectStatus = derenderStatusLine(entry.name)
-                        }
-                        inspectStatusError = false
-                    }
-                }
-                ObjectInspectPanelHit.Refresh -> {
-                    val id = inspectObjectId
-                    if (id != null && !objectInspect.isLoading(id)) {
-                        // M6 step 95 — a refresh re-asks the
-                        // listing, so an armed confirm must not
-                        // outlive the listing it was armed on:
-                        // the buy arm disarms with the tap.
-                        buyArm = buyArm.disarm()
-                        // M6 step 167 — a refresh re-asks the
-                        // properties, so an armed confirm must
-                        // not outlive the ownership it was
-                        // armed on: the take arm disarms with
-                        // the tap.
-                        takeArm = takeArm.disarm()
-                        // M6 step 168 — a refresh re-asks the
-                        // properties, so an armed confirm must
-                        // not outlive the mask it was armed on:
-                        // the take-copy arm disarms with the
-                        // tap.
-                        takeCopyArm = takeCopyArm.disarm()
-                        // M6 step 169 — a refresh re-asks the
-                        // properties, so an armed confirm must
-                        // not outlive the ownership it was
-                        // armed on: the delete arm disarms with
-                        // the tap.
-                        deleteArm = deleteArm.disarm()
-                        // M6 step 170 — a refresh re-asks the
-                        // properties, so an armed confirm must
-                        // not outlive the ownership it was
-                        // armed on: the return arm disarms with
-                        // the tap.
-                        returnArm = returnArm.disarm()
-                        // M6 step 366 — the duplicate arm
-                        // disarms with the tap for the same
-                        // reason.
-                        duplicateArm = duplicateArm.disarm()
-                        refreshObjectInspect()
-                    }
-                }
-                ObjectInspectPanelHit.Buy -> {
-                    val id = inspectObjectId
-                    val entry = id?.let { objectInspect.entryFor(it) }
-                    if (id != null && entry != null && buyVisible(entry)) buyFromInspect(id, entry)
-                }
-                ObjectInspectPanelHit.Take -> {
-                    val id = inspectObjectId
-                    val entry = id?.let { objectInspect.entryFor(it) }
-                    if (id != null && entry != null && takeVisible(entry, viewerSession?.agentUuid)) takeFromInspect(id, entry)
-                }
-                ObjectInspectPanelHit.TakeCopy -> {
-                    val id = inspectObjectId
-                    val entry = id?.let { objectInspect.entryFor(it) }
-                    if (id != null && entry != null && takeCopyVisible(entry, viewerSession?.agentUuid)) takeCopyFromInspect(id, entry)
-                }
-                ObjectInspectPanelHit.Delete -> {
-                    val id = inspectObjectId
-                    val entry = id?.let { objectInspect.entryFor(it) }
-                    if (id != null && entry != null && deleteVisible(entry, viewerSession?.agentUuid)) deleteFromInspect(id, entry)
-                }
-                ObjectInspectPanelHit.Return -> {
-                    val id = inspectObjectId
-                    val entry = id?.let { objectInspect.entryFor(it) }
-                    if (id != null && entry != null && returnVisible(entry, viewerSession?.agentUuid)) returnFromInspect(id, entry)
-                }
-                ObjectInspectPanelHit.Duplicate -> {
-                    val id = inspectObjectId
-                    val entry = id?.let { objectInspect.entryFor(it) }
-                    if (id != null && entry != null) duplicateFromInspect(id, entry)
-                }
-                ObjectInspectPanelHit.Pay -> {
-                    val id = inspectObjectId
-                    val entry = id?.let { objectInspect.entryFor(it) }
-                    val payPrice = id?.let { objectInspect.payPriceFor(it) }
-                    if (id != null && entry != null && payPrice != null && payObjectVisible(payPrice)) {
-                        openPayObjectView(entry, payPrice)
-                    }
-                }
-            }
+            // Step 367 — the inspector's click dispatch
+            // lives in handleInspectClick: onPanelClick
+            // hit the JVM method-size limit with the
+            // RENAME branch inline.
+            handleInspectClick(click)
             return
         }
         // The offer view (M6 step 9): the offer list, or one
@@ -22543,6 +22430,29 @@ class QuestVrActivity : Activity() {
                         }
                         profileStatusError = current == null || refusal != null
                     }
+                    if (keyboardField == LoginFormField.OBJECT_NAME) {
+                        // DONE on the object-name keyboard
+                        // returns to the inspector with the
+                        // draft standing (step 367): the
+                        // status names the rename to apply,
+                        // so the wearer sees the new name
+                        // before tapping RENAME — or the
+                        // refusal. The record comes from
+                        // the live cache, so an object that
+                        // left it under the keyboard reads
+                        // as gone, never as renamed.
+                        val entry = inspectObjectId?.let { objectInspect.entryFor(it) }
+                        val refusal = entry?.let {
+                            renameRefusal(it, viewerSession?.agentUuid)
+                                ?: validateObjectRename(it.name, objectNameDraft)
+                        }
+                        inspectStatus = when {
+                            entry == null -> "OBJECT NO LONGER HERE"
+                            refusal != null -> refusal
+                            else -> renameApplyLine(objectNameDraft)
+                        }
+                        inspectStatusError = entry == null || refusal != null
+                    }
                     if (keyboardField == LoginFormField.PROFILE_URL) {
                         // DONE on the own-URL keyboard returns to
                         // the profile view with the draft standing
@@ -23764,6 +23674,21 @@ class QuestVrActivity : Activity() {
                         notesCursor = result.cursor.coerceAtMost(notesDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.OBJECT_NAME) {
+                        // The object-name draft is the same,
+                        // on the OBJECT_NAME field (step
+                        // 367): the edit applies here, on
+                        // the loop thread, trimmed to the
+                        // builder's 63-char cap as it is
+                        // typed, so the name the wearer
+                        // sees is the name the grid gets.
+                        // DONE returns to the inspector, not
+                        // the form.
+                        val result = applyKeyboardEdit(objectNameDraft, objectNameCursor, edit) ?: return
+                        objectNameDraft = result.text.take(OBJECT_NAME_MAX_LENGTH)
+                        objectNameCursor = result.cursor.coerceAtMost(objectNameDraft.length)
+                        return
+                    }
                     if (keyboardField == LoginFormField.PROFILE_URL) {
                         // The own-URL draft is the same, on the
                         // PROFILE_URL field (M6 step 87): the edit
@@ -24349,6 +24274,11 @@ class QuestVrActivity : Activity() {
                 // 349): keyboard opens from the profile
                 // view's NOTES tab, never a form tap.
                 LoginFormField.PROFILE_NOTES -> {}
+                // OBJECT NAME unreachable here too (step
+                // 367): keyboard opens from the
+                // inspector's RENAME button, never a
+                // form tap.
+                LoginFormField.OBJECT_NAME -> {}
                 // NOTICE SUBJECT is unreachable here too — the
                 // same zero-rect discipline as CHAT (M6 step 61):
                 // the keyboard opens on it from the notice
@@ -26368,6 +26298,9 @@ class QuestVrActivity : Activity() {
         // a pending confirm into another object's
         // inspector either.
         duplicateArm = duplicateArm.disarm()
+        // M6 step 367 — the rename draft never carries
+        // into another object's inspector either.
+        clearObjectRename()
         // M6 step 109 — a new object is a new pay view: the
         // pay view never carries a selection or a draft into
         // another object's inspector.
@@ -27974,6 +27907,8 @@ class QuestVrActivity : Activity() {
         returnArm = returnArm.disarm()
         // M6 step 366 — the duplicate arm goes with the view.
         duplicateArm = duplicateArm.disarm()
+        // M6 step 367 — the rename draft goes with the view.
+        clearObjectRename()
         // M6 step 109 — the pay view goes with the view: it
         // is the inspector's sub-view, so closing the
         // inspector closes it and clears its selection and
@@ -28358,6 +28293,276 @@ class QuestVrActivity : Activity() {
                 inspectStatusError = false
             }
         }
+    }
+
+    /**
+     * The inspector view's click dispatch (M6 step
+     * 81, extracted step 367 when onPanelClick hit
+     * the JVM method-size limit) — loop thread.
+     * Behaviour is the inline block's, unchanged:
+     * one hit, one verb, the arms' disciplines as
+     * each branch states.
+     */
+    private fun handleInspectClick(click: PanelClick) {
+        val inspectEntry = inspectObjectId?.let { objectInspect.entryFor(it) }
+        val inspectPayPrice = inspectObjectId?.let { objectInspect.payPriceFor(it) }
+        when (ObjectInspectPanelLayout.hitAt(click.u, click.v, buyVisible(inspectEntry), payObjectVisible(inspectPayPrice), hideVisible = inspectEntry != null, takeVisible = takeVisible(inspectEntry, viewerSession?.agentUuid), takeCopyVisible = takeCopyVisible(inspectEntry, viewerSession?.agentUuid), deleteVisible = deleteVisible(inspectEntry, viewerSession?.agentUuid), returnVisible = returnVisible(inspectEntry, viewerSession?.agentUuid), contentsVisible = inspectEntry != null, descriptionFilterVisible = inspectEntry != null, duplicateVisible = duplicateVisible(inspectEntry, viewerSession?.agentUuid), renameVisible = renameVisible(inspectEntry, viewerSession?.agentUuid))) {
+            null -> return
+            ObjectInspectPanelHit.Back -> closeInspectPanel()
+            ObjectInspectPanelHit.Filter -> {
+                // FILTER (step 250): keyboard for a
+                // description query, or clear the
+                // standing one (page back to the
+                // top).
+                when (objectDescriptionFilterTap(objectDescriptionFilterQuery)) {
+                    ObjectDescriptionFilterTap.OpenKeyboard -> {
+                        objectDescriptionFilterDraft = ""
+                        objectDescriptionFilterCursor = 0
+                        this.keyboardField = LoginFormField.OBJECT_DESCRIPTION_FILTER
+                        keyboard.reset()
+                        inspectStatus = "TYPE TEXT"
+                        inspectStatusError = false
+                    }
+                    ObjectDescriptionFilterTap.Clear -> {
+                        clearObjectDescriptionFilter()
+                        inspectStatus = ""
+                        inspectStatusError = false
+                    }
+                }
+            }
+            ObjectInspectPanelHit.Prev -> {
+                if (objectDescriptionPage > 0) objectDescriptionPage--
+            }
+            ObjectInspectPanelHit.Next -> {
+                // NEXT walks the FILTERED
+                // description pages (step 250); no
+                // entry is one page, so NEXT is a
+                // no-op.
+                val pages = inspectEntry?.let { entry ->
+                    objectDescriptionPageCount(
+                        objectDescriptionFilter(
+                            objectInspectDescriptionLines(
+                                entry.description,
+                                objectDescriptionMaxChars(
+                                    (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelWidth,
+                                    (panelController?.geometry ?: VrPanelGeometry.DEFAULT).pixelHeight,
+                                ),
+                            ),
+                            objectDescriptionFilterQuery,
+                        ),
+                    )
+                } ?: 1
+                if (objectDescriptionPage < pages - 1) objectDescriptionPage++
+            }
+            ObjectInspectPanelHit.Contents -> {
+                // M6 step 189 — the contents view: the
+                // scripts and notecards (and everything
+                // else) inside this object. A record must
+                // stand — without one there is no object
+                // whose contents to ask for — so the tap is
+                // inert while loading.
+                val id = inspectObjectId
+                if (id != null && inspectEntry != null) openTaskContents(id)
+            }
+            ObjectInspectPanelHit.Hide -> {
+                // M6 step 150 — the derender toggle, local
+                // only: no wire rides the tap, the world
+                // sync stops drawing the id on its next
+                // sync (within 500 ms). A record must stand
+                // — without one there is no object to hide
+                // — so the tap is inert while loading.
+                val id = inspectObjectId
+                val entry = id?.let { objectInspect.entryFor(it) }
+                if (id != null && entry != null) {
+                    if (derendered.isDerendered(id)) {
+                        derendered = derendered.underender(id)
+                        inspectStatus = underenderStatusLine(entry.name)
+                    } else {
+                        derendered = derendered.derender(id)
+                        inspectStatus = derenderStatusLine(entry.name)
+                    }
+                    inspectStatusError = false
+                }
+            }
+            ObjectInspectPanelHit.Refresh -> {
+                val id = inspectObjectId
+                if (id != null && !objectInspect.isLoading(id)) {
+                    // M6 step 95 — a refresh re-asks the
+                    // listing, so an armed confirm must not
+                    // outlive the listing it was armed on:
+                    // the buy arm disarms with the tap.
+                    buyArm = buyArm.disarm()
+                    // M6 step 167 — a refresh re-asks the
+                    // properties, so an armed confirm must
+                    // not outlive the ownership it was
+                    // armed on: the take arm disarms with
+                    // the tap.
+                    takeArm = takeArm.disarm()
+                    // M6 step 168 — a refresh re-asks the
+                    // properties, so an armed confirm must
+                    // not outlive the mask it was armed on:
+                    // the take-copy arm disarms with the
+                    // tap.
+                    takeCopyArm = takeCopyArm.disarm()
+                    // M6 step 169 — a refresh re-asks the
+                    // properties, so an armed confirm must
+                    // not outlive the ownership it was
+                    // armed on: the delete arm disarms with
+                    // the tap.
+                    deleteArm = deleteArm.disarm()
+                    // M6 step 170 — a refresh re-asks the
+                    // properties, so an armed confirm must
+                    // not outlive the ownership it was
+                    // armed on: the return arm disarms with
+                    // the tap.
+                    returnArm = returnArm.disarm()
+                    // M6 step 366 — the duplicate arm
+                    // disarms with the tap for the same
+                    // reason.
+                    duplicateArm = duplicateArm.disarm()
+                    // M6 step 367 — the rename draft
+                    // clears with the tap for the same
+                    // reason.
+                    clearObjectRename()
+                    refreshObjectInspect()
+                }
+            }
+            ObjectInspectPanelHit.Buy -> {
+                val id = inspectObjectId
+                val entry = id?.let { objectInspect.entryFor(it) }
+                if (id != null && entry != null && buyVisible(entry)) buyFromInspect(id, entry)
+            }
+            ObjectInspectPanelHit.Take -> {
+                val id = inspectObjectId
+                val entry = id?.let { objectInspect.entryFor(it) }
+                if (id != null && entry != null && takeVisible(entry, viewerSession?.agentUuid)) takeFromInspect(id, entry)
+            }
+            ObjectInspectPanelHit.TakeCopy -> {
+                val id = inspectObjectId
+                val entry = id?.let { objectInspect.entryFor(it) }
+                if (id != null && entry != null && takeCopyVisible(entry, viewerSession?.agentUuid)) takeCopyFromInspect(id, entry)
+            }
+            ObjectInspectPanelHit.Delete -> {
+                val id = inspectObjectId
+                val entry = id?.let { objectInspect.entryFor(it) }
+                if (id != null && entry != null && deleteVisible(entry, viewerSession?.agentUuid)) deleteFromInspect(id, entry)
+            }
+            ObjectInspectPanelHit.Return -> {
+                val id = inspectObjectId
+                val entry = id?.let { objectInspect.entryFor(it) }
+                if (id != null && entry != null && returnVisible(entry, viewerSession?.agentUuid)) returnFromInspect(id, entry)
+            }
+            ObjectInspectPanelHit.Duplicate -> {
+                val id = inspectObjectId
+                val entry = id?.let { objectInspect.entryFor(it) }
+                if (id != null && entry != null) duplicateFromInspect(id, entry)
+            }
+            ObjectInspectPanelHit.Rename -> {
+                val id = inspectObjectId
+                val entry = id?.let { objectInspect.entryFor(it) }
+                if (id != null && entry != null) renameFromInspect(id, entry)
+            }
+            ObjectInspectPanelHit.Pay -> {
+                val id = inspectObjectId
+                val entry = id?.let { objectInspect.entryFor(it) }
+                val payPrice = id?.let { objectInspect.payPriceFor(it) }
+                if (id != null && entry != null && payPrice != null && payObjectVisible(payPrice)) {
+                    openPayObjectView(entry, payPrice)
+                }
+            }
+        }
+    }
+
+    /** Drops the rename draft outright — closing the view, a fresh login, a refresh, a sent rename (step 367). */
+    private fun clearObjectRename() {
+        renameArmedFor = null
+        objectNameDraft = ""
+        objectNameCursor = 0
+    }
+
+    /**
+     * Renames the open inspector's object (M6
+     * object rename, step 367 —
+     * docs/M6-OBJECT-RENAME.md) — loop thread.
+     * The notes edit's shape, on the object name:
+     * ownership is re-checked against the standing
+     * record on every tap, so an ownership change
+     * under a standing draft refuses by name and
+     * clears instead of sending. The first RENAME
+     * tap arms it and opens the VR keyboard on
+     * OBJECT_NAME, prefilled with the standing
+     * name; DONE returns with the draft standing
+     * and the status naming the rename to apply,
+     * or the refusal. The second tap validates
+     * the draft against the standing name (blank
+     * and unchanged refuse, draft kept for a
+     * retry through the keyboard — tapping RENAME
+     * with an invalid draft standing reopens the
+     * keyboard on it), resolves the local id
+     * fresh from the live snapshot — "OBJECT
+     * GONE" when the snapshot no longer carries
+     * it, draft kept — sends through
+     * `renameObject`, "NOT CONNECTED" when the
+     * send has nowhere to go and the draft
+     * staying armed, then clears and says RENAME
+     * SENT — never RENAMED: modify permission is
+     * the grid's to arbitrate, no local echo
+     * rewrites the NAME row, and REFRESH re-asks
+     * the truth. The send itself rides the
+     * circuit's thread-safe `send`, so the loop
+     * thread may call it.
+     */
+    private fun renameFromInspect(objectId: UUID, entry: ObjectInspectEntry) {
+        val refusal = renameRefusal(entry, viewerSession?.agentUuid)
+        if (refusal != null) {
+            clearObjectRename()
+            inspectStatus = refusal
+            inspectStatusError = true
+            return
+        }
+        if (renameArmedFor != objectId) {
+            renameArmedFor = objectId
+            objectNameDraft = entry.name.take(OBJECT_NAME_MAX_LENGTH)
+            objectNameCursor = objectNameDraft.length
+            this.keyboardField = LoginFormField.OBJECT_NAME
+            keyboard.reset()
+            inspectStatus = RENAME_TYPE_LINE
+            inspectStatusError = false
+            return
+        }
+        val draftRefusal = validateObjectRename(entry.name, objectNameDraft)
+        if (draftRefusal != null) {
+            // An invalid draft standing (blank, or
+            // unchanged — including DONE with no
+            // edit) reopens the keyboard on the
+            // draft rather than dead-ending: the
+            // wearer fixes it or backs out, and the
+            // status names why it cannot send yet.
+            this.keyboardField = LoginFormField.OBJECT_NAME
+            keyboard.reset()
+            inspectStatus = draftRefusal
+            inspectStatusError = true
+            return
+        }
+        val localId = viewerSession?.snapshotProvider?.snapshot()?.objects
+            ?.firstOrNull { it.fullId == objectId }?.localId
+        if (localId == null) {
+            inspectStatus = "OBJECT GONE"
+            inspectStatusError = true
+            return
+        }
+        val sent = regionConnect?.renameObject(
+            localId,
+            objectRenameApplied(objectNameDraft),
+        ) ?: false
+        if (!sent) {
+            inspectStatus = "NOT CONNECTED"
+            inspectStatusError = true
+            return
+        }
+        clearObjectRename()
+        inspectStatus = RENAME_SENT_LINE
+        inspectStatusError = false
     }
 
     /**
@@ -34673,6 +34878,10 @@ class QuestVrActivity : Activity() {
         // view (a duplicate already sent has no in-flight
         // record to keep — the send was the event).
         duplicateArm = duplicateArm.disarm()
+        // M6 step 367 — the rename draft goes with the
+        // view (a rename already sent has no in-flight
+        // record to keep — the send was the event).
+        clearObjectRename()
         // Step 91 — the timeout's clock goes with the view.
         inspectRequestedAtMs = 0
         // M6 step 189 — the contents view goes with the
@@ -38179,6 +38388,11 @@ class QuestVrActivity : Activity() {
                         // account never confirms the old
                         // one's duplicate.
                         duplicateArm = duplicateArm.disarm()
+                        // M6 step 367 — the rename draft
+                        // clears with the inspector: a new
+                        // account never sends the old
+                        // one's rename.
+                        clearObjectRename()
                         // An object payment in flight and its
                         // notice go with it too (M6 step 109):
                         // a new account never confirms the old

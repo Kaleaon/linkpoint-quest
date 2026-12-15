@@ -5665,6 +5665,34 @@ class RegionConnect(
     }
 
     /**
+     * Rename an object (M6 step 367 —
+     * docs/M6-OBJECT-RENAME.md): a reliable
+     * ObjectName (Low 107) carrying the object's
+     * LOCAL id and the new [name] (trimmed and
+     * capped by the caller; the builder caps at
+     * 63 again). The trunk builder sat vendored
+     * with no caller in this shell until this
+     * step. The caller proves ownership before
+     * arming and again at confirm, and resolves
+     * the local id fresh from the live snapshot
+     * — a tap's local id goes stale on a region
+     * crossing. Whether the name changes is the
+     * grid's word (modify permission is its to
+     * enforce); nothing here claims the object
+     * stands renamed afterwards, and no local
+     * echo rewrites the inspector's NAME row —
+     * REFRESH re-asks the truth. Returns false —
+     * and sends nothing — when not CONNECTED or
+     * with no circuit.
+     */
+    fun renameObject(localId: Long, name: String): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(Messages.objectName(agentId(), sessionId(), localId, name))
+        return true
+    }
+
+    /**
      * Mute one object on the grid (M6 step 35 —
      * docs/M6-MUTE.md): a reliable UpdateMuteListEntry
      * (Low 263) with muteType 2 (object — the trunk

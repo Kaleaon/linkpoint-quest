@@ -164,6 +164,16 @@ import kotlin.math.max
  * RETURN never show together: ownership decides
  * between them.
  *
+ * Step 367 (docs/M6-OBJECT-RENAME.md) adds
+ * RENAME for an object the wearer owns: it
+ * lives in the title row between CONTENTS and
+ * the centred title — the one free title-row
+ * span (CONTENTS ends x 240, the title starts
+ * about x 440) — lit while its draft stands,
+ * the label plain "RENAME"; the first tap opens
+ * the keyboard on the standing name, the second
+ * sends. Another's object never draws it.
+ *
  * Pure Kotlin, no Android imports: the tap on an in-world
  * object (M6 steps 23/24) becomes something the wearer can
  * read while in-world. A tap opens this view for the object
@@ -295,6 +305,17 @@ data class ObjectInspectPanelState(
     /** While the duplicate arm is pending on this object (M6 step 366 — DUPLICATE lit then). */
     val duplicatePending: Boolean = false,
     /**
+     * While the wearer owns this object (M6 step
+     * 367 — the RENAME button shows then, in the
+     * title row between CONTENTS and the centred
+     * title; the activity computes it from the
+     * entry's owner id against our own id — the
+     * take's rule, shared).
+     */
+    val renameVisible: Boolean = false,
+    /** While a rename draft stands on this object (M6 step 367 — RENAME lit then). */
+    val renamePending: Boolean = false,
+    /**
      * While this session derendered this object (M6 step
      * 150 — the HIDE button reads SHOW then, so the
      * inspector is the way to show it again).
@@ -423,6 +444,18 @@ sealed interface ObjectInspectPanelHit {
      * show together and no band rect moves.
      */
     object Duplicate : ObjectInspectPanelHit
+    /**
+     * RENAME — renames this object (M6 step 367):
+     * the first tap arms it and opens the VR
+     * keyboard prefilled with the standing name,
+     * DONE returns with the draft standing, the
+     * second tap sends the ObjectName. Drawn only
+     * while the wearer owns the object
+     * ([renameVisible]) — in the title row between
+     * CONTENTS and the centred title, so no band
+     * rect moves.
+     */
+    object Rename : ObjectInspectPanelHit
     /**
      * HIDE / SHOW — hides this object for the rest of the
      * session, or shows it again (M6 step 150): the
@@ -689,6 +722,20 @@ object ObjectInspectPanelLayout {
     val duplicateButton = PanelRect(0.5781f, 0.0312f, 0.1709f, 0.0625f)
 
     /**
+     * RENAME — title row between CONTENTS and the
+     * centred title (M6 step 367): x 264..416 at
+     * 1024 wide — CONTENTS ends x 240 (24 px gap),
+     * the centred title starts about x 440 (24 px
+     * gap) — the same 32 px row as the other
+     * title-row buttons. The label "RENAME" is 6
+     * characters at value type — 108 px inside its
+     * 152 px width. Drawn only while
+     * [ObjectInspectPanelState.renameVisible]
+     * holds; the band below never moves for it.
+     */
+    val renameButton = PanelRect(0.2578f, 0.0312f, 0.1484f, 0.0625f)
+
+    /**
      * CONTENTS — top-left in the title row (M6 step 189):
      * the friends list's SEARCH geometry (M6 step 117:
      * 192×32 px at x 784..976, y 16..48) mirrored left —
@@ -781,12 +828,13 @@ object ObjectInspectPanelLayout {
      * mirrored left. A non-finite UV
      * is no hit, never a crash.
      */
-    fun hitAt(u: Float, v: Float, buyVisible: Boolean = false, payVisible: Boolean = false, hideVisible: Boolean = false, takeVisible: Boolean = false, takeCopyVisible: Boolean = false, deleteVisible: Boolean = false, returnVisible: Boolean = false, contentsVisible: Boolean = false, descriptionFilterVisible: Boolean = false, duplicateVisible: Boolean = false): ObjectInspectPanelHit? {
+    fun hitAt(u: Float, v: Float, buyVisible: Boolean = false, payVisible: Boolean = false, hideVisible: Boolean = false, takeVisible: Boolean = false, takeCopyVisible: Boolean = false, deleteVisible: Boolean = false, returnVisible: Boolean = false, contentsVisible: Boolean = false, descriptionFilterVisible: Boolean = false, duplicateVisible: Boolean = false, renameVisible: Boolean = false): ObjectInspectPanelHit? {
         if (!u.isFinite() || !v.isFinite()) return null
         if (ImPanelLayout.backButton.contains(u, v)) return ObjectInspectPanelHit.Back
         if (hideVisible && hideButton.contains(u, v)) return ObjectInspectPanelHit.Hide
         if (returnVisible && returnButton.contains(u, v)) return ObjectInspectPanelHit.Return
         if (duplicateVisible && duplicateButton.contains(u, v)) return ObjectInspectPanelHit.Duplicate
+        if (renameVisible && renameButton.contains(u, v)) return ObjectInspectPanelHit.Rename
         if (contentsVisible && contentsButton.contains(u, v)) return ObjectInspectPanelHit.Contents
         // FILTER / PREV / NEXT (step 250): the label
         // band's buttons, live exactly while a record
@@ -1469,6 +1517,31 @@ fun renderObjectInspectPanelPixels(
         }
         val duplicateY = dy2 + (dh2 - 7 * valueScale) / 2
         drawTextCentred(pixels, width, height, "DUPLICATE", valueScale, dx2 + dw2 / 2, duplicateY, BUTTON_TEXT)
+    }
+
+    // RENAME (M6 step 367): title row between
+    // CONTENTS and the centred title, drawn only
+    // while the wearer owns the object. Teal while
+    // idle, lit while a draft stands on it (the
+    // duplicate arm's rule); the label stays plain
+    // "RENAME" — the status line names the draft
+    // to apply, so the confirm's tap is the tap on
+    // the lit button.
+    if (state.renameVisible) {
+        val (rnx, rny, rnw, rnh) = intArrayOf(
+            (ObjectInspectPanelLayout.renameButton.x * width).toInt(),
+            (ObjectInspectPanelLayout.renameButton.y * height).toInt(),
+            (ObjectInspectPanelLayout.renameButton.w * width).toInt(),
+            (ObjectInspectPanelLayout.renameButton.h * height).toInt(),
+        )
+        val renameHovered = state.hover?.let { ObjectInspectPanelLayout.renameButton.contains(it.u, it.v) } ?: false
+        val renameFill = if (state.renamePending || renameHovered) BUTTON_FILL_HOVER else BUTTON_FILL
+        fillRect(pixels, width, height, rnx, rny, rnw, rnh, renameFill)
+        if (renameHovered) {
+            drawRectOutline(pixels, width, height, rnx, rny, rnw, rnh, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val renameY = rny + (rnh - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, "RENAME", valueScale, rnx + rnw / 2, renameY, BUTTON_TEXT)
     }
 
     // CONTENTS (M6 step 189): top-left in the title row —

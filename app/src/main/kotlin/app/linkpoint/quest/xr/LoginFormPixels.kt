@@ -448,6 +448,18 @@ enum class LoginFormField {
      */
     PROFILE_NOTES,
     /**
+     * The object-rename draft (step 367) — the VR
+     * keyboard's field when it types an own
+     * object's new name, from the inspector's
+     * RENAME button. Same discipline as
+     * PROFILE_NOTES: no form rect, opened from
+     * the inspector view, never from a form tap.
+     * A separate field from RENAME (the inventory
+     * rename) so the two name drafts never share
+     * state.
+     */
+    OBJECT_NAME,
+    /**
      * The contents-filter draft (M6 step 205) — the VR
      * keyboard's field when it types the name/type
      * query narrowing one object's contents list. Same
@@ -1327,6 +1339,7 @@ object LoginFormLayout {
         LoginFormField.PROFILE_URL -> "URL"
         LoginFormField.FIRST_LIFE_ABOUT -> "1ST LIFE"
         LoginFormField.PROFILE_NOTES -> "NOTES"
+        LoginFormField.OBJECT_NAME -> "NAME"
         LoginFormField.TASK_CONTENTS_FILTER -> "FILTER"
         LoginFormField.INVENTORY_FILTER -> "FILTER"
         LoginFormField.MUTE_LIST_FILTER -> "FILTER"
@@ -1422,6 +1435,7 @@ object LoginFormLayout {
                 it != LoginFormField.PROFILE_URL &&
                 it != LoginFormField.FIRST_LIFE_ABOUT &&
                 it != LoginFormField.PROFILE_NOTES &&
+                it != LoginFormField.OBJECT_NAME &&
                 it != LoginFormField.TASK_CONTENTS_FILTER &&
                 it != LoginFormField.INVENTORY_FILTER &&
                 it != LoginFormField.MUTE_LIST_FILTER &&
@@ -1658,6 +1672,11 @@ object LoginFormLayout {
         // discipline as CHAT (the keyboard opens on it
         // from the profile view's NOTES tab, step 349).
         LoginFormField.PROFILE_NOTES -> PanelRect(0f, 0f, 0f, 0f)
+        // OBJECT NAME has no form rect either — same
+        // discipline as PROFILE_NOTES (the keyboard
+        // opens on it from the inspector's RENAME
+        // button, step 367).
+        LoginFormField.OBJECT_NAME -> PanelRect(0f, 0f, 0f, 0f)
         // TASK CONTENTS FILTER has no form rect either —
         // same discipline as CHAT (the keyboard opens on
         // it from the contents view, M6 step 205).

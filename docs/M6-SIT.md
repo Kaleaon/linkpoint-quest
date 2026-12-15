@@ -303,6 +303,8 @@ real Quest sits on a chair.
 
 ## Step 353 — the sit camera offsets, named (Dec 14, 2026)
 
+Step 353 landed Dec 14, 2026 (remote 6cfb4119ceda0af96c296d7378e63bedbd0a35ec).
+
 Step 351 completed the handshake but dropped the
 approval's camera half: AvatarSitResponse's camera eye
 offset, camera at offset and force-mouselook ask were

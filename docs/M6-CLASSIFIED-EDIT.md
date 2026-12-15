@@ -113,6 +113,9 @@ expected.
 
 ## Landing
 
-Landing: pending — parent to fill with the
-remote sha, tree and verify result.
+Step 372 landed on GitHub main as
+`20359fd36c87c9652aea8c5bc49dc58f87d94f1a` (tree
+`6f0ceb797bf3336d4026e9cf51a5d1f7485d3649`, verified
+against the local tree). Verify: one run, exit 0,
+"M2 verify OK", all 12 new checks PASS, 5038 total.
 UNVERIFIED-ON-DEVICE.

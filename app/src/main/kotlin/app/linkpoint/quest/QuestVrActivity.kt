@@ -1139,6 +1139,8 @@ import app.linkpoint.quest.xr.classifiedDetailLines
 import app.linkpoint.quest.xr.classifiedDetailPageCount
 import app.linkpoint.quest.xr.classifiedDetailPageLines
 import app.linkpoint.quest.xr.classifiedDetailTimedOut
+import app.linkpoint.quest.xr.classifiedTeleportDestination
+import app.linkpoint.quest.xr.classifiedTeleportRefusal
 import app.linkpoint.quest.xr.renderClassifiedDetailPanelPixels
 import app.linkpoint.quest.xr.PEOPLE_SEARCH_NAME_MAX_LENGTH
 import app.linkpoint.quest.xr.PEOPLE_SEARCH_FILTER_MAX_LENGTH
@@ -3024,6 +3026,16 @@ class QuestVrActivity : Activity() {
     private var classifiedDetailPage: Int = 0
     private var classifiedDetailStatus: String = ""
     private var classifiedDetailStatusError: Boolean = false
+    // Step 360: a classified teleport's lookup/send in
+    // flight, and its generation token — the region
+    // scope clears the flag only for its own lookup,
+    // and a detail closed or replaced mid-lookup drops
+    // the send instead of firing from a view the
+    // wearer backed away from (the place fetch rule).
+    @Volatile
+    private var classifiedDetailTeleporting: Boolean = false
+    @Volatile
+    private var classifiedDetailTeleportToken: Int = 0
     private var lastClassifiedDetailPixels: ByteArray? = null
     private var lastClassifiedDetailState: ClassifiedDetailPanelState? = null
 
@@ -7151,7 +7163,16 @@ class QuestVrActivity : Activity() {
      * the first open one), so the order is only a guard.
      */
     private fun setTeleportStatus(status: String, error: Boolean) {
-        if (placeSearchOpen) {
+        if (classifiedSearchOpen && classifiedDetailOpenId != null) {
+            // M6 step 360 — a teleport sent from the
+            // classified detail writes where the wearer
+            // tapped, the place/event rule.
+            classifiedDetailStatus = status
+            classifiedDetailStatusError = error
+        } else if (classifiedSearchOpen) {
+            classifiedSearchStatus = status
+            classifiedSearchStatusError = error
+        } else if (placeSearchOpen) {
             placeSearchStatus = status
             placeSearchStatusError = error
         } else if (eventSearchOpen) {
@@ -11808,6 +11829,7 @@ class QuestVrActivity : Activity() {
                 status = classifiedDetailStatus,
                 statusError = classifiedDetailStatusError,
                 loading = classifiedDetailFetch != null && detail == null,
+                teleporting = classifiedDetailTeleporting,
             )
             val cached = lastClassifiedDetailPixels
             if (cached != null && lastClassifiedDetailState == state) return cached
@@ -19297,6 +19319,7 @@ class QuestVrActivity : Activity() {
                     )
                 }
                 ClassifiedDetailPanelHit.Back -> clearClassifiedDetail()
+                ClassifiedDetailPanelHit.Teleport -> teleportFromClassified()
             }
             return
         }
@@ -29226,6 +29249,8 @@ class QuestVrActivity : Activity() {
      * and drops by classified id.
      */
     private fun clearClassifiedDetail() {
+        classifiedDetailTeleportToken++
+        classifiedDetailTeleporting = false
         classifiedDetailOpenId = null
         classifiedDetailFetch = null
         classifiedDetailReply = null
@@ -29233,6 +29258,104 @@ class QuestVrActivity : Activity() {
         classifiedDetailPage = 0
         classifiedDetailStatus = ""
         classifiedDetailStatusError = false
+    }
+
+    /**
+     * Teleports to the open classified detail's
+     * location (M6 step 360 —
+     * docs/M6-CLASSIFIEDS-SEARCH.md) — loop thread,
+     * the detail's TELEPORT tap. The record already
+     * carries the region name + global position, so
+     * the destination is the pure model's
+     * [classifiedTeleportDestination] (local X/Y the
+     * globals modulo one region tile, Z as sent,
+     * validated to the form's ranges); a refusal —
+     * no record answered yet, a blank region name, an
+     * absent/non-finite/negative/out-of-range
+     * position — names itself on the detail status
+     * line and sends nothing. A tap while a lookup is
+     * already out is inert (the button draws dimmed).
+     * The send rides the step-19 machinery exactly as
+     * [sendTeleport] does — `lookupRegionHandle` for
+     * the name, then `teleportTo` — send-first: only
+     * the send is claimed, arrival narrates through
+     * the standing teleport listeners routed back to
+     * this view by [setTeleportStatus]. A detail
+     * closed or replaced while the lookup is out
+     * drops the send ("TELEPORT CANCELLED" on
+     * whichever view stands) instead of firing from a
+     * view the wearer backed away from.
+     */
+    private fun teleportFromClassified() {
+        if (classifiedDetailTeleporting) return
+        val detail = classifiedDetail
+        val refusal = classifiedTeleportRefusal(detail)
+        val destination = classifiedTeleportDestination(detail)
+        if (refusal != null || destination == null) {
+            classifiedDetailStatus = refusal ?: "CANNOT TELEPORT"
+            classifiedDetailStatusError = true
+            return
+        }
+        val openId = classifiedDetailOpenId
+        val token = ++classifiedDetailTeleportToken
+        classifiedDetailTeleporting = true
+        val currentRegion = regionConnect?.region?.name ?: ""
+        val crossRegion = isCrossRegion(destination.region, currentRegion)
+        setTeleportStatus("TELEPORTING...", false)
+        runOnUiThread { renderStatus() }
+        regionScope.launch {
+            try {
+                when (val lookup = regionConnect?.lookupRegionHandle(destination.region)) {
+                    null, RegionLookup.NotConnected -> {
+                        setTeleportStatus("NOT CONNECTED", true)
+                    }
+                    RegionLookup.TimedOut -> {
+                        setTeleportStatus("REGION LOOKUP TIMED OUT", true)
+                    }
+                    RegionLookup.NoSuchRegion -> {
+                        setTeleportStatus(
+                            "NO REGION NAMED ${destination.region.uppercase()}", true,
+                        )
+                    }
+                    is RegionLookup.Found -> {
+                        if (classifiedDetailOpenId != openId) {
+                            setTeleportStatus("TELEPORT CANCELLED", true)
+                        } else {
+                            val sent = regionConnect?.teleportTo(
+                                lookup.regionHandle,
+                                destination.x, destination.y, destination.z,
+                            ) ?: false
+                            if (sent) {
+                                teleportToResidentPeer = null
+                                teleportToResidentName = null
+                            }
+                            if (!sent) {
+                                setTeleportStatus("NOT CONNECTED", true)
+                            } else if (crossRegion) {
+                                setTeleportStatus(
+                                    if (regionConnect?.eventQueueRunning == true) {
+                                        "TELEPORTING TO " +
+                                            "${destination.region.uppercase()}..."
+                                    } else {
+                                        "TELEPORTING TO " +
+                                            "${destination.region.uppercase()} - " +
+                                            "LOG IN AGAIN AFTER THE MOVE"
+                                    },
+                                    false,
+                                )
+                            } else {
+                                setTeleportStatus("TELEPORTING...", false)
+                            }
+                        }
+                    }
+                }
+            } finally {
+                if (classifiedDetailTeleportToken == token) {
+                    classifiedDetailTeleporting = false
+                }
+            }
+            runOnUiThread { renderStatus() }
+        }
     }
 
     /**

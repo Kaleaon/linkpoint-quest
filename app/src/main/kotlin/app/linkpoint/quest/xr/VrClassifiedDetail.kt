@@ -33,8 +33,10 @@ import kotlin.math.roundToLong
  *   non-finite), parent estate, flags, and the
  *   description wrapped whole. The snapshot and
  *   parcel ids are decoded but not rendered — an id
- *   is not a picture or a place the wearer can act
- *   on, and no teleport is claimed from this view.
+ *   is not a picture. Teleporting to the record's
+ *   region + position is step 360
+ *   (VrClassifiedTeleport), riding the region name
+ *   and global position shown here.
  * - An ask unanswered past the family's 15 s reads
  *   "NO ANSWER" and clears; a reply landing late, or
  *   for a different classified than the one open, is

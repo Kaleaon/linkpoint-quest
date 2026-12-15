@@ -7,11 +7,11 @@ package app.linkpoint.quest.xr
  * Pure Kotlin, no Android imports: the sub-view a
  * classifieds-search row tap opens, on the same quad
  * panel and the search list's geometry — the detail
- * lines nine to a page in the rows area, PREV / BACK
- * / NEXT in the footer, status under it. There is no
- * FILTER here (that band stays empty): BACK returns
- * to the search results, it does not close the
- * search. While the ask is out the rows area reads
+ * lines nine to a page in the rows area, TELEPORT
+ * full width in the band the search list gives
+ * FILTER (step 360), PREV / BACK / NEXT in the
+ * footer, status under it. BACK returns to the
+ * search results, it does not close the search. While the ask is out the rows area reads
  * "LOADING..."; an ask that timed out leaves the
  * area empty under its "NO ANSWER" status, never a
  * half-record.
@@ -30,6 +30,8 @@ data class ClassifiedDetailPanelState(
     val statusError: Boolean = false,
     /** True while the grid's answer to the detail ask is out — the rows area reads "LOADING...". */
     val loading: Boolean = false,
+    /** True while a classified teleport's lookup/send is in flight — TELEPORT draws dimmed and a second tap is inert. */
+    val teleporting: Boolean = false,
 )
 
 /** One hit of the classified detail view — a footer button. The lines carry no hit: read-only. */
@@ -40,13 +42,16 @@ sealed interface ClassifiedDetailPanelHit {
     object Next : ClassifiedDetailPanelHit
     /** BACK — returns to the search results, filter and page standing. */
     object Back : ClassifiedDetailPanelHit
+    /** TELEPORT — to the classified's region + position (step 360); refusals name themselves on the status line. */
+    object Teleport : ClassifiedDetailPanelHit
 }
 
 /**
  * The detail view's layout — the search list's own
  * footer rects, so the buttons never move between
- * the two views. The FILTER band carries no hit
- * here.
+ * the two views. The band the search list gives
+ * FILTER carries TELEPORT here (step 360), the
+ * place detail's free-band geometry.
  */
 object ClassifiedDetailPanelLayout {
     /** PREV — the search list's PREV. */
@@ -55,10 +60,13 @@ object ClassifiedDetailPanelLayout {
     val backButton = ClassifiedSearchPanelLayout.backButton
     /** NEXT — the search list's NEXT. */
     val nextButton = ClassifiedSearchPanelLayout.nextButton
+    /** TELEPORT — full width in the free band, the search list's FILTER rect. */
+    val teleportButton = ClassifiedSearchPanelLayout.filterButton
 
     /** The detail hit at a click's UV, or null. A non-finite UV is no hit, never a crash. */
     fun hitAt(u: Float, v: Float): ClassifiedDetailPanelHit? {
         if (!u.isFinite() || !v.isFinite()) return null
+        if (teleportButton.contains(u, v)) return ClassifiedDetailPanelHit.Teleport
         if (backButton.contains(u, v)) return ClassifiedDetailPanelHit.Back
         if (prevButton.contains(u, v)) return ClassifiedDetailPanelHit.Prev
         if (nextButton.contains(u, v)) return ClassifiedDetailPanelHit.Next
@@ -143,6 +151,9 @@ fun renderClassifiedDetailPanelPixels(
         val labelY = by + (bh - 7 * valueScale) / 2
         drawTextCentred(pixels, width, height, label, valueScale, bx + bw / 2, labelY, BUTTON_TEXT)
     }
+    drawFooterButton(
+        ClassifiedDetailPanelLayout.teleportButton, "TELEPORT", state.teleporting,
+    )
     drawFooterButton(ClassifiedDetailPanelLayout.prevButton, "PREV", state.page <= 0)
     drawFooterButton(ClassifiedDetailPanelLayout.backButton, "BACK", false)
     drawFooterButton(

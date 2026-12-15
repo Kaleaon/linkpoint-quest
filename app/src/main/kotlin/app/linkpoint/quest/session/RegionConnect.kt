@@ -46,6 +46,7 @@ import app.linkpoint.quest.xr.FRIEND_RIGHTS_ALL
 import app.linkpoint.quest.xr.FriendRequestSend
 import app.linkpoint.quest.xr.FriendSend
 import app.linkpoint.quest.xr.FriendshipOfferEntry
+import app.linkpoint.quest.xr.GroupChatOpen
 import app.linkpoint.quest.xr.GroupInviteEntry
 import app.linkpoint.quest.xr.GroupInviteSend
 import app.linkpoint.quest.xr.GroupNoticeEntry
@@ -3471,6 +3472,33 @@ class RegionConnect(
                 dialog = ImDialog.SESSION_SEND, sessionIdForIm = sessionId,
             ),
         )
+        return true
+    }
+
+    /**
+     * Open (join) one group's chat session (M6 step
+     * 374 — docs/M6-GROUP-CHAT-OPEN.md): a reliable
+     * ImprovedInstantMessage, dialog 15
+     * (SESSION_GROUP_START), empty text and bucket,
+     * addressed to the group with the group id as
+     * the IM session id — linkpoint-base's
+     * `ViewerSession.openGroupChat` shape over the
+     * vendored builder ([GroupChatOpen]). Until
+     * this step a session only appeared when
+     * another member spoke first; the wearer could
+     * reply but never start. Returns false — and
+     * sends nothing — when not CONNECTED or with
+     * no circuit; the caller creates the local
+     * session only when this returns true, so a
+     * failed send never reads as an open chat.
+     * The simulator's ChatterBoxSessionStartReply
+     * caps event is not dispatched here, so
+     * nothing claims the grid confirmed.
+     */
+    fun openGroupChat(groupId: UUID, fromName: String): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(GroupChatOpen(groupId).toOutgoing(agentId(), sessionId(), fromName))
         return true
     }
 

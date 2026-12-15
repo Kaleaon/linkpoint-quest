@@ -252,4 +252,5 @@ internal fun rowFitSectionChecks() {
     legacyNamesChecks()
     classifiedEditChecks()
     xferAbortChecks()
+    groupChatOpenChecks()
 }

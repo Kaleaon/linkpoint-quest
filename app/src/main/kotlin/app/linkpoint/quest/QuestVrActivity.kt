@@ -1019,6 +1019,9 @@ import app.linkpoint.quest.xr.VrGroupLog
 import app.linkpoint.quest.xr.VrImLog
 import app.linkpoint.quest.xr.VrInventory
 import app.linkpoint.quest.xr.VrMembership
+import app.linkpoint.quest.xr.GROUP_CHAT_OPEN_SENT_LINE
+import app.linkpoint.quest.xr.groupChatOpenRefusal
+import app.linkpoint.quest.xr.openedGroupChat
 import app.linkpoint.quest.xr.MembershipEntry
 import app.linkpoint.quest.xr.MembershipDetailHit
 import app.linkpoint.quest.xr.MembershipDetailLayout
@@ -17646,6 +17649,40 @@ class QuestVrActivity : Activity() {
                             // alone: the two buttons are
                             // independent.
                             payFromGroup()
+                        }
+                        MembershipDetailHit.OpenChat -> {
+                            // OPEN CHAT (step 374): start
+                            // this group's chat — send
+                            // first, the empty local
+                            // session only on a sent
+                            // open, so NOT CONNECTED
+                            // never reads as an open
+                            // chat. A session already
+                            // standing refuses by name.
+                            // The leave/pay arms are
+                            // untouched: independent
+                            // buttons.
+                            val refusal = groupChatOpenRefusal(
+                                entry.id, groupLog.sessionForGroup(entry.id) != null,
+                            )
+                            if (refusal != null) {
+                                membershipStatus = refusal
+                                membershipStatusError = true
+                            } else {
+                                val sent = regionConnect?.openGroupChat(
+                                    entry.id, viewerSession?.avatarName ?: "",
+                                ) ?: false
+                                if (!sent) {
+                                    membershipStatus = "NOT CONNECTED"
+                                    membershipStatusError = true
+                                } else {
+                                    groupLog = groupLog.openedGroupChat(
+                                        entry.id, entry.name,
+                                    )
+                                    membershipStatus = GROUP_CHAT_OPEN_SENT_LINE
+                                    membershipStatusError = false
+                                }
+                            }
                         }
                         MembershipDetailHit.Leave -> {
                             if (leavingGroupId == entry.id) return

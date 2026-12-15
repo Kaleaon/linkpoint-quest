@@ -237,6 +237,17 @@ data class GroupPanelState(
      */
     val inviteCount: Int = 0,
     /**
+     * How many chat-session invitations wait
+     * (M6 step 376): the CHAT INV button on the
+     * session list's title row wears the count,
+     * and DISMISS draws opposite it while any
+     * wait. [chatInviteArmed] says the arm is
+     * live for the latest, so the button reads
+     * ACCEPT? lit. List-only.
+     */
+    val chatInviteCount: Int = 0,
+    val chatInviteArmed: Boolean = false,
+    /**
      * The LEAVE button's label on the session view (M6 step
      * 54 — leaving a group, docs/M6-GROUP-LEAVE.md): "LEAVE",
      * "LEAVE?" while the arm is live, "LEAVING" while the
@@ -385,6 +396,21 @@ object GroupPanelLayout {
     val nextButton = PanelRect(0.6719f, 0.625f, 0.2812f, 0.1016f)
 
     /**
+     * CHAT INV / DISMISS (M6 step 376) — the
+     * title row's free corners, left and right
+     * of the centred title: every lower band is
+     * spoken for (rows, FILTER/PREV/NEXT,
+     * INVITES/BACK/MEMBERSHIP, status), and the
+     * corners are the profile view's title-row
+     * geometry. Checked by the activity before
+     * [hitAt], list-only, the invitesButton
+     * discipline. DISMISS draws only while an
+     * invitation waits.
+     */
+    val chatInviteButton = PanelRect(0.0469f, 0.0313f, 0.2344f, 0.0625f)
+    val chatInviteDismissButton = PanelRect(0.7188f, 0.0313f, 0.2344f, 0.0625f)
+
+    /**
      * The list hit at a click's UV, or null when the click
      * lands on no hit (title, gaps, status line). BACK wins
      * over a row — the rects do not overlap, so the order is
@@ -522,6 +548,51 @@ fun renderGroupPanelPixels(
         fittedListTitleScale,
         width / 2, (0.039f * height).toInt(), TITLE_TEXT,
     )
+
+    // CHAT INV / DISMISS (M6 step 376): the
+    // title row's corners. CHAT INV always
+    // draws — dim NO CHAT INV while none waits,
+    // the count while any do, ACCEPT? lit
+    // while the arm is live — and DISMISS only
+    // while one waits. The label fits whole at
+    // a stepped-down scale.
+    fun drawTitleButton(rect: PanelRect, label: String, lit: Boolean, dimmed: Boolean) {
+        val (tx, ty, tw, th) = intArrayOf(
+            (rect.x * width).toInt(),
+            (rect.y * height).toInt(),
+            (rect.w * width).toInt(),
+            (rect.h * height).toInt(),
+        )
+        val hovered = !dimmed && state.hover?.let { rect.contains(it.u, it.v) } ?: false
+        val fill = when {
+            dimmed -> BUTTON_FILL_BUSY
+            lit || hovered -> BUTTON_FILL_HOVER
+            else -> BUTTON_FILL
+        }
+        fillRect(pixels, width, height, tx, ty, tw, th, fill)
+        if (hovered) {
+            drawRectOutline(pixels, width, height, tx, ty, tw, th, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val labelScale = centredTextScale(label, tw, height, 3)
+        val labelY = ty + (th - 7 * labelScale) / 2
+        drawTextCentred(
+            pixels, width, height,
+            label.take(centredTitleMaxChars(tw, labelScale)),
+            labelScale, tx + tw / 2, labelY, BUTTON_TEXT,
+        )
+    }
+    drawTitleButton(
+        GroupPanelLayout.chatInviteButton,
+        chatSessionInviteLabel(state.chatInviteCount, state.chatInviteArmed),
+        lit = state.chatInviteArmed && state.chatInviteCount > 0,
+        dimmed = state.chatInviteCount == 0,
+    )
+    if (state.chatInviteCount > 0) {
+        drawTitleButton(
+            GroupPanelLayout.chatInviteDismissButton, "DISMISS",
+            lit = false, dimmed = false,
+        )
+    }
 
     // The sessions: one row each, latest first — or the empty
     // hint when nobody has messaged yet.

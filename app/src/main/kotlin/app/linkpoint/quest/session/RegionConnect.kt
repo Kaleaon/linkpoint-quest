@@ -52,7 +52,10 @@ import app.linkpoint.quest.xr.GroupInviteEntry
 import app.linkpoint.quest.xr.GroupInviteSend
 import app.linkpoint.quest.xr.GroupNoticeEntry
 import app.linkpoint.quest.xr.GroupRoleRow
+import app.linkpoint.quest.xr.ChatSessionInviteEntry
+import app.linkpoint.quest.xr.chatSessionAcceptBody
 import app.linkpoint.quest.xr.groupListingFromEvent
+import app.linkpoint.quest.xr.parseChatSessionInvitation
 import app.linkpoint.quest.xr.InventoryOfferEntry
 import app.linkpoint.quest.xr.InventoryGiveSend
 import app.linkpoint.quest.xr.LANDMARK_ASSET_TYPE
@@ -939,6 +942,19 @@ class RegionConnect(
      * posts to the UI thread itself.
      */
     private val onGroupListing: ((Map<UUID, Boolean>) -> Unit)? = null,
+    /**
+     * Called with each chat-session invitation
+     * (M6 step 376 — docs/M6-CHAT-SESSION-INVITE.md):
+     * the caps ChatterBoxInvitation event decoded
+     * the base's way ([parseChatSessionInvitation],
+     * IM and voice forms). An unparseable body
+     * never reaches here. Null means nobody
+     * listens: the invitation is dropped, the
+     * connect itself is unaffected. Invoked on
+     * the event queue's scope — the activity
+     * posts to the UI thread itself.
+     */
+    private val onChatSessionInvite: ((ChatSessionInviteEntry) -> Unit)? = null,
     /**
      * Called with the wearer's worn clothing / body parts (M6
      * inventory, step 16 — docs/M6-INVENTORY.md): the decoded
@@ -2379,6 +2395,15 @@ class RegionConnect(
             "AgentGroupDataUpdate" -> {
                 val listing = groupListingFromEvent(event.body)
                 if (listing.isNotEmpty()) onGroupListing?.invoke(listing)
+            }
+            "ChatterBoxInvitation" -> {
+                // A chat-session invitation (M6 step
+                // 376): decoded the base's way and
+                // handed to the listener, which
+                // records it pending. An unparseable
+                // body is dropped — never guessed.
+                val invite = parseChatSessionInvitation(event.body) ?: return
+                onChatSessionInvite?.invoke(invite)
             }
             "ParcelProperties" -> {
                 // The parcel the wearer stands in (M6 parcel
@@ -4264,6 +4289,45 @@ class RegionConnect(
             if (!r.ok) return false
             val result = Llsd.parseXml(r.body).asLlsdMap() ?: return false
             result["success"] != false
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Accept one chat-session invitation (M6
+     * step 376 — docs/M6-CHAT-SESSION-INVITE.md):
+     * the ChatSessionRequest capability POST of
+     * {method: "accept invitation", session-id},
+     * the base's `acceptGroupChatInvite` body
+     * field for field. Returns true only when
+     * the capability answers 2xx; false — and
+     * posts nothing — when not CONNECTED, with
+     * no HTTP client, or when the region offers
+     * no ChatSessionRequest. A failed POST
+     * (non-2xx, transport error) also returns
+     * false, never throws except on
+     * cancellation, so the invitation stays
+     * pending and the wearer can tap again. The
+     * caller owns the pending state (the
+     * activity removes the invitation and
+     * creates the local session only after this
+     * returns true — send-first, where the base
+     * removes first and notices the failure).
+     */
+    suspend fun acceptChatSessionInvite(invite: ChatSessionInviteEntry): Boolean {
+        if (state != RegionConnectState.CONNECTED) return false
+        val h = http ?: return false
+        val url = capabilities["ChatSessionRequest"] ?: return false
+        return try {
+            val body = Llsd.toXml(chatSessionAcceptBody(invite.sessionId))
+            val r = h.post(
+                url, body.toByteArray(Charsets.UTF_8), "application/llsd+xml",
+                mapOf("Accept" to "application/llsd+xml"), 30_000,
+            )
+            r.ok
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (_: Exception) {

@@ -797,6 +797,8 @@ import app.linkpoint.quest.xr.GroupInvitePanelHit
 import app.linkpoint.quest.xr.GroupInvitePanelLayout
 import app.linkpoint.quest.xr.GroupInvitePanelMode
 import app.linkpoint.quest.xr.GroupInvitePanelState
+import app.linkpoint.quest.xr.CHAT_SESSION_INVITE_SENT_LINE
+import app.linkpoint.quest.xr.VrChatSessionInviteLog
 import app.linkpoint.quest.xr.VrGroupInviteLog
 import app.linkpoint.quest.xr.VrGroupProfiles
 import app.linkpoint.quest.xr.listedInvites
@@ -3372,6 +3374,27 @@ class QuestVrActivity : Activity() {
      */
     @Volatile
     private var groupLog: VrGroupLog = VrGroupLog.EMPTY
+
+    /**
+     * The pending chat-session invitations (M6
+     * step 376): fed by the region connect's
+     * onChatSessionInvite listener (the caps
+     * ChatterBoxInvitation event). Volatile,
+     * like groupLog. A fresh login starts a
+     * fresh list — an invitation is bound to
+     * the login that received it. The arm and
+     * the in-flight set are the loop thread's
+     * (the CHAT INV tap) and the region scope's
+     * (the accept landing), volatile swaps.
+     */
+    @Volatile
+    private var chatInviteLog: VrChatSessionInviteLog = VrChatSessionInviteLog.EMPTY
+
+    @Volatile
+    private var chatInviteArmedSessionId: UUID? = null
+
+    @Volatile
+    private var chatInviteAccepting: Set<UUID> = emptySet()
 
     /**
      * The wearer's group memberships (M6, step 55 —
@@ -10765,6 +10788,9 @@ class QuestVrActivity : Activity() {
                     status = groupStatus,
                     statusError = groupStatusError,
                     inviteCount = groupInviteLog.totalUnanswered,
+                    chatInviteCount = chatInviteLog.totalPending,
+                    chatInviteArmed = chatInviteArmedSessionId != null &&
+                        chatInviteArmedSessionId == chatInviteLog.latestSessionId,
                     filterQuery = groupListFilterQuery,
                     listedCount = filteredSessions.size,
                     totalCount = allSessions.size,
@@ -18065,6 +18091,31 @@ class QuestVrActivity : Activity() {
             // hitAt, which rides the shared ImPanelLayout
             // hit test and must not gain new arms — the
             // invitesButton discipline.
+            // CHAT INV / DISMISS (M6 step 376) —
+            // list-only title-row corners, checked
+            // before hitAt like INVITES. First tap
+            // arms and names the latest invitation
+            // on the status line; the second tap
+            // accepts it. DISMISS drops the latest
+            // locally (declining has no wire form).
+            if (GroupPanelLayout.chatInviteButton.contains(click.u, click.v)) {
+                tapChatSessionInvite()
+                return
+            }
+            if (chatInviteLog.totalPending > 0 &&
+                GroupPanelLayout.chatInviteDismissButton.contains(click.u, click.v)
+            ) {
+                val latest = chatInviteLog.latestEntry
+                if (latest != null) {
+                    chatInviteLog = chatInviteLog.without(latest.sessionId)
+                    if (chatInviteArmedSessionId == latest.sessionId) {
+                        chatInviteArmedSessionId = null
+                    }
+                    groupStatus = "CHAT INVITE DISMISSED"
+                    groupStatusError = false
+                }
+                return
+            }
             if (GroupPanelLayout.filterButton.contains(click.u, click.v)) {
                 // FILTER (step 211): no query standing
                 // opens the keyboard on GROUP_LIST_FILTER
@@ -33584,6 +33635,64 @@ class QuestVrActivity : Activity() {
      * loop thread may call it; the log write is one volatile
      * swap, like the region scope's own appends.
      */
+    /**
+     * The CHAT INV tap (M6 step 376) — loop
+     * thread. No invitation waiting says so.
+     * The first tap arms for the latest
+     * invitation and names it on the status
+     * line (who, and their message) so the
+     * wearer accepts knowingly; a tap armed
+     * for a different invitation re-arms to the
+     * latest, never confirms the other. The
+     * armed tap accepts through the region
+     * connect's ChatSessionRequest POST on the
+     * region scope: only a 2xx removes the
+     * invitation and creates the local session
+     * (keyed by the session id, addressed to
+     * it — the base's noteSession), so a failed
+     * accept keeps the invitation pending and
+     * says NOT SENT. The status reads ACCEPT
+     * SENT, never JOINED.
+     */
+    private fun tapChatSessionInvite() {
+        val latest = chatInviteLog.latestEntry
+        if (latest == null) {
+            groupStatus = "NO CHAT INVITATION"
+            groupStatusError = false
+            return
+        }
+        if (latest.sessionId in chatInviteAccepting) return
+        if (chatInviteArmedSessionId != latest.sessionId) {
+            chatInviteArmedSessionId = latest.sessionId
+            groupStatus = latest.armLine()
+            groupStatusError = false
+            return
+        }
+        val rc = regionConnect
+        if (rc == null) {
+            groupStatus = "NOT CONNECTED"
+            groupStatusError = true
+            return
+        }
+        chatInviteAccepting = chatInviteAccepting + latest.sessionId
+        regionScope.launch {
+            val ok = rc.acceptChatSessionInvite(latest)
+            chatInviteAccepting = chatInviteAccepting - latest.sessionId
+            chatInviteArmedSessionId = null
+            if (!ok) {
+                groupStatus = "NOT SENT"
+                groupStatusError = true
+                runOnUiThread { renderStatus() }
+                return@launch
+            }
+            chatInviteLog = chatInviteLog.without(latest.sessionId)
+            groupLog = groupLog.openedGroupChat(latest.sessionId, "")
+            groupStatus = CHAT_SESSION_INVITE_SENT_LINE
+            groupStatusError = false
+            runOnUiThread { renderStatus() }
+        }
+    }
+
     private fun answerGroupInvite(sessionId: UUID, accept: Boolean) {
         val entry = groupInviteLog.entry(sessionId) ?: return
         if (entry.isAnswered) return
@@ -38283,6 +38392,9 @@ class QuestVrActivity : Activity() {
                         groupInviteStatus = ""
                         groupInviteStatusError = false
                         groupInviteAnswering = emptySet()
+                        chatInviteLog = VrChatSessionInviteLog.EMPTY
+                        chatInviteArmedSessionId = null
+                        chatInviteAccepting = emptySet()
                         // The invite-message filter too
                         // (step 248).
                         clearGroupInviteMessageFilter()
@@ -39709,6 +39821,16 @@ class QuestVrActivity : Activity() {
                                 // thread.
                                 onGroupListing = { listing ->
                                     groupMembership = groupMembership.withListInProfile(listing)
+                                    runOnUiThread { renderStatus() }
+                                },
+                                // Chat-session invitations
+                                // (M6 step 376): recorded
+                                // pending; the CHAT INV
+                                // button on the group list
+                                // wears the count. Fires on
+                                // the event queue's scope.
+                                onChatSessionInvite = { invite ->
+                                    chatInviteLog = chatInviteLog.appended(invite)
                                     runOnUiThread { renderStatus() }
                                 },
                                 // The coarse nearby list (M6 radar,

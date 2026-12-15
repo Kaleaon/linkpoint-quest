@@ -912,6 +912,15 @@ class RegionConnect(
      */
     private val onAgentGroupData: ((Incoming.AgentGroupData) -> Unit)? = null,
     /**
+     * Called with resolved group names (M6 step 371 —
+     * docs/M6-LEGACY-NAMES.md): the UUIDGroupNameReply
+     * merged into the display-name cache, group id to name.
+     * The listener names the group sessions from it. Null
+     * means nobody listens: the names still merge into the
+     * cache. Invoked on the circuit's collection scope.
+     */
+    private val onGroupNames: ((Map<UUID, String>) -> Unit)? = null,
+    /**
      * Called with the wearer's per-group profile-listing
      * flags (M6 step 65 — docs/M6-GROUP-LISTING.md): the
      * caps AgentGroupDataUpdate event's parallel
@@ -1586,8 +1595,44 @@ class RegionConnect(
      * no-op — the plates stay as they are. Never throws
      * except on cancellation.
      */
-    suspend fun resolveDisplayNames(ids: Set<UUID>): Map<UUID, String> =
-        displayNames.lookup(http, displayNameCapability, ids)
+    suspend fun resolveDisplayNames(ids: Set<UUID>): Map<UUID, String> {
+        val held = displayNames.lookup(http, displayNameCapability, ids)
+        // The legacy fallback (M6 step 371,
+        // docs/M6-LEGACY-NAMES.md): whatever the capability
+        // left unresolved — everything, when the region
+        // offers no GetDisplayNames — is asked once over
+        // UUIDNameRequest (Low 235); the reply merges into
+        // the same cache on the circuit scope. No circuit /
+        // not CONNECTED sends nothing and marks nothing, so
+        // a later connected call still asks.
+        val c = circuit
+        if (c != null && state == RegionConnectState.CONNECTED) {
+            val missing = displayNames.markLegacyRequested(ids - held.keys)
+            for (chunk in legacyNameChunks(missing)) {
+                c.send(Messages.uuidNameRequest(chunk))
+            }
+        }
+        return displayNames.names
+    }
+
+    /**
+     * Ask the grid for [ids]' group names over
+     * UUIDGroupNameRequest (Low 237, M6 step 371) — for
+     * group sessions the wearer's own group list never
+     * named. Each id is asked once per region; the reply
+     * merges into [DisplayNameCache.groupNames] and reaches
+     * the onGroupNames listener. Returns false — and marks
+     * nothing — when not CONNECTED or with no circuit.
+     */
+    fun requestGroupNames(ids: Set<UUID>): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        val missing = displayNames.markGroupRequested(ids)
+        for (chunk in legacyNameChunks(missing)) {
+            c.send(Messages.uuidGroupNameRequest(chunk))
+        }
+        return true
+    }
 
     /**
      * The inventory capability URL: `FetchInventoryDescendents2`
@@ -2720,6 +2765,19 @@ class RegionConnect(
                 if (m.method == MuteListFetch.EMPTY_LIST_METHOD) {
                     deliverMuteFetch(muteListFetch.onEmptyList())
                 }
+            }
+            is Incoming.UuidNames -> {
+                // The legacy name reply (M6 step 371): merges
+                // into the display-name cache under its
+                // asked-only discipline; the plates/friends
+                // read the cache each frame, so no listener.
+                displayNames.mergeLegacyNames(m.names)
+            }
+            is Incoming.UuidGroupNames -> {
+                // The group-name reply (M6 step 371): merges
+                // into the cache, then the listener names
+                // the sessions.
+                onGroupNames?.invoke(displayNames.mergeGroupNames(m.names))
             }
             is Incoming.AgentGroupData -> {
                 // The wearer's group list (M6 chat, step 6 —

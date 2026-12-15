@@ -26,6 +26,19 @@ import java.util.UUID
  * answer, or answers with a blank display name, stays
  * unresolved and its plate keeps reading "Resident".
  *
+ * M6 step 371 adds the legacy UDP fallback
+ * (docs/M6-LEGACY-NAMES.md): ids the capability leaves
+ * unresolved — or every id, on a region that offers no
+ * GetDisplayNames at all — are asked over UUIDNameRequest
+ * (Low 235), and the UUIDNameReply's legacy first/last pair
+ * fills the same cache (the base's `AgentName.fullName`
+ * shape, "First Last" trimmed; a blank pair names nothing).
+ * A display name already held always wins over a legacy
+ * answer. Group names ride the sibling pair
+ * (UUIDGroupNameRequest Low 237 / UUIDGroupNameReply
+ * Low 238) into [DisplayNameCache.groupNames], for group
+ * sessions the wearer's own group list never named.
+ *
  * [DisplayNameCache] is the per-region cache the activity's
  * presence listener drives: on a presence change it asks for
  * the unresolved ids, and the scene's next frame plates the
@@ -154,10 +167,94 @@ class DisplayNameCache {
         return names
     }
 
+    /** Agent ids already asked over UUIDNameRequest (answered or not) — never re-asked until [clear]. */
+    var legacyRequested: Set<UUID> = emptySet()
+        private set
+
+    /** Resolved group names, by group id (UUIDGroupNameReply). */
+    @Volatile
+    var groupNames: Map<UUID, String> = emptyMap()
+        private set
+
+    /** Group ids already asked over UUIDGroupNameRequest — never re-asked until [clear]. */
+    var groupRequested: Set<UUID> = emptySet()
+        private set
+
+    /**
+     * The agent ids in [ids] worth a UUIDNameRequest: not
+     * already named, not already legacy-asked, never the
+     * zero UUID. Marks them asked as it answers, so a
+     * second call for the same ids asks nothing — the
+     * capability path's never-retry discipline, on UDP.
+     */
+    fun markLegacyRequested(ids: Set<UUID>): List<UUID> {
+        val missing = ids.filter { it != ZERO_UUID && it !in names && it !in legacyRequested }
+        legacyRequested = legacyRequested + missing
+        return missing
+    }
+
+    /**
+     * Merge a UUIDNameReply: only ids this cache legacy-asked
+     * about, only where no name stands yet (a display name
+     * from the capability outranks the legacy pair), and
+     * only a non-blank "First Last". Returns the names held
+     * after the merge.
+     */
+    fun mergeLegacyNames(reply: List<Triple<UUID, String, String>>): Map<UUID, String> {
+        val fresh = LinkedHashMap<UUID, String>()
+        for ((id, first, last) in reply) {
+            if (id !in legacyRequested || id in names || id in fresh) continue
+            val name = legacyFullName(first, last)
+            if (name.isNotBlank()) fresh[id] = name
+        }
+        if (fresh.isNotEmpty()) names = names + fresh
+        return names
+    }
+
+    /** Group twin of [markLegacyRequested]. */
+    fun markGroupRequested(ids: Set<UUID>): List<UUID> {
+        val missing = ids.filter { it != ZERO_UUID && it !in groupNames && it !in groupRequested }
+        groupRequested = groupRequested + missing
+        return missing
+    }
+
+    /** Merge a UUIDGroupNameReply under the same discipline as [mergeLegacyNames]. */
+    fun mergeGroupNames(reply: List<Pair<UUID, String>>): Map<UUID, String> {
+        val fresh = LinkedHashMap<UUID, String>()
+        for ((id, name) in reply) {
+            if (id !in groupRequested || id in groupNames || id in fresh) continue
+            if (name.isNotBlank()) fresh[id] = name.trim()
+        }
+        if (fresh.isNotEmpty()) groupNames = groupNames + fresh
+        return groupNames
+    }
+
     /** Forget everything: the next region starts with no names and no asked ids. */
     fun clear() {
         names = emptyMap()
         requested = emptySet()
         lookups = 0
+        legacyRequested = emptySet()
+        groupNames = emptyMap()
+        groupRequested = emptySet()
     }
 }
+
+/** The zero UUID — never a name to ask for. */
+val ZERO_UUID: UUID = UUID(0, 0)
+
+/** Ids per UUIDNameRequest / UUIDGroupNameRequest — the builders' u8 count cap. */
+const val LEGACY_NAME_REQUEST_MAX = 255
+
+/** [ids] chunked to the request cap, order kept; empty in, empty out. */
+fun legacyNameChunks(ids: List<UUID>): List<List<UUID>> =
+    ids.chunked(LEGACY_NAME_REQUEST_MAX)
+
+/**
+ * The legacy full name from a UUIDNameReply pair — the
+ * base's `AgentName.fullName` shape: "First Last" trimmed,
+ * so a single-token name (empty last) reads as itself and
+ * a blank pair reads blank (names nothing).
+ */
+fun legacyFullName(first: String, last: String): String =
+    "${first.trim()} ${last.trim()}".trim()

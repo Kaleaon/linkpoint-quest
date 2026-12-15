@@ -439,6 +439,25 @@ data class VrGroupLog(
         return log
     }
 
+    /**
+     * The sessions named from a UUIDGroupNameReply map
+     * (M6 step 371 — docs/M6-LEGACY-NAMES.md): the same
+     * by-group-id naming as [applyGroupData], for groups
+     * the wearer's own list never carried. A blank name
+     * names nothing ([GroupSession.named]'s rule).
+     */
+    fun applyGroupNames(names: Map<UUID, String>): VrGroupLog {
+        var log = this
+        for ((id, name) in names) {
+            log = log.namedByGroup(id, name)
+        }
+        return log
+    }
+
+    /** Group ids of sessions still unnamed — the UUIDGroupNameRequest ask set. */
+    fun unnamedGroupIds(): Set<UUID> =
+        sessions.values.filter { it.groupName.isBlank() }.map { it.groupId }.toSet()
+
     /** The log emptied (a disconnect clears it — a new region is a new conversation). */
     fun clear(): VrGroupLog = EMPTY
 

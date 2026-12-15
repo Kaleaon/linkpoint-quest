@@ -39201,6 +39201,16 @@ class QuestVrActivity : Activity() {
                                     ) {
                                         groupLog = groupLog.appendIncoming(im, viewerSession?.agentUuid)
                                             .let { if (groupOpen && groupSessionId == im.sessionId) it.markRead(im.sessionId) else it }
+                                        // An unnamed session asks
+                                        // its group name over
+                                        // UUIDGroupNameRequest
+                                        // (M6 step 371) — once per
+                                        // region, the cache's
+                                        // discipline.
+                                        val unnamedGroups = groupLog.unnamedGroupIds()
+                                        if (unnamedGroups.isNotEmpty()) {
+                                            regionConnect?.requestGroupNames(unnamedGroups)
+                                        }
                                         // The group sessions'
                                         // per-account store (M6 step
                                         // 154 —
@@ -39248,6 +39258,14 @@ class QuestVrActivity : Activity() {
                                 // The callback fires on the region
                                 // scope, so the rewrite posts to
                                 // the UI thread.
+                                onGroupNames = { names ->
+                                    // UUIDGroupNameReply names
+                                    // (M6 step 371): name the
+                                    // sessions the wearer's own
+                                    // group list never carried.
+                                    groupLog = groupLog.applyGroupNames(names)
+                                    runOnUiThread { renderStatus() }
+                                },
                                 onAgentGroupData = { data ->
                                     if (data.agentId == viewerSession?.agentUuid) {
                                         groupLog = groupLog.applyGroupData(data.groups)

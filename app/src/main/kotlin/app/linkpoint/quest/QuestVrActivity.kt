@@ -1316,6 +1316,7 @@ import app.linkpoint.quest.xr.PickDetailFetch
 import app.linkpoint.quest.xr.pickDetailAnswers
 import app.linkpoint.quest.xr.pickDetailBlockText
 import app.linkpoint.quest.xr.profileListEntryAtLine
+import app.linkpoint.quest.xr.profileClassifiedDetailBlockText
 import app.linkpoint.quest.xr.avatarNotesBlockText
 import app.linkpoint.quest.xr.profileEditNotesVisible
 import app.linkpoint.quest.xr.profileNotesVisible
@@ -2295,6 +2296,32 @@ class QuestVrActivity : Activity() {
     private var pickDetail: AvatarPickDetail? = null
     private var pickDetailFailed: Boolean = false
     private var pickDetailRequestedAtMs: Long = 0
+
+    /**
+     * The open classified's detail over the
+     * classifieds tab (M6 profile classified detail,
+     * step 382 — docs/M6-PROFILE-CLASSIFIED-DETAIL.md):
+     * which classified stands open, the ask in
+     * flight for it, the reply's record once it
+     * lands, and whether the last ask failed. The
+     * pick detail's mirror, reusing the standing
+     * classified detail's ask matching
+     * (ClassifiedDetailFetch / classifiedDetailAnswers)
+     * and request path (requestClassifiedInfo); the
+     * search view's detail keeps its own state, so
+     * the two never paint over each other — a reply
+     * fills whichever ask it answers by classified
+     * id. Loop thread only, like [pickDetailOpenId]
+     * — the reply listener posts to the UI thread
+     * before touching any of it. Leaving the
+     * classifieds tab, the profile or the login
+     * clears it whole ([clearProfileClassifiedDetail]).
+     */
+    private var profileClassifiedOpenId: UUID? = null
+    private var profileClassifiedFetch: ClassifiedDetailFetch? = null
+    private var profileClassifiedDetail: AvatarClassifiedDetail? = null
+    private var profileClassifiedFailed: Boolean = false
+    private var profileClassifiedRequestedAtMs: Long = 0
 
     /**
      * The inspected objects this login (M6 object inspector,
@@ -10139,6 +10166,16 @@ profileBlockText(entry, peer),
                 pickDetail = pickDetail,
                 pickDetailLoading = pickDetailFetch != null,
                 pickDetailFailed = pickDetailFailed,
+                // The open classified (step 382) rides
+                // the state the same way; its creator
+                // name is the display-name cache's
+                // answer, blank while unresolved.
+                classifiedDetailOpen = profileClassifiedOpenId != null,
+                classifiedDetail = profileClassifiedDetail,
+                classifiedDetailCreatorName =
+                    profileClassifiedDetail?.creatorId?.let { names[it] } ?: "",
+                classifiedDetailLoading = profileClassifiedFetch != null,
+                classifiedDetailFailed = profileClassifiedFailed,
             )
             val cached = lastProfilePixels
             if (cached != null && lastProfileState == state) return cached
@@ -14168,7 +14205,7 @@ profileBlockText(entry, peer),
             // test carries both rules the renderer draws on.
             val picksVisible = retryPeer != null &&
                 profileListsVisible(profiles.entryFor(retryPeer))
-            when (val hit = ProfilePanelLayout.hitAt(click.u, click.v, retryVisible, refreshVisible, firstLifeVisible, editFirstLifeVisible, publishTogglesVisible, editFirstLifePictureVisible, editProfilePictureVisible, ownRefreshVisible, profileShowFirstLife, partnerJumpable, retryPeer != null && profiles.entryFor(retryPeer) != null, notesVisible, editNotesVisible, picksVisible, profileListTab != ProfileListTab.NONE, pickDetailOpenId != null)) {
+            when (val hit = ProfilePanelLayout.hitAt(click.u, click.v, retryVisible, refreshVisible, firstLifeVisible, editFirstLifeVisible, publishTogglesVisible, editFirstLifePictureVisible, editProfilePictureVisible, ownRefreshVisible, profileShowFirstLife, partnerJumpable, retryPeer != null && profiles.entryFor(retryPeer) != null, notesVisible, editNotesVisible, picksVisible, profileListTab != ProfileListTab.NONE, pickDetailOpenId != null, profileClassifiedOpenId != null)) {
                 null -> return
                 ProfilePanelHit.Back -> {
                     profileOpen = false
@@ -14199,6 +14236,7 @@ profileBlockText(entry, peer),
                     // Step 381 — the open pick goes with
                     // the view too.
                     clearPickDetail()
+                    clearProfileClassifiedDetail()
                     // The about filter goes with it too
                     // (step 245): the query belonged to
                     // this profile's tab.
@@ -14303,6 +14341,7 @@ profileBlockText(entry, peer),
                         // Step 381 — the open pick leaves
                         // with the picks tab.
                         clearPickDetail()
+                        clearProfileClassifiedDetail()
                     }
                     // Step 245 — the about filter belongs
                     // to one tab: the flip clears query
@@ -14329,6 +14368,7 @@ profileBlockText(entry, peer),
                         // Step 381 — the open pick leaves
                         // with the picks tab.
                         clearPickDetail()
+                        clearProfileClassifiedDetail()
                         refreshAvatarNotes()
                     } else {
                         notesArmed = false
@@ -14352,6 +14392,7 @@ profileBlockText(entry, peer),
                     // Step 381 — cycling off the picks
                     // tab closes the open pick with it.
                     clearPickDetail()
+                    clearProfileClassifiedDetail()
                     clearProfileAboutFilter()
                     picksRequestedAtMs = 0
                     classifiedsRequestedAtMs = 0
@@ -14367,8 +14408,9 @@ profileBlockText(entry, peer),
                         profileStatusError = false
                     }
                 }
-                is ProfilePanelHit.ListRow -> openPickFromListLine(hit.line)
+                is ProfilePanelHit.ListRow -> openListRowDetail(hit.line)
                 ProfilePanelHit.PickBack -> closePickDetailToList()
+                ProfilePanelHit.ClassifiedBack -> closeClassifiedDetailToList()
                 ProfilePanelHit.EditNotes -> {
                     // Step 349 — the notes edit lives on the
                     // NOTES tab: the button draws only there,
@@ -14542,7 +14584,17 @@ profileBlockText(entry, retryPeer),
                     ) {
                         refreshPickDetail()
                     }
-                    if (id != null && pickDetailOpenId == null && when (profileListTab) {
+                    // Step 382 — with a classified open
+                    // the same REFRESH re-asks that
+                    // classified beside the profile, the
+                    // pick rule mirrored.
+                    if (profileClassifiedOpenId != null && id != null &&
+                        profileClassifiedFetch == null
+                    ) {
+                        refreshProfileClassifiedDetail()
+                    }
+                    if (id != null && pickDetailOpenId == null &&
+                        profileClassifiedOpenId == null && when (profileListTab) {
                             ProfileListTab.PICKS -> !profileLists.picksIsLoading(id)
                             ProfileListTab.CLASSIFIEDS -> !profileLists.classifiedsIsLoading(id)
                             ProfileListTab.NONE -> false
@@ -26773,6 +26825,7 @@ profileBlockText(entry, notesPeer),
         // Step 381 — and no pick from the last
         // profile stands over this one.
         clearPickDetail()
+        clearProfileClassifiedDetail()
         // Step 245 — a fresh profile starts whole: the
         // about filter and page belonged to the
         // profile (and tab) before it.
@@ -26867,6 +26920,16 @@ profileBlockText(entry, notesPeer),
         pickDetailOpenId != null -> pickDetailBlockText(
             pickDetail, pickDetailFetch != null, pickDetailFailed,
         )
+        // Step 382 — an open classified's detail
+        // stands over the classifieds list it opened
+        // from, the standing detail lines whole.
+        profileClassifiedOpenId != null -> profileClassifiedDetailBlockText(
+            profileClassifiedDetail,
+            profileClassifiedDetail?.creatorId?.let {
+                regionConnect?.displayNames?.names?.get(it)
+            } ?: "",
+            profileClassifiedFetch != null, profileClassifiedFailed,
+        )
         profileListTab == ProfileListTab.PICKS -> profileListBlockText(
             peer?.let { profileLists.picksFor(it) }?.map { it.name },
             peer != null && profileLists.picksIsLoading(peer),
@@ -26956,10 +27019,8 @@ profileBlockText(entry, notesPeer),
      * pick in full, the line mapping to its entry
      * over the drawn wrap, filter and page, so the
      * pick opened is the pick whose line was tapped.
-     * The classifieds rows stay read-only this step —
-     * silence there, never a detail the panel cannot
-     * draw. Extracted from onPanelClick, which hit
-     * the JVM method-size limit with the arms inline.
+     * Extracted from onPanelClick, which hit the JVM
+     * method-size limit with the arms inline.
      */
     private fun openPickFromListLine(line: Int) {
         if (profileListTab != ProfileListTab.PICKS ||
@@ -26988,6 +27049,7 @@ profileBlockText(entry, notesPeer),
      */
     private fun closePickDetailToList() {
         clearPickDetail()
+        clearProfileClassifiedDetail()
         clearProfileAboutFilter()
         profileStatus = ""
         profileStatusError = false
@@ -27048,6 +27110,130 @@ profileBlockText(entry, notesPeer),
         pickDetail = null
         pickDetailFailed = false
         pickDetailRequestedAtMs = 0
+    }
+
+    /**
+     * A tap on a numbered list line (steps 381/382)
+     * — loop thread: the picks tab opens that line's
+     * pick, the classifieds tab that line's
+     * classified, each mapping the line to its entry
+     * over the drawn wrap, filter and page. Any
+     * other tab, or a detail already standing, is
+     * silence.
+     */
+    private fun openListRowDetail(line: Int) {
+        when (profileListTab) {
+            ProfileListTab.PICKS -> openPickFromListLine(line)
+            ProfileListTab.CLASSIFIEDS ->
+                openClassifiedFromListLine(line)
+            ProfileListTab.NONE -> {}
+        }
+    }
+
+    /**
+     * Opens one classified in full over the
+     * classifieds tab (M6 profile classified detail,
+     * step 382 — docs/M6-PROFILE-CLASSIFIED-DETAIL.md)
+     * — loop thread, the pick opener's mirror: the
+     * line maps to its entry over the drawn wrap,
+     * filter and page, so the classified opened is
+     * the classified whose line was tapped.
+     */
+    private fun openClassifiedFromListLine(line: Int) {
+        if (profileListTab != ProfileListTab.CLASSIFIEDS ||
+            profileClassifiedOpenId != null
+        ) {
+            return
+        }
+        val peerId = profilePeer ?: return
+        val summaries = profileLists.classifiedsFor(peerId) ?: return
+        val geometry = panelController?.geometry ?: VrPanelGeometry.DEFAULT
+        val index = profileListEntryAtLine(
+            summaries.map { it.name },
+            profileAboutFilterQuery,
+            profileAboutPage,
+            line,
+            profileAboutMaxChars(geometry.pixelWidth, geometry.pixelHeight),
+        )
+        val summary = index?.let { summaries.getOrNull(it) } ?: return
+        openProfileClassifiedDetail(summary.classifiedId)
+    }
+
+    /**
+     * BACK TO CLASSIFIEDS (step 382) — loop thread:
+     * the detail closes, the list stands as it was,
+     * filter and page whole again from the top.
+     */
+    private fun closeClassifiedDetailToList() {
+        clearProfileClassifiedDetail()
+        clearProfileAboutFilter()
+        profileStatus = ""
+        profileStatusError = false
+    }
+
+    private fun openProfileClassifiedDetail(classifiedId: UUID) {
+        clearPickDetail()
+        profileClassifiedOpenId = classifiedId
+        profileClassifiedDetail = null
+        profileClassifiedFailed = false
+        clearProfileAboutFilter()
+        askProfileClassifiedDetail(classifiedId)
+    }
+
+    /**
+     * Re-asks the grid for the open classified (step
+     * 382) — loop thread, the band REFRESH beside
+     * the profile's own: the standing detail stays
+     * on show while the ask is in flight, and a
+     * failed re-ask keeps it standing.
+     */
+    private fun refreshProfileClassifiedDetail() {
+        val classifiedId = profileClassifiedOpenId ?: return
+        askProfileClassifiedDetail(classifiedId)
+    }
+
+    /**
+     * Sends one classified-detail ask over the
+     * standing request path (step 382:
+     * requestClassifiedInfo, ClassifiedInfoRequest
+     * Low 43) and arms its clock — loop thread. The
+     * block reads LOADING... until the reply lands;
+     * a request with nowhere to go marks the ask
+     * failed and says so on the status line.
+     */
+    private fun askProfileClassifiedDetail(classifiedId: UUID) {
+        if (profileClassifiedDetail == null) {
+            profileStatus = RECORD_STATUS_LOADING
+            profileStatusError = false
+        }
+        if (regionConnect?.requestClassifiedInfo(classifiedId) != true) {
+            profileClassifiedFetch = null
+            profileClassifiedRequestedAtMs = 0
+            profileClassifiedFailed = true
+            profileStatus = "NOT CONNECTED"
+            profileStatusError = true
+        } else {
+            val nowMs = System.currentTimeMillis()
+            profileClassifiedFetch =
+                ClassifiedDetailFetch(classifiedId, nowMs)
+            profileClassifiedRequestedAtMs = nowMs
+            profileClassifiedFailed = false
+        }
+    }
+
+    /**
+     * Closes the open classified whole (step 382) —
+     * loop thread: the detail, its ask and its
+     * clock go together, so a late reply has no ask
+     * to answer and drops, and a reopened profile
+     * never shows the last classified.
+     */
+    private fun clearProfileClassifiedDetail() {
+        profileClassifiedOpenId = null
+        profileClassifiedFetch = null
+        profileClassifiedDetail = null
+        profileClassifiedFailed = false
+        profileClassifiedRequestedAtMs = 0
     }
 
     /**
@@ -28141,6 +28327,26 @@ profileBlockText(entry, notesPeer),
                 pickDetailRequestedAtMs = 0
                 pickDetailFetch = null
                 pickDetailFailed = true
+            }
+            // Step 382 — the open classified's ask
+            // ages out on its own clock beside the
+            // pick's: the same narration rule, marking
+            // the detail failed (a standing detail
+            // stands) and clearing the ask, so a late
+            // reply drops.
+            val (classifiedText, classifiedError) =
+                recordStatusAfterTimeout(
+                    profileStatus, profileStatusError,
+                    profileClassifiedRequestedAtMs, nowMs,
+                )
+            if (classifiedText != profileStatus ||
+                classifiedError != profileStatusError
+            ) {
+                profileStatus = classifiedText
+                profileStatusError = classifiedError
+                profileClassifiedRequestedAtMs = 0
+                profileClassifiedFetch = null
+                profileClassifiedFailed = true
             }
         }
         if (inspectOpen) {
@@ -36316,6 +36522,7 @@ profileBlockText(entry, notesPeer),
         classifiedsRequestedAtMs = 0
         // Step 381 — the open pick goes with it too.
         clearPickDetail()
+        clearProfileClassifiedDetail()
         // The about filter goes with it too (step 245).
         clearProfileAboutFilter()
         // Step 91 — the timeout's clock goes with the view.
@@ -39740,6 +39947,7 @@ profileBlockText(entry, notesPeer),
                         // Step 381 — no pick from the old
                         // login stands over the new one.
                         clearPickDetail()
+                        clearProfileClassifiedDetail()
                         profilePictures = VrProfilePictures.EMPTY
                         profileStatus = ""
                         profileStatusError = false
@@ -40903,6 +41111,38 @@ profileBlockText(entry, notesPeer),
                                         )
                                     ) {
                                         classifiedDetailReply = reply.detail
+                                    }
+                                    // Step 382 — the same reply
+                                    // fills the profile panel's
+                                    // open classified when it
+                                    // answers that ask instead
+                                    // (matched by classified
+                                    // id, the pick rule): a
+                                    // late reply for a closed
+                                    // or replaced detail drops.
+                                    runOnUiThread {
+                                        if (classifiedDetailAnswers(
+                                                profileClassifiedFetch,
+                                                reply.detail,
+                                            )
+                                        ) {
+                                            profileClassifiedFetch = null
+                                            profileClassifiedRequestedAtMs = 0
+                                            profileClassifiedDetail =
+                                                reply.detail
+                                            profileClassifiedFailed = false
+                                            val (statusText, statusError) =
+                                                recordStatusAfterLanding(
+                                                    profileStatus,
+                                                    profileStatusError,
+                                                    profileOpen &&
+                                                        profileClassifiedOpenId ==
+                                                        reply.detail.classifiedId,
+                                                )
+                                            profileStatus = statusText
+                                            profileStatusError = statusError
+                                        }
+                                        renderStatus()
                                     }
                                 },
                                 // Parcel-info replies (M6, step 120 —

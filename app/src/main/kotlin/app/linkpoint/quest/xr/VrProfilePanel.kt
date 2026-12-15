@@ -1,6 +1,7 @@
 package app.linkpoint.quest.xr
 
 import app.linkpoint.core.image.TextureData
+import app.linkpoint.core.model.AvatarClassifiedDetail
 import app.linkpoint.core.model.AvatarPickDetail
 import java.util.UUID
 import kotlin.math.max
@@ -264,6 +265,29 @@ data class ProfilePanelState(
     val pickDetail: AvatarPickDetail? = null,
     val pickDetailLoading: Boolean = false,
     val pickDetailFailed: Boolean = false,
+    /**
+     * The open classified's detail (step 382 —
+     * docs/M6-PROFILE-CLASSIFIED-DETAIL.md): while
+     * [classifiedDetailOpen] stands, the ABOUT block
+     * carries the classified's detail instead of the
+     * classifieds list, labelled "CLASSIFIED:",
+     * wrapped / paged / filtered the same way, and
+     * the edit band halves into BACK TO CLASSIFIEDS
+     * and REFRESH. [classifiedDetail] is the reply's
+     * record, or null while the grid never answered;
+     * [classifiedDetailCreatorName] is the
+     * display-name cache's answer for its creator
+     * (blank while unresolved, read "-");
+     * [classifiedDetailLoading] while an ask is in
+     * flight, [classifiedDetailFailed] when the last
+     * ask failed — a standing detail wins over both,
+     * the profile refresh rule.
+     */
+    val classifiedDetailOpen: Boolean = false,
+    val classifiedDetail: AvatarClassifiedDetail? = null,
+    val classifiedDetailCreatorName: String = "",
+    val classifiedDetailLoading: Boolean = false,
+    val classifiedDetailFailed: Boolean = false,
 )
 
 /** One hit of the profile view — BACK, OFFER TELEPORT, MUTE, PAY, ADD FRIEND, EDIT ABOUT, EDIT URL, EDIT 1ST LIFE, RETRY, REFRESH, 1ST LIFE, PUBLISH, MATURE, PARTNER, FILTER, PREV, NEXT, NOTES, or EDIT NOTES. */
@@ -496,11 +520,10 @@ sealed interface ProfilePanelHit {
      * A numbered list line (step 381): a tap on the
      * ABOUT block's [line] (0..3, the page's drawn
      * lines) while a list tab shows. On the picks
-     * tab it opens that line's pick in full; the
-     * classifieds rows stay read-only this step, so
-     * the activity answers those with silence. The
-     * hit lands only while a list tab shows and no
-     * pick detail stands over it.
+     * tab it opens that line's pick in full; on the
+     * classifieds tab (step 382) that line's
+     * classified. The hit lands only while a list
+     * tab shows and no detail stands over it.
      */
     data class ListRow(val line: Int) : ProfilePanelHit
 
@@ -510,6 +533,14 @@ sealed interface ProfilePanelHit {
      * half of the band while a detail stands.
      */
     object PickBack : ProfilePanelHit
+
+    /**
+     * BACK TO CLASSIFIEDS (step 382): closes the
+     * open classified's detail back to the
+     * classifieds list, the left half of the band
+     * while a detail stands.
+     */
+    object ClassifiedBack : ProfilePanelHit
     object Prev : ProfilePanelHit
 
     /** NEXT — one about page forward (a no-op on the last page, step 245). */
@@ -1003,7 +1034,7 @@ object ProfilePanelLayout {
      * The defaults (false) are the loaded states the older
      * checks pin. A non-finite UV is no hit, never a crash.
      */
-    fun hitAt(u: Float, v: Float, retryVisible: Boolean = false, refreshVisible: Boolean = false, firstLifeVisible: Boolean = false, editFirstLifeVisible: Boolean = false, publishTogglesVisible: Boolean = false, editFirstLifePictureVisible: Boolean = false, editProfilePictureVisible: Boolean = false, ownRefreshVisible: Boolean = false, showFirstLife: Boolean = false, partnerJumpable: Boolean = false, aboutFilterVisible: Boolean = false, notesVisible: Boolean = false, editNotesVisible: Boolean = false, picksVisible: Boolean = false, listTabShowing: Boolean = false, pickDetailShowing: Boolean = false): ProfilePanelHit? {
+    fun hitAt(u: Float, v: Float, retryVisible: Boolean = false, refreshVisible: Boolean = false, firstLifeVisible: Boolean = false, editFirstLifeVisible: Boolean = false, publishTogglesVisible: Boolean = false, editFirstLifePictureVisible: Boolean = false, editProfilePictureVisible: Boolean = false, ownRefreshVisible: Boolean = false, showFirstLife: Boolean = false, partnerJumpable: Boolean = false, aboutFilterVisible: Boolean = false, notesVisible: Boolean = false, editNotesVisible: Boolean = false, picksVisible: Boolean = false, listTabShowing: Boolean = false, pickDetailShowing: Boolean = false, classifiedDetailShowing: Boolean = false): ProfilePanelHit? {
         if (!u.isFinite() || !v.isFinite()) return null
         if (ImPanelLayout.backButton.contains(u, v)) return ProfilePanelHit.Back
         if (firstLifeVisible && firstLifeButton.contains(u, v)) return ProfilePanelHit.FirstLife
@@ -1059,6 +1090,12 @@ object ProfilePanelLayout {
         // a button that is not drawn.
         if (pickDetailShowing && editAboutButton.contains(u, v)) return ProfilePanelHit.PickBack
         if (pickDetailShowing && editUrlButton.contains(u, v)) return ProfilePanelHit.Refresh
+        // Classified detail band (step 382): the pick
+        // band's mirror — BACK TO CLASSIFIEDS the
+        // left half, REFRESH the right, checked
+        // before the full-width list REFRESH.
+        if (classifiedDetailShowing && editAboutButton.contains(u, v)) return ProfilePanelHit.ClassifiedBack
+        if (classifiedDetailShowing && editUrlButton.contains(u, v)) return ProfilePanelHit.Refresh
         if (listTabShowing && retryButton.contains(u, v)) return ProfilePanelHit.Refresh
         // A numbered list line (step 381): the ABOUT
         // block's four drawn lines, live exactly while
@@ -1067,7 +1104,7 @@ object ProfilePanelLayout {
         // tap on a line is that entry. The area
         // touches no button rect, so the order is only
         // a guard.
-        if (listTabShowing && !pickDetailShowing && aboutArea.contains(u, v)) {
+        if (listTabShowing && !pickDetailShowing && !classifiedDetailShowing && aboutArea.contains(u, v)) {
             val line = ((v - aboutArea.y) / (aboutArea.h / PROFILE_ABOUT_MAX_LINES)).toInt()
             return ProfilePanelHit.ListRow(line.coerceIn(0, PROFILE_ABOUT_MAX_LINES - 1))
         }
@@ -1381,6 +1418,15 @@ fun renderProfilePanelPixels(
                     state.pickDetail, state.pickDetailLoading,
                     state.pickDetailFailed,
                 )
+                // Step 382 — an open classified swaps
+                // the block for its detail the same
+                // way, the standing detail lines whole.
+                state.classifiedDetailOpen -> profileClassifiedDetailBlockText(
+                    state.classifiedDetail,
+                    state.classifiedDetailCreatorName,
+                    state.classifiedDetailLoading,
+                    state.classifiedDetailFailed,
+                )
                 // Step 380 — a list tab swaps the block's
                 // text for the list's numbered names (or
                 // its loading / failed / none-listed
@@ -1410,6 +1456,7 @@ fun renderProfilePanelPixels(
                 showPicks = state.listTab == ProfileListTab.PICKS,
                 showClassifieds = state.listTab == ProfileListTab.CLASSIFIEDS,
                 showPickDetail = state.pickDetailOpen,
+                showClassifiedDetail = state.classifiedDetailOpen,
             )
             // The label fits whole (step 335): the space
             // left of FILTER holds only 29 chars at line
@@ -1846,6 +1893,48 @@ fun renderProfilePanelPixels(
         }
         fillRect(pixels, width, height, rx, ry, rw, rh, refreshFill)
         if (refreshHovered && !pickRefreshBusy) {
+            drawRectOutline(pixels, width, height, rx, ry, rw, rh, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val refreshY = ry + (rh - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, "REFRESH", valueScale, rx + rw / 2, refreshY, BUTTON_TEXT)
+    } else if (state.entry != null && state.classifiedDetailOpen) {
+        // BACK TO CLASSIFIEDS + REFRESH (step 382):
+        // the pick band's mirror while a classified's
+        // detail stands — BACK TO CLASSIFIEDS the
+        // left half, REFRESH the right. REFRESH
+        // dimmed while a profile or detail request
+        // is in flight. "BACK TO CLASSIFIEDS" is 18
+        // chars; at value type (18 px a char at the
+        // default panel) that is 324 px inside the
+        // half's 452, so it fits whole.
+        val (bx2, by2, bw2, bh2) = intArrayOf(
+            (ProfilePanelLayout.editAboutButton.x * width).toInt(),
+            (ProfilePanelLayout.editAboutButton.y * height).toInt(),
+            (ProfilePanelLayout.editAboutButton.w * width).toInt(),
+            (ProfilePanelLayout.editAboutButton.h * height).toInt(),
+        )
+        val classifiedBackHovered = state.hover?.let { ProfilePanelLayout.editAboutButton.contains(it.u, it.v) } ?: false
+        fillRect(pixels, width, height, bx2, by2, bw2, bh2, if (classifiedBackHovered) BUTTON_FILL_HOVER else BUTTON_FILL)
+        if (classifiedBackHovered) {
+            drawRectOutline(pixels, width, height, bx2, by2, bw2, bh2, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val classifiedBackY = by2 + (bh2 - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, "BACK TO CLASSIFIEDS", valueScale, bx2 + bw2 / 2, classifiedBackY, BUTTON_TEXT)
+        val (rx, ry, rw, rh) = intArrayOf(
+            (ProfilePanelLayout.editUrlButton.x * width).toInt(),
+            (ProfilePanelLayout.editUrlButton.y * height).toInt(),
+            (ProfilePanelLayout.editUrlButton.w * width).toInt(),
+            (ProfilePanelLayout.editUrlButton.h * height).toInt(),
+        )
+        val classifiedRefreshBusy = state.loading || state.classifiedDetailLoading
+        val refreshHovered = state.hover?.let { ProfilePanelLayout.editUrlButton.contains(it.u, it.v) } ?: false
+        val refreshFill = when {
+            classifiedRefreshBusy -> BUTTON_FILL_BUSY
+            refreshHovered -> BUTTON_FILL_HOVER
+            else -> BUTTON_FILL
+        }
+        fillRect(pixels, width, height, rx, ry, rw, rh, refreshFill)
+        if (refreshHovered && !classifiedRefreshBusy) {
             drawRectOutline(pixels, width, height, rx, ry, rw, rh, pxScale(2, height), HOVER_OUTLINE)
         }
         val refreshY = ry + (rh - 7 * valueScale) / 2

@@ -300,6 +300,7 @@ fun profileAboutLabel(
     showPicks: Boolean = false,
     showClassifieds: Boolean = false,
     showPickDetail: Boolean = false,
+    showClassifiedDetail: Boolean = false,
 ): String {
     val pages = maxOf(1, pageCount)
     // Step 349 — the NOTES tab's block is the wearer's
@@ -311,6 +312,10 @@ fun profileAboutLabel(
         // Step 381 — an open pick's detail labels
         // itself, never the list it opened from.
         showPickDetail -> "PICK:"
+        // Step 382 — an open classified's detail
+        // labels itself the same way, singular
+        // against the list's CLASSIFIEDS:.
+        showClassifiedDetail -> "CLASSIFIED:"
         showPicks -> "PICKS:"
         showClassifieds -> "CLASSIFIEDS:"
         showNotes -> "MY NOTES:"

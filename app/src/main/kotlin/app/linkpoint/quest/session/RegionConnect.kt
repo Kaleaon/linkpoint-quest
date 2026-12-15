@@ -660,6 +660,25 @@ class RegionConnect(
      */
     private val onClassifiedSearchResults: ((Incoming.DirClassifiedReply) -> Unit)? = null,
     /**
+     * Called with each classified-detail reply (M6,
+     * step 359 — docs/M6-CLASSIFIEDS-SEARCH.md): the
+     * decoded `Incoming.ClassifiedInfoReply`
+     * (ClassifiedInfoReply, Low 44), as the circuit
+     * delivers it — the answer to a
+     * [requestClassifiedInfo] the activity sent,
+     * carrying the classified id the ask went out
+     * for. The connect delivers every reply to the
+     * listener and the listener matches the
+     * classified id: a reply for a detail that
+     * already timed out or closed is dropped there,
+     * never painted on. Null means nobody listens:
+     * the reply is dropped, the connect itself is
+     * unaffected. Invoked on the circuit's
+     * collection scope — the activity posts to the
+     * UI thread itself.
+     */
+    private val onClassifiedInfo: ((Incoming.ClassifiedInfoReply) -> Unit)? = null,
+    /**
      * Called with each parcel-info reply (M6, step 120 —
      * docs/M6-PLACE-TELEPORT.md): the decoded `Incoming
      * .ParcelInfoReply` (ParcelInfoReply, Low 55), as the
@@ -2980,6 +2999,19 @@ class RegionConnect(
                 // connection.
                 onClassifiedSearchResults?.invoke(m)
             }
+            is Incoming.ClassifiedInfoReply -> {
+                // A classified-detail reply (M6
+                // classified detail, step 359 —
+                // docs/M6-CLASSIFIEDS-SEARCH.md): the
+                // reply goes to the listener (the
+                // activity's classified-detail flow,
+                // which matches the classified id);
+                // the connect itself never answers a
+                // detail ask on its own, and a missing
+                // listener drops the reply without
+                // affecting the connection.
+                onClassifiedInfo?.invoke(m)
+            }
             is Incoming.ParcelInfoReply -> {
                 // A parcel-info reply (M6 place teleport,
                 // step 120 — docs/M6-PLACE-TELEPORT.md): the
@@ -5074,6 +5106,30 @@ class RegionConnect(
             ),
         )
         return queryId
+    }
+
+    /**
+     * Ask the dataserver for one classified's full
+     * record by its id (M6 classified detail, step
+     * 359 — docs/M6-CLASSIFIEDS-SEARCH.md): a
+     * reliable ClassifiedInfoRequest (Low 43, the
+     * vendored `classifiedInfoRequest` builder —
+     * AgentData + the classified id), send-first.
+     * The reply arrives as `Incoming
+     * .ClassifiedInfoReply` on the
+     * [onClassifiedInfo] listener; the caller owns
+     * the match (the activity takes the record only
+     * when its classified id is the one the ask went
+     * out for). Returns false — and sends nothing —
+     * when not CONNECTED or with no circuit: an ask
+     * before the movement completes, or after a
+     * disconnect, has nowhere to go.
+     */
+    fun requestClassifiedInfo(classifiedId: UUID): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(Messages.classifiedInfoRequest(agentId(), sessionId(), classifiedId))
+        return true
     }
 
     /**

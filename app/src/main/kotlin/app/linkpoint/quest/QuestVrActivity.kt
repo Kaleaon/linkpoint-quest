@@ -20,6 +20,7 @@ import app.linkpoint.core.audio.SoundFetcher
 import app.linkpoint.core.audio.SoundScene
 import app.linkpoint.core.image.TextureData
 import app.linkpoint.core.model.CachedMuteList
+import app.linkpoint.core.model.AvatarClassifiedDetail
 import app.linkpoint.core.model.DirClassifiedResult
 import app.linkpoint.core.model.DirEventResult
 import app.linkpoint.core.model.DirGroupResult
@@ -1127,6 +1128,18 @@ import app.linkpoint.quest.xr.classifiedSearchPageRows
 import app.linkpoint.quest.xr.classifiedSearchTextValid
 import app.linkpoint.quest.xr.classifiedSearchTimedOut
 import app.linkpoint.quest.xr.renderClassifiedSearchPanelPixels
+import app.linkpoint.quest.xr.CLASSIFIED_DETAIL_STATUS_LOADING
+import app.linkpoint.quest.xr.CLASSIFIED_DETAIL_STATUS_NO_ANSWER
+import app.linkpoint.quest.xr.ClassifiedDetailFetch
+import app.linkpoint.quest.xr.ClassifiedDetailPanelHit
+import app.linkpoint.quest.xr.ClassifiedDetailPanelLayout
+import app.linkpoint.quest.xr.ClassifiedDetailPanelState
+import app.linkpoint.quest.xr.classifiedDetailAnswers
+import app.linkpoint.quest.xr.classifiedDetailLines
+import app.linkpoint.quest.xr.classifiedDetailPageCount
+import app.linkpoint.quest.xr.classifiedDetailPageLines
+import app.linkpoint.quest.xr.classifiedDetailTimedOut
+import app.linkpoint.quest.xr.renderClassifiedDetailPanelPixels
 import app.linkpoint.quest.xr.PEOPLE_SEARCH_NAME_MAX_LENGTH
 import app.linkpoint.quest.xr.PEOPLE_SEARCH_FILTER_MAX_LENGTH
 import app.linkpoint.quest.xr.PEOPLE_SEARCH_STATUS_NO_ANSWER
@@ -2960,8 +2973,8 @@ class QuestVrActivity : Activity() {
      * draft standing; the second tap sends the
      * classifieds-directory search (a blank draft
      * refuses "TYPE SEARCH TEXT" — no browse claimed).
-     * Rows are read-only: no classified detail surface
-     * exists yet. BACK returns to the teleport view.
+     * A row tap opens that classified's detail
+     * (step 359). BACK returns to the teleport view.
      * Closing the teleport view (BACK, or the chat
      * panel) closes the search view and clears the
      * draft, the search, the reply and the filter; a
@@ -2985,6 +2998,34 @@ class QuestVrActivity : Activity() {
     private var classifiedSearchFilterCursor: Int = 0
     private var lastClassifiedSearchPixels: ByteArray? = null
     private var lastClassifiedSearchState: ClassifiedSearchPanelState? = null
+
+    /**
+     * The classified detail sub-view (M6 step 359 —
+     * docs/M6-CLASSIFIEDS-SEARCH.md): which
+     * classified is open over the search results,
+     * the ask in flight, the reply it stashed, and
+     * the landed record. The fetch, the reply and
+     * the open id are @Volatile, the search's own
+     * discipline: the region scope stashes the reply
+     * when it lands (matched by classified id), the
+     * loop thread applies it and ages the ask out
+     * on the frame tick. BACK closes only the
+     * detail — results, filter and page stand;
+     * closing the search or a fresh login clears
+     * the detail with it.
+     */
+    @Volatile
+    private var classifiedDetailOpenId: UUID? = null
+    @Volatile
+    private var classifiedDetailFetch: ClassifiedDetailFetch? = null
+    @Volatile
+    private var classifiedDetailReply: AvatarClassifiedDetail? = null
+    private var classifiedDetail: AvatarClassifiedDetail? = null
+    private var classifiedDetailPage: Int = 0
+    private var classifiedDetailStatus: String = ""
+    private var classifiedDetailStatusError: Boolean = false
+    private var lastClassifiedDetailPixels: ByteArray? = null
+    private var lastClassifiedDetailState: ClassifiedDetailPanelState? = null
 
     /**
      * The own-about arm on the profile view (M6 own-profile
@@ -11742,6 +11783,41 @@ class QuestVrActivity : Activity() {
             lastEventSearchState = state
             return pixels
         }
+        if (classifiedSearchOpen && classifiedDetailOpenId != null) {
+            // The classified detail view (M6, step
+            // 359): the landed record's lines read
+            // fresh each frame, the creator name
+            // resolving live from the display-name
+            // cache, so the CREATOR row renames itself
+            // the frame the name lands — the
+            // covenant's discipline. The search view
+            // stays open underneath; BACK returns to
+            // its results standing.
+            val detail = classifiedDetail
+            val names = regionConnect?.displayNames?.names ?: emptyMap()
+            val lines = detail?.let {
+                classifiedDetailLines(it, names[it.creatorId] ?: "")
+            } ?: emptyList()
+            val state = ClassifiedDetailPanelState(
+                lines = classifiedDetailPageLines(lines, classifiedDetailPage),
+                page = classifiedDetailPage.coerceIn(
+                    0, classifiedDetailPageCount(lines) - 1,
+                ),
+                pageCount = classifiedDetailPageCount(lines),
+                hover = hover,
+                status = classifiedDetailStatus,
+                statusError = classifiedDetailStatusError,
+                loading = classifiedDetailFetch != null && detail == null,
+            )
+            val cached = lastClassifiedDetailPixels
+            if (cached != null && lastClassifiedDetailState == state) return cached
+            val pixels = renderClassifiedDetailPanelPixels(
+                state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+            )
+            lastClassifiedDetailPixels = pixels
+            lastClassifiedDetailState = state
+            return pixels
+        }
         if (classifiedSearchOpen) {
             // The classifieds-search view (M6, step
             // 358): the grid's last answer to the
@@ -11750,8 +11826,8 @@ class QuestVrActivity : Activity() {
             // landing while the view is open replaces
             // the rows at once. The search view sits
             // above the teleport view, which stays open
-            // underneath it. Rows are read-only — no
-            // classified detail surface exists yet.
+            // underneath it. A row tap opens that
+            // classified's detail (step 359).
             val matched = classifiedSearchFilter(
                 classifiedSearchResults, classifiedSearchFilterQuery,
             )
@@ -19198,15 +19274,42 @@ class QuestVrActivity : Activity() {
             }
             return
         }
+        // The classified detail view (M6 step 359) — a
+        // sub-view of the search view, so this branch
+        // runs first: PREV / NEXT walk the detail
+        // lines, BACK closes only the detail and the
+        // search results stand underneath.
+        if (classifiedSearchOpen && classifiedDetailOpenId != null &&
+            keyboardField == null
+        ) {
+            when (ClassifiedDetailPanelLayout.hitAt(click.u, click.v) ?: return) {
+                ClassifiedDetailPanelHit.Prev -> {
+                    classifiedDetailPage =
+                        (classifiedDetailPage - 1).coerceAtLeast(0)
+                }
+                ClassifiedDetailPanelHit.Next -> {
+                    val detail = classifiedDetail
+                    val lines = detail?.let {
+                        classifiedDetailLines(it, "")
+                    } ?: emptyList()
+                    classifiedDetailPage = (classifiedDetailPage + 1).coerceAtMost(
+                        classifiedDetailPageCount(lines) - 1,
+                    )
+                }
+                ClassifiedDetailPanelHit.Back -> clearClassifiedDetail()
+            }
+            return
+        }
         // The classifieds-search view (M6 step 358) — a
         // sub-view of the teleport view, so this branch
         // runs before the teleport view's: PREV / NEXT
         // walk the filtered pages, FILTER opens the
         // keyboard for a row-text query or clears the
-        // standing one, BACK returns to the teleport
-        // view. Rows carry no hit (read-only).
+        // standing one, a row tap opens that
+        // classified's detail (step 359), BACK returns
+        // to the teleport view.
         if (classifiedSearchOpen && keyboardField == null) {
-            when (ClassifiedSearchPanelLayout.hitAt(click.u, click.v) ?: return) {
+            when (val hit = ClassifiedSearchPanelLayout.hitAt(click.u, click.v) ?: return) {
                 ClassifiedSearchPanelHit.Prev -> {
                     classifiedSearchPage =
                         (classifiedSearchPage - 1).coerceAtLeast(0)
@@ -19239,6 +19342,15 @@ class QuestVrActivity : Activity() {
                             classifiedSearchStatusError = false
                         }
                     }
+                }
+                is ClassifiedSearchPanelHit.Row -> {
+                    val matched = classifiedSearchFilter(
+                        classifiedSearchResults, classifiedSearchFilterQuery,
+                    )
+                    val row = classifiedSearchPageRows(
+                        matched, classifiedSearchPage,
+                    ).getOrNull(hit.index)
+                    if (row != null) openClassifiedDetail(row.classifiedId)
                 }
                 ClassifiedSearchPanelHit.Back -> clearClassifiedSearch()
             }
@@ -26998,6 +27110,31 @@ class QuestVrActivity : Activity() {
      * timed out or closed is dropped, never applied.
      */
     private fun onClassifiedSearchTick() {
+        // The detail ask first (step 359): apply its
+        // reply when it answers the ask in flight, or
+        // age the ask out to "NO ANSWER" — the detail
+        // stays open over the standing results either
+        // way, BACK is the wearer's.
+        val detailReply = classifiedDetailReply
+        if (detailReply != null) {
+            classifiedDetailReply = null
+            if (classifiedDetailAnswers(classifiedDetailFetch, detailReply)) {
+                classifiedDetailFetch = null
+                classifiedDetail = detailReply
+                classifiedDetailPage = 0
+                classifiedDetailStatus = ""
+                classifiedDetailStatusError = false
+            }
+        } else {
+            val fetch = classifiedDetailFetch
+            if (fetch != null &&
+                classifiedDetailTimedOut(fetch, System.currentTimeMillis())
+            ) {
+                classifiedDetailFetch = null
+                classifiedDetailStatus = CLASSIFIED_DETAIL_STATUS_NO_ANSWER
+                classifiedDetailStatusError = true
+            }
+        }
         val reply = classifiedSearchReply
         if (reply != null) {
             classifiedSearchReply = null
@@ -29063,6 +29200,7 @@ class QuestVrActivity : Activity() {
      * search and drops by query id.
      */
     private fun clearClassifiedSearch() {
+        clearClassifiedDetail()
         classifiedSearchOpen = false
         classifiedSearchArmed = false
         classifiedSearchDraft = ""
@@ -29076,6 +29214,57 @@ class QuestVrActivity : Activity() {
         classifiedSearchFilterQuery = ""
         classifiedSearchFilterDraft = ""
         classifiedSearchFilterCursor = 0
+    }
+
+    /**
+     * Closes only the classified detail (M6 step 359
+     * — docs/M6-CLASSIFIEDS-SEARCH.md) — loop thread.
+     * Called from the detail's BACK and from
+     * [clearClassifiedSearch]: the search results,
+     * filter and page stand untouched, and a reply
+     * landing after the close finds no ask in flight
+     * and drops by classified id.
+     */
+    private fun clearClassifiedDetail() {
+        classifiedDetailOpenId = null
+        classifiedDetailFetch = null
+        classifiedDetailReply = null
+        classifiedDetail = null
+        classifiedDetailPage = 0
+        classifiedDetailStatus = ""
+        classifiedDetailStatusError = false
+    }
+
+    /**
+     * Opens one classified's detail (M6 step 359 —
+     * docs/M6-CLASSIFIEDS-SEARCH.md) — loop thread, a
+     * search row tap. The ask goes out send-first (a
+     * reliable ClassifiedInfoRequest, Low 43,
+     * through the region connect's
+     * `requestClassifiedInfo`); a send with nowhere
+     * to go says "NOT CONNECTED" on the search view
+     * and opens nothing, so the wearer re-taps
+     * instead of staring at a detail that never
+     * asked. A sent ask opens the detail over the
+     * standing results saying "LOADING..." until
+     * the grid answers or the ask ages out.
+     */
+    private fun openClassifiedDetail(classifiedId: UUID) {
+        if (classifiedDetailFetch != null) return
+        val sent = regionConnect?.requestClassifiedInfo(classifiedId) ?: false
+        if (!sent) {
+            classifiedSearchStatus = "NOT CONNECTED"
+            classifiedSearchStatusError = true
+            return
+        }
+        classifiedDetailOpenId = classifiedId
+        classifiedDetailFetch =
+            ClassifiedDetailFetch(classifiedId, System.currentTimeMillis())
+        classifiedDetailReply = null
+        classifiedDetail = null
+        classifiedDetailPage = 0
+        classifiedDetailStatus = CLASSIFIED_DETAIL_STATUS_LOADING
+        classifiedDetailStatusError = false
     }
 
     /**
@@ -37788,6 +37977,26 @@ class QuestVrActivity : Activity() {
                                             ClassifiedSearchReply(
                                                 pending.queryId, reply.results,
                                             )
+                                    }
+                                },
+                                // Classified-detail replies
+                                // (M6, step 359 —
+                                // docs/M6-CLASSIFIEDS-SEARCH.md):
+                                // the reply is stashed only
+                                // when its classified id is
+                                // the ask in flight's — a
+                                // late reply for a closed
+                                // detail drops by classified
+                                // id, never applied. The
+                                // record and the status line
+                                // it writes stay loop-thread
+                                // work, on the frame tick.
+                                onClassifiedInfo = { reply ->
+                                    if (classifiedDetailAnswers(
+                                            classifiedDetailFetch, reply.detail,
+                                        )
+                                    ) {
+                                        classifiedDetailReply = reply.detail
                                     }
                                 },
                                 // Parcel-info replies (M6, step 120 —

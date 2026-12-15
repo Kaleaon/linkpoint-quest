@@ -127,7 +127,7 @@ internal fun classifiedSearchChecks() {
                 "FILTER \"sofa\": 1 OF 20" &&
             classifiedSearchFilterStatus("", 0, 20) == ""
     }
-    check("panel hits are footer and filter only, rows inert") {
+    check("panel hits are footer, filter and rows (detail, step 359)") {
         val f = ClassifiedSearchPanelLayout.filterButton
         val b = ClassifiedSearchPanelLayout.backButton
         val p = ClassifiedSearchPanelLayout.prevButton
@@ -140,7 +140,8 @@ internal fun classifiedSearchChecks() {
                 ClassifiedSearchPanelHit.Prev &&
             ClassifiedSearchPanelLayout.hitAt(n.x + n.w / 2, n.y + n.h / 2) ==
                 ClassifiedSearchPanelHit.Next &&
-            ClassifiedSearchPanelLayout.hitAt(0.5f, 0.2f) == null &&
+            ClassifiedSearchPanelLayout.hitAt(0.5f, 0.2f) ==
+                ClassifiedSearchPanelHit.Row(1) &&
             ClassifiedSearchPanelLayout.hitAt(Float.NaN, 0.5f) == null
     }
     check("CLASSIFIEDS button sits left of BACK, overlapping nothing") {

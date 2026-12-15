@@ -20,12 +20,9 @@ import java.util.UUID
  * in the grid's order (never re-sorted here), and the
  * list filters locally without re-asking the grid.
  *
- * A row is read-only this step: no classified detail
- * surface exists in the shell (no ClassifiedInfoRequest
- * caller, no profile classifieds view), so a row tap
- * does nothing and rows draw dim, the inert idiom.
- * Opening a classified's detail is the named next step,
- * not half-wired here.
+ * A row tap opens that classified's detail since
+ * step 359 (VrClassifiedDetail) — step 358 left rows
+ * read-only and dim until that surface existed.
  *
  * Honesty rules, all harness-checked:
  * - A blank text searches nothing (the group search's

@@ -14,11 +14,10 @@ import java.util.UUID
  * rows, the list layout's nine, with FILTER in the
  * free band and PREV / BACK / NEXT in the footer.
  *
- * Rows are read-only this step: no classified detail
- * surface exists in the shell yet, so there is no row
- * hit at all and rows draw dim, the inert idiom —
- * never bright as if tappable. The detail is the named
- * next step.
+ * Rows are tappable since step 359: a row tap opens
+ * that classified's detail (VrClassifiedDetail), so
+ * rows draw bright, the tappable idiom — step 358
+ * drew them dim while no detail surface existed.
  *
  * The empty states are the search's own: "SEARCHING..."
  * while the reply is out, "NO CLASSIFIEDS FOUND" when
@@ -57,7 +56,7 @@ data class ClassifiedSearchPanelState(
     val listedCount: Int = 0,
 )
 
-/** One hit of the classifieds-search list — a footer button or FILTER. Rows carry no hit: read-only. */
+/** One hit of the classifieds-search list — a result row, a footer button or FILTER. */
 sealed interface ClassifiedSearchPanelHit {
     /** PREV — one page back (a no-op on the first page). */
     object Prev : ClassifiedSearchPanelHit
@@ -67,6 +66,8 @@ sealed interface ClassifiedSearchPanelHit {
     object Back : ClassifiedSearchPanelHit
     /** FILTER — keyboard for a row-text query, or clear the standing one. */
     object Filter : ClassifiedSearchPanelHit
+    /** A result row — opens that classified's detail (step 359). */
+    data class Row(val index: Int) : ClassifiedSearchPanelHit
 }
 
 /**
@@ -93,7 +94,8 @@ object ClassifiedSearchPanelLayout {
         if (backButton.contains(u, v)) return ClassifiedSearchPanelHit.Back
         if (prevButton.contains(u, v)) return ClassifiedSearchPanelHit.Prev
         if (nextButton.contains(u, v)) return ClassifiedSearchPanelHit.Next
-        return null
+        val row = ImPanelLayout.rowAt(u, v) ?: return null
+        return ClassifiedSearchPanelHit.Row(row)
     }
 }
 
@@ -161,12 +163,12 @@ fun renderClassifiedSearchPanelPixels(
             )
             val rowScale = centredTextScale(text, lw, height, 2)
             val y = ly + i * linePitch + (linePitch - 7 * rowScale) / 2
-            // Dim: the row is inert this step — no
-            // detail surface to open yet.
+            // Bright: the row opens the classified's
+            // detail (step 359).
             drawText(
                 pixels, width, height,
                 text.take(centredTitleMaxChars(lw, rowScale)),
-                rowScale, lx, y, LABEL_TEXT,
+                rowScale, lx, y, VALUE_TEXT,
             )
         }
     }

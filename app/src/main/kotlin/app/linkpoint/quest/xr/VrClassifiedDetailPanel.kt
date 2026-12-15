@@ -1,0 +1,165 @@
+package app.linkpoint.quest.xr
+
+/**
+ * M6 parity, step 359 — the classified detail view
+ * (docs/M6-CLASSIFIEDS-SEARCH.md).
+ *
+ * Pure Kotlin, no Android imports: the sub-view a
+ * classifieds-search row tap opens, on the same quad
+ * panel and the search list's geometry — the detail
+ * lines nine to a page in the rows area, PREV / BACK
+ * / NEXT in the footer, status under it. There is no
+ * FILTER here (that band stays empty): BACK returns
+ * to the search results, it does not close the
+ * search. While the ask is out the rows area reads
+ * "LOADING..."; an ask that timed out leaves the
+ * area empty under its "NO ANSWER" status, never a
+ * half-record.
+ *
+ * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
+ */
+
+/** One snapshot of the classified detail view, as the panel draws it. */
+data class ClassifiedDetailPanelState(
+    /** The detail lines on the standing page; empty while loading or unanswered. */
+    val lines: List<String> = emptyList(),
+    val page: Int = 0,
+    val pageCount: Int = 1,
+    val hover: LoginFormHover? = null,
+    val status: String = "",
+    val statusError: Boolean = false,
+    /** True while the grid's answer to the detail ask is out — the rows area reads "LOADING...". */
+    val loading: Boolean = false,
+)
+
+/** One hit of the classified detail view — a footer button. The lines carry no hit: read-only. */
+sealed interface ClassifiedDetailPanelHit {
+    /** PREV — one page of lines back (a no-op on the first page). */
+    object Prev : ClassifiedDetailPanelHit
+    /** NEXT — one page of lines forward (a no-op on the last page). */
+    object Next : ClassifiedDetailPanelHit
+    /** BACK — returns to the search results, filter and page standing. */
+    object Back : ClassifiedDetailPanelHit
+}
+
+/**
+ * The detail view's layout — the search list's own
+ * footer rects, so the buttons never move between
+ * the two views. The FILTER band carries no hit
+ * here.
+ */
+object ClassifiedDetailPanelLayout {
+    /** PREV — the search list's PREV. */
+    val prevButton = ClassifiedSearchPanelLayout.prevButton
+    /** BACK — the search list's BACK. */
+    val backButton = ClassifiedSearchPanelLayout.backButton
+    /** NEXT — the search list's NEXT. */
+    val nextButton = ClassifiedSearchPanelLayout.nextButton
+
+    /** The detail hit at a click's UV, or null. A non-finite UV is no hit, never a crash. */
+    fun hitAt(u: Float, v: Float): ClassifiedDetailPanelHit? {
+        if (!u.isFinite() || !v.isFinite()) return null
+        if (backButton.contains(u, v)) return ClassifiedDetailPanelHit.Back
+        if (prevButton.contains(u, v)) return ClassifiedDetailPanelHit.Prev
+        if (nextButton.contains(u, v)) return ClassifiedDetailPanelHit.Next
+        return null
+    }
+}
+
+/**
+ * Renders the classified detail view into RGBA8
+ * pixels, top row first — the other panels'
+ * convention. A line longer than the rows area steps
+ * down a size until it fits whole (the search row's
+ * rule), clipping only at the scale-1 floor; the
+ * title and status fit whole the same way.
+ */
+fun renderClassifiedDetailPanelPixels(
+    state: ClassifiedDetailPanelState,
+    width: Int,
+    height: Int,
+): ByteArray {
+    require(width > 0) { "panel pixel width must be positive, was $width" }
+    require(height > 0) { "panel pixel height must be positive, was $height" }
+    val pixels = ByteArray(width * height * 4)
+    val lineScale = pxScale(2, height)
+    val valueScale = pxScale(3, height)
+    val statusScale = pxScale(2, height)
+
+    drawPanelBackground(pixels, width, height)
+
+    val title = classifiedDetailTitle(state.page, state.pageCount)
+    val fittedTitleScale = panelTitleScale(title, width, height)
+    drawTextCentred(
+        pixels, width, height,
+        title.take(panelTitleMaxChars(width, fittedTitleScale)),
+        fittedTitleScale,
+        width / 2, (0.039f * height).toInt(), TITLE_TEXT,
+    )
+
+    val (lx, ly, lw, lh) = intArrayOf(
+        (ImPanelLayout.threadArea.x * width).toInt(),
+        (ImPanelLayout.threadArea.y * height).toInt(),
+        (ImPanelLayout.threadArea.w * width).toInt(),
+        (ImPanelLayout.threadArea.h * height).toInt(),
+    )
+    val linePitch = pxScale(14, height) * 2
+    if (state.loading) {
+        drawTextCentred(
+            pixels, width, height, CLASSIFIED_DETAIL_STATUS_LOADING, lineScale,
+            lx + lw / 2, ly + (lh - 7 * lineScale) / 2, LABEL_TEXT,
+        )
+    } else {
+        val shown = state.lines.take(CLASSIFIED_SEARCH_PANEL_VISIBLE_ROWS)
+        shown.forEachIndexed { i, line ->
+            if (line.isEmpty()) return@forEachIndexed
+            val rowScale = centredTextScale(line, lw, height, 2)
+            val y = ly + i * linePitch + (linePitch - 7 * rowScale) / 2
+            drawText(
+                pixels, width, height,
+                line.take(centredTitleMaxChars(lw, rowScale)),
+                rowScale, lx, y, VALUE_TEXT,
+            )
+        }
+    }
+
+    fun drawFooterButton(rect: PanelRect, label: String, dimmed: Boolean) {
+        val (bx, by, bw, bh) = intArrayOf(
+            (rect.x * width).toInt(),
+            (rect.y * height).toInt(),
+            (rect.w * width).toInt(),
+            (rect.h * height).toInt(),
+        )
+        val hovered = !dimmed && state.hover?.let { rect.contains(it.u, it.v) } ?: false
+        val fill = when {
+            dimmed -> BUTTON_FILL_BUSY
+            hovered -> BUTTON_FILL_HOVER
+            else -> BUTTON_FILL
+        }
+        fillRect(pixels, width, height, bx, by, bw, bh, fill)
+        if (hovered) {
+            drawRectOutline(pixels, width, height, bx, by, bw, bh, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val labelY = by + (bh - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, label, valueScale, bx + bw / 2, labelY, BUTTON_TEXT)
+    }
+    drawFooterButton(ClassifiedDetailPanelLayout.prevButton, "PREV", state.page <= 0)
+    drawFooterButton(ClassifiedDetailPanelLayout.backButton, "BACK", false)
+    drawFooterButton(
+        ClassifiedDetailPanelLayout.nextButton, "NEXT",
+        state.page >= state.pageCount - 1,
+    )
+
+    if (state.status.isNotEmpty()) {
+        val status = state.status.uppercase()
+        val fittedScale = centredTextScale(status, width, height, 2)
+        val shown = status.take(centredTitleMaxChars(width, fittedScale))
+        drawTextCentred(
+            pixels, width, height, shown, fittedScale,
+            width / 2,
+            (0.935f * height).toInt() + (7 * statusScale - 7 * fittedScale) / 2,
+            if (state.statusError) STATUS_ERROR else STATUS_TEXT,
+        )
+    }
+    return pixels
+}

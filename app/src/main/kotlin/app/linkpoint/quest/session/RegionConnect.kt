@@ -53,11 +53,15 @@ import app.linkpoint.quest.xr.GroupInviteSend
 import app.linkpoint.quest.xr.GroupNoticeEntry
 import app.linkpoint.quest.xr.GroupRoleRow
 import app.linkpoint.quest.xr.ChatSessionInviteEntry
+import app.linkpoint.quest.xr.ChatSessionEventReply
 import app.linkpoint.quest.xr.ChatSessionStartReply
+import app.linkpoint.quest.xr.ForceCloseChatSession
 import app.linkpoint.quest.xr.chatSessionAcceptBody
 import app.linkpoint.quest.xr.groupListingFromEvent
 import app.linkpoint.quest.xr.parseChatSessionInvitation
+import app.linkpoint.quest.xr.parseChatSessionEventReply
 import app.linkpoint.quest.xr.parseChatSessionStartReply
+import app.linkpoint.quest.xr.parseForceCloseChatSession
 import app.linkpoint.quest.xr.InventoryOfferEntry
 import app.linkpoint.quest.xr.InventoryGiveSend
 import app.linkpoint.quest.xr.LANDMARK_ASSET_TYPE
@@ -970,6 +974,37 @@ class RegionConnect(
      * posts to the UI thread itself.
      */
     private val onChatSessionStartReply: ((ChatSessionStartReply) -> Unit)? = null,
+    /**
+     * Called with each chat-session event reply
+     * (M6 step 379 — docs/M6-CHAT-SESSION-EVENT-REPLY.md):
+     * the caps ChatterBoxSessionEventReply event
+     * decoded the base's way
+     * ([parseChatSessionEventReply] — only a
+     * literal-false success is a failure). The
+     * listener re-joins a failed tracked member
+     * group's session; a success changes nothing.
+     * An unparseable body never reaches here. Null
+     * means nobody listens: the reply is dropped,
+     * the connect itself is unaffected. Invoked
+     * on the event queue's scope — the activity
+     * posts to the UI thread itself.
+     */
+    private val onChatSessionEventReply: ((ChatSessionEventReply) -> Unit)? = null,
+    /**
+     * Called with each force-closed chat session
+     * (M6 step 379 — docs/M6-CHAT-SESSION-EVENT-REPLY.md):
+     * the caps ForceCloseChatterBoxSession event
+     * decoded the base's way
+     * ([parseForceCloseChatSession] — session id
+     * and reason). The listener forgets the
+     * session and surfaces the reason. An
+     * unparseable body never reaches here. Null
+     * means nobody listens: the close is dropped,
+     * the connect itself is unaffected. Invoked
+     * on the event queue's scope — the activity
+     * posts to the UI thread itself.
+     */
+    private val onForceCloseChatSession: ((ForceCloseChatSession) -> Unit)? = null,
     /**
      * Called with the wearer's worn clothing / body parts (M6
      * inventory, step 16 — docs/M6-INVENTORY.md): the decoded
@@ -2429,6 +2464,27 @@ class RegionConnect(
                 // body is dropped — never guessed.
                 val reply = parseChatSessionStartReply(event.body) ?: return
                 onChatSessionStartReply?.invoke(reply)
+            }
+            "ChatterBoxSessionEventReply" -> {
+                // A session event's answer (M6 step
+                // 379): decoded the base's way and
+                // handed to the listener, which
+                // re-joins on a failure the way the
+                // base does. An unparseable body is
+                // dropped — never guessed.
+                val reply = parseChatSessionEventReply(event.body) ?: return
+                onChatSessionEventReply?.invoke(reply)
+            }
+            "ForceCloseChatterBoxSession" -> {
+                // The grid closed a chat session
+                // outright (M6 step 379): decoded
+                // the base's way, reason and all,
+                // and handed to the listener, which
+                // forgets the session. An
+                // unparseable body is dropped —
+                // never guessed.
+                val close = parseForceCloseChatSession(event.body) ?: return
+                onForceCloseChatSession?.invoke(close)
             }
             "ParcelProperties" -> {
                 // The parcel the wearer stands in (M6 parcel

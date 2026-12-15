@@ -811,6 +811,10 @@ import app.linkpoint.quest.xr.listedChatSessionInvites
 import app.linkpoint.quest.xr.renderChatSessionInvitePanelPixels
 import app.linkpoint.quest.xr.resolvedChatSessionInviteSelection
 import app.linkpoint.quest.xr.appliedChatSessionStartReply
+import app.linkpoint.quest.xr.chatSessionRejoinGroup
+import app.linkpoint.quest.xr.chatSessionRejoinUnsent
+import app.linkpoint.quest.xr.forceClosedChatSession
+import app.linkpoint.quest.xr.rejoiningChatSession
 import app.linkpoint.quest.xr.hasOpenSessionForGroup
 import app.linkpoint.quest.xr.selectLine
 import app.linkpoint.quest.xr.VrGroupInviteLog
@@ -40110,6 +40114,79 @@ class QuestVrActivity : Activity() {
                                     membershipStatus = line
                                     membershipStatusError = !reply.success
                                     viewerSession?.agentUuid?.let { saveGroupLogExternal(it) }
+                                    runOnUiThread { renderStatus() }
+                                },
+                                // A session event's answer
+                                // (M6 step 379): a failure
+                                // means the simulator
+                                // dropped the session, so
+                                // a tracked member group's
+                                // chat re-joins the base's
+                                // way — the standing open
+                                // sent again, the session
+                                // PENDING its start reply,
+                                // REJOINING never JOINED.
+                                // A rejoin that cannot send
+                                // stands REFUSED, history
+                                // kept, retry offered. A
+                                // success, an untracked
+                                // session and a group we
+                                // left change nothing,
+                                // silently, as the base
+                                // leaves them. Fires on the
+                                // event queue's scope.
+                                onChatSessionEventReply = { reply ->
+                                    val rejoinGroup = groupLog.chatSessionRejoinGroup(
+                                        reply,
+                                        groupMembership.listedMemberships()
+                                            .map { it.id }.toSet(),
+                                    )
+                                    if (rejoinGroup != null) {
+                                        val standingName =
+                                            groupLog.session(reply.sessionId)?.groupName ?: ""
+                                        val sent = regionConnect?.openGroupChat(
+                                            rejoinGroup, viewerSession?.avatarName ?: "",
+                                        ) ?: false
+                                        val line = if (sent) {
+                                            groupLog = groupLog.rejoiningChatSession(reply.sessionId)
+                                            reply.rejoiningStatusLine(standingName)
+                                        } else {
+                                            groupLog = groupLog.chatSessionRejoinUnsent(reply.sessionId)
+                                            reply.rejoinFailedStatusLine(standingName)
+                                        }
+                                        groupStatus = line
+                                        groupStatusError = !sent
+                                        membershipStatus = line
+                                        membershipStatusError = !sent
+                                    }
+                                    runOnUiThread { renderStatus() }
+                                },
+                                // The grid closed a chat
+                                // session outright (M6 step
+                                // 379): the session is
+                                // forgotten, lines and all,
+                                // its typing cleared, the
+                                // reason surfaced on both
+                                // status lines — an unknown
+                                // session still surfaces,
+                                // as the base's system line
+                                // does — and the persisted
+                                // log writes through so the
+                                // closed session does not
+                                // resurrect. Fires on the
+                                // event queue's scope.
+                                onForceCloseChatSession = { close ->
+                                    val standing = groupLog.session(close.sessionId)
+                                    groupLog = groupLog.forceClosedChatSession(close)
+                                    typing = typing.clearFor(close.sessionId)
+                                    val line = close.statusLine(standing?.groupName ?: "")
+                                    groupStatus = line
+                                    groupStatusError = true
+                                    membershipStatus = line
+                                    membershipStatusError = true
+                                    if (standing != null) {
+                                        viewerSession?.agentUuid?.let { saveGroupLogExternal(it) }
+                                    }
                                     runOnUiThread { renderStatus() }
                                 },
                                 // The coarse nearby list (M6 radar,

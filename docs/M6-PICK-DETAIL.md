@@ -82,3 +82,18 @@ standing classified detail (today tied to the
 classifieds search view) is the named next piece;
 pick snapshot picture and teleport-to-pick ride
 after it if wanted.
+
+## Landing
+
+Step landed Dec 15, 2026: remote
+5d2c7184f86eaf63683ea69d4f5bcbdf14a786e6, tree
+f3cb0b3a9ee62d5647c1a5d041b6bb5a7bd8101c verified
+local = remote, sync gate OK, patch_ref 200, head
+re-read separately. Verify: run 1 all 15 new checks
+PASS then Android compile hit the JVM method-size
+limit in onPanelClick (arms extracted to helpers);
+run 2 all 15 PASS, one unrelated texture-fetcher
+timing flake; run 3 exit 0, "M2 verify OK", harness
+section 435 (15 checks), 5156 total. No
+vendored-trunk change, no SEAM entry owed.
+UNVERIFIED-ON-DEVICE.

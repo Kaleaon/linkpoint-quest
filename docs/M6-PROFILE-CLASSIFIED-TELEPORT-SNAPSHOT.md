@@ -86,4 +86,17 @@ First run on a Quest.
 
 ## Landing
 
-Step landed Dec 15, 2026. UNVERIFIED-ON-DEVICE.
+Step landed Dec 15, 2026: remote
+778aa1b3d5314bae463fe4958497ec04b2149dd6, tree
+adc09ed40313f7084e10efd918423d564663f08d verified
+local = remote, sync gate OK, patch_ref 200, head
+re-read separately. Verify: run 1 sole failures two
+timing flakes (texture-fetcher connect, kick
+mid-handshake; all 17 new checks PASS), run 2
+harness all-pass then MethodTooLarge on
+onPanelClick in the Android compile (fixed by the
+handleProfileClick extraction above), run 3 sole
+failure the kick timing flake, run 4 exit 0, "M2
+verify OK", harness section 438 (17 checks), 5204
+total. No vendored-trunk change, no SEAM entry
+owed. UNVERIFIED-ON-DEVICE.

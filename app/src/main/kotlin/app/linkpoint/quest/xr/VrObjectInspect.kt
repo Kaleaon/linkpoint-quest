@@ -1,5 +1,6 @@
 package app.linkpoint.quest.xr
 
+import app.linkpoint.core.model.ObjectInspectInfo
 import app.linkpoint.core.model.ObjectPayPrice
 import app.linkpoint.core.net.Incoming
 import java.util.UUID
@@ -140,6 +141,14 @@ data class ObjectInspectEntry(
     val nextOwnerMask: Long = 0L,
     val saleType: Int = 0,
     val salePrice: Int = 0,
+    /**
+     * The creator id (M6 step 357) — only the full
+     * ObjectProperties (Medium 9) carries it; the
+     * Family reply (Medium 10) does not, so null
+     * means "not yet asked / grid sent none", never
+     * "nobody made it".
+     */
+    val creatorId: UUID? = null,
 )
 
 /**
@@ -289,6 +298,20 @@ fun inspectSaleLine(entry: ObjectInspectEntry): String {
     val word = saleTypeWord(entry.saleType)
     return if (word == null) "SALE: NOT FOR SALE" else "SALE: L$ ${entry.salePrice} ($word)"
 }
+
+/**
+ * The CREATOR line for [entry] (M6 step 357) —
+ * "CREATOR: <name>" once the full ObjectProperties
+ * named a creator, an unresolved name reading
+ * "Resident" (the owner row's discipline, never a
+ * UUID), and "CREATOR: -" while no creator is
+ * known: the Family reply carries none, so the
+ * dash is "not yet answered", never a claim the
+ * object made itself.
+ */
+fun inspectCreatorLine(entry: ObjectInspectEntry, creatorName: String): String =
+    if (entry.creatorId == null) "CREATOR: -"
+    else "CREATOR: ${creatorName.ifBlank { "Resident" }}"
 
 /**
  * The DESCRIPTION wrapped whole (step 250 — docs/M6-
@@ -475,13 +498,58 @@ data class VrObjectInspect(
     fun markFailed(id: UUID): VrObjectInspect =
         copy(loading = loading - id, failed = failed + id)
 
-    /** Record [entry], clearing its loading mark (and any failure — the answer arrived). */
-    fun withEntry(entry: ObjectInspectEntry): VrObjectInspect =
-        copy(
-            entries = entries + (entry.objectId to entry),
-            loading = loading - entry.objectId,
-            failed = failed - entry.objectId,
+    /**
+     * Record [entry], clearing its loading mark (and
+     * any failure — the answer arrived). A Family
+     * entry carries no creator (step 357), so a
+     * standing creator survives a Family refresh —
+     * the refresh re-asks the full properties too,
+     * but until that lands the creator row must not
+     * blank back to unknown.
+     */
+    fun withEntry(entry: ObjectInspectEntry): VrObjectInspect {
+        val kept = if (entry.creatorId == null) {
+            entry.copy(creatorId = entries[entry.objectId]?.creatorId)
+        } else {
+            entry
+        }
+        return copy(
+            entries = entries + (kept.objectId to kept),
+            loading = loading - kept.objectId,
+            failed = failed - kept.objectId,
         )
+    }
+
+    /**
+     * Merge one full ObjectProperties record (step
+     * 357): the shared fields take the full reply's
+     * values (it is the later, fuller answer), the
+     * creator lands, and a null owner/group/creator
+     * in the full reply keeps the standing value —
+     * the decode reads a zero id as null, and a zero
+     * the Family reply already named past must not
+     * erase it. Loading/failed stand: the Family
+     * request owns that narration.
+     */
+    fun withFullProperties(info: ObjectInspectInfo): VrObjectInspect {
+        val old = entries[info.objectId]
+        val merged = ObjectInspectEntry(
+            objectId = info.objectId,
+            ownerId = info.ownerId ?: old?.ownerId ?: UUID(0, 0),
+            groupId = info.groupId ?: old?.groupId ?: UUID(0, 0),
+            name = info.name,
+            description = info.description,
+            baseMask = info.baseMask,
+            ownerMask = info.ownerMask,
+            groupMask = info.groupMask,
+            everyoneMask = info.everyoneMask,
+            nextOwnerMask = info.nextOwnerMask,
+            saleType = info.saleType,
+            salePrice = info.salePrice,
+            creatorId = info.creatorId ?: old?.creatorId,
+        )
+        return copy(entries = entries + (merged.objectId to merged))
+    }
 
     /** Cache [payPrice] for its object; a later reply replaces it. */
     fun withPayPrice(payPrice: ObjectPayPrice): VrObjectInspect =

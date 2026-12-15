@@ -235,4 +235,5 @@ internal fun rowFitSectionChecks() {
     estateCovenantChecks()
     parcelAccessChecks()
     parcelAccessEditChecks()
+    objectSelectChecks()
 }

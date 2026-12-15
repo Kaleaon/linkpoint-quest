@@ -83,15 +83,16 @@ internal fun objectInspectDetailRowFitChecks() {
     }
     check("inspector draws a long GROUP tail whole at the stepped-down scale") {
         val pixels = renderInspect(groupName = "A".repeat(93))
-        countPx(pixels, 1024, 600, 202, 45, 7, 235, 240, 245) > 0 &&
-            countPx(pixels, 1024, 100, 199, 400, 3, 235, 240, 245) == 0 &&
-            countPx(pixels, 1024, 100, 209, 400, 3, 235, 240, 245) == 0
+        // GROUP row y 214 since step 357's re-pitch.
+        countPx(pixels, 1024, 600, 224, 45, 7, 235, 240, 245) > 0 &&
+            countPx(pixels, 1024, 100, 221, 400, 3, 235, 240, 245) == 0 &&
+            countPx(pixels, 1024, 100, 231, 400, 3, 235, 240, 245) == 0
     }
     check("the short inspector NAME / OWNER / GROUP are unchanged at line type") {
         val pixels = renderInspect()
         countPx(pixels, 1024, 48, 59, 120, 3, 235, 240, 245) > 0 &&
             countPx(pixels, 1024, 48, 171, 120, 3, 235, 240, 245) > 0 &&
-            countPx(pixels, 1024, 48, 199, 160, 3, 235, 240, 245) > 0
+            countPx(pixels, 1024, 48, 221, 160, 3, 235, 240, 245) > 0
     }
     check("a real long inspector NAME line fits whole at scale 1") {
         val line = "NAME: " + "A".repeat(94)
@@ -110,10 +111,11 @@ internal fun objectInspectDetailRowFitChecks() {
     }
     check("the fixed inspector lines below GROUP keep line type") {
         val pixels = renderInspect(name = "A".repeat(94))
-        // PERMS row y 220, SALE row y 248: glyphs at
-        // row+7, 14 tall, even while NAME steps down.
-        countPx(pixels, 1024, 48, 227, 120, 3, 235, 240, 245) > 0 &&
-            countPx(pixels, 1024, 48, 255, 160, 3, 235, 240, 245) > 0
+        // PERMS row y 239, SALE row y 264 since step
+        // 357: glyphs at row+7, 14 tall, even while
+        // NAME steps down.
+        countPx(pixels, 1024, 48, 246, 120, 3, 235, 240, 245) > 0 &&
+            countPx(pixels, 1024, 48, 271, 160, 3, 235, 240, 245) > 0
     }
     check("inspector detail lines clip only at the scale-1 floor at the half panel") {
         fun halfName(n: Int): ByteArray = renderInspect(

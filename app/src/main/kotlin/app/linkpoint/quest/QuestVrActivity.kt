@@ -4156,6 +4156,17 @@ class QuestVrActivity : Activity() {
         private set
 
     /**
+     * The local id the inspector last selected for
+     * full properties (M6 step 357), or null when
+     * nothing stands selected — loop-thread only.
+     * Closing the inspector, or opening another
+     * object, deselects it; a fresh login just
+     * forgets it (the selection died with the old
+     * circuit, a deselect would have nowhere to go).
+     */
+    private var inspectSelectedLocalId: Long? = null
+
+    /**
      * True when the inspector summoned the panel itself (M6
      * step 81): a tap happens with no panel up, so the view
      * needs one — closing the inspector hides the panel again
@@ -8689,6 +8700,12 @@ class QuestVrActivity : Activity() {
                 val state = ObjectInspectPanelState(
                     entry = entry,
                     ownerName = entry?.ownerId?.let { names[it] } ?: "Resident",
+                    // Step 357 — the creator's name from
+                    // the same cache; blank until the
+                    // full properties name a creator and
+                    // the cache resolves it (the panel
+                    // reads "-" / "Resident" for those).
+                    creatorName = entry?.creatorId?.let { names[it] } ?: "",
                     groupName = when {
                         groupId == null || groupId == UUID(0, 0) -> "-"
                         else -> groupProfiles.nameFor(groupId) ?: "..."
@@ -25531,6 +25548,13 @@ class QuestVrActivity : Activity() {
      * scope's own merges.
      */
     private fun openObjectInspect(objectId: UUID) {
+        // Step 357 — moving to another object lets
+        // the old selection go before the new select
+        // rides the refresh below.
+        if (inspectObjectId != objectId) {
+            inspectSelectedLocalId?.let { regionConnect?.deselectObject(it) }
+            inspectSelectedLocalId = null
+        }
         inspectObjectId = objectId
         inspectOpen = true
         inspectStatus = ""
@@ -26180,6 +26204,21 @@ class QuestVrActivity : Activity() {
             // harmless — the price simply stays uncached and
             // PAY stays hidden.
             regionConnect?.requestObjectPayPrice(objectId)
+            // Step 357 — the full properties ride the
+            // refresh too: select by the local id the
+            // live snapshot carries now (a tap's local
+            // id goes stale on a region crossing, the
+            // contents view's rule). No snapshot row,
+            // or a refused select, is harmless — the
+            // Family record stands and the creator
+            // row reads "-" until a select lands.
+            val localId = viewerSession?.snapshotProvider?.snapshot()
+                ?.objects?.firstOrNull { it.fullId == objectId }?.localId
+            if (localId != null &&
+                regionConnect?.selectObject(localId) == true
+            ) {
+                inspectSelectedLocalId = localId
+            }
         }
     }
 
@@ -26815,6 +26854,9 @@ class QuestVrActivity : Activity() {
      * request (M6 step 84 — the refresh re-asks on reopen).
      */
     private fun closeInspectPanel() {
+        // Step 357 — the selection goes with the view.
+        inspectSelectedLocalId?.let { regionConnect?.deselectObject(it) }
+        inspectSelectedLocalId = null
         inspectOpen = false
         inspectObjectId = null
         inspectStatus = ""
@@ -36433,6 +36475,10 @@ class QuestVrActivity : Activity() {
                         // properties.
                         inspectOpen = false
                         inspectObjectId = null
+                        // Step 357 — forgotten, not
+                        // deselected: the selection died
+                        // with the old circuit.
+                        inspectSelectedLocalId = null
                         inspectOpenedPanel = false
                         clearObjectDescriptionFilter()
                         objectInspect = VrObjectInspect.EMPTY
@@ -38158,6 +38204,32 @@ class QuestVrActivity : Activity() {
                                         }
                                         renderStatus()
                                     }
+                                },
+                                // Full properties (M6 step
+                                // 357): each record merges
+                                // into the inspect cache —
+                                // the creator lands here and
+                                // nowhere else — and an
+                                // unresolved creator asks
+                                // for its name like the
+                                // owner does. The Family
+                                // request owns the loading
+                                // narration, so this landing
+                                // clears no status.
+                                onObjectProperties = { full ->
+                                    for (info in full.items) {
+                                        objectInspect =
+                                            objectInspect.withFullProperties(info)
+                                        val creator = info.creatorId
+                                        if (creator != null &&
+                                            regionConnect?.displayNames?.names?.get(creator) == null
+                                        ) {
+                                            regionScope.launch {
+                                                regionConnect?.resolveDisplayNames(setOf(creator))
+                                            }
+                                        }
+                                    }
+                                    runOnUiThread { renderStatus() }
                                 },
                                 // An object's pay price (M6 object
                                 // pay, step 109 —

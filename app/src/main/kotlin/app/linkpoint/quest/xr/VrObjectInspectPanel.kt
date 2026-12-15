@@ -210,6 +210,8 @@ import kotlin.math.max
 data class ObjectInspectPanelState(
     val entry: ObjectInspectEntry? = null,
     val ownerName: String = "",
+    /** The creator's resolved name (step 357); blank while unresolved or unknown. */
+    val creatorName: String = "",
     val groupName: String = "",
     val loading: Boolean = false,
     val failed: Boolean = false,
@@ -453,21 +455,33 @@ object ObjectInspectPanelLayout {
     /** The wrapped DESCRIPTION lines — two lines at 28 px pitch. */
     val descriptionArea = PanelRect(0.0469f, 0.2109375f, 0.9062f, 0.1094f)
     /** OWNER — the owner's resolved name, or "Resident" while unresolved. */
-    val ownerRow = PanelRect(0.0469f, 0.3203125f, 0.9062f, 0.0547f)
+    val ownerRow = PanelRect(0.0469f, 0.3203125f, 0.9062f, 0.0488f)
+    /**
+     * CREATOR — the creator's resolved name (step
+     * 357), "Resident" while unresolved, "-" until
+     * the full ObjectProperties answers. The field
+     * rows re-pitch 28 -> 25 px from OWNER down to
+     * make this row: OWNER 164, CREATOR 189, GROUP
+     * 214, PERMS 239, SALE 264, EVERYONE 289, NEXT
+     * OWNER 314, GROUP PERMS 339, BASE PERMS 364
+     * (ends 389, clear of BACK at 392) — NAME and
+     * the DESCRIPTION area stand where they were.
+     */
+    val creatorRow = PanelRect(0.0469f, 0.369140625f, 0.9062f, 0.0488f)
     /** GROUP — the group's resolved name, "..." while unresolved, "-" when none. */
-    val groupRow = PanelRect(0.0469f, 0.375f, 0.9062f, 0.0547f)
+    val groupRow = PanelRect(0.0469f, 0.41796875f, 0.9062f, 0.0488f)
     /** PERMS — the owner mask's words, or "NONE" when it grants nothing. */
-    val permsRow = PanelRect(0.0469f, 0.4296875f, 0.9062f, 0.0547f)
+    val permsRow = PanelRect(0.0469f, 0.466796875f, 0.9062f, 0.0488f)
     /** SALE — "L$ <price> (<type>)" while the grid lists it, "NOT FOR SALE" otherwise. */
-    val saleRow = PanelRect(0.0469f, 0.484375f, 0.9062f, 0.0547f)
+    val saleRow = PanelRect(0.0469f, 0.515625f, 0.9062f, 0.0488f)
     /** EVERYONE — the everyone mask's words, or "NONE" when it grants nothing. */
-    val everyoneRow = PanelRect(0.0469f, 0.5390625f, 0.9062f, 0.0547f)
+    val everyoneRow = PanelRect(0.0469f, 0.564453125f, 0.9062f, 0.0488f)
     /** NEXT OWNER — the next-owner mask's words, or "NONE" when it grants nothing. */
-    val nextOwnerRow = PanelRect(0.0469f, 0.59375f, 0.9062f, 0.0547f)
+    val nextOwnerRow = PanelRect(0.0469f, 0.61328125f, 0.9062f, 0.0488f)
     /** GROUP PERMS — the group mask's words, or "NONE" when it grants nothing (M6 step 116). */
-    val groupPermsRow = PanelRect(0.0469f, 0.6484375f, 0.9062f, 0.0547f)
+    val groupPermsRow = PanelRect(0.0469f, 0.662109375f, 0.9062f, 0.0488f)
     /** BASE PERMS — the base mask's words, or "NONE" when it grants nothing (M6 step 155). */
-    val basePermsRow = PanelRect(0.0469f, 0.703125f, 0.9062f, 0.0547f)
+    val basePermsRow = PanelRect(0.0469f, 0.7109375f, 0.9062f, 0.0488f)
     /**
      * REFRESH — the manual refresh (M6 step 89): full width
      * in the free band between BACK and the status line, the
@@ -859,6 +873,8 @@ fun renderObjectInspectPanelPixels(
             val fieldLines = listOf(
                 ObjectInspectPanelLayout.nameRow to nameLine,
                 ObjectInspectPanelLayout.ownerRow to ownerLine,
+                ObjectInspectPanelLayout.creatorRow to
+                    inspectCreatorLine(entry, state.creatorName),
                 ObjectInspectPanelLayout.groupRow to groupLine,
                 ObjectInspectPanelLayout.permsRow to inspectPermsLine(entry),
                 ObjectInspectPanelLayout.saleRow to inspectSaleLine(entry),
@@ -885,12 +901,12 @@ fun renderObjectInspectPanelPixels(
                 // 327). PERMS / SALE / EVERYONE / NEXT
                 // OWNER / GROUP PERMS / BASE PERMS keep
                 // line type — all short fixed lines.
-                val scale = if (i <= 2) {
+                val scale = if (i <= 3) {
                     centredTextScale(line, lw, height, 2)
                 } else {
                     lineScale
                 }
-                val shown = if (i <= 2) {
+                val shown = if (i <= 3) {
                     line.take(centredTitleMaxChars(lw, scale))
                 } else {
                     line.take(maxChars)

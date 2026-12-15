@@ -29266,13 +29266,12 @@ fun main(args: Array<String>) {
         val nextOwner = ObjectInspectPanelLayout.nextOwnerRow
         val groupPerms = ObjectInspectPanelLayout.groupPermsRow
         val back = ImPanelLayout.backButton
-        // Step 116 re-pitched the inspector's field rows from
-        // the log's 32 px pitch (0.0625) to the renderer's 28 px
-        // line pitch (0.0546875) to make room for the GROUP
-        // PERMS row — the chain below rides the new pitch.
-        kotlin.math.abs((everyone.y - sale.y) - 0.0546875f) < 1e-4f &&
-            kotlin.math.abs((nextOwner.y - everyone.y) - 0.0546875f) < 1e-4f &&
-            kotlin.math.abs((groupPerms.y - nextOwner.y) - 0.0546875f) < 1e-4f &&
+        // Step 116 re-pitched the field rows to 28 px for
+        // GROUP PERMS; step 357 re-pitched OWNER..BASE to
+        // 25 px (0.048828125) for CREATOR — chain rides it.
+        kotlin.math.abs((everyone.y - sale.y) - 0.048828125f) < 1e-4f &&
+            kotlin.math.abs((nextOwner.y - everyone.y) - 0.048828125f) < 1e-4f &&
+            kotlin.math.abs((groupPerms.y - nextOwner.y) - 0.048828125f) < 1e-4f &&
             everyone.h == sale.h && nextOwner.h == sale.h && groupPerms.h == sale.h &&
             everyone.x == sale.x && nextOwner.x == sale.x && groupPerms.x == sale.x &&
             everyone.w == sale.w && nextOwner.w == sale.w && groupPerms.w == sale.w &&
@@ -33488,11 +33487,15 @@ fun main(args: Array<String>) {
             inspectGroupLine(entry.copy(groupMask = 0x7FFFFFFFL)) ==
             "GROUP PERMS: MOVE MODIFY COPY TRANSFER"
     }
-    check("inspector field rows re-pitch to the renderer's 28 px line pitch with GROUP PERMS last, clear of BACK") {
+    check("inspector field rows re-pitch to 25 px from OWNER with CREATOR in, clear of BACK") {
+        // Step 357 re-pitched OWNER..BASE PERMS
+        // 28 -> 25 px to make the CREATOR row;
+        // NAME / DESCRIPTION stand at the old pitch.
         val name = ObjectInspectPanelLayout.nameRow
         val descLabel = ObjectInspectPanelLayout.descriptionLabelRow
         val descArea = ObjectInspectPanelLayout.descriptionArea
         val owner = ObjectInspectPanelLayout.ownerRow
+        val creator = ObjectInspectPanelLayout.creatorRow
         val group = ObjectInspectPanelLayout.groupRow
         val perms = ObjectInspectPanelLayout.permsRow
         val sale = ObjectInspectPanelLayout.saleRow
@@ -33501,17 +33504,19 @@ fun main(args: Array<String>) {
         val groupPerms = ObjectInspectPanelLayout.groupPermsRow
         val back = ImPanelLayout.backButton
         val pitch = 0.0546875f
+        val fieldPitch = 25f / 512f
         kotlin.math.abs((descLabel.y - name.y) - pitch) < 1e-4f &&
             kotlin.math.abs((descArea.y - descLabel.y) - pitch) < 1e-4f &&
             kotlin.math.abs((owner.y - descArea.y) - 2 * pitch) < 1e-4f &&
-            kotlin.math.abs((group.y - owner.y) - pitch) < 1e-4f &&
-            kotlin.math.abs((perms.y - group.y) - pitch) < 1e-4f &&
-            kotlin.math.abs((sale.y - perms.y) - pitch) < 1e-4f &&
-            kotlin.math.abs((everyone.y - sale.y) - pitch) < 1e-4f &&
-            kotlin.math.abs((nextOwner.y - everyone.y) - pitch) < 1e-4f &&
-            kotlin.math.abs((groupPerms.y - nextOwner.y) - pitch) < 1e-4f &&
+            kotlin.math.abs((creator.y - owner.y) - fieldPitch) < 1e-4f &&
+            kotlin.math.abs((group.y - creator.y) - fieldPitch) < 1e-4f &&
+            kotlin.math.abs((perms.y - group.y) - fieldPitch) < 1e-4f &&
+            kotlin.math.abs((sale.y - perms.y) - fieldPitch) < 1e-4f &&
+            kotlin.math.abs((everyone.y - sale.y) - fieldPitch) < 1e-4f &&
+            kotlin.math.abs((nextOwner.y - everyone.y) - fieldPitch) < 1e-4f &&
+            kotlin.math.abs((groupPerms.y - nextOwner.y) - fieldPitch) < 1e-4f &&
             kotlin.math.abs(descArea.h - 2 * pitch) < 1e-4f &&
-            listOf(name, descLabel, owner, group, perms, sale, everyone, nextOwner, groupPerms).all {
+            listOf(owner, creator, group, perms, sale, everyone, nextOwner, groupPerms).all {
                 it.x == sale.x && it.w == sale.w && it.h == sale.h
             } &&
             groupPerms.y + groupPerms.h <= back.y
@@ -38875,7 +38880,7 @@ fun main(args: Array<String>) {
         val groupPerms = ObjectInspectPanelLayout.groupPermsRow
         val basePerms = ObjectInspectPanelLayout.basePermsRow
         val back = ImPanelLayout.backButton
-        val pitch = 0.0546875f
+        val pitch = 25f / 512f
         kotlin.math.abs((basePerms.y - groupPerms.y) - pitch) < 1e-4f &&
             basePerms.x == groupPerms.x && basePerms.w == groupPerms.w &&
             basePerms.h == groupPerms.h &&

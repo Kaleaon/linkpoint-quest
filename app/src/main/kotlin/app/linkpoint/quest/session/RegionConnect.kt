@@ -978,6 +978,19 @@ class RegionConnect(
      */
     private val onObjectPropertiesFamily: ((Incoming.ObjectPropertiesFamily) -> Unit)? = null,
     /**
+     * Called with full object properties (M6 step
+     * 357): the decoded `Incoming.ObjectProperties`
+     * (ObjectProperties, Medium 9), as the circuit
+     * delivers it. The simulator sends it in answer
+     * to the [selectObject] this connect makes — the
+     * listener merges each record into its inspect
+     * cache (the creator rides only here). Null
+     * means nobody listens: the reply is dropped,
+     * the connect itself is unaffected. Invoked on
+     * the circuit's collection scope.
+     */
+    private val onObjectProperties: ((Incoming.ObjectProperties) -> Unit)? = null,
+    /**
      * Called with an object's pay price (M6 object pay,
      * step 109 — docs/M6-OBJECT-PAY.md): the decoded
      * `Incoming.PayPriceReply` (PayPriceReply, Low 162), as
@@ -2760,6 +2773,14 @@ class RegionConnect(
                 // the connection.
                 onObjectPropertiesFamily?.invoke(m)
             }
+            is Incoming.ObjectProperties -> {
+                // Full properties (M6 step 357): the
+                // select's answer goes to the listener
+                // (the activity's inspect cache merge);
+                // a missing listener drops it without
+                // affecting the connection.
+                onObjectProperties?.invoke(m)
+            }
             is Incoming.PayPriceReply -> {
                 // An object's pay price (M6 object pay, step
                 // 109 — docs/M6-OBJECT-PAY.md): the reply goes
@@ -4467,6 +4488,48 @@ class RegionConnect(
                 agentId(), sessionId(), objectId,
             ),
         )
+        return true
+    }
+
+    /**
+     * Select one object by local id so the simulator
+     * sends its full properties (M6 step 357): a
+     * reliable ObjectSelect (Low 110), the trunk's
+     * builder. The answer arrives as
+     * `Incoming.ObjectProperties` on the
+     * [onObjectProperties] listener — the creator
+     * rides only there, the Family reply never
+     * carries it. Send-first: returns false — and
+     * sends nothing — when not CONNECTED, with no
+     * circuit, or for a non-positive local id (no
+     * object stands there; the builder would take
+     * it, the grid would answer nothing, and the
+     * caller would wait on a creator that never
+     * comes).
+     */
+    fun selectObject(localId: Long): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        if (localId <= 0L) return false
+        c.send(Messages.objectSelect(agentId(), sessionId(), listOf(localId)))
+        return true
+    }
+
+    /**
+     * Deselect one object (M6 step 357): a reliable
+     * ObjectDeselect (Low 111), the select's pair —
+     * the inspector closing, or moving to another
+     * object, lets the grid stop treating the old
+     * one as selected. Same refusals as
+     * [selectObject]; a refused deselect is harmless
+     * (the selection dies with the circuit anyway),
+     * so callers never narrate it.
+     */
+    fun deselectObject(localId: Long): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        if (localId <= 0L) return false
+        c.send(Messages.objectDeselect(agentId(), sessionId(), listOf(localId)))
         return true
     }
 

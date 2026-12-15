@@ -7,9 +7,9 @@ package app.linkpoint.quest.xr
  * Pure Kotlin, no Android imports: the sub-view a
  * classifieds-search row tap opens, on the same quad
  * panel and the search list's geometry — the detail
- * lines nine to a page in the rows area, TELEPORT
- * and SNAPSHOT halving the band the search list
- * gives FILTER (steps 360-361), PREV / BACK / NEXT
+ * lines nine to a page in the rows area, TELEPORT,
+ * SNAPSHOT and DELETE thirding the band the search
+ * list gives FILTER (steps 360-361, 364), PREV / BACK / NEXT
  * in the
  * footer, status under it. BACK returns to the
  * search results, it does not close the search. While the ask is out the rows area reads
@@ -33,6 +33,10 @@ data class ClassifiedDetailPanelState(
     val loading: Boolean = false,
     /** True while a classified teleport's lookup/send is in flight — TELEPORT draws dimmed and a second tap is inert. */
     val teleporting: Boolean = false,
+    /** A delete of our own classified is armed (step 364) — DELETE draws lit, second tap sends. */
+    val deleteArmed: Boolean = false,
+    /** True when the standing record is our own listing (step 364) — otherwise DELETE draws dimmed and its tap refuses by name. */
+    val deleteAvailable: Boolean = false,
 )
 
 /** One hit of the classified detail view — a footer button. The lines carry no hit: read-only. */
@@ -47,16 +51,18 @@ sealed interface ClassifiedDetailPanelHit {
     object Teleport : ClassifiedDetailPanelHit
     /** SNAPSHOT — the classified's snapshot picture (step 361); refusals name themselves on the status line. */
     object Snapshot : ClassifiedDetailPanelHit
+    /** DELETE — arms / confirms deleting our own classified (step 364; lit while armed). */
+    object Delete : ClassifiedDetailPanelHit
 }
 
 /**
  * The detail view's layout — the search list's own
  * footer rects, so the buttons never move between
  * the two views. The band the search list gives
- * FILTER carries TELEPORT (step 360) and SNAPSHOT
- * (step 361) here — halves with the quarters' gap
- * between them, the teleport view's LURES /
- * REQUESTS geometry.
+ * FILTER carries TELEPORT (step 360), SNAPSHOT
+ * (step 361) and DELETE (step 364) here — thirds
+ * with the quarters' gaps between them, inside
+ * the band's span.
  */
 object ClassifiedDetailPanelLayout {
     /** PREV — the search list's PREV. */
@@ -65,16 +71,19 @@ object ClassifiedDetailPanelLayout {
     val backButton = ClassifiedSearchPanelLayout.backButton
     /** NEXT — the search list's NEXT. */
     val nextButton = ClassifiedSearchPanelLayout.nextButton
-    /** TELEPORT — the left half of the free band (full width until step 361). */
-    val teleportButton = PanelRect(0.0469f, 0.6641f, 0.4375f, 0.0859f)
-    /** SNAPSHOT — the right half of the same band (step 361). */
-    val snapshotButton = PanelRect(0.5157f, 0.6641f, 0.4375f, 0.0859f)
+    /** TELEPORT — the left third of the free band (full width until step 361, half until step 364). */
+    val teleportButton = PanelRect(0.0469f, 0.6641f, 0.2812f, 0.0859f)
+    /** SNAPSHOT — the middle third of the same band (step 361; right half until step 364). */
+    val snapshotButton = PanelRect(0.3594f, 0.6641f, 0.2812f, 0.0859f)
+    /** DELETE — the right third of the same band (step 364). */
+    val deleteButton = PanelRect(0.6719f, 0.6641f, 0.2812f, 0.0859f)
 
     /** The detail hit at a click's UV, or null. A non-finite UV is no hit, never a crash. */
     fun hitAt(u: Float, v: Float): ClassifiedDetailPanelHit? {
         if (!u.isFinite() || !v.isFinite()) return null
         if (teleportButton.contains(u, v)) return ClassifiedDetailPanelHit.Teleport
         if (snapshotButton.contains(u, v)) return ClassifiedDetailPanelHit.Snapshot
+        if (deleteButton.contains(u, v)) return ClassifiedDetailPanelHit.Delete
         if (backButton.contains(u, v)) return ClassifiedDetailPanelHit.Back
         if (prevButton.contains(u, v)) return ClassifiedDetailPanelHit.Prev
         if (nextButton.contains(u, v)) return ClassifiedDetailPanelHit.Next
@@ -139,7 +148,10 @@ fun renderClassifiedDetailPanelPixels(
         }
     }
 
-    fun drawFooterButton(rect: PanelRect, label: String, dimmed: Boolean) {
+    fun drawFooterButton(
+        rect: PanelRect, label: String, dimmed: Boolean,
+        lit: Boolean = false,
+    ) {
         val (bx, by, bw, bh) = intArrayOf(
             (rect.x * width).toInt(),
             (rect.y * height).toInt(),
@@ -148,8 +160,8 @@ fun renderClassifiedDetailPanelPixels(
         )
         val hovered = !dimmed && state.hover?.let { rect.contains(it.u, it.v) } ?: false
         val fill = when {
-            dimmed -> BUTTON_FILL_BUSY
-            hovered -> BUTTON_FILL_HOVER
+            dimmed && !lit -> BUTTON_FILL_BUSY
+            hovered || lit -> BUTTON_FILL_HOVER
             else -> BUTTON_FILL
         }
         fillRect(pixels, width, height, bx, by, bw, bh, fill)
@@ -164,6 +176,10 @@ fun renderClassifiedDetailPanelPixels(
     )
     drawFooterButton(
         ClassifiedDetailPanelLayout.snapshotButton, "SNAPSHOT", false,
+    )
+    drawFooterButton(
+        ClassifiedDetailPanelLayout.deleteButton, "DELETE",
+        !state.deleteAvailable, lit = state.deleteArmed,
     )
     drawFooterButton(ClassifiedDetailPanelLayout.prevButton, "PREV", state.page <= 0)
     drawFooterButton(ClassifiedDetailPanelLayout.backButton, "BACK", false)

@@ -5164,6 +5164,26 @@ class RegionConnect(
     }
 
     /**
+     * Delete our own classified by its id (M6
+     * classified delete, step 364 —
+     * docs/M6-CLASSIFIEDS-SEARCH.md): a reliable
+     * ClassifiedDelete (Low 46, the vendored
+     * `classifiedDelete` builder — AgentData + the
+     * classified id), send-first. The caller owns
+     * the ownership proof (the activity arms only
+     * when the record's creator is the wearer);
+     * the grid arbitrates, so only the send is
+     * claimed. Returns false — and sends nothing —
+     * when not CONNECTED or with no circuit.
+     */
+    fun deleteClassified(classifiedId: UUID): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(Messages.classifiedDelete(agentId(), sessionId(), classifiedId))
+        return true
+    }
+
+    /**
      * Ask the dataserver for one parcel's info by its id (M6,
      * step 120 — docs/M6-PLACE-TELEPORT.md): a reliable
      * ParcelInfoRequest (Low 54, the trunk's `parcelInfoRequest`

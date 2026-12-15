@@ -1144,6 +1144,12 @@ import app.linkpoint.quest.xr.classifiedTeleportRefusal
 import app.linkpoint.quest.xr.classifiedSnapshotId
 import app.linkpoint.quest.xr.classifiedSnapshotRefusal
 import app.linkpoint.quest.xr.classifiedSnapshotTitle
+import app.linkpoint.quest.xr.CLASSIFIED_DELETE_ARM_LINE
+import app.linkpoint.quest.xr.CLASSIFIED_DELETE_SENT_LINE
+import app.linkpoint.quest.xr.ClassifiedDeleteArm
+import app.linkpoint.quest.xr.classifiedDeleteArm
+import app.linkpoint.quest.xr.classifiedDeleteArmStale
+import app.linkpoint.quest.xr.classifiedDeleteRefusal
 import app.linkpoint.quest.xr.renderClassifiedDetailPanelPixels
 import app.linkpoint.quest.xr.PEOPLE_SEARCH_NAME_MAX_LENGTH
 import app.linkpoint.quest.xr.PEOPLE_SEARCH_FILTER_MAX_LENGTH
@@ -3054,6 +3060,12 @@ class QuestVrActivity : Activity() {
     private var classifiedDetailTeleportToken: Int = 0
     private var lastClassifiedDetailPixels: ByteArray? = null
     private var lastClassifiedDetailState: ClassifiedDetailPanelState? = null
+    // Step 364: an armed delete of our own
+    // classified — loop thread only, carries the
+    // classified id it was armed for; clears on
+    // page change, TELEPORT/SNAPSHOT, BACK, panel
+    // close and fresh login (clearClassifiedDetail).
+    private var classifiedDeletePending: ClassifiedDeleteArm? = null
 
     /**
      * The classified snapshot sub-view (M6 step 361 —
@@ -11957,6 +11969,12 @@ class QuestVrActivity : Activity() {
                 statusError = classifiedDetailStatusError,
                 loading = classifiedDetailFetch != null && detail == null,
                 teleporting = classifiedDetailTeleporting,
+                deleteArmed = classifiedDeletePending?.let {
+                    !classifiedDeleteArmStale(it, detail)
+                } ?: false,
+                deleteAvailable = classifiedDeleteRefusal(
+                    detail, viewerSession?.agentUuid,
+                ) == null,
             )
             val cached = lastClassifiedDetailPixels
             if (cached != null && lastClassifiedDetailState == state) return cached
@@ -19469,10 +19487,12 @@ class QuestVrActivity : Activity() {
         ) {
             when (ClassifiedDetailPanelLayout.hitAt(click.u, click.v) ?: return) {
                 ClassifiedDetailPanelHit.Prev -> {
+                    classifiedDeletePending = null
                     classifiedDetailPage =
                         (classifiedDetailPage - 1).coerceAtLeast(0)
                 }
                 ClassifiedDetailPanelHit.Next -> {
+                    classifiedDeletePending = null
                     val detail = classifiedDetail
                     val lines = detail?.let {
                         classifiedDetailLines(it, "")
@@ -19482,8 +19502,15 @@ class QuestVrActivity : Activity() {
                     )
                 }
                 ClassifiedDetailPanelHit.Back -> clearClassifiedDetail()
-                ClassifiedDetailPanelHit.Teleport -> teleportFromClassified()
-                ClassifiedDetailPanelHit.Snapshot -> openClassifiedSnapshot()
+                ClassifiedDetailPanelHit.Teleport -> {
+                    classifiedDeletePending = null
+                    teleportFromClassified()
+                }
+                ClassifiedDetailPanelHit.Snapshot -> {
+                    classifiedDeletePending = null
+                    openClassifiedSnapshot()
+                }
+                ClassifiedDetailPanelHit.Delete -> deleteClassified()
             }
             return
         }
@@ -29713,6 +29740,7 @@ class QuestVrActivity : Activity() {
      * and drops by classified id.
      */
     private fun clearClassifiedDetail() {
+        classifiedDeletePending = null
         clearClassifiedSnapshot()
         classifiedDetailTeleportToken++
         classifiedDetailTeleporting = false
@@ -29894,6 +29922,60 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * Deletes our own classified (M6 step 364 —
+     * docs/M6-CLASSIFIEDS-SEARCH.md) — loop thread,
+     * the detail's DELETE tap. Two taps, the
+     * removal discipline: the first arms only when
+     * the standing record's creator is the wearer
+     * (a refusal — no record yet, own id unknown,
+     * another resident's listing — names itself
+     * and sends nothing); the second sends
+     * send-first through `deleteClassified` and
+     * disarms either way. An arm standing over a
+     * replaced detail refuses CLASSIFIED CHANGED
+     * and deletes nothing. DELETE SENT, never
+     * DELETED: the grid arbitrates, and the record
+     * and its search row stand until a fresh
+     * answer says otherwise.
+     */
+    private fun deleteClassified() {
+        val arm = classifiedDeletePending
+        if (arm != null) {
+            classifiedDeletePending = null
+            if (classifiedDeleteArmStale(arm, classifiedDetail)) {
+                classifiedDetailStatus =
+                    "CLASSIFIED CHANGED - REFRESH FIRST"
+                classifiedDetailStatusError = true
+                return
+            }
+            val sent = regionConnect?.deleteClassified(
+                arm.classifiedId,
+            ) ?: false
+            classifiedDetailStatus = if (sent) {
+                CLASSIFIED_DELETE_SENT_LINE
+            } else {
+                "NOT CONNECTED"
+            }
+            classifiedDetailStatusError = !sent
+            return
+        }
+        val refusal = classifiedDeleteRefusal(
+            classifiedDetail, viewerSession?.agentUuid,
+        )
+        val newArm = classifiedDeleteArm(
+            classifiedDetail, viewerSession?.agentUuid,
+        )
+        if (refusal != null || newArm == null) {
+            classifiedDetailStatus = refusal ?: "NOT YOUR CLASSIFIED"
+            classifiedDetailStatusError = true
+            return
+        }
+        classifiedDeletePending = newArm
+        classifiedDetailStatus = CLASSIFIED_DELETE_ARM_LINE
+        classifiedDetailStatusError = false
+    }
+
+    /**
      * Opens one classified's detail (M6 step 359 —
      * docs/M6-CLASSIFIEDS-SEARCH.md) — loop thread, a
      * search row tap. The ask goes out send-first (a
@@ -29909,6 +29991,7 @@ class QuestVrActivity : Activity() {
      */
     private fun openClassifiedDetail(classifiedId: UUID) {
         if (classifiedDetailFetch != null) return
+        classifiedDeletePending = null
         clearClassifiedSnapshot()
         val sent = regionConnect?.requestClassifiedInfo(classifiedId) ?: false
         if (!sent) {

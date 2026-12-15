@@ -73,7 +73,7 @@ internal fun classifiedSnapshotChecks() {
             "SNAPSHOT" &&
             classifiedSnapshotTitle(null) == "SNAPSHOT"
     }
-    check("band halves: TELEPORT left, SNAPSHOT right, gap inert") {
+    check("band thirds (364): TELEPORT left, SNAPSHOT middle, gap inert") {
         val t = ClassifiedDetailPanelLayout.teleportButton
         val sn = ClassifiedDetailPanelLayout.snapshotButton
         val band = ClassifiedSearchPanelLayout.filterButton
@@ -84,7 +84,7 @@ internal fun classifiedSnapshotChecks() {
             ) == ClassifiedDetailPanelHit.Snapshot &&
             t.x == band.x && t.y == band.y && t.h == band.h &&
             sn.y == band.y && sn.h == band.h &&
-            kotlin.math.abs((sn.x + sn.w) - (band.x + band.w)) < 0.001f &&
+            sn.x + sn.w < band.x + band.w &&
             ClassifiedDetailPanelLayout.hitAt(
                 (t.x + t.w + sn.x) / 2, t.y + t.h / 2,
             ) == null
@@ -97,7 +97,7 @@ internal fun classifiedSnapshotChecks() {
             ClassifiedDetailPanelLayout.nextButton ==
             ClassifiedSearchPanelLayout.nextButton
     }
-    check("detail renders both band buttons, teleporting dims only its half") {
+    check("detail renders band buttons, teleporting dims only its third") {
         val bright = renderClassifiedDetailPanelPixels(
             ClassifiedDetailPanelState(lines = listOf("NAME: Sofa")), 1024, 512,
         )

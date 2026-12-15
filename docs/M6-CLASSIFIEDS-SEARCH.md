@@ -237,3 +237,54 @@ preview's is.
   id is still decoded but not rendered.
 
 Harness section 415, 12 checks, 4904 total.
+
+## Step 364 — delete our own classified
+
+UNVERIFIED-ON-DEVICE: no Quest hardware here;
+verified by the probe harness + Android compile
+only.
+
+Survey: 33 vendored `Messages` builders still
+never called by this shell (39 by the prior
+runs' wider count); `Messages.classifiedDelete`
+(ClassifiedDelete, Low 46) is the flat viewer's
+classified delete — the detail (steps 359-361)
+could read, teleport to and picture a listing,
+but the wearer could not take their own down.
+No new wire, no trunk change, no SEAM entry.
+Autopilot walk-to-sit stays deferred (movement
+failure modes).
+
+- DELETE thirds the detail band — TELEPORT /
+  SNAPSHOT / DELETE, gaps inert, footer rects
+  unmoved; DELETE lit while armed, dimmed when
+  the standing record is not our own (its tap
+  still refuses by name, never silent).
+- Own listing only, proven from the record: the
+  creator id must be the wearer's own agent id.
+  Refused whole, nothing sent, in field order:
+  NO DETAIL YET, OWN ID UNKNOWN, NOT YOUR
+  CLASSIFIED.
+- Two taps, the removal discipline: first arms
+  (TAP AGAIN TO DELETE CLASSIFIED, arm carries
+  the classified id), second sends send-first
+  through `RegionConnect.deleteClassified`
+  (false when not CONNECTED / no circuit, NOT
+  CONNECTED on the status line) and disarms
+  either way. A stale arm over a replaced detail
+  refuses CLASSIFIED CHANGED - REFRESH FIRST
+  and deletes nothing.
+- DELETE SENT - GRID DECIDES, never DELETED:
+  the grid arbitrates, and the record and its
+  search row stand until a fresh answer says
+  otherwise — no optimistic local removal.
+- Clears on page change, TELEPORT, SNAPSHOT,
+  BACK, panel close and fresh login.
+
+Harness section 418, 12 checks, 4940 total;
+sections 413/414/415 band checks updated to
+thirds.
+
+Next: autopilot walk-to-sit, or another parity
+survey. First Quest run still owed; Asset
+Blacklist is Joe's call.

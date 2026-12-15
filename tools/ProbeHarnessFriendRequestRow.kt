@@ -234,4 +234,5 @@ internal fun rowFitSectionChecks() {
     sitCameraChecks()
     estateCovenantChecks()
     parcelAccessChecks()
+    parcelAccessEditChecks()
 }

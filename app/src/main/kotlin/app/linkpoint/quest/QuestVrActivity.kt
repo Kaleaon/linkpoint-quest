@@ -1352,9 +1352,14 @@ import app.linkpoint.quest.xr.VrEstateCovenant
 import app.linkpoint.quest.xr.renderEstateCovenantPanelPixels
 import app.linkpoint.quest.xr.ParcelAccessPanelHit
 import app.linkpoint.quest.xr.ParcelAccessPanelLayout
+import app.linkpoint.quest.xr.ParcelAccessListEntry
 import app.linkpoint.quest.xr.ParcelAccessPanelState
+import app.linkpoint.quest.xr.ParcelAccessRow
 import app.linkpoint.quest.xr.VrParcelAccess
 import app.linkpoint.quest.xr.listedParcelAccessRows
+import app.linkpoint.quest.xr.parcelAccessFlags
+import app.linkpoint.quest.xr.parcelAccessPageRows
+import app.linkpoint.quest.xr.parcelAccessRemoval
 import app.linkpoint.quest.xr.parcelAccessPageCount
 import app.linkpoint.quest.xr.renderParcelAccessPanelPixels
 import app.linkpoint.quest.xr.VrSitState
@@ -3728,6 +3733,16 @@ class QuestVrActivity : Activity() {
     /** The access view's status line (M6 step 355) — loop-thread only. */
     private var parcelAccessStatus: String = ""
     private var parcelAccessStatusError: Boolean = false
+
+    /**
+     * The access row armed for removal (M6 step 356)
+     * — first tap arms, second tap on the same row
+     * confirms, a different row re-arms. Cleared on
+     * open, BACK, REFRESH, page change, panel close
+     * and fresh login, so a standing arm can never
+     * fire later by surprise. Loop-thread only.
+     */
+    private var parcelAccessPendingRemoval: ParcelAccessRow? = null
 
     /**
      * The transactions filter query standing
@@ -11673,6 +11688,7 @@ class QuestVrActivity : Activity() {
                 access = parcelAccess,
                 names = regionConnect?.displayNames?.names ?: emptyMap(),
                 page = parcelAccessPage,
+                pendingRemoval = parcelAccessPendingRemoval,
                 hover = hover,
                 status = parcelAccessStatus,
                 statusError = parcelAccessStatusError,
@@ -18627,27 +18643,63 @@ class QuestVrActivity : Activity() {
             return
         }
         if (parcelAccessOpen && keyboardField == null) {
-            // The parcel access view (M6 step 355):
-            // REFRESH re-asks (inert while an ask is
-            // out), PREV / NEXT page the rows (inert
-            // past either end), BACK returns to the
-            // teleport view.
-            when (ParcelAccessPanelLayout.itemAt(click.u, click.v)) {
+            // The parcel access view (M6 steps 355-356):
+            // a row tap arms its removal, a second tap
+            // on the same row confirms it, a different
+            // row re-arms (inert while an ask is out —
+            // the standing list may be stale); REFRESH
+            // re-asks (inert while an ask is out) and
+            // disarms; PREV / NEXT page the rows (inert
+            // past either end) and disarm; BACK returns
+            // to the teleport view.
+            when (val hit = ParcelAccessPanelLayout.itemAt(click.u, click.v)) {
                 null -> return
+                is ParcelAccessPanelHit.Row -> {
+                    if (!parcelAccess.loading) {
+                        val rows = parcelAccessPageRows(
+                            listedParcelAccessRows(parcelAccess),
+                            parcelAccessPage,
+                        )
+                        val row = rows.getOrNull(hit.index)
+                        if (row != null) {
+                            if (row == parcelAccessPendingRemoval) {
+                                removeParcelAccessEntry(row)
+                            } else {
+                                parcelAccessPendingRemoval = row
+                                val name = regionConnect?.displayNames
+                                    ?.names?.get(row.agentId)
+                                    ?.ifBlank { "Resident" } ?: "Resident"
+                                parcelAccessStatus =
+                                    "TAP AGAIN TO REMOVE $name FROM ${row.kind.name}"
+                                parcelAccessStatusError = false
+                            }
+                        }
+                    }
+                }
                 ParcelAccessPanelHit.Refresh -> {
-                    if (!parcelAccess.loading) refreshParcelAccess()
+                    if (!parcelAccess.loading) {
+                        parcelAccessPendingRemoval = null
+                        refreshParcelAccess()
+                    }
                 }
                 ParcelAccessPanelHit.Prev -> {
-                    if (parcelAccessPage > 0) parcelAccessPage--
+                    if (parcelAccessPage > 0) {
+                        parcelAccessPage--
+                        parcelAccessPendingRemoval = null
+                    }
                 }
                 ParcelAccessPanelHit.Next -> {
                     val pages = parcelAccessPageCount(
                         listedParcelAccessRows(parcelAccess).size,
                     )
-                    if (parcelAccessPage < pages - 1) parcelAccessPage++
+                    if (parcelAccessPage < pages - 1) {
+                        parcelAccessPage++
+                        parcelAccessPendingRemoval = null
+                    }
                 }
                 ParcelAccessPanelHit.Back -> {
                     parcelAccessOpen = false
+                    parcelAccessPendingRemoval = null
                     parcelAccessStatus = ""
                     parcelAccessStatusError = false
                 }
@@ -19125,6 +19177,7 @@ class QuestVrActivity : Activity() {
                     // parcel's, never a stale visit's.
                     parcelAccessOpen = true
                     parcelAccessPage = 0
+                    parcelAccessPendingRemoval = null
                     parcelAccessStatus = ""
                     parcelAccessStatusError = false
                     refreshParcelAccess()
@@ -26049,6 +26102,56 @@ class QuestVrActivity : Activity() {
         }
     }
 
+    /**
+     * The confirmed removal (M6 step 356): the whole
+     * list goes back minus [row] over
+     * ParcelAccessListUpdate (Low 217), survivors'
+     * time/flags intact, send-first — the standing
+     * lists do not change here; a re-ask follows at
+     * once and the grid's fresh reply is the truth,
+     * so a refused edit (not the parcel's owner)
+     * reads back unchanged. Refused whole, nothing
+     * sent, when the parcel underfoot is no longer
+     * the parcel the lists name, or the pure
+     * validation fails (ask out, list unanswered,
+     * resident no longer listed). The arm clears
+     * either way.
+     */
+    private fun removeParcelAccessEntry(row: ParcelAccessRow) {
+        parcelAccessPendingRemoval = null
+        val name = regionConnect?.displayNames?.names?.get(row.agentId)
+            ?.ifBlank { "Resident" } ?: "Resident"
+        val parcel = regionConnect?.parcelInfo
+        if (parcel == null || parcel.localId != parcelAccess.parcelLocalId ||
+            parcelAccess.regionName != (regionConnect?.region?.name ?: "")
+        ) {
+            parcelAccessStatus = "PARCEL CHANGED - REFRESH FIRST"
+            parcelAccessStatusError = true
+            return
+        }
+        val remaining = parcelAccessRemoval(parcelAccess, row.kind, row.agentId)
+        if (remaining == null) {
+            parcelAccessStatus = "NO LONGER LISTED - REFRESH FIRST"
+            parcelAccessStatusError = true
+            return
+        }
+        val sent = regionConnect?.updateParcelAccessList(
+            parcelAccess.parcelLocalId,
+            parcelAccessFlags(row.kind),
+            remaining,
+        ) == true
+        if (!sent) {
+            parcelAccessStatus = "NOT CONNECTED"
+            parcelAccessStatusError = true
+            return
+        }
+        refreshParcelAccess()
+        if (!parcelAccess.failed) {
+            parcelAccessStatus = "REMOVE SENT: $name FROM ${row.kind.name}"
+            parcelAccessStatusError = false
+        }
+    }
+
     private fun refreshObjectInspect() {
         val objectId = inspectObjectId ?: return
         // Step 84 — the refresh: a cached entry re-asks on
@@ -32811,6 +32914,7 @@ class QuestVrActivity : Activity() {
         // login, the page resets.
         parcelAccessOpen = false
         parcelAccessPage = 0
+        parcelAccessPendingRemoval = null
         parcelAccessStatus = ""
         parcelAccessStatusError = false
         // The transactions filter too (step 231).
@@ -36349,6 +36453,7 @@ class QuestVrActivity : Activity() {
                         parcelAccessOpen = false
                         parcelAccess = VrParcelAccess.EMPTY
                         parcelAccessPage = 0
+                        parcelAccessPendingRemoval = null
                         parcelAccessStatus = ""
                         parcelAccessStatusError = false
                         // The contents view goes with it too (M6
@@ -38106,7 +38211,11 @@ class QuestVrActivity : Activity() {
                                 onParcelAccessList = { reply ->
                                     parcelAccess = parcelAccess.withReply(
                                         reply.localId, reply.flags,
-                                        reply.entries.map { it.agentId },
+                                        reply.entries.map {
+                                            ParcelAccessListEntry(
+                                                it.agentId, it.time, it.flags,
+                                            )
+                                        },
                                     )
                                     val unnamed = reply.entries
                                         .map { it.agentId }

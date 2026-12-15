@@ -18,10 +18,12 @@ import java.util.UUID
  * panel is the same quad swapchain, the same panel
  * geometry, the same laser + trigger-click pointer
  * as the other views — no native change rides this
- * step. Rows are read-only: replacing a list is
- * the later chunk, so a row tap does nothing and
- * the rows draw dim, the inventory item rows'
- * discipline.
+ * step. Step 356 makes the rows live for removal:
+ * a tap arms that row (it draws lit with its
+ * TAP AGAIN tail, the friend-remove discipline),
+ * a second tap on the same row confirms, a tap on
+ * a different row re-arms there instead — never a
+ * cross-row confirm.
  *
  * The layout is the single source of truth for both
  * the pixels and the hit test, the other views'
@@ -36,8 +38,10 @@ import java.util.UUID
  * real Quest runs it.
  */
 
-/** One clickable item of the access view — REFRESH, PREV, NEXT or BACK. */
+/** One clickable item of the access view — a row, REFRESH, PREV, NEXT or BACK. */
 sealed interface ParcelAccessPanelHit {
+    /** The [index]-th visible row — arms its removal, or confirms it (step 356). */
+    data class Row(val index: Int) : ParcelAccessPanelHit
     /** Re-asks the grid for both lists (dimmed while an ask is out). */
     data object Refresh : ParcelAccessPanelHit
     /** One page back through the rows (dimmed on the first page). */
@@ -74,17 +78,29 @@ object ParcelAccessPanelLayout {
     val nextButton = PanelRect(0.7188f, 0.7656f, 0.2344f, 0.0859f)
 
     fun rect(hit: ParcelAccessPanelHit): PanelRect = when (hit) {
+        is ParcelAccessPanelHit.Row -> rowRect(hit.index)
         ParcelAccessPanelHit.Refresh -> refreshButton
         ParcelAccessPanelHit.Prev -> prevButton
         ParcelAccessPanelHit.Next -> nextButton
         ParcelAccessPanelHit.Back -> backButton
     }
 
+    /** The rows' top edge — nine rows at 26 px pitch from y 104 of 512. */
+    const val ROWS_TOP: Float = 0.2031f
+    /** One row's pitch as a panel fraction — 26 of 512. */
+    const val ROW_PITCH: Float = 0.0508f
+
+    /** The [index]-th visible row's rect (step 356) — the rows' own band. */
+    fun rowRect(index: Int): PanelRect =
+        PanelRect(0.0469f, ROWS_TOP + index * ROW_PITCH, 0.9062f, ROW_PITCH)
+
     /**
      * The item at a click's UV, or null when the click
-     * lands on no item (title, parcel line, rows,
-     * gaps, status line). A non-finite UV is no item,
-     * never a crash.
+     * lands on no item (title, parcel line, counts,
+     * gaps, status line). A row tap names its visible
+     * index; whether a row stands there is the
+     * activity's check against the page it drew. A
+     * non-finite UV is no item, never a crash.
      */
     fun itemAt(u: Float, v: Float): ParcelAccessPanelHit? {
         if (!u.isFinite() || !v.isFinite()) return null
@@ -92,6 +108,11 @@ object ParcelAccessPanelLayout {
         if (prevButton.contains(u, v)) return ParcelAccessPanelHit.Prev
         if (nextButton.contains(u, v)) return ParcelAccessPanelHit.Next
         if (backButton.contains(u, v)) return ParcelAccessPanelHit.Back
+        if (u >= 0.0469f && u < 0.9531f &&
+            v >= ROWS_TOP && v < ROWS_TOP + PARCEL_ACCESS_PAGE_SIZE * ROW_PITCH
+        ) {
+            return ParcelAccessPanelHit.Row(((v - ROWS_TOP) / ROW_PITCH).toInt())
+        }
         return null
     }
 }
@@ -110,6 +131,8 @@ data class ParcelAccessPanelState(
     val access: VrParcelAccess = VrParcelAccess.EMPTY,
     val names: Map<UUID, String> = emptyMap(),
     val page: Int = 0,
+    /** The row armed for removal (step 356) — draws lit, second tap confirms. */
+    val pendingRemoval: ParcelAccessRow? = null,
     val hover: LoginFormHover? = null,
     val status: String = "",
     val statusError: Boolean = false,
@@ -169,30 +192,48 @@ fun renderParcelAccessPanelPixels(
     )
 
     // The counts line: an unanswered list reads "?",
-    // never 0.
+    // never 0. While rows stand and no ask is out,
+    // the removal hint rides beside it (step 356).
+    val countsLine = parcelAccessCountsLine(state.access)
     drawText(
         pixels, width, height,
-        parcelAccessCountsLine(state.access),
+        countsLine,
         lineScale, lx, (0.1484f * height).toInt(), LABEL_TEXT,
     )
+    if (!state.access.loading &&
+        listedParcelAccessRows(state.access).isNotEmpty()
+    ) {
+        drawText(
+            pixels, width, height,
+            "TAP A ROW TO REMOVE",
+            lineScale,
+            lx + textWidth(countsLine, lineScale) + pxScale(12, height),
+            (0.1484f * height).toInt(), LABEL_TEXT,
+        )
+    }
 
     val rows = listedParcelAccessRows(state.access)
     val pageCount = parcelAccessPageCount(rows.size)
     val page = state.page.coerceIn(0, pageCount - 1)
     if (rows.isNotEmpty()) {
         // Nine rows a page at 26 px pitch, each fitted
-        // whole (the covenant rows' discipline), dim:
-        // rows are read-only this step.
+        // whole (the covenant rows' discipline). The
+        // armed row (step 356) draws lit with its
+        // TAP AGAIN tail; the rest stay dim.
         val pitch = pxScale(13, height) * 2
         parcelAccessPageRows(rows, page).forEachIndexed { i, row ->
-            val line = parcelAccessRowLine(row, state.names[row.agentId] ?: "").uppercase()
+            val armed = row == state.pendingRemoval
+            val base = parcelAccessRowLine(row, state.names[row.agentId] ?: "")
+            val line = (if (armed) "$base - TAP AGAIN TO REMOVE" else base)
+                .uppercase()
             val scale = centredTextScale(line, spanPx, height, 2)
             val y = (0.2031f * height).toInt() + i * pitch +
                 (pitch - 7 * scale) / 2
             drawText(
                 pixels, width, height,
                 line.take(centredTitleMaxChars(spanPx, scale)),
-                scale, lx, y, LABEL_TEXT,
+                scale, lx, y,
+                if (armed) TITLE_TEXT else LABEL_TEXT,
             )
         }
         // The page, right-aligned over the rows' end —

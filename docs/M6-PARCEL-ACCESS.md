@@ -78,10 +78,8 @@ in at all.
   stand for the login, page resets); fresh login
   clears both.
 
-Read-only: replacing a list
-(`parcelAccessListUpdate`, Low 217) is the later
-chunk — a wearer reads the lists before anyone
-edits them from VR.
+Read-only at step 355: replacing a list was the
+later chunk — step 356 below.
 
 No new wire, no trunk change, so no SEAM entry is
 owed: builder and decode were already vendored.
@@ -89,7 +87,60 @@ owed: builder and decode were already vendored.
 Harness section 409, 12 checks, 4830 total.
 UNVERIFIED-ON-DEVICE until a real Quest runs it.
 
+# M6 step 356 — parcel access list editing (Dec 14, 2026)
+
+The follow-up step 355 explicitly left. The
+vendored trunk already carried
+`Messages.parcelAccessListUpdate`
+(ParcelAccessListUpdate, Low 217) with no caller,
+so no trunk port and no SEAM entry is owed.
+
+## What landed
+
+- Entries are kept whole: `VrParcelAccess` now
+  stores `ParcelAccessListEntry` (id + the grid's
+  own time/flags) instead of bare ids, because an
+  update replaces the list entire — survivors sent
+  back zeroed would have their terms (a timed
+  ban's) rewritten. A duplicate id keeps the first
+  entry's terms.
+- Removal only, two-tap: a row tap arms that row
+  (it draws lit with a TAP AGAIN TO REMOVE tail,
+  the friend-remove discipline; the counts line
+  carries a TAP A ROW TO REMOVE hint while rows
+  stand), a second tap on the same row confirms,
+  a tap on a different row re-arms there — never a
+  cross-row confirm. The arm clears on open, BACK,
+  REFRESH, page change, panel close and fresh
+  login.
+- Send-first, grid-echo truth: the confirmed
+  removal sends the whole list minus that entry
+  over Low 217, then re-asks both lists at once.
+  The standing lists do not change on send; the
+  fresh ParcelAccessListReply is the truth, so a
+  refused edit (not the parcel's owner) reads back
+  unchanged instead of as a removal that happened.
+  Status reads REMOVE SENT, never REMOVED.
+- Refused whole, nothing sent: an ask still out,
+  that list unanswered, the resident no longer
+  listed, or the parcel underfoot no longer the
+  parcel the lists name (PARCEL CHANGED - REFRESH
+  FIRST). `RegionConnect.updateParcelAccessList`
+  returns false when not CONNECTED, with no
+  circuit, no parcel named, flags neither list
+  owns, or more than 255 entries (the builder
+  would silently truncate a replacement).
+- Adding is deliberately absent: there is no
+  resident picker on this surface to name who to
+  add, and inventing one is its own step, not a
+  side effect of removal. Session-only, fresh
+  login clears, as before.
+
+Harness section 410, 12 checks, 4842 total.
+UNVERIFIED-ON-DEVICE until a real Quest runs it.
+
 Next: autopilot walk-to-sit, classifieds search,
-parcel access list editing, object select full
-properties, or another parity survey. First Quest
-run still owed; Asset Blacklist is Joe's call.
+parcel access list adding (needs a resident
+picker), object select full properties, or
+another parity survey. First Quest run still
+owed; Asset Blacklist is Joe's call.

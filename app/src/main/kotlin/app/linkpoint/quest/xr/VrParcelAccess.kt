@@ -19,10 +19,21 @@ import java.util.UUID
  * This shell could not read who may enter, or who
  * is banned from, the parcel it stood in at all.
  *
- * Read-only this step: replacing a list
- * (`parcelAccessListUpdate`, Low 217) is the later
- * chunk — a wearer reads the lists before anyone
- * edits them from VR. Session-only, like the
+ * Step 356 adds removal editing over the vendored
+ * `Messages.parcelAccessListUpdate` (Low 217): a
+ * row tap arms, a second tap on the same row
+ * confirms, and the whole list goes back minus
+ * that entry — every surviving entry carrying the
+ * time/flags the grid gave it, never zeroed, so a
+ * timed ban keeps its term. The local lists do
+ * NOT change on send: the activity re-asks and
+ * the grid's fresh reply is the truth (a refused
+ * edit — not the parcel's owner — reads back
+ * unchanged, never as a removal that happened).
+ * Adding is deliberately absent: there is no
+ * resident picker on this surface to name who to
+ * add, and inventing one is its own step.
+ * Session-only, like the
  * covenant record: a fresh login starts empty, a
  * reply replaces its list whole, and a failed
  * re-ask keeps the lists on show (stale-while-
@@ -55,6 +66,19 @@ enum class ParcelAccessKind {
 }
 
 /**
+ * One listed resident as the grid gave them: the
+ * id plus the entry's own time/flags (a ban's
+ * term rides there). Kept whole because an update
+ * replaces the list entire — sending survivors
+ * back zeroed would rewrite their terms.
+ */
+data class ParcelAccessListEntry(
+    val agentId: UUID,
+    val time: Int = 0,
+    val flags: Long = 0L,
+)
+
+/**
  * The access-list state for this login: the parcel
  * the lists were asked for, each list once the grid
  * answered it (null while unanswered — an answered
@@ -68,10 +92,10 @@ data class VrParcelAccess(
     val parcelLocalId: Int = -1,
     /** The parcel's name as the ParcelProperties feed gave it, blank while unknown. */
     val parcelName: String = "",
-    /** Allowed resident ids in the grid's order, null until the grid answers. */
-    val allowed: List<UUID>? = null,
-    /** Banned resident ids in the grid's order, null until the grid answers. */
-    val banned: List<UUID>? = null,
+    /** Allowed entries in the grid's order, null until the grid answers. */
+    val allowed: List<ParcelAccessListEntry>? = null,
+    /** Banned entries in the grid's order, null until the grid answers. */
+    val banned: List<ParcelAccessListEntry>? = null,
     /** List flags whose ask is still out (1 allowed, 2 banned). */
     val pending: Set<Long> = emptySet(),
     /** The last ask had nowhere to go. */
@@ -120,17 +144,29 @@ data class VrParcelAccess(
      * ignored whole — a late answer for the parcel
      * behind us never lands on this one.
      */
-    fun withReply(parcelLocalId: Int, flags: Long, entries: List<UUID>): VrParcelAccess {
+    fun withReply(
+        parcelLocalId: Int,
+        flags: Long,
+        entries: List<ParcelAccessListEntry>,
+    ): VrParcelAccess {
         if (parcelLocalId != this.parcelLocalId) return this
-        val ids = entries.filter { it != UUID(0, 0) }.distinct()
+        val kept = entries.filter { it.agentId != UUID(0, 0) }
+            .distinctBy { it.agentId }
         return when (flags) {
             PARCEL_ACCESS_ALLOWED ->
-                copy(allowed = ids, pending = pending - flags, failed = false)
+                copy(allowed = kept, pending = pending - flags, failed = false)
             PARCEL_ACCESS_BANNED ->
-                copy(banned = ids, pending = pending - flags, failed = false)
+                copy(banned = kept, pending = pending - flags, failed = false)
             else -> this
         }
     }
+
+    /** The answered entries of [kind]'s list, or null while that list is still out. */
+    fun entriesFor(kind: ParcelAccessKind): List<ParcelAccessListEntry>? =
+        when (kind) {
+            ParcelAccessKind.ALLOWED -> allowed
+            ParcelAccessKind.BANNED -> banned
+        }
 
     companion object {
         /** A fresh login's access lists: nothing asked, nothing known. */
@@ -153,8 +189,40 @@ data class ParcelAccessRow(
  * fabricated empty list).
  */
 fun listedParcelAccessRows(access: VrParcelAccess): List<ParcelAccessRow> =
-    (access.allowed.orEmpty().map { ParcelAccessRow(ParcelAccessKind.ALLOWED, it) }) +
-        (access.banned.orEmpty().map { ParcelAccessRow(ParcelAccessKind.BANNED, it) })
+    (access.allowed.orEmpty().map {
+        ParcelAccessRow(ParcelAccessKind.ALLOWED, it.agentId)
+    }) +
+        (access.banned.orEmpty().map {
+            ParcelAccessRow(ParcelAccessKind.BANNED, it.agentId)
+        })
+
+/** The wire flags [kind]'s list rides under (1 allowed, 2 banned). */
+fun parcelAccessFlags(kind: ParcelAccessKind): Long = when (kind) {
+    ParcelAccessKind.ALLOWED -> PARCEL_ACCESS_ALLOWED
+    ParcelAccessKind.BANNED -> PARCEL_ACCESS_BANNED
+}
+
+/**
+ * The replacement list for removing [agentId] from
+ * [kind] (step 356), or null when the removal must
+ * not go out: an ask still out (the standing list
+ * may already be stale), that list unanswered, the
+ * resident not on it, or no parcel named. The
+ * survivors keep their grid order and their own
+ * time/flags whole. Validation only — the caller
+ * sends first and the grid's re-asked reply, not
+ * this list, becomes the standing truth.
+ */
+fun parcelAccessRemoval(
+    access: VrParcelAccess,
+    kind: ParcelAccessKind,
+    agentId: UUID,
+): List<ParcelAccessListEntry>? {
+    if (access.loading || access.parcelLocalId < 0) return null
+    val entries = access.entriesFor(kind) ?: return null
+    if (entries.none { it.agentId == agentId }) return null
+    return entries.filter { it.agentId != agentId }
+}
 
 /** How many access rows one page shows — the lists' nine. */
 const val PARCEL_ACCESS_PAGE_SIZE: Int = 9

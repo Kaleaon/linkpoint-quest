@@ -24,6 +24,7 @@ import app.linkpoint.core.model.InventoryFolder
 import app.linkpoint.core.model.InventoryItem
 import app.linkpoint.core.model.MediaPlayback
 import app.linkpoint.core.model.MuteCacheStore
+import app.linkpoint.core.model.ParcelAccessEntry
 import app.linkpoint.core.model.ParcelInfo
 import app.linkpoint.core.model.ParcelMedia
 import app.linkpoint.core.model.PaymentValidator
@@ -69,6 +70,7 @@ import app.linkpoint.quest.xr.sitResponseOutcome
 import app.linkpoint.quest.xr.soundEventOf
 import app.linkpoint.quest.xr.packEventSearchText
 import app.linkpoint.quest.xr.PARCEL_ACCESS_ALLOWED
+import app.linkpoint.quest.xr.ParcelAccessListEntry
 import app.linkpoint.quest.xr.PARCEL_ACCESS_BANNED
 import app.linkpoint.quest.xr.PLACE_SEARCH_CATEGORY_ANY
 import app.linkpoint.quest.xr.ObjectDragEvent
@@ -4545,6 +4547,49 @@ class RegionConnect(
         c.send(
             Messages.parcelAccessListRequest(
                 agentId(), sessionId(), parcelLocalId, PARCEL_ACCESS_BANNED,
+            ),
+        )
+        return true
+    }
+
+    /**
+     * Replace one of parcel [parcelLocalId]'s access
+     * lists whole (M6 parcel access editing, step
+     * 356 — docs/M6-PARCEL-ACCESS.md): one reliable
+     * ParcelAccessListUpdate (Low 217), the vendored
+     * trunk builder, carrying [entries] under
+     * [flags] (1 Allowed, 2 Banned) with each
+     * survivor's own time/flags intact. Send-first:
+     * the caller keeps its standing lists untouched
+     * and re-asks, so the grid's fresh reply — not
+     * an optimistic local edit — is the truth, and a
+     * refused edit reads back unchanged. Returns
+     * false — and sends nothing — when not
+     * CONNECTED, with no circuit, with no parcel
+     * named, with flags neither list owns, or with
+     * more entries than the wire's count byte holds
+     * (the builder would silently truncate, and a
+     * truncated replacement would drop residents
+     * nobody removed).
+     */
+    fun updateParcelAccessList(
+        parcelLocalId: Int,
+        flags: Long,
+        entries: List<ParcelAccessListEntry>,
+    ): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        if (parcelLocalId < 0) return false
+        if (flags != PARCEL_ACCESS_ALLOWED && flags != PARCEL_ACCESS_BANNED) {
+            return false
+        }
+        if (entries.size > 255) return false
+        c.send(
+            Messages.parcelAccessListUpdate(
+                agentId(), sessionId(), parcelLocalId, flags,
+                entries.map {
+                    ParcelAccessEntry(it.agentId, it.time, it.flags)
+                },
             ),
         )
         return true

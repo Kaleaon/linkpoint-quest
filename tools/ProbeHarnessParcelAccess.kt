@@ -3,6 +3,7 @@ package app.linkpoint.quest.tools
 import app.linkpoint.quest.xr.PARCEL_ACCESS_ALLOWED
 import app.linkpoint.quest.xr.PARCEL_ACCESS_BANNED
 import app.linkpoint.quest.xr.ParcelAccessKind
+import app.linkpoint.quest.xr.ParcelAccessListEntry
 import app.linkpoint.quest.xr.ParcelAccessPanelHit
 import app.linkpoint.quest.xr.ParcelAccessPanelLayout
 import app.linkpoint.quest.xr.ParcelAccessPanelState
@@ -42,6 +43,8 @@ internal fun parcelAccessChecks() {
     val a = UUID.fromString("11111111-1111-1111-1111-111111111111")
     val b = UUID.fromString("22222222-2222-2222-2222-222222222222")
     val c = UUID.fromString("33333333-3333-3333-3333-333333333333")
+    // Step 356: replies carry whole entries now.
+    fun entry(id: UUID) = ParcelAccessListEntry(id)
 
     // --- 409. M6, the parcel access lists, step 355
     // (docs/M6-PARCEL-ACCESS.md).
@@ -55,45 +58,45 @@ internal fun parcelAccessChecks() {
     }
     check("access replies land list by list, loading until both answered") {
         val one = VrParcelAccess.EMPTY.markLoading("Heliotrope", 7, "Home")
-            .withReply(7, PARCEL_ACCESS_ALLOWED, listOf(a, b))
-        val both = one.withReply(7, PARCEL_ACCESS_BANNED, listOf(c))
-        one.allowed == listOf(a, b) && one.banned == null && one.loading &&
+            .withReply(7, PARCEL_ACCESS_ALLOWED, listOf(entry(a), entry(b)))
+        val both = one.withReply(7, PARCEL_ACCESS_BANNED, listOf(entry(c)))
+        one.allowed?.map { it.agentId } == listOf(a, b) && one.banned == null && one.loading &&
             one.answered &&
-            both.banned == listOf(c) && !both.loading && !both.failed
+            both.banned?.map { it.agentId } == listOf(c) && !both.loading && !both.failed
     }
     check("access reply drops duplicates and the zero id, keeps grid order") {
         val s = VrParcelAccess.EMPTY.markLoading("Heliotrope", 7, "Home")
-            .withReply(7, PARCEL_ACCESS_ALLOWED, listOf(b, a, b, UUID(0, 0)))
-        s.allowed == listOf(b, a)
+            .withReply(7, PARCEL_ACCESS_ALLOWED, listOf(entry(b), entry(a), entry(b), entry(UUID(0, 0))))
+        s.allowed?.map { it.agentId } == listOf(b, a)
     }
     check("access reply for another parcel or unknown flags is ignored whole") {
         val s = VrParcelAccess.EMPTY.markLoading("Heliotrope", 7, "Home")
-            .withReply(8, PARCEL_ACCESS_ALLOWED, listOf(a))
-            .withReply(7, 4L, listOf(a))
+            .withReply(8, PARCEL_ACCESS_ALLOWED, listOf(entry(a)))
+            .withReply(7, 4L, listOf(entry(a)))
         s.allowed == null && s.banned == null && s.loading
     }
     check("access re-ask on the same parcel keeps lists, elsewhere drops them") {
         val loaded = VrParcelAccess.EMPTY.markLoading("Heliotrope", 7, "Home")
-            .withReply(7, PARCEL_ACCESS_ALLOWED, listOf(a))
+            .withReply(7, PARCEL_ACCESS_ALLOWED, listOf(entry(a)))
             .withReply(7, PARCEL_ACCESS_BANNED, emptyList())
         val same = loaded.markLoading("Heliotrope", 7, "")
         val moved = loaded.markLoading("Heliotrope", 9, "Next")
         val teleported = loaded.markLoading("Elsewhere", 7, "Home")
-        same.allowed == listOf(a) && same.loading && same.parcelName == "Home" &&
+        same.allowed?.map { it.agentId } == listOf(a) && same.loading && same.parcelName == "Home" &&
             moved.allowed == null && moved.banned == null &&
             moved.parcelLocalId == 9 && moved.parcelName == "Next" &&
             teleported.allowed == null && teleported.regionName == "Elsewhere"
     }
     check("access failed ask keeps lists, clears pending, names the failure") {
         val s = VrParcelAccess.EMPTY.markLoading("Heliotrope", 7, "Home")
-            .withReply(7, PARCEL_ACCESS_ALLOWED, listOf(a))
+            .withReply(7, PARCEL_ACCESS_ALLOWED, listOf(entry(a)))
             .markLoading("Heliotrope", 7, "Home").markFailed()
-        s.allowed == listOf(a) && s.failed && !s.loading
+        s.allowed?.map { it.agentId } == listOf(a) && s.failed && !s.loading
     }
     check("access rows list allowed then banned, each naming its list") {
         val s = VrParcelAccess.EMPTY.markLoading("Heliotrope", 7, "Home")
-            .withReply(7, PARCEL_ACCESS_BANNED, listOf(c))
-            .withReply(7, PARCEL_ACCESS_ALLOWED, listOf(a, b))
+            .withReply(7, PARCEL_ACCESS_BANNED, listOf(entry(c)))
+            .withReply(7, PARCEL_ACCESS_ALLOWED, listOf(entry(a), entry(b)))
         val rows = listedParcelAccessRows(s)
         rows.map { it.agentId } == listOf(a, b, c) &&
             rows[0].kind == ParcelAccessKind.ALLOWED &&
@@ -103,7 +106,7 @@ internal fun parcelAccessChecks() {
     }
     check("access lines name the parcel and counts, unanswered reads question mark") {
         val one = VrParcelAccess.EMPTY.markLoading("Heliotrope", 7, "")
-            .withReply(7, PARCEL_ACCESS_ALLOWED, listOf(a, b))
+            .withReply(7, PARCEL_ACCESS_ALLOWED, listOf(entry(a), entry(b)))
         parcelAccessParcelLine("Home") == "PARCEL: Home" &&
             parcelAccessParcelLine("") == "PARCEL: -" &&
             parcelAccessCountsLine(one) == "ALLOWED 2  BANNED ?" &&
@@ -114,7 +117,7 @@ internal fun parcelAccessChecks() {
     check("access paging runs nine a page and clamps past either end") {
         val ids = (1..20).map { UUID(it.toLong(), it.toLong()) }
         val s = VrParcelAccess.EMPTY.markLoading("Heliotrope", 7, "Home")
-            .withReply(7, PARCEL_ACCESS_ALLOWED, ids)
+            .withReply(7, PARCEL_ACCESS_ALLOWED, ids.map { entry(it) })
             .withReply(7, PARCEL_ACCESS_BANNED, emptyList())
         val rows = listedParcelAccessRows(s)
         parcelAccessPageCount(0) == 1 && parcelAccessPageCount(9) == 1 &&
@@ -133,7 +136,9 @@ internal fun parcelAccessChecks() {
             ParcelAccessPanelHit.Back &&
             ParcelAccessPanelLayout.itemAt(0.83f, 0.80f) ==
             ParcelAccessPanelHit.Next &&
-            ParcelAccessPanelLayout.itemAt(0.5f, 0.30f) == null &&
+            ParcelAccessPanelLayout.itemAt(0.5f, 0.30f) ==
+            ParcelAccessPanelHit.Row(1) &&
+            ParcelAccessPanelLayout.itemAt(0.5f, 0.19f) == null &&
             ParcelAccessPanelLayout.itemAt(Float.NaN, 0.70f) == null
     }
     check("access teleport band thirds: history, covenant, access") {
@@ -147,8 +152,8 @@ internal fun parcelAccessChecks() {
         val loaded = renderParcelAccessPanelPixels(
             ParcelAccessPanelState(
                 access = VrParcelAccess.EMPTY.markLoading("Heliotrope", 7, "Home")
-                    .withReply(7, PARCEL_ACCESS_ALLOWED, listOf(a))
-                    .withReply(7, PARCEL_ACCESS_BANNED, listOf(c)),
+                    .withReply(7, PARCEL_ACCESS_ALLOWED, listOf(entry(a)))
+                    .withReply(7, PARCEL_ACCESS_BANNED, listOf(entry(c))),
                 names = mapOf(a to "Joe Resident"),
             ), 1024, 512,
         )

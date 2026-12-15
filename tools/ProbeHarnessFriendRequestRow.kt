@@ -239,4 +239,5 @@ internal fun rowFitSectionChecks() {
     classifiedSearchChecks()
     classifiedDetailChecks()
     classifiedTeleportChecks()
+    classifiedSnapshotChecks()
 }

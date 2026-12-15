@@ -31,9 +31,10 @@ import kotlin.math.roundToLong
  *   none), region and parcel names ("-" when blank),
  *   the global position rounded as sent ("-" when
  *   non-finite), parent estate, flags, and the
- *   description wrapped whole. The snapshot and
- *   parcel ids are decoded but not rendered — an id
- *   is not a picture. Teleporting to the record's
+ *   description wrapped whole. The parcel id is
+ *   decoded but not rendered — an id is not a
+ *   picture; the snapshot id's picture is step 361
+ *   (VrClassifiedSnapshot). Teleporting to the record's
  *   region + position is step 360
  *   (VrClassifiedTeleport), riding the region name
  *   and global position shown here.

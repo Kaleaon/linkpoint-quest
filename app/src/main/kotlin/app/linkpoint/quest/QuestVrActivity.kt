@@ -1141,6 +1141,9 @@ import app.linkpoint.quest.xr.classifiedDetailPageLines
 import app.linkpoint.quest.xr.classifiedDetailTimedOut
 import app.linkpoint.quest.xr.classifiedTeleportDestination
 import app.linkpoint.quest.xr.classifiedTeleportRefusal
+import app.linkpoint.quest.xr.classifiedSnapshotId
+import app.linkpoint.quest.xr.classifiedSnapshotRefusal
+import app.linkpoint.quest.xr.classifiedSnapshotTitle
 import app.linkpoint.quest.xr.renderClassifiedDetailPanelPixels
 import app.linkpoint.quest.xr.PEOPLE_SEARCH_NAME_MAX_LENGTH
 import app.linkpoint.quest.xr.PEOPLE_SEARCH_FILTER_MAX_LENGTH
@@ -3038,6 +3041,29 @@ class QuestVrActivity : Activity() {
     private var classifiedDetailTeleportToken: Int = 0
     private var lastClassifiedDetailPixels: ByteArray? = null
     private var lastClassifiedDetailState: ClassifiedDetailPanelState? = null
+
+    /**
+     * The classified snapshot sub-view (M6 step 361 —
+     * docs/M6-CLASSIFIEDS-SEARCH.md): the open
+     * detail's snapshot picture over the detail, on
+     * the texture preview's panel + renderer. Loop
+     * thread only, the inventory snapshot preview's
+     * discipline: the fetch tick rides the pixels
+     * provider, BACK closes only the picture — the
+     * detail's page and status stand — and closing
+     * the detail, the search, or a fresh login
+     * clears it with them. The asset id is read from
+     * the standing detail each frame, so the picture
+     * can never outlive the record it came from.
+     */
+    private var classifiedSnapshotOpen: Boolean = false
+    private var classifiedSnapshotTexture: TextureData? = null
+    private var classifiedSnapshotLoading: Boolean = false
+    private var classifiedSnapshotFailed: Boolean = false
+    private var classifiedSnapshotStatus: String = ""
+    private var classifiedSnapshotStatusError: Boolean = false
+    private var lastClassifiedSnapshotPixels: ByteArray? = null
+    private var lastClassifiedSnapshotState: TexturePreviewPanelState? = null
 
     /**
      * The own-about arm on the profile view (M6 own-profile
@@ -11804,6 +11830,60 @@ class QuestVrActivity : Activity() {
             lastEventSearchState = state
             return pixels
         }
+        if (classifiedSearchOpen && classifiedDetailOpenId != null &&
+            classifiedSnapshotOpen
+        ) {
+            // The classified snapshot view (M6, step
+            // 361): the open detail's snapshot picture,
+            // fitted into the list area on the texture
+            // preview's panel — the detail stays open
+            // underneath; BACK returns to it standing.
+            // The fetch tick is the inventory snapshot
+            // preview's shape: request once (the
+            // fetcher dedups), peek each frame, so the
+            // picture lands the frame it decodes — and
+            // a failed fetch reads "COULD NOT LOAD" at
+            // once instead of retrying every frame. A
+            // blank classified name reads "SNAPSHOT",
+            // never a blank title.
+            val previewAssetId = classifiedSnapshotId(classifiedDetail)
+            if (previewAssetId != null &&
+                classifiedSnapshotTexture == null &&
+                !classifiedSnapshotFailed
+            ) {
+                val fetcher = regionConnect?.textureFetcher
+                fetcher?.request(previewAssetId)
+                val decoded = fetcher?.peek(previewAssetId)
+                if (decoded != null) {
+                    classifiedSnapshotTexture = decoded
+                    classifiedSnapshotLoading = false
+                } else if (fetcher?.failure(previewAssetId) != null) {
+                    classifiedSnapshotFailed = true
+                    classifiedSnapshotLoading = false
+                    classifiedSnapshotStatus = "COULD NOT LOAD"
+                    classifiedSnapshotStatusError = true
+                }
+            }
+            val state = TexturePreviewPanelState(
+                title = classifiedSnapshotTitle(classifiedDetail),
+                texture = classifiedSnapshotTexture,
+                loading = classifiedSnapshotLoading,
+                failed = classifiedSnapshotFailed,
+                hover = hover,
+                status = classifiedSnapshotStatus,
+                statusError = classifiedSnapshotStatusError,
+            )
+            val cached = lastClassifiedSnapshotPixels
+            if (cached != null && lastClassifiedSnapshotState == state) {
+                return cached
+            }
+            val pixels = renderTexturePreviewPanelPixels(
+                state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+            )
+            lastClassifiedSnapshotPixels = pixels
+            lastClassifiedSnapshotState = state
+            return pixels
+        }
         if (classifiedSearchOpen && classifiedDetailOpenId != null) {
             // The classified detail view (M6, step
             // 359): the landed record's lines read
@@ -19296,6 +19376,20 @@ class QuestVrActivity : Activity() {
             }
             return
         }
+        // The classified snapshot view (M6 step 361) —
+        // a sub-view of the detail, so this branch runs
+        // first: BACK closes only the picture and the
+        // detail stands underneath; the picture itself
+        // is never a hit, the texture preview's rule.
+        if (classifiedSearchOpen && classifiedDetailOpenId != null &&
+            classifiedSnapshotOpen && keyboardField == null
+        ) {
+            when (TexturePreviewPanelLayout.hitAt(click.u, click.v)) {
+                TexturePreviewPanelHit.Back -> clearClassifiedSnapshot()
+                null -> Unit
+            }
+            return
+        }
         // The classified detail view (M6 step 359) — a
         // sub-view of the search view, so this branch
         // runs first: PREV / NEXT walk the detail
@@ -19320,6 +19414,7 @@ class QuestVrActivity : Activity() {
                 }
                 ClassifiedDetailPanelHit.Back -> clearClassifiedDetail()
                 ClassifiedDetailPanelHit.Teleport -> teleportFromClassified()
+                ClassifiedDetailPanelHit.Snapshot -> openClassifiedSnapshot()
             }
             return
         }
@@ -29249,6 +29344,7 @@ class QuestVrActivity : Activity() {
      * and drops by classified id.
      */
     private fun clearClassifiedDetail() {
+        clearClassifiedSnapshot()
         classifiedDetailTeleportToken++
         classifiedDetailTeleporting = false
         classifiedDetailOpenId = null
@@ -29258,6 +29354,76 @@ class QuestVrActivity : Activity() {
         classifiedDetailPage = 0
         classifiedDetailStatus = ""
         classifiedDetailStatusError = false
+    }
+
+    /**
+     * Closes only the classified snapshot picture (M6
+     * step 361 — docs/M6-CLASSIFIEDS-SEARCH.md) — loop
+     * thread. Called from the picture's BACK and from
+     * [clearClassifiedDetail]: the detail underneath
+     * stands untouched, and a fetch landing after the
+     * close paints nothing — the tick only runs while
+     * the picture is open, and reopening re-asks (the
+     * fetcher dedups; a failed fetch retries on
+     * reopen, the profile's rule).
+     */
+    private fun clearClassifiedSnapshot() {
+        classifiedSnapshotOpen = false
+        classifiedSnapshotTexture = null
+        classifiedSnapshotLoading = false
+        classifiedSnapshotFailed = false
+        classifiedSnapshotStatus = ""
+        classifiedSnapshotStatusError = false
+    }
+
+    /**
+     * Opens the open classified detail's snapshot
+     * picture (M6 step 361 —
+     * docs/M6-CLASSIFIEDS-SEARCH.md) — loop thread,
+     * the detail's SNAPSHOT tap. A refusal — no record
+     * answered yet, or the record carries no snapshot
+     * id — names itself on the detail status line and
+     * opens nothing, so the wearer never stares at a
+     * picture the grid never sent. Otherwise the
+     * picture opens over the standing detail saying
+     * "LOADING...", the inventory snapshot preview's
+     * refusals at once on its own status line: no
+     * region connect, and no GetTexture capability.
+     * The fetch itself rides the pixels provider's
+     * tick (M6 step 96): the fetcher dedups the
+     * request, so asking every frame costs nothing,
+     * and the picture lands the frame it decodes.
+     */
+    private fun openClassifiedSnapshot() {
+        val detail = classifiedDetail
+        val refusal = classifiedSnapshotRefusal(detail)
+        val assetId = classifiedSnapshotId(detail)
+        if (refusal != null || assetId == null) {
+            classifiedDetailStatus = refusal ?: "NO SNAPSHOT"
+            classifiedDetailStatusError = true
+            return
+        }
+        classifiedSnapshotOpen = true
+        classifiedSnapshotTexture = null
+        classifiedSnapshotLoading = true
+        classifiedSnapshotFailed = false
+        classifiedSnapshotStatus = ""
+        classifiedSnapshotStatusError = false
+        val rc = regionConnect ?: run {
+            classifiedSnapshotLoading = false
+            classifiedSnapshotFailed = true
+            classifiedSnapshotStatus = "NOT CONNECTED"
+            classifiedSnapshotStatusError = true
+            return
+        }
+        if (rc.textureCapability == null) {
+            classifiedSnapshotLoading = false
+            classifiedSnapshotFailed = true
+            classifiedSnapshotStatus = "NO GETTEXTURE CAPABILITY"
+            classifiedSnapshotStatusError = true
+            return
+        }
+        rc.textureFetcher?.request(assetId)
     }
 
     /**
@@ -29374,6 +29540,7 @@ class QuestVrActivity : Activity() {
      */
     private fun openClassifiedDetail(classifiedId: UUID) {
         if (classifiedDetailFetch != null) return
+        clearClassifiedSnapshot()
         val sent = regionConnect?.requestClassifiedInfo(classifiedId) ?: false
         if (!sent) {
             classifiedSearchStatus = "NOT CONNECTED"

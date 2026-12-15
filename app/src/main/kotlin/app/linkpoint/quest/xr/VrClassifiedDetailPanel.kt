@@ -8,8 +8,9 @@ package app.linkpoint.quest.xr
  * classifieds-search row tap opens, on the same quad
  * panel and the search list's geometry — the detail
  * lines nine to a page in the rows area, TELEPORT
- * full width in the band the search list gives
- * FILTER (step 360), PREV / BACK / NEXT in the
+ * and SNAPSHOT halving the band the search list
+ * gives FILTER (steps 360-361), PREV / BACK / NEXT
+ * in the
  * footer, status under it. BACK returns to the
  * search results, it does not close the search. While the ask is out the rows area reads
  * "LOADING..."; an ask that timed out leaves the
@@ -44,14 +45,18 @@ sealed interface ClassifiedDetailPanelHit {
     object Back : ClassifiedDetailPanelHit
     /** TELEPORT — to the classified's region + position (step 360); refusals name themselves on the status line. */
     object Teleport : ClassifiedDetailPanelHit
+    /** SNAPSHOT — the classified's snapshot picture (step 361); refusals name themselves on the status line. */
+    object Snapshot : ClassifiedDetailPanelHit
 }
 
 /**
  * The detail view's layout — the search list's own
  * footer rects, so the buttons never move between
  * the two views. The band the search list gives
- * FILTER carries TELEPORT here (step 360), the
- * place detail's free-band geometry.
+ * FILTER carries TELEPORT (step 360) and SNAPSHOT
+ * (step 361) here — halves with the quarters' gap
+ * between them, the teleport view's LURES /
+ * REQUESTS geometry.
  */
 object ClassifiedDetailPanelLayout {
     /** PREV — the search list's PREV. */
@@ -60,13 +65,16 @@ object ClassifiedDetailPanelLayout {
     val backButton = ClassifiedSearchPanelLayout.backButton
     /** NEXT — the search list's NEXT. */
     val nextButton = ClassifiedSearchPanelLayout.nextButton
-    /** TELEPORT — full width in the free band, the search list's FILTER rect. */
-    val teleportButton = ClassifiedSearchPanelLayout.filterButton
+    /** TELEPORT — the left half of the free band (full width until step 361). */
+    val teleportButton = PanelRect(0.0469f, 0.6641f, 0.4375f, 0.0859f)
+    /** SNAPSHOT — the right half of the same band (step 361). */
+    val snapshotButton = PanelRect(0.5157f, 0.6641f, 0.4375f, 0.0859f)
 
     /** The detail hit at a click's UV, or null. A non-finite UV is no hit, never a crash. */
     fun hitAt(u: Float, v: Float): ClassifiedDetailPanelHit? {
         if (!u.isFinite() || !v.isFinite()) return null
         if (teleportButton.contains(u, v)) return ClassifiedDetailPanelHit.Teleport
+        if (snapshotButton.contains(u, v)) return ClassifiedDetailPanelHit.Snapshot
         if (backButton.contains(u, v)) return ClassifiedDetailPanelHit.Back
         if (prevButton.contains(u, v)) return ClassifiedDetailPanelHit.Prev
         if (nextButton.contains(u, v)) return ClassifiedDetailPanelHit.Next
@@ -153,6 +161,9 @@ fun renderClassifiedDetailPanelPixels(
     }
     drawFooterButton(
         ClassifiedDetailPanelLayout.teleportButton, "TELEPORT", state.teleporting,
+    )
+    drawFooterButton(
+        ClassifiedDetailPanelLayout.snapshotButton, "SNAPSHOT", false,
     )
     drawFooterButton(ClassifiedDetailPanelLayout.prevButton, "PREV", state.page <= 0)
     drawFooterButton(ClassifiedDetailPanelLayout.backButton, "BACK", false)

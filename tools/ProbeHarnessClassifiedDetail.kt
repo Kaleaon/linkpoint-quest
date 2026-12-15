@@ -132,7 +132,7 @@ internal fun classifiedDetailChecks() {
             ClassifiedSearchPanelLayout.hitAt(0.5f, 0.1f) ==
             ClassifiedSearchPanelHit.Row(0)
     }
-    check("detail hits are footer plus TELEPORT band (step 360), NaN no hit") {
+    check("detail hits are footer plus band halves (steps 360-361), NaN no hit") {
         val b = ClassifiedDetailPanelLayout.backButton
         val p = ClassifiedDetailPanelLayout.prevButton
         val n = ClassifiedDetailPanelLayout.nextButton
@@ -143,8 +143,14 @@ internal fun classifiedDetailChecks() {
             ClassifiedDetailPanelHit.Prev &&
             ClassifiedDetailPanelLayout.hitAt(n.x + n.w / 2, n.y + n.h / 2) ==
             ClassifiedDetailPanelHit.Next &&
-            ClassifiedDetailPanelLayout.hitAt(f.x + f.w / 2, f.y + f.h / 2) ==
-            ClassifiedDetailPanelHit.Teleport &&
+            ClassifiedDetailPanelLayout.hitAt(
+                ClassifiedDetailPanelLayout.teleportButton.let { it.x + it.w / 2 },
+                f.y + f.h / 2,
+            ) == ClassifiedDetailPanelHit.Teleport &&
+            ClassifiedDetailPanelLayout.hitAt(
+                ClassifiedDetailPanelLayout.snapshotButton.let { it.x + it.w / 2 },
+                f.y + f.h / 2,
+            ) == ClassifiedDetailPanelHit.Snapshot &&
             ClassifiedDetailPanelLayout.hitAt(Float.NaN, 0.5f) == null &&
             b == ClassifiedSearchPanelLayout.backButton
     }

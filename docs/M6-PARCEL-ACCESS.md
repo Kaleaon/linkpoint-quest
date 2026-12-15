@@ -1,5 +1,7 @@
 # M6 step 355 — the parcel access lists (Dec 14, 2026)
 
+Step 355 landed Dec 14, 2026 (remote 49cb21b25ab8f8ef05e2c44f3e3528a24f40d832).
+
 Survey: the outbound-builder survey re-run found 49
 vendored `Messages` builders this shell never calls
 (object-build / parcel / classified families mostly

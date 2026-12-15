@@ -300,3 +300,36 @@ force-mouselook are decoded and carried but not yet
 applied to the VR rig — a later step. Harness section
 405, 10 checks, 4787 total. UNVERIFIED-ON-DEVICE until a
 real Quest sits on a chair.
+
+## Step 353 — the sit camera offsets, named (Dec 14, 2026)
+
+Step 351 completed the handshake but dropped the
+approval's camera half: AvatarSitResponse's camera eye
+offset, camera at offset and force-mouselook ask were
+decoded and carried, then ignored by the activity's
+CONFIRM branch. A seat that wants its camera somewhere
+specific (a vehicle, a pose ball, a mouselook ride) said
+so and nobody listened.
+
+Now `VrSitState.withSitConfirmed` records the offsets on
+CONFIRM — only while an object sit is the requested
+pose, so an approval arriving after the wearer stood is
+stale in the model too — and the sit view names them in
+the hint band (`SIT CAMERA EYE x y z AT x y z`, plus
+MOUSELOOK when asked), fitted whole like the status
+line. The record clears on stand, ground sit, a fresh
+object-sit request and refusal; a fresh login starts
+without one (the whole sit state resets).
+
+The VR rig is deliberately not moved to the offset. In
+a headset the wearer's tracked head is the camera;
+teleporting it to a stock-viewer offset would fight
+tracking and comfort, and force-mouselook has no VR
+meaning to obey. Recording and naming what the grid
+asked for keeps the seat's intent visible and honest —
+the same never-fake-it rule as the head-gaze fallback —
+without pretending the view complied. If a future step
+offers an opt-in camera nudge, this record is its input.
+Harness section 407, 10 checks, 4807 total.
+UNVERIFIED-ON-DEVICE until a real Quest sits on a chair
+that answers with camera offsets.

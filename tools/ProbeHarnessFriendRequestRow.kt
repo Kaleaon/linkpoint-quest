@@ -231,4 +231,5 @@ internal fun rowFitSectionChecks() {
     linkFolderFilterChecks()
     sitHandshakeChecks()
     alwaysRunChecks()
+    sitCameraChecks()
 }

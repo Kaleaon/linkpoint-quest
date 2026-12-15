@@ -203,7 +203,22 @@ fun renderSitPanelPixels(
     // The touch hint, centred between the buttons and BACK:
     // only while nothing is touched — with a target the
     // button's own label names it, so no hint is owed.
-    if (state.sit.touchedObjectLocalId == null) {
+    // The sit-camera line (step 353) shares the hint band:
+    // once the grid's approval carries camera offsets the
+    // band names them (fitted whole like the status line);
+    // before that, the touch hint stands while nothing is
+    // touched. The two never compete — a confirmed seat
+    // has a touched target, so the hint is already gone.
+    if (state.sit.cameraLine.isNotEmpty()) {
+        val fittedScale = centredTextScale(state.sit.cameraLine, width, height, 2)
+        val shown = state.sit.cameraLine.take(centredTitleMaxChars(width, fittedScale))
+        drawTextCentred(
+            pixels, width, height, shown, fittedScale,
+            width / 2,
+            (0.6953f * height).toInt() + (7 * labelScale - 7 * fittedScale) / 2,
+            LABEL_TEXT,
+        )
+    } else if (state.sit.touchedObjectLocalId == null) {
         drawTextCentred(
             pixels, width, height,
             "TOUCH AN OBJECT FIRST",

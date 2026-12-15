@@ -37595,7 +37595,22 @@ class QuestVrActivity : Activity() {
                                 // callback fires on the region
                                 // scope, so the rewrite posts
                                 // to the UI thread.
-                                onSitResponse = { _, outcome ->
+                                onSitResponse = { response, outcome ->
+                                    if (outcome == SitResponseOutcome.CONFIRM) {
+                                        // Step 353: record the
+                                        // approval's camera
+                                        // offsets for the sit
+                                        // view's camera line.
+                                        // The rig is not moved
+                                        // — the tracked head is
+                                        // the camera in VR.
+                                        sitState = sitState.withSitConfirmed(
+                                            response.cameraEyeOffset,
+                                            response.cameraAtOffset,
+                                            response.forceMouselook,
+                                        )
+                                        runOnUiThread { renderStatus() }
+                                    }
                                     if (outcome == SitResponseOutcome.REFUSED) {
                                         sitState = sitState.withSitRefused(
                                             System.currentTimeMillis(),

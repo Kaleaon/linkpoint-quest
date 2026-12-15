@@ -2,6 +2,8 @@ package app.linkpoint.quest.xr
 
 import app.linkpoint.core.scene.AvatarAnimations
 import app.linkpoint.core.scene.AvatarMotionPose
+import app.linkpoint.core.scene.Vec3
+import kotlin.math.roundToInt
 import java.util.UUID
 
 /**
@@ -85,6 +87,8 @@ data class VrSitState(
     val confirmedPose: SitPose? = null,
     /** Wall-clock ms the last confirming echo arrived, or 0 while unconfirmed. */
     val confirmedAtMs: Long = 0L,
+    /** Camera offsets from the grid's sit approval (step 353), or null before/without one. */
+    val sitCamera: SitCamera? = null,
 ) {
     companion object {
         val EMPTY = VrSitState()
@@ -121,6 +125,24 @@ data class VrSitState(
             else -> "GRID SAYS ${lineFor(confirmedPose)}"
         }
 
+    /**
+     * The sit-camera line the view shows in the hint band
+     * (step 353): "" until the grid's AvatarSitResponse
+     * approval carries camera offsets, then the eye/at
+     * offsets named whole, plus MOUSELOOK when the grid
+     * asked for forced mouselook. The offsets are recorded
+     * and shown, never applied to the VR rig: in a headset
+     * the wearer's tracked head is the camera, and moving
+     * it to a stock-viewer offset would fight tracking and
+     * comfort. Naming what the grid asked for keeps the
+     * seat's intent visible without faking it.
+     */
+    val cameraLine: String
+        get() = sitCamera?.let { cam ->
+            "SIT CAMERA EYE ${formatSitOffset(cam.eyeOffset)} AT ${formatSitOffset(cam.atOffset)}" +
+                if (cam.forceMouselook) " MOUSELOOK" else ""
+        } ?: ""
+
     /** The sit-on-object button's label: the target's local id when one is touched, plain otherwise. */
     val objectButtonLabel: String
         get() = if (touchedObjectLocalId != null) "SIT ON OBJECT $touchedObjectLocalId" else "SIT ON OBJECT"
@@ -153,15 +175,15 @@ data class VrSitState(
 
     /** The SIT_ON_GROUND pulse went out — the avatar sits on the ground now (any object seat is left behind). A new request clears the old confirmation until the next echo. */
     fun afterSitOnGround(): VrSitState =
-        copy(pose = SitPose.SITTING_GROUND, sittingObjectId = null, sittingObjectLocalId = null, confirmedPose = null, confirmedAtMs = 0L)
+        copy(pose = SitPose.SITTING_GROUND, sittingObjectId = null, sittingObjectLocalId = null, confirmedPose = null, confirmedAtMs = 0L, sitCamera = null)
 
     /** The STAND_UP pulse went out — the avatar stands now (any object seat is left behind). A new request clears the old confirmation until the next echo. */
     fun afterStandUp(): VrSitState =
-        copy(pose = SitPose.STANDING, sittingObjectId = null, sittingObjectLocalId = null, confirmedPose = null, confirmedAtMs = 0L)
+        copy(pose = SitPose.STANDING, sittingObjectId = null, sittingObjectLocalId = null, confirmedPose = null, confirmedAtMs = 0L, sitCamera = null)
 
     /** The AgentRequestSit went out for [objectId] — the avatar sits on that object now. A new request clears the old confirmation until the next echo. */
     fun afterSitOnObject(objectId: UUID, localId: Long): VrSitState =
-        copy(pose = SitPose.SITTING_OBJECT, sittingObjectId = objectId, sittingObjectLocalId = localId, confirmedPose = null, confirmedAtMs = 0L)
+        copy(pose = SitPose.SITTING_OBJECT, sittingObjectId = objectId, sittingObjectLocalId = localId, confirmedPose = null, confirmedAtMs = 0L, sitCamera = null)
 
     /**
      * The simulator refused the object sit (step 351): an
@@ -178,7 +200,22 @@ data class VrSitState(
             sittingObjectLocalId = null,
             confirmedPose = SitPose.STANDING,
             confirmedAtMs = nowMs,
+            sitCamera = null,
         )
+
+    /**
+     * The grid approved the object sit (step 353): record
+     * the approval's camera eye/at offsets and its
+     * force-mouselook ask. Only while an object sit is the
+     * requested pose — an approval arriving after the
+     * wearer stood or sat on the ground is stale here too
+     * (the connect's pending-target match is the first
+     * gate, this is the model's own), and leaves the state
+     * untouched. The rig is not moved; see [cameraLine].
+     */
+    fun withSitConfirmed(eyeOffset: Vec3, atOffset: Vec3, forceMouselook: Boolean): VrSitState =
+        if (pose != SitPose.SITTING_OBJECT) this
+        else copy(sitCamera = SitCamera(eyeOffset, atOffset, forceMouselook))
 }
 
 /** What an AvatarSitResponse (High 21) means for the pending object-sit request (step 351). */
@@ -209,4 +246,30 @@ fun sitResponseOutcome(pendingTargetId: UUID?, responseTargetId: UUID): SitRespo
     responseTargetId == UUID(0L, 0L) -> SitResponseOutcome.REFUSED
     pendingTargetId != null && responseTargetId == pendingTargetId -> SitResponseOutcome.CONFIRM
     else -> SitResponseOutcome.STALE
+}
+
+/**
+ * The camera half of an AvatarSitResponse approval
+ * (step 353): where a stock viewer would put its camera
+ * eye and look-at target relative to the seat, and
+ * whether the seat asks for forced mouselook. Recorded
+ * for display; the VR rig stays on the wearer's head.
+ */
+data class SitCamera(
+    val eyeOffset: Vec3,
+    val atOffset: Vec3,
+    val forceMouselook: Boolean,
+)
+
+/** One offset as "x y z" at a tenth of a metre (step 353); a non-finite component reads "?", never a crash or a fake zero. */
+fun formatSitOffset(v: Vec3): String =
+    "${formatSitComponent(v.x)} ${formatSitComponent(v.y)} ${formatSitComponent(v.z)}"
+
+private fun formatSitComponent(c: Float): String {
+    if (!c.isFinite()) return "?"
+    val tenths = (c * 10f).roundToInt()
+    if (tenths == 0) return "0.0"
+    val sign = if (tenths < 0) "-" else ""
+    val abs = kotlin.math.abs(tenths)
+    return "$sign${abs / 10}.${abs % 10}"
 }

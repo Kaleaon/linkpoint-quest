@@ -19,6 +19,7 @@ import app.linkpoint.core.audio.SoundEvent
 import app.linkpoint.core.image.TextureFetcher
 import app.linkpoint.core.llsd.Llsd
 import app.linkpoint.core.llsd.asLlsdMap
+import app.linkpoint.core.model.AvatarClassifiedDetail
 import app.linkpoint.core.model.InMemoryMuteCacheStore
 import app.linkpoint.core.model.InventoryFolder
 import app.linkpoint.core.model.InventoryItem
@@ -5239,6 +5240,51 @@ class RegionConnect(
         val c = circuit ?: return false
         if (state != RegionConnectState.CONNECTED) return false
         c.send(Messages.classifiedDelete(agentId(), sessionId(), classifiedId))
+        return true
+    }
+
+    /**
+     * Edit our own classified's name + description
+     * (M6 classified edit, step 372 —
+     * docs/M6-CLASSIFIED-EDIT.md): a reliable
+     * ClassifiedInfoUpdate (the vendored
+     * `classifiedInfoUpdate` builder), send-first.
+     * The whole standing record echoes back
+     * unchanged apart from [name] and [description]
+     * — category, parcel, parent estate, snapshot,
+     * global position, flags and the price for
+     * listing exactly as the grid sent them, the
+     * price echoed as-is, never a new price. The
+     * caller owns the ownership proof (the activity
+     * sends only when the record's creator is the
+     * wearer, re-checked at the send tap); the grid
+     * arbitrates, so only the send is claimed.
+     * Returns false — and sends nothing — when not
+     * CONNECTED or with no circuit.
+     */
+    fun updateClassified(
+        detail: AvatarClassifiedDetail,
+        name: String,
+        description: String,
+    ): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(
+            Messages.classifiedInfoUpdate(
+                agentId(), sessionId(), detail.classifiedId,
+                category = detail.category.toLong(),
+                name = name,
+                desc = description,
+                parcelId = detail.parcelId,
+                parentEstate = detail.parentEstate,
+                snapshotId = detail.snapshotId,
+                posGlobalX = detail.posGlobalX,
+                posGlobalY = detail.posGlobalY,
+                posGlobalZ = detail.posGlobalZ,
+                classifiedFlags = detail.flags,
+                priceForListing = detail.priceForListing,
+            ),
+        )
         return true
     }
 

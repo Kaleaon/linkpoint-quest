@@ -109,7 +109,7 @@ internal fun classifiedTeleportChecks() {
         ) == CLASSIFIED_TELEPORT_STATUS_NO_REGION &&
             CLASSIFIED_TELEPORT_STATUS_NO_POSITION == "NO POSITION"
     }
-    check("TELEPORT hits in the free band left third (361, 364), footer unmoved") {
+    check("TELEPORT hits in the free band left quarter (361, 364, 372), footer unmoved") {
         val t = ClassifiedDetailPanelLayout.teleportButton
         val band = ClassifiedSearchPanelLayout.filterButton
         ClassifiedDetailPanelLayout.hitAt(t.x + t.w / 2, t.y + t.h / 2) ==

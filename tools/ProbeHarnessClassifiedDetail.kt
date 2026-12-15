@@ -132,7 +132,7 @@ internal fun classifiedDetailChecks() {
             ClassifiedSearchPanelLayout.hitAt(0.5f, 0.1f) ==
             ClassifiedSearchPanelHit.Row(0)
     }
-    check("detail hits are footer plus band thirds (steps 360-361, 364), NaN no hit") {
+    check("detail hits are footer plus band quarters (steps 360-361, 364, 372), NaN no hit") {
         val b = ClassifiedDetailPanelLayout.backButton
         val p = ClassifiedDetailPanelLayout.prevButton
         val n = ClassifiedDetailPanelLayout.nextButton

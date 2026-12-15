@@ -86,13 +86,16 @@ internal fun classifiedDeleteChecks() {
         CLASSIFIED_DELETE_SENT_LINE == "DELETE SENT - GRID DECIDES" &&
             !CLASSIFIED_DELETE_SENT_LINE.contains("DELETED")
     }
-    check("band thirds hit teleport snapshot delete, gaps miss") {
+    // Step 372 quarters the band (EDIT joins), so
+    // the thirds geometry checks read quarters now.
+    check("band quarters hit teleport snapshot edit delete, gaps miss") {
         val l = ClassifiedDetailPanelLayout
         fun centre(r: app.linkpoint.quest.xr.PanelRect) =
             l.hitAt(r.x + r.w / 2, r.y + r.h / 2)
         centre(l.teleportButton) == ClassifiedDetailPanelHit.Teleport &&
             centre(l.snapshotButton) ==
             ClassifiedDetailPanelHit.Snapshot &&
+            centre(l.editButton) == ClassifiedDetailPanelHit.Edit &&
             centre(l.deleteButton) == ClassifiedDetailPanelHit.Delete &&
             l.hitAt(
                 (l.teleportButton.x + l.teleportButton.w +
@@ -101,20 +104,27 @@ internal fun classifiedDeleteChecks() {
             ) == null &&
             l.hitAt(
                 (l.snapshotButton.x + l.snapshotButton.w +
-                    l.deleteButton.x) / 2,
+                    l.editButton.x) / 2,
                 l.snapshotButton.y + l.snapshotButton.h / 2,
+            ) == null &&
+            l.hitAt(
+                (l.editButton.x + l.editButton.w +
+                    l.deleteButton.x) / 2,
+                l.editButton.y + l.editButton.h / 2,
             ) == null
     }
-    check("band thirds share the band row and span, footer unmoved") {
+    check("band quarters share the band row and span, footer unmoved") {
         val l = ClassifiedDetailPanelLayout
         val band = ClassifiedSearchPanelLayout.filterButton
         l.teleportButton.x == band.x &&
             l.teleportButton.y == band.y &&
             l.snapshotButton.y == band.y &&
+            l.editButton.y == band.y &&
             l.deleteButton.y == band.y &&
             l.teleportButton.h == band.h &&
             l.teleportButton.w == l.snapshotButton.w &&
-            l.snapshotButton.w == l.deleteButton.w &&
+            l.snapshotButton.w == l.editButton.w &&
+            l.editButton.w == l.deleteButton.w &&
             kotlin.math.abs(
                 (l.deleteButton.x + l.deleteButton.w) -
                     (band.x + band.w),
@@ -140,12 +150,13 @@ internal fun classifiedDeleteChecks() {
             1024, 512,
         )
         // DELETE at value type (scale 3, 18 px a
-        // char) inside the third's 287 px.
-        val thirdPx =
+        // char) inside the quarter's 208 px (step
+        // 372 quartered the band).
+        val quarterPx =
             (ClassifiedDetailPanelLayout.deleteButton.w * 1024).toInt()
         !standing.contentEquals(armed) &&
             !standing.contentEquals(unavailable) &&
-            "DELETE".length * 18 <= thirdPx &&
-            "TELEPORT".length * 18 <= thirdPx
+            "DELETE".length * 18 <= quarterPx &&
+            "TELEPORT".length * 18 <= quarterPx
     }
 }

@@ -250,4 +250,5 @@ internal fun rowFitSectionChecks() {
     walkToSitChecks()
     objectDelinkChecks()
     legacyNamesChecks()
+    classifiedEditChecks()
 }

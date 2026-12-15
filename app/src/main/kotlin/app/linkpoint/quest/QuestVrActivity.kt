@@ -1187,6 +1187,18 @@ import app.linkpoint.quest.xr.ClassifiedDeleteArm
 import app.linkpoint.quest.xr.classifiedDeleteArm
 import app.linkpoint.quest.xr.classifiedDeleteArmStale
 import app.linkpoint.quest.xr.classifiedDeleteRefusal
+import app.linkpoint.quest.xr.CLASSIFIED_DESCRIPTION_MAX_LENGTH
+import app.linkpoint.quest.xr.CLASSIFIED_EDIT_SEND_LINE
+import app.linkpoint.quest.xr.CLASSIFIED_EDIT_SENT_LINE
+import app.linkpoint.quest.xr.CLASSIFIED_EDIT_TYPE_DESCRIPTION_LINE
+import app.linkpoint.quest.xr.CLASSIFIED_EDIT_TYPE_NAME_LINE
+import app.linkpoint.quest.xr.CLASSIFIED_NAME_MAX_LENGTH
+import app.linkpoint.quest.xr.ClassifiedEditDraft
+import app.linkpoint.quest.xr.classifiedDescriptionApplied
+import app.linkpoint.quest.xr.classifiedEditDraftStale
+import app.linkpoint.quest.xr.classifiedEditRefusal
+import app.linkpoint.quest.xr.classifiedNameApplied
+import app.linkpoint.quest.xr.validateClassifiedEdit
 import app.linkpoint.quest.xr.TRASH_PURGE_ARM_LINE
 import app.linkpoint.quest.xr.TRASH_PURGE_SENT_LINE
 import app.linkpoint.quest.xr.TrashPurgeArm
@@ -3177,6 +3189,21 @@ class QuestVrActivity : Activity() {
     // page change, TELEPORT/SNAPSHOT, BACK, panel
     // close and fresh login (clearClassifiedDetail).
     private var classifiedDeletePending: ClassifiedDeleteArm? = null
+    // Step 372: a standing edit draft for our own
+    // classified — loop thread only, carries the
+    // classified id it was typed over plus the
+    // name/description drafts; the keyboard drafts
+    // and cursors beside it are what the two
+    // chained keyboards type into before DONE on
+    // the description assembles the standing
+    // draft. Clears on page change,
+    // TELEPORT/SNAPSHOT/DELETE, BACK, panel close
+    // and fresh login (clearClassifiedDetail).
+    private var classifiedEditDraft: ClassifiedEditDraft? = null
+    private var classifiedNameDraft: String = ""
+    private var classifiedNameCursor: Int = 0
+    private var classifiedDescriptionDraft: String = ""
+    private var classifiedDescriptionCursor: Int = 0
 
     /**
      * The classified snapshot sub-view (M6 step 361 —
@@ -8737,6 +8764,8 @@ class QuestVrActivity : Activity() {
                     LoginFormField.PROFILE_NOTES -> notesDraft
                     LoginFormField.OBJECT_NAME -> objectNameDraft
                     LoginFormField.OBJECT_DESCRIPTION -> objectDescriptionDraft
+                    LoginFormField.CLASSIFIED_NAME -> classifiedNameDraft
+                    LoginFormField.CLASSIFIED_DESCRIPTION -> classifiedDescriptionDraft
                     LoginFormField.PROFILE_URL -> ownUrlDraft
                     LoginFormField.FIRST_LIFE_ABOUT -> ownFirstLifeDraft
                     LoginFormField.NOTICE_SUBJECT -> noticeSubjectDraft
@@ -8840,6 +8869,8 @@ class QuestVrActivity : Activity() {
                     LoginFormField.PROFILE_NOTES -> notesCursor
                     LoginFormField.OBJECT_NAME -> objectNameCursor
                     LoginFormField.OBJECT_DESCRIPTION -> objectDescriptionCursor
+                    LoginFormField.CLASSIFIED_NAME -> classifiedNameCursor
+                    LoginFormField.CLASSIFIED_DESCRIPTION -> classifiedDescriptionCursor
                     LoginFormField.PROFILE_URL -> ownUrlCursor
                     LoginFormField.FIRST_LIFE_ABOUT -> ownFirstLifeCursor
                     LoginFormField.NOTICE_SUBJECT -> noticeSubjectCursor
@@ -12177,6 +12208,12 @@ class QuestVrActivity : Activity() {
                 deleteAvailable = classifiedDeleteRefusal(
                     detail, viewerSession?.agentUuid,
                 ) == null,
+                editAvailable = classifiedEditRefusal(
+                    detail, viewerSession?.agentUuid,
+                ) == null,
+                editDraftStanding = classifiedEditDraft?.let {
+                    !classifiedEditDraftStale(it, detail)
+                } ?: false,
             )
             val cached = lastClassifiedDetailPixels
             if (cached != null && lastClassifiedDetailState == state) return cached
@@ -19635,33 +19672,12 @@ class QuestVrActivity : Activity() {
         if (classifiedSearchOpen && classifiedDetailOpenId != null &&
             keyboardField == null
         ) {
-            when (ClassifiedDetailPanelLayout.hitAt(click.u, click.v) ?: return) {
-                ClassifiedDetailPanelHit.Prev -> {
-                    classifiedDeletePending = null
-                    classifiedDetailPage =
-                        (classifiedDetailPage - 1).coerceAtLeast(0)
-                }
-                ClassifiedDetailPanelHit.Next -> {
-                    classifiedDeletePending = null
-                    val detail = classifiedDetail
-                    val lines = detail?.let {
-                        classifiedDetailLines(it, "")
-                    } ?: emptyList()
-                    classifiedDetailPage = (classifiedDetailPage + 1).coerceAtMost(
-                        classifiedDetailPageCount(lines) - 1,
-                    )
-                }
-                ClassifiedDetailPanelHit.Back -> clearClassifiedDetail()
-                ClassifiedDetailPanelHit.Teleport -> {
-                    classifiedDeletePending = null
-                    teleportFromClassified()
-                }
-                ClassifiedDetailPanelHit.Snapshot -> {
-                    classifiedDeletePending = null
-                    openClassifiedSnapshot()
-                }
-                ClassifiedDetailPanelHit.Delete -> deleteClassified()
-            }
+            // Step 372 — the detail's click dispatch
+            // lives in handleClassifiedDetailClick:
+            // onPanelClick hit the JVM method-size
+            // limit once already (step 367), and the
+            // EDIT branch does not go back inline.
+            handleClassifiedDetailClick(click)
             return
         }
         // The classifieds-search view (M6 step 358) — a
@@ -22581,6 +22597,24 @@ class QuestVrActivity : Activity() {
                         }
                         inspectStatusError = entry == null || refusal != null
                     }
+                    if (keyboardField == LoginFormField.CLASSIFIED_NAME) {
+                        // DONE on the classified-name
+                        // keyboard chains to the
+                        // description keyboard (step
+                        // 372), the pay amount's chain
+                        // shape — the helper names the
+                        // chain field, or null when no
+                        // detail stands to edit.
+                        chainTo = classifiedNameDone()
+                    }
+                    if (keyboardField == LoginFormField.CLASSIFIED_DESCRIPTION) {
+                        // DONE on the classified-
+                        // description keyboard returns
+                        // to the detail with the draft
+                        // standing lit on EDIT (step
+                        // 372), or the refusal named.
+                        classifiedDescriptionDone()
+                    }
                     if (keyboardField == LoginFormField.PROFILE_URL) {
                         // DONE on the own-URL keyboard returns to
                         // the profile view with the draft standing
@@ -23831,6 +23865,23 @@ class QuestVrActivity : Activity() {
                         objectDescriptionCursor = result.cursor.coerceAtMost(objectDescriptionDraft.length)
                         return
                     }
+                    if (keyboardField == LoginFormField.CLASSIFIED_NAME ||
+                        keyboardField == LoginFormField.CLASSIFIED_DESCRIPTION
+                    ) {
+                        // The classified name/description
+                        // drafts are the same, on the
+                        // CLASSIFIED_NAME /
+                        // CLASSIFIED_DESCRIPTION fields
+                        // (step 372): the edit applies
+                        // here, on the loop thread,
+                        // trimmed to the caps as typed —
+                        // the helper keeps onPanelClick
+                        // lean. DONE chains name to
+                        // description, then returns to
+                        // the detail, not the form.
+                        classifiedKeyboardEdit(keyboardField, edit)
+                        return
+                    }
                     if (keyboardField == LoginFormField.PROFILE_URL) {
                         // The own-URL draft is the same, on the
                         // PROFILE_URL field (M6 step 87): the edit
@@ -24426,6 +24477,16 @@ class QuestVrActivity : Activity() {
                 // inspector's EDIT button, never a form
                 // tap.
                 LoginFormField.OBJECT_DESCRIPTION -> {}
+                // CLASSIFIED NAME unreachable here too
+                // (step 372): keyboard opens from the
+                // classified detail's EDIT button,
+                // never a form tap.
+                LoginFormField.CLASSIFIED_NAME -> {}
+                // CLASSIFIED DESCRIPTION unreachable
+                // here too (step 372): DONE on the
+                // name chains to it, never a form
+                // tap.
+                LoginFormField.CLASSIFIED_DESCRIPTION -> {}
                 // NOTICE SUBJECT is unreachable here too — the
                 // same zero-rect discipline as CHAT (M6 step 61):
                 // the keyboard opens on it from the notice
@@ -30558,6 +30619,7 @@ class QuestVrActivity : Activity() {
      */
     private fun clearClassifiedDetail() {
         classifiedDeletePending = null
+        clearClassifiedEdit()
         clearClassifiedSnapshot()
         classifiedDetailTeleportToken++
         classifiedDetailTeleporting = false
@@ -30756,6 +30818,10 @@ class QuestVrActivity : Activity() {
      * answer says otherwise.
      */
     private fun deleteClassified() {
+        // A DELETE tap drops any standing edit
+        // draft (step 372) — the two verbs never
+        // stand armed over the same record.
+        clearClassifiedEdit()
         val arm = classifiedDeletePending
         if (arm != null) {
             classifiedDeletePending = null
@@ -30792,6 +30858,254 @@ class QuestVrActivity : Activity() {
         classifiedDetailStatusError = false
     }
 
+    /** Drops the edit draft outright — page change, TELEPORT/SNAPSHOT/DELETE, BACK, panel close, fresh login, a sent edit (step 372). */
+    private fun clearClassifiedEdit() {
+        classifiedEditDraft = null
+        classifiedNameDraft = ""
+        classifiedNameCursor = 0
+        classifiedDescriptionDraft = ""
+        classifiedDescriptionCursor = 0
+    }
+
+    /**
+     * The classified detail view's click dispatch
+     * (M6 step 359, extracted step 372 when the
+     * EDIT branch would have gone back into
+     * onPanelClick, which hit the JVM method-size
+     * limit at step 367) — loop thread. Behaviour
+     * is the inline block's, plus EDIT: PREV /
+     * NEXT walk the detail lines, BACK closes only
+     * the detail and the search results stand
+     * underneath; a page change, TELEPORT or
+     * SNAPSHOT drops the delete arm and the edit
+     * draft, so neither stands over a view the
+     * wearer moved away from.
+     */
+    private fun handleClassifiedDetailClick(click: PanelClick) {
+        when (ClassifiedDetailPanelLayout.hitAt(click.u, click.v) ?: return) {
+            ClassifiedDetailPanelHit.Prev -> {
+                classifiedDeletePending = null
+                clearClassifiedEdit()
+                classifiedDetailPage =
+                    (classifiedDetailPage - 1).coerceAtLeast(0)
+            }
+            ClassifiedDetailPanelHit.Next -> {
+                classifiedDeletePending = null
+                clearClassifiedEdit()
+                val detail = classifiedDetail
+                val lines = detail?.let {
+                    classifiedDetailLines(it, "")
+                } ?: emptyList()
+                classifiedDetailPage = (classifiedDetailPage + 1).coerceAtMost(
+                    classifiedDetailPageCount(lines) - 1,
+                )
+            }
+            ClassifiedDetailPanelHit.Back -> clearClassifiedDetail()
+            ClassifiedDetailPanelHit.Teleport -> {
+                classifiedDeletePending = null
+                clearClassifiedEdit()
+                teleportFromClassified()
+            }
+            ClassifiedDetailPanelHit.Snapshot -> {
+                classifiedDeletePending = null
+                clearClassifiedEdit()
+                openClassifiedSnapshot()
+            }
+            ClassifiedDetailPanelHit.Edit -> editClassified()
+            ClassifiedDetailPanelHit.Delete -> deleteClassified()
+        }
+    }
+
+    /**
+     * Edits our own classified's name + description
+     * (M6 classified edit, step 372 —
+     * docs/M6-CLASSIFIED-EDIT.md) — loop thread,
+     * the detail's EDIT tap. The rename's shape on
+     * two fields: with no draft standing, a refusal
+     * — no record yet, own id unknown, another
+     * resident's listing — names itself and opens
+     * nothing; otherwise the VR keyboard opens on
+     * CLASSIFIED_NAME prefilled with the standing
+     * name, DONE chains to CLASSIFIED_DESCRIPTION
+     * prefilled with the standing description, and
+     * DONE there leaves the draft standing lit on
+     * EDIT. With a draft standing for the standing
+     * detail, ownership and the draft are
+     * re-checked: an invalid draft (blank name, or
+     * both unchanged) reopens the name keyboard on
+     * it rather than dead-ending, the status naming
+     * why it cannot send yet; a valid draft sends
+     * send-first through `updateClassified`, which
+     * echoes the whole record back apart from name
+     * and description — price included, as-is.
+     * "NOT CONNECTED" keeps the draft standing for
+     * the retry; a sent edit clears it and says
+     * EDIT SENT, never EDITED: the grid arbitrates,
+     * no local echo rewrites the record, and a
+     * fresh detail ask re-reads the truth. A draft
+     * standing over a replaced detail refuses
+     * CLASSIFIED CHANGED and edits nothing. An EDIT
+     * tap drops any armed delete, as a DELETE tap
+     * drops the draft.
+     */
+    private fun editClassified() {
+        classifiedDeletePending = null
+        val detail = classifiedDetail
+        val draft = classifiedEditDraft
+        if (draft != null) {
+            if (classifiedEditDraftStale(draft, detail)) {
+                clearClassifiedEdit()
+                classifiedDetailStatus =
+                    "CLASSIFIED CHANGED - REFRESH FIRST"
+                classifiedDetailStatusError = true
+                return
+            }
+            val refusal = classifiedEditRefusal(
+                detail, viewerSession?.agentUuid,
+            )
+            if (refusal != null) {
+                clearClassifiedEdit()
+                classifiedDetailStatus = refusal
+                classifiedDetailStatusError = true
+                return
+            }
+            val draftRefusal = validateClassifiedEdit(detail!!, draft)
+            if (draftRefusal != null) {
+                classifiedNameDraft =
+                    draft.name.take(CLASSIFIED_NAME_MAX_LENGTH)
+                classifiedNameCursor = classifiedNameDraft.length
+                this.keyboardField = LoginFormField.CLASSIFIED_NAME
+                keyboard.reset()
+                classifiedDetailStatus = draftRefusal
+                classifiedDetailStatusError = true
+                return
+            }
+            val sent = regionConnect?.updateClassified(
+                detail!!,
+                classifiedNameApplied(draft.name),
+                classifiedDescriptionApplied(draft.description),
+            ) ?: false
+            if (!sent) {
+                classifiedDetailStatus = "NOT CONNECTED"
+                classifiedDetailStatusError = true
+                return
+            }
+            clearClassifiedEdit()
+            classifiedDetailStatus = CLASSIFIED_EDIT_SENT_LINE
+            classifiedDetailStatusError = false
+            return
+        }
+        val refusal = classifiedEditRefusal(
+            detail, viewerSession?.agentUuid,
+        )
+        if (refusal != null || detail == null) {
+            classifiedDetailStatus = refusal ?: "NO DETAIL YET"
+            classifiedDetailStatusError = true
+            return
+        }
+        classifiedNameDraft = detail.name.take(CLASSIFIED_NAME_MAX_LENGTH)
+        classifiedNameCursor = classifiedNameDraft.length
+        this.keyboardField = LoginFormField.CLASSIFIED_NAME
+        keyboard.reset()
+        classifiedDetailStatus = CLASSIFIED_EDIT_TYPE_NAME_LINE
+        classifiedDetailStatusError = false
+    }
+
+    /**
+     * DONE on the classified-name keyboard (step
+     * 372) — loop thread: chains to the description
+     * keyboard, prefilled from the standing draft
+     * when one stands for the standing detail (the
+     * invalid-draft reopen) and from the record
+     * otherwise, and returns the chain field. No
+     * detail standing names itself and closes
+     * instead — a name typed over a record that
+     * left edits nothing.
+     */
+    private fun classifiedNameDone(): LoginFormField? {
+        val detail = classifiedDetail
+        if (detail == null) {
+            clearClassifiedEdit()
+            classifiedDetailStatus = "NO DETAIL YET"
+            classifiedDetailStatusError = true
+            return null
+        }
+        val standing = classifiedEditDraft?.takeIf {
+            !classifiedEditDraftStale(it, detail)
+        }
+        classifiedDescriptionDraft = (standing?.description
+            ?: detail.description).take(CLASSIFIED_DESCRIPTION_MAX_LENGTH)
+        classifiedDescriptionCursor = classifiedDescriptionDraft.length
+        classifiedDetailStatus = CLASSIFIED_EDIT_TYPE_DESCRIPTION_LINE
+        classifiedDetailStatusError = false
+        return LoginFormField.CLASSIFIED_DESCRIPTION
+    }
+
+    /**
+     * DONE on the classified-description keyboard
+     * (step 372) — loop thread: assembles the
+     * standing draft from the two keyboard drafts
+     * and returns to the detail with EDIT lit, the
+     * status naming the send tap — or the refusal,
+     * the draft kept standing so the EDIT tap
+     * reopens the name keyboard on it. Ownership
+     * is re-read here too, so a record that stopped
+     * being ours under the keyboards reads refused,
+     * never edited.
+     */
+    private fun classifiedDescriptionDone() {
+        val detail = classifiedDetail
+        if (detail == null) {
+            clearClassifiedEdit()
+            classifiedDetailStatus = "NO DETAIL YET"
+            classifiedDetailStatusError = true
+            return
+        }
+        val draft = ClassifiedEditDraft(
+            detail.classifiedId,
+            classifiedNameDraft,
+            classifiedDescriptionDraft,
+        )
+        classifiedEditDraft = draft
+        val refusal = classifiedEditRefusal(
+            detail, viewerSession?.agentUuid,
+        ) ?: validateClassifiedEdit(detail, draft)
+        classifiedDetailStatus = refusal ?: CLASSIFIED_EDIT_SEND_LINE
+        classifiedDetailStatusError = refusal != null
+    }
+
+    /**
+     * One keyboard edit into the classified name or
+     * description draft (step 372) — loop thread,
+     * trimmed to the field's cap as it is typed, so
+     * the text the wearer sees is the text the grid
+     * gets.
+     */
+    private fun classifiedKeyboardEdit(
+        field: LoginFormField,
+        edit: VrKeyboardEdit,
+    ) {
+        if (field == LoginFormField.CLASSIFIED_NAME) {
+            val result = applyKeyboardEdit(
+                classifiedNameDraft, classifiedNameCursor, edit,
+            ) ?: return
+            classifiedNameDraft =
+                result.text.take(CLASSIFIED_NAME_MAX_LENGTH)
+            classifiedNameCursor =
+                result.cursor.coerceAtMost(classifiedNameDraft.length)
+        } else {
+            val result = applyKeyboardEdit(
+                classifiedDescriptionDraft,
+                classifiedDescriptionCursor, edit,
+            ) ?: return
+            classifiedDescriptionDraft =
+                result.text.take(CLASSIFIED_DESCRIPTION_MAX_LENGTH)
+            classifiedDescriptionCursor = result.cursor.coerceAtMost(
+                classifiedDescriptionDraft.length,
+            )
+        }
+    }
+
     /**
      * Opens one classified's detail (M6 step 359 —
      * docs/M6-CLASSIFIEDS-SEARCH.md) — loop thread, a
@@ -30809,6 +31123,7 @@ class QuestVrActivity : Activity() {
     private fun openClassifiedDetail(classifiedId: UUID) {
         if (classifiedDetailFetch != null) return
         classifiedDeletePending = null
+        clearClassifiedEdit()
         clearClassifiedSnapshot()
         val sent = regionConnect?.requestClassifiedInfo(classifiedId) ?: false
         if (!sent) {

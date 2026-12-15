@@ -468,6 +468,17 @@ sealed interface MembershipDetailHit {
      * the tap only names that on the status line.
      */
     object OpenChat : MembershipDetailHit
+    /**
+     * LEAVE CHAT — leaves this group's chat
+     * session (step 375,
+     * docs/M6-GROUP-CHAT-LEAVE.md): one tap sends
+     * SESSION_LEAVE (dialog 18) and the local
+     * session drops, lines with it, without
+     * resigning the group. While no session
+     * stands the label reads NO CHAT, dim, and
+     * the tap only names that on the status line.
+     */
+    object LeaveChat : MembershipDetailHit
     /** BACK — returns to the membership list. */
     object Back : MembershipDetailHit
 }
@@ -542,6 +553,13 @@ object MembershipDetailLayout {
      * rect moves for it.
      */
     val chatButton = PanelRect(0.0469f, 0.7656f, 0.2344f, 0.0859f)
+    /**
+     * LEAVE CHAT — right of BACK in the footer
+     * band (step 375): the mirror of OPEN CHAT,
+     * the right footer slot step 374 left empty,
+     * so no existing rect moves for it.
+     */
+    val leaveChatButton = PanelRect(0.7187f, 0.7656f, 0.2344f, 0.0859f)
 
     /**
      * The detail hit at a click's UV, or null when the click
@@ -554,6 +572,7 @@ object MembershipDetailLayout {
         if (!u.isFinite() || !v.isFinite()) return null
         if (backButton.contains(u, v)) return MembershipDetailHit.Back
         if (chatButton.contains(u, v)) return MembershipDetailHit.OpenChat
+        if (leaveChatButton.contains(u, v)) return MembershipDetailHit.LeaveChat
         if (titleButton.contains(u, v)) return MembershipDetailHit.Title
         if (noticesToggleButton.contains(u, v)) return MembershipDetailHit.ToggleNotices
         if (membersButton.contains(u, v)) return MembershipDetailHit.Members
@@ -930,6 +949,31 @@ fun renderMembershipPanelPixels(
             val chatLabel = groupChatOpenLabel(row.hasSession)
             val chatY = cy + (ch - 7 * valueScale) / 2
             drawTextCentred(pixels, width, height, chatLabel, valueScale, cx + cw / 2, chatY, BUTTON_TEXT)
+            // LEAVE CHAT (step 375): teal right of
+            // BACK while a session stands; dim NO
+            // CHAT once none does — the same row
+            // word, so the pair flips together the
+            // moment an open or a leave lands.
+            val (lx, ly, lw, lh) = intArrayOf(
+                (MembershipDetailLayout.leaveChatButton.x * width).toInt(),
+                (MembershipDetailLayout.leaveChatButton.y * height).toInt(),
+                (MembershipDetailLayout.leaveChatButton.w * width).toInt(),
+                (MembershipDetailLayout.leaveChatButton.h * height).toInt(),
+            )
+            val leaveChatHovered = row.hasSession &&
+                state.hover?.let { MembershipDetailLayout.leaveChatButton.contains(it.u, it.v) } ?: false
+            val leaveChatFill = when {
+                !row.hasSession -> BUTTON_FILL_BUSY
+                leaveChatHovered -> BUTTON_FILL_HOVER
+                else -> BUTTON_FILL
+            }
+            fillRect(pixels, width, height, lx, ly, lw, lh, leaveChatFill)
+            if (leaveChatHovered) {
+                drawRectOutline(pixels, width, height, lx, ly, lw, lh, pxScale(2, height), HOVER_OUTLINE)
+            }
+            val leaveChatLabel = groupChatLeaveLabel(row.hasSession)
+            val leaveChatY = ly + (lh - 7 * valueScale) / 2
+            drawTextCentred(pixels, width, height, leaveChatLabel, valueScale, lx + lw / 2, leaveChatY, BUTTON_TEXT)
         }
         // BACK: teal, centred under LEAVE.
         val (bx, by, bw, bh) = intArrayOf(

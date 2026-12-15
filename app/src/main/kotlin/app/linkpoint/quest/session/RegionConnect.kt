@@ -46,6 +46,7 @@ import app.linkpoint.quest.xr.FRIEND_RIGHTS_ALL
 import app.linkpoint.quest.xr.FriendRequestSend
 import app.linkpoint.quest.xr.FriendSend
 import app.linkpoint.quest.xr.FriendshipOfferEntry
+import app.linkpoint.quest.xr.GroupChatLeave
 import app.linkpoint.quest.xr.GroupChatOpen
 import app.linkpoint.quest.xr.GroupInviteEntry
 import app.linkpoint.quest.xr.GroupInviteSend
@@ -3499,6 +3500,33 @@ class RegionConnect(
         val c = circuit ?: return false
         if (state != RegionConnectState.CONNECTED) return false
         c.send(GroupChatOpen(groupId).toOutgoing(agentId(), sessionId(), fromName))
+        return true
+    }
+
+    /**
+     * Leave one group's chat session (M6 step
+     * 375 — docs/M6-GROUP-CHAT-LEAVE.md): a
+     * reliable ImprovedInstantMessage, dialog 18
+     * (SESSION_LEAVE; linkpoint-base's
+     * SESSION_DROP), empty text and bucket,
+     * addressed to the group with the group id
+     * as the IM session id — the base's
+     * `ViewerSession.leaveGroupChat` shape over
+     * the vendored builder ([GroupChatLeave]).
+     * Membership is untouched: this ends the
+     * conversation, not the group. Returns
+     * false — and sends nothing — when not
+     * CONNECTED or with no circuit; the caller
+     * drops the local session only when this
+     * returns true, so a failed send never
+     * reads as a left chat. No reply is
+     * dispatched here, so nothing claims the
+     * grid confirmed.
+     */
+    fun leaveGroupChat(groupId: UUID, fromName: String): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(GroupChatLeave(groupId).toOutgoing(agentId(), sessionId(), fromName))
         return true
     }
 

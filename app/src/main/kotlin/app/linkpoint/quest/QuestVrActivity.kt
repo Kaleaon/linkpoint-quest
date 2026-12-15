@@ -1019,8 +1019,11 @@ import app.linkpoint.quest.xr.VrGroupLog
 import app.linkpoint.quest.xr.VrImLog
 import app.linkpoint.quest.xr.VrInventory
 import app.linkpoint.quest.xr.VrMembership
+import app.linkpoint.quest.xr.GROUP_CHAT_LEAVE_SENT_LINE
 import app.linkpoint.quest.xr.GROUP_CHAT_OPEN_SENT_LINE
+import app.linkpoint.quest.xr.groupChatLeaveRefusal
 import app.linkpoint.quest.xr.groupChatOpenRefusal
+import app.linkpoint.quest.xr.leftGroupChat
 import app.linkpoint.quest.xr.openedGroupChat
 import app.linkpoint.quest.xr.MembershipEntry
 import app.linkpoint.quest.xr.MembershipDetailHit
@@ -17680,6 +17683,41 @@ class QuestVrActivity : Activity() {
                                         entry.id, entry.name,
                                     )
                                     membershipStatus = GROUP_CHAT_OPEN_SENT_LINE
+                                    membershipStatusError = false
+                                }
+                            }
+                        }
+                        MembershipDetailHit.LeaveChat -> {
+                            // LEAVE CHAT (step 375):
+                            // leave this group's chat
+                            // without resigning the
+                            // group — send first, the
+                            // local session drops only
+                            // on a sent leave, so NOT
+                            // CONNECTED never reads as
+                            // a left chat. No session
+                            // standing refuses by name.
+                            // The drop writes the
+                            // persisted log through,
+                            // so a restart does not
+                            // resurrect a left chat.
+                            val refusal = groupChatLeaveRefusal(
+                                entry.id, groupLog.sessionForGroup(entry.id) != null,
+                            )
+                            if (refusal != null) {
+                                membershipStatus = refusal
+                                membershipStatusError = true
+                            } else {
+                                val sent = regionConnect?.leaveGroupChat(
+                                    entry.id, viewerSession?.avatarName ?: "",
+                                ) ?: false
+                                if (!sent) {
+                                    membershipStatus = "NOT CONNECTED"
+                                    membershipStatusError = true
+                                } else {
+                                    groupLog = groupLog.leftGroupChat(entry.id)
+                                    viewerSession?.agentUuid?.let { saveGroupLogExternal(it) }
+                                    membershipStatus = GROUP_CHAT_LEAVE_SENT_LINE
                                     membershipStatusError = false
                                 }
                             }

@@ -550,6 +550,13 @@ import app.linkpoint.quest.xr.ObjectDuplicateArm
 import app.linkpoint.quest.xr.ObjectDuplicateTap
 import app.linkpoint.quest.xr.duplicateRefusal
 import app.linkpoint.quest.xr.duplicateVisible
+import app.linkpoint.quest.xr.DELINK_SENT_LINE
+import app.linkpoint.quest.xr.ObjectDelinkArm
+import app.linkpoint.quest.xr.ObjectDelinkTap
+import app.linkpoint.quest.xr.delinkArmLine
+import app.linkpoint.quest.xr.delinkLocalIds
+import app.linkpoint.quest.xr.delinkRefusal
+import app.linkpoint.quest.xr.delinkVisible
 import app.linkpoint.quest.xr.OBJECT_NAME_MAX_LENGTH
 import app.linkpoint.quest.xr.RENAME_SENT_LINE
 import app.linkpoint.quest.xr.RENAME_TYPE_LINE
@@ -2527,6 +2534,19 @@ class QuestVrActivity : Activity() {
      * outlive the ownership it was armed on.
      */
     private var duplicateArm: ObjectDuplicateArm = ObjectDuplicateArm.EMPTY
+
+    /**
+     * The delink arm on the inspector (M6 object
+     * delink, step 370 — docs/M6-OBJECT-DELINK.md):
+     * whether DELINK is latched and which object
+     * id waits for its confirming second tap.
+     * Loop-thread only, like the duplicate arm.
+     * BACK, REFRESH, closing the inspector,
+     * opening another object, panel close or a
+     * fresh login disarm it — wherever the
+     * duplicate arm disarms, this does too.
+     */
+    private var delinkArm: ObjectDelinkArm = ObjectDelinkArm.EMPTY
 
     /**
      * The rename draft on the inspector (M6
@@ -9048,6 +9068,16 @@ class QuestVrActivity : Activity() {
                     ),
                 )
                 objectDescriptionPage = objectDescriptionPage.coerceIn(0, descriptionPages - 1)
+                // M6 step 370 — the live linkset size
+                // for DELINK's visibility, read only
+                // while the wearer owns the object.
+                val inspectLinksetSize = if (duplicateVisible(entry, viewerSession?.agentUuid)) {
+                    delinkLocalIds(
+                        viewerSession?.snapshotProvider?.snapshot()?.objects ?: emptyList(), id,
+                    ).size
+                } else {
+                    0
+                }
                 val state = ObjectInspectPanelState(
                     entry = entry,
                     ownerName = entry?.ownerId?.let { names[it] } ?: "Resident",
@@ -9152,6 +9182,10 @@ class QuestVrActivity : Activity() {
                     // (EDIT lit then).
                     descriptionEditVisible = descriptionEditVisible(entry, viewerSession?.agentUuid),
                     descriptionEditPending = descriptionEditArmedFor == id,
+                    // M6 step 370 — DELINK shows while
+                    // ours and linked, lit while armed.
+                    delinkVisible = delinkVisible(entry, viewerSession?.agentUuid, inspectLinksetSize),
+                    delinkPending = delinkArm.pendingId == id,
                     // M6 step 150 — whether this session
                     // derendered this object (the HIDE button
                     // reads SHOW then).
@@ -26498,6 +26532,7 @@ class QuestVrActivity : Activity() {
         // a pending confirm into another object's
         // inspector either.
         duplicateArm = duplicateArm.disarm()
+        delinkArm = delinkArm.disarm() // M6 step 370
         // M6 step 367 — the rename draft never carries
         // into another object's inspector either.
         clearObjectRename()
@@ -28108,6 +28143,7 @@ class QuestVrActivity : Activity() {
         returnArm = returnArm.disarm()
         // M6 step 366 — the duplicate arm goes with the view.
         duplicateArm = duplicateArm.disarm()
+        delinkArm = delinkArm.disarm() // M6 step 370
         // M6 step 367 — the rename draft goes with the view.
         clearObjectRename()
         clearObjectDescriptionEdit()
@@ -28461,6 +28497,7 @@ class QuestVrActivity : Activity() {
         val refusal = duplicateRefusal(entry, viewerSession?.agentUuid)
         if (refusal != null) {
             duplicateArm = duplicateArm.disarm()
+            delinkArm = delinkArm.disarm() // M6 step 370
             inspectStatus = refusal
             inspectStatusError = true
             return
@@ -28491,7 +28528,59 @@ class QuestVrActivity : Activity() {
                     return
                 }
                 duplicateArm = duplicateArm.disarm()
+                delinkArm = delinkArm.disarm() // M6 step 370
                 inspectStatus = DUPLICATE_SENT_LINE
+                inspectStatusError = false
+            }
+        }
+    }
+
+    /**
+     * Delinks the open inspector's linked object
+     * (M6 object delink, step 370 —
+     * docs/M6-OBJECT-DELINK.md) — loop thread.
+     * Ownership and linkedness are re-checked
+     * against the standing record and the live
+     * snapshot on every tap, refusals in field
+     * order, disarming instead of sending. The
+     * first tap names the prim count, the confirm
+     * resolves every member's local id fresh,
+     * sends through `delinkObject`, "NOT
+     * CONNECTED" keeping the arm, then disarms
+     * and says DELINK SENT — never DELINKED: the
+     * grid arbitrates, no local echo is drawn.
+     */
+    private fun delinkFromInspect(objectId: UUID, entry: ObjectInspectEntry) {
+        val localIds = delinkLocalIds(
+            viewerSession?.snapshotProvider?.snapshot()?.objects ?: emptyList(), objectId,
+        )
+        val refusal = delinkRefusal(
+            entry, viewerSession?.agentUuid,
+            if (localIds.isEmpty()) null else localIds.size,
+        )
+        if (refusal != null) {
+            delinkArm = delinkArm.disarm()
+            inspectStatus = refusal
+            inspectStatusError = true
+            return
+        }
+        val (arm, tap) = delinkArm.tap(objectId)
+        delinkArm = arm
+        when (tap) {
+            ObjectDelinkTap.NotArmed -> return
+            is ObjectDelinkTap.FirstTap -> {
+                inspectStatus = delinkArmLine(localIds.size)
+                inspectStatusError = false
+            }
+            is ObjectDelinkTap.Confirm -> {
+                val sent = regionConnect?.delinkObject(localIds) ?: false
+                if (!sent) {
+                    inspectStatus = "NOT CONNECTED"
+                    inspectStatusError = true
+                    return
+                }
+                delinkArm = delinkArm.disarm()
+                inspectStatus = DELINK_SENT_LINE
                 inspectStatusError = false
             }
         }
@@ -28508,7 +28597,7 @@ class QuestVrActivity : Activity() {
     private fun handleInspectClick(click: PanelClick) {
         val inspectEntry = inspectObjectId?.let { objectInspect.entryFor(it) }
         val inspectPayPrice = inspectObjectId?.let { objectInspect.payPriceFor(it) }
-        when (ObjectInspectPanelLayout.hitAt(click.u, click.v, buyVisible(inspectEntry), payObjectVisible(inspectPayPrice), hideVisible = inspectEntry != null, takeVisible = takeVisible(inspectEntry, viewerSession?.agentUuid), takeCopyVisible = takeCopyVisible(inspectEntry, viewerSession?.agentUuid), deleteVisible = deleteVisible(inspectEntry, viewerSession?.agentUuid), returnVisible = returnVisible(inspectEntry, viewerSession?.agentUuid), contentsVisible = inspectEntry != null, descriptionFilterVisible = inspectEntry != null, duplicateVisible = duplicateVisible(inspectEntry, viewerSession?.agentUuid), renameVisible = renameVisible(inspectEntry, viewerSession?.agentUuid), descriptionEditVisible = descriptionEditVisible(inspectEntry, viewerSession?.agentUuid))) {
+        when (ObjectInspectPanelLayout.hitAt(click.u, click.v, buyVisible(inspectEntry), payObjectVisible(inspectPayPrice), hideVisible = inspectEntry != null, takeVisible = takeVisible(inspectEntry, viewerSession?.agentUuid), takeCopyVisible = takeCopyVisible(inspectEntry, viewerSession?.agentUuid), deleteVisible = deleteVisible(inspectEntry, viewerSession?.agentUuid), returnVisible = returnVisible(inspectEntry, viewerSession?.agentUuid), contentsVisible = inspectEntry != null, descriptionFilterVisible = inspectEntry != null, duplicateVisible = duplicateVisible(inspectEntry, viewerSession?.agentUuid), renameVisible = renameVisible(inspectEntry, viewerSession?.agentUuid), descriptionEditVisible = descriptionEditVisible(inspectEntry, viewerSession?.agentUuid), delinkVisible = delinkVisible(inspectEntry, viewerSession?.agentUuid, if (duplicateVisible(inspectEntry, viewerSession?.agentUuid)) inspectObjectId?.let { delinkLocalIds(viewerSession?.snapshotProvider?.snapshot()?.objects ?: emptyList(), it).size } ?: 0 else 0))) {
             null -> return
             ObjectInspectPanelHit.Back -> closeInspectPanel()
             ObjectInspectPanelHit.Filter -> {
@@ -28622,6 +28711,7 @@ class QuestVrActivity : Activity() {
                     // disarms with the tap for the same
                     // reason.
                     duplicateArm = duplicateArm.disarm()
+                    delinkArm = delinkArm.disarm() // M6 step 370
                     // M6 step 367 — the rename draft
                     // clears with the tap for the same
                     // reason.
@@ -28659,6 +28749,11 @@ class QuestVrActivity : Activity() {
                 val id = inspectObjectId
                 val entry = id?.let { objectInspect.entryFor(it) }
                 if (id != null && entry != null) duplicateFromInspect(id, entry)
+            }
+            ObjectInspectPanelHit.Delink -> {
+                val id = inspectObjectId
+                val entry = id?.let { objectInspect.entryFor(it) }
+                if (id != null && entry != null) delinkFromInspect(id, entry)
             }
             ObjectInspectPanelHit.Rename -> {
                 val id = inspectObjectId
@@ -35172,6 +35267,7 @@ class QuestVrActivity : Activity() {
         // view (a duplicate already sent has no in-flight
         // record to keep — the send was the event).
         duplicateArm = duplicateArm.disarm()
+        delinkArm = delinkArm.disarm() // M6 step 370
         // M6 step 367 — the rename draft goes with the
         // view (a rename already sent has no in-flight
         // record to keep — the send was the event).
@@ -38686,6 +38782,7 @@ class QuestVrActivity : Activity() {
                         // account never confirms the old
                         // one's duplicate.
                         duplicateArm = duplicateArm.disarm()
+                        delinkArm = delinkArm.disarm() // M6 step 370
                         // M6 step 367 — the rename draft
                         // clears with the inspector: a new
                         // account never sends the old

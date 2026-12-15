@@ -5723,6 +5723,37 @@ class RegionConnect(
     }
 
     /**
+     * Delink a linked object (M6 step 370 —
+     * docs/M6-OBJECT-DELINK.md): a reliable
+     * ObjectDelink (Low 116) carrying every
+     * linkset member's LOCAL id, root first.
+     * The trunk builder sat vendored with no
+     * caller in this shell until this step. The
+     * caller proves ownership and linkedness
+     * before arming and again at confirm, and
+     * resolves the ids fresh from the live
+     * snapshot — a tap's local ids go stale on
+     * a region crossing. Whether the prims
+     * unlink is the grid's word (modify
+     * permission is its to enforce); nothing
+     * here claims they stand unlinked
+     * afterwards, and no local echo splits the
+     * snapshot — the prims arrive as separate
+     * objects. Returns false — and sends
+     * nothing — when not CONNECTED, with no
+     * circuit, or outside 2..255 ids (the
+     * builder's u8 count; one prim is not a
+     * linkset).
+     */
+    fun delinkObject(localIds: List<Long>): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        if (localIds.size !in 2..255) return false
+        c.send(Messages.objectDelink(agentId(), sessionId(), localIds))
+        return true
+    }
+
+    /**
      * Mute one object on the grid (M6 step 35 —
      * docs/M6-MUTE.md): a reliable UpdateMuteListEntry
      * (Low 263) with muteType 2 (object — the trunk

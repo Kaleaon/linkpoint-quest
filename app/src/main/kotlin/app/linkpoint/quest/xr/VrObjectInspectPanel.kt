@@ -164,6 +164,17 @@ import kotlin.math.max
  * RETURN never show together: ownership decides
  * between them.
  *
+ * Step 370 (docs/M6-OBJECT-DELINK.md) adds
+ * DELINK for an object the wearer owns that
+ * the snapshot proves is a linked root: it
+ * rides the NAME row's right span (x 835..975,
+ * EDIT's x geometry on the row above the
+ * DESCRIPTION band), lit while the arm is
+ * pending, the label plain "DELINK"; the NAME
+ * line fits into the span left of it while it
+ * shows. Another's or an unlinked object
+ * never draws it.
+ *
  * Step 367 (docs/M6-OBJECT-RENAME.md) adds
  * RENAME for an object the wearer owns: it
  * lives in the title row between CONTENTS and
@@ -327,6 +338,17 @@ data class ObjectInspectPanelState(
     /** While a description draft stands on this object (M6 step 368 — EDIT lit then). */
     val descriptionEditPending: Boolean = false,
     /**
+     * While the wearer owns this object and the
+     * snapshot proves it a linked root (M6 step
+     * 370 — the DELINK button shows then, on the
+     * NAME row's right span; the activity
+     * computes it from the entry's owner id and
+     * the live linkset).
+     */
+    val delinkVisible: Boolean = false,
+    /** While the delink arm is pending on this object (M6 step 370 — DELINK lit then). */
+    val delinkPending: Boolean = false,
+    /**
      * While this session derendered this object (M6 step
      * 150 — the HIDE button reads SHOW then, so the
      * inspector is the way to show it again).
@@ -480,6 +502,18 @@ sealed interface ObjectInspectPanelHit {
      * rect moves.
      */
     object EditDescription : ObjectInspectPanelHit
+    /**
+     * DELINK — unlinks this object's linkset
+     * (M6 step 370): the first tap arms the
+     * two-tap delink arm (the button lights, the
+     * status names the prim count), the second
+     * confirms and sends the ObjectDelink with
+     * every member's local id. Drawn only while
+     * the wearer owns a linked root
+     * ([delinkVisible]) — on the NAME row's
+     * right span, so no rect moves.
+     */
+    object Delink : ObjectInspectPanelHit
     /**
      * HIDE / SHOW — hides this object for the rest of the
      * session, or shows it again (M6 step 150): the
@@ -813,6 +847,20 @@ object ObjectInspectPanelLayout {
      * row and the band below never move for it.
      */
     val descriptionEditButton = PanelRect(0.8164f, 0.15625f, 0.1367f, 0.0547f)
+    /**
+     * DELINK — the delink (M6 step 370): the
+     * NAME row's right span — x 835..975 at
+     * 1024 wide, EDIT's x geometry one row up
+     * (the NAME row's y 52..80 and 28 px
+     * height). The label "DELINK" is 6
+     * characters at value type — 108 px inside
+     * its 140 px width. The NAME line fits
+     * into the span left of it (24 px gap)
+     * while it shows; drawn only while
+     * [ObjectInspectPanelState.delinkVisible]
+     * holds, so no rect moves for it.
+     */
+    val delinkButton = PanelRect(0.8164f, 0.1015625f, 0.1367f, 0.0547f)
 
     /**
      * The inspector hit at a click's UV, or null when the click
@@ -866,7 +914,7 @@ object ObjectInspectPanelLayout {
      * mirrored left. A non-finite UV
      * is no hit, never a crash.
      */
-    fun hitAt(u: Float, v: Float, buyVisible: Boolean = false, payVisible: Boolean = false, hideVisible: Boolean = false, takeVisible: Boolean = false, takeCopyVisible: Boolean = false, deleteVisible: Boolean = false, returnVisible: Boolean = false, contentsVisible: Boolean = false, descriptionFilterVisible: Boolean = false, duplicateVisible: Boolean = false, renameVisible: Boolean = false, descriptionEditVisible: Boolean = false): ObjectInspectPanelHit? {
+    fun hitAt(u: Float, v: Float, buyVisible: Boolean = false, payVisible: Boolean = false, hideVisible: Boolean = false, takeVisible: Boolean = false, takeCopyVisible: Boolean = false, deleteVisible: Boolean = false, returnVisible: Boolean = false, contentsVisible: Boolean = false, descriptionFilterVisible: Boolean = false, duplicateVisible: Boolean = false, renameVisible: Boolean = false, descriptionEditVisible: Boolean = false, delinkVisible: Boolean = false): ObjectInspectPanelHit? {
         if (!u.isFinite() || !v.isFinite()) return null
         if (ImPanelLayout.backButton.contains(u, v)) return ObjectInspectPanelHit.Back
         if (hideVisible && hideButton.contains(u, v)) return ObjectInspectPanelHit.Hide
@@ -884,6 +932,7 @@ object ObjectInspectPanelLayout {
         if (descriptionFilterVisible && descriptionPrevButton.contains(u, v)) return ObjectInspectPanelHit.Prev
         if (descriptionFilterVisible && descriptionNextButton.contains(u, v)) return ObjectInspectPanelHit.Next
         if (descriptionEditVisible && descriptionEditButton.contains(u, v)) return ObjectInspectPanelHit.EditDescription
+        if (delinkVisible && delinkButton.contains(u, v)) return ObjectInspectPanelHit.Delink
         val actionShows = takeVisible || buyVisible
         if (takeCopyVisible && buyVisible && payVisible) {
             if (payButtonQuarter.contains(u, v)) return ObjectInspectPanelHit.Pay
@@ -1041,13 +1090,24 @@ fun renderObjectInspectPanelPixels(
                 // 327). PERMS / SALE / EVERYONE / NEXT
                 // OWNER / GROUP PERMS / BASE PERMS keep
                 // line type — all short fixed lines.
+                // NAME fits left of DELINK while it
+                // shows (step 370): the button takes
+                // the row's right span, so the name
+                // steps down over the span left of
+                // it (24 px gap) instead of running
+                // under the button.
+                val rowSpan = if (i == 0 && state.delinkVisible) {
+                    (ObjectInspectPanelLayout.delinkButton.x * width).toInt() - lx - 24
+                } else {
+                    lw
+                }
                 val scale = if (i <= 3) {
-                    centredTextScale(line, lw, height, 2)
+                    centredTextScale(line, rowSpan, height, 2)
                 } else {
                     lineScale
                 }
                 val shown = if (i <= 3) {
-                    line.take(centredTitleMaxChars(lw, scale))
+                    line.take(centredTitleMaxChars(rowSpan, scale))
                 } else {
                     line.take(maxChars)
                 }
@@ -1593,6 +1653,33 @@ fun renderObjectInspectPanelPixels(
         }
         val renameY = rny + (rnh - 7 * valueScale) / 2
         drawTextCentred(pixels, width, height, "RENAME", valueScale, rnx + rnw / 2, renameY, BUTTON_TEXT)
+    }
+
+    // DELINK (M6 step 370): the NAME row's right
+    // span, drawn only while the wearer owns a
+    // linked root. Teal while idle, lit while
+    // the arm is pending (the duplicate arm's
+    // rule); the label stays plain "DELINK" —
+    // the arm line names the prim count, so the
+    // confirm's tap is the tap on the lit
+    // button. No in-flight dim: the grid sends
+    // no reply and the prims arrive as separate
+    // snapshot objects.
+    if (state.delinkVisible) {
+        val (dlx, dly, dlw, dlh) = intArrayOf(
+            (ObjectInspectPanelLayout.delinkButton.x * width).toInt(),
+            (ObjectInspectPanelLayout.delinkButton.y * height).toInt(),
+            (ObjectInspectPanelLayout.delinkButton.w * width).toInt(),
+            (ObjectInspectPanelLayout.delinkButton.h * height).toInt(),
+        )
+        val delinkHovered = state.hover?.let { ObjectInspectPanelLayout.delinkButton.contains(it.u, it.v) } ?: false
+        val delinkFill = if (state.delinkPending || delinkHovered) BUTTON_FILL_HOVER else BUTTON_FILL
+        fillRect(pixels, width, height, dlx, dly, dlw, dlh, delinkFill)
+        if (delinkHovered) {
+            drawRectOutline(pixels, width, height, dlx, dly, dlw, dlh, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val delinkY = dly + (dlh - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, "DELINK", valueScale, dlx + dlw / 2, delinkY, BUTTON_TEXT)
     }
 
     // CONTENTS (M6 step 189): top-left in the title row —

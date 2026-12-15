@@ -100,3 +100,14 @@ at all.
 
 First run on a Quest. Pick detail + classified
 row opening the standing detail are next.
+
+## Landing
+
+Step landed Dec 15, 2026: remote
+6b36c1814297c67e07d601ce12d353cf8b613adc, tree
+7c88426214d922a6b31abb23c6c8f86b13f6d849 verified
+local = remote, sync gate OK, patch_ref 200, head
+re-read separately. Verify one run of the fixed
+verify.sh, exit 0, "M2 verify OK", harness section
+434 (13 checks), 5141 total. No vendored-trunk
+change, no SEAM entry owed. UNVERIFIED-ON-DEVICE.

@@ -241,4 +241,5 @@ internal fun rowFitSectionChecks() {
     classifiedTeleportChecks()
     classifiedSnapshotChecks()
     parcelAccessAddChecks()
+    parcelReturnChecks()
 }

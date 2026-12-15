@@ -27,7 +27,10 @@ import java.util.UUID
  * band into thirds — ADD ALLOWED / ADD BANNED /
  * REFRESH, the teleport HISTORY band's geometry —
  * the add arm lit while its name is typed or its
- * search runs.
+ * search runs. Step 363 quarters the footer —
+ * PREV / RETURN / BACK / NEXT — RETURN arming
+ * the return of other residents' objects
+ * (VrParcelReturn.kt), lit while armed.
  *
  * The layout is the single source of truth for both
  * the pixels and the hit test, the other views'
@@ -42,7 +45,7 @@ import java.util.UUID
  * real Quest runs it.
  */
 
-/** One clickable item of the access view — a row, ADD ALLOWED, ADD BANNED, REFRESH, PREV, NEXT or BACK. */
+/** One clickable item of the access view — a row, ADD ALLOWED, ADD BANNED, REFRESH, PREV, RETURN, NEXT or BACK. */
 sealed interface ParcelAccessPanelHit {
     /** The [index]-th visible row — arms its removal, or confirms it (step 356). */
     data class Row(val index: Int) : ParcelAccessPanelHit
@@ -54,6 +57,8 @@ sealed interface ParcelAccessPanelHit {
     data object Refresh : ParcelAccessPanelHit
     /** One page back through the rows (dimmed on the first page). */
     data object Prev : ParcelAccessPanelHit
+    /** Arms / confirms returning other residents' objects (step 363; lit while armed). */
+    data object ReturnOthers : ParcelAccessPanelHit
     /** One page forward through the rows (dimmed on the last page). */
     data object Next : ParcelAccessPanelHit
     /** Closes the access view and returns to the teleport view. */
@@ -69,9 +74,9 @@ sealed interface ParcelAccessPanelHit {
  * pitch ending y 338, ADD ALLOWED / ADD BANNED /
  * REFRESH at y 340..384 — the teleport HISTORY
  * band's row and thirds geometry (step 362) — PREV /
- * BACK / NEXT at y 392..436, BACK the chat DONE's
- * spot with the mute list's paging geometry either
- * side, and the status line at y 478), so the
+ * RETURN / BACK / NEXT quarters at y 392..436
+ * (step 363; PREV / BACK / NEXT thirds before it),
+ * and the status line at y 478), so the
  * layout survives any panel size. The rows' last
  * pitch ends 4 px clear of REFRESH, the inspector
  * rows' clearance.
@@ -83,12 +88,14 @@ object ParcelAccessPanelLayout {
     val addBannedButton = PanelRect(0.3567f, 0.6641f, 0.2864f, 0.0859f)
     /** REFRESH — the band's right third (step 362; full width before it). */
     val refreshButton = PanelRect(0.6665f, 0.6641f, 0.2864f, 0.0859f)
-    /** PREV — bottom-left, the mute list's paging geometry. */
-    val prevButton = PanelRect(0.0469f, 0.7656f, 0.2344f, 0.0859f)
-    /** BACK — centred, the chat DONE's spot. */
-    val backButton = PanelRect(0.3828f, 0.7656f, 0.2344f, 0.0859f)
-    /** NEXT — bottom-right, the mute list's paging geometry. */
-    val nextButton = PanelRect(0.7188f, 0.7656f, 0.2344f, 0.0859f)
+    /** PREV — the footer's left quarter (step 363 quarters the footer). */
+    val prevButton = PanelRect(0.0469f, 0.7656f, 0.2109f, 0.0859f)
+    /** RETURN — the footer's second quarter (step 363): return other residents' objects. */
+    val returnButton = PanelRect(0.2788f, 0.7656f, 0.2109f, 0.0859f)
+    /** BACK — the footer's third quarter (step 363). */
+    val backButton = PanelRect(0.5107f, 0.7656f, 0.2109f, 0.0859f)
+    /** NEXT — the footer's right quarter (step 363). */
+    val nextButton = PanelRect(0.7422f, 0.7656f, 0.2109f, 0.0859f)
 
     fun rect(hit: ParcelAccessPanelHit): PanelRect = when (hit) {
         is ParcelAccessPanelHit.Row -> rowRect(hit.index)
@@ -96,6 +103,7 @@ object ParcelAccessPanelLayout {
         ParcelAccessPanelHit.AddBanned -> addBannedButton
         ParcelAccessPanelHit.Refresh -> refreshButton
         ParcelAccessPanelHit.Prev -> prevButton
+        ParcelAccessPanelHit.ReturnOthers -> returnButton
         ParcelAccessPanelHit.Next -> nextButton
         ParcelAccessPanelHit.Back -> backButton
     }
@@ -123,6 +131,7 @@ object ParcelAccessPanelLayout {
         if (addBannedButton.contains(u, v)) return ParcelAccessPanelHit.AddBanned
         if (refreshButton.contains(u, v)) return ParcelAccessPanelHit.Refresh
         if (prevButton.contains(u, v)) return ParcelAccessPanelHit.Prev
+        if (returnButton.contains(u, v)) return ParcelAccessPanelHit.ReturnOthers
         if (nextButton.contains(u, v)) return ParcelAccessPanelHit.Next
         if (backButton.contains(u, v)) return ParcelAccessPanelHit.Back
         if (u >= 0.0469f && u < 0.9531f &&
@@ -154,6 +163,8 @@ data class ParcelAccessPanelState(
     val addArmedKind: ParcelAccessKind? = null,
     /** An add name search is in flight (step 362) — both ADD buttons dim, taps inert. */
     val addSearching: Boolean = false,
+    /** A return of other objects is armed (step 363) — RETURN draws lit, second tap sends. */
+    val returnArmed: Boolean = false,
     val hover: LoginFormHover? = null,
     val status: String = "",
     val statusError: Boolean = false,
@@ -311,11 +322,18 @@ fun renderParcelAccessPanelPixels(
         valueScale, enabled = !state.access.loading,
     )
     // PREV / NEXT: dimmed past either end, a tap then
-    // inert; BACK always live, the chat DONE's spot.
+    // inert; RETURN lit while armed (step 363), its
+    // refusal named on the status line, never dimmed
+    // into silence; BACK always live.
     drawParcelAccessButton(
         pixels, width, height, state,
         ParcelAccessPanelLayout.prevButton, "PREV",
         valueScale, enabled = page > 0,
+    )
+    drawParcelAccessButton(
+        pixels, width, height, state,
+        ParcelAccessPanelLayout.returnButton, "RETURN",
+        valueScale, enabled = true, lit = state.returnArmed,
     )
     drawParcelAccessButton(
         pixels, width, height, state,

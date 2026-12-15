@@ -74,6 +74,7 @@ import app.linkpoint.quest.xr.packEventSearchText
 import app.linkpoint.quest.xr.PARCEL_ACCESS_ALLOWED
 import app.linkpoint.quest.xr.ParcelAccessListEntry
 import app.linkpoint.quest.xr.PARCEL_ACCESS_BANNED
+import app.linkpoint.quest.xr.PARCEL_RETURN_OTHER
 import app.linkpoint.quest.xr.PLACE_SEARCH_CATEGORY_ANY
 import app.linkpoint.quest.xr.ObjectDragEvent
 import app.linkpoint.quest.xr.ObjectTouchHit
@@ -4718,6 +4719,36 @@ class RegionConnect(
                 entries.map {
                     ParcelAccessEntry(it.agentId, it.time, it.flags)
                 },
+            ),
+        )
+        return true
+    }
+
+    /**
+     * Return other residents' objects from parcel
+     * [parcelLocalId] (M6 parcel return, step 363
+     * — docs/M6-PARCEL-ACCESS.md): one reliable
+     * ParcelReturnObjects (Low 199), the vendored
+     * trunk builder, returnType Other (8) with no
+     * owner list — every non-owner object on the
+     * parcel goes home. Send-first, nothing local
+     * changes: the grid is the arbiter of whether
+     * the wearer may return anything here (parcel
+     * owner / estate rights), so the caller reads
+     * RETURN SENT, never RETURNED. Owner / Group
+     * return types deliberately never ride this
+     * path. Returns false — and sends nothing —
+     * when not CONNECTED, with no circuit, or with
+     * no parcel named.
+     */
+    fun returnParcelOtherObjects(parcelLocalId: Int): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        if (parcelLocalId < 0) return false
+        c.send(
+            Messages.parcelReturnObjects(
+                agentId(), sessionId(), parcelLocalId,
+                PARCEL_RETURN_OTHER,
             ),
         )
         return true

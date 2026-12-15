@@ -148,10 +148,11 @@ internal fun parcelAccessAddChecks() {
                 (ab.x + ab.w + rf.x) / 2, aa.y + aa.h / 2,
             ) == null
     }
-    check("footer rects unmoved by the band split") {
+    check("footer quarters after the return split") {
         ParcelAccessPanelLayout.prevButton.x == 0.0469f &&
-            ParcelAccessPanelLayout.backButton.x == 0.3828f &&
-            ParcelAccessPanelLayout.nextButton.x == 0.7188f &&
+            ParcelAccessPanelLayout.returnButton.x == 0.2788f &&
+            ParcelAccessPanelLayout.backButton.x == 0.5107f &&
+            ParcelAccessPanelLayout.nextButton.x == 0.7422f &&
             ParcelAccessPanelLayout.backButton.y == 0.7656f
     }
     check("armed and searching renders apart from standing") {

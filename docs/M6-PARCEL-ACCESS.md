@@ -200,9 +200,58 @@ change, no SEAM entry.
 Harness section 416, 12 checks, 4916 total.
 UNVERIFIED-ON-DEVICE until a real Quest runs it.
 
+Step 362 landed Dec 15, 2026 (remote
+8aa03ab8ae4624fb9a88fcd700a4b6df837d210f).
+
+## Step 363 — return other residents' objects
+
+Survey: 40 vendored builders still never called;
+`Messages.parcelReturnObjects`
+(ParcelReturnObjects, Low 199) is the parcel
+owner's bulk return — the inspector returns one
+grabbed object, but nothing could clear the
+standing parcel of everyone else's things, the
+flat viewer parcel tools' action. No new wire,
+no trunk change, no SEAM entry. Autopilot
+walk-to-sit stays deferred (movement failure
+modes).
+
+- RETURN quarters the access footer — PREV /
+  RETURN / BACK / NEXT, one row inside the span,
+  gaps miss; the band thirds and rows unmoved.
+- Two taps, the removal discipline: first arms
+  (lit, TAP AGAIN TO RETURN OTHER OBJECTS, a
+  standing removal arm disarms), second sends
+  send-first through
+  `RegionConnect.returnParcelOtherObjects`
+  (false when not CONNECTED / no circuit / no
+  parcel, NOT CONNECTED on the status line) and
+  disarms either way.
+- Other return type (8) only: Owner (2) and
+  Group (4) returns — sending our own or our
+  group's objects home — deliberately never ride
+  this path; they are a sharper tool, not this
+  step.
+- RETURN SENT - GRID DECIDES, never RETURNED:
+  the grid arbitrates who may return here
+  (parcel owner / estate rights), the
+  access-edit honesty rule.
+- The arm carries region + parcel local id (the
+  add search's rule): confirming over a
+  different parcel refuses PARCEL CHANGED -
+  REFRESH FIRST and returns nothing. No parcel
+  named refuses NO PARCEL YET; a list ask still
+  out does not refuse — the parcel's identity is
+  known, only its lists are pending, and a
+  return reads no list.
+- Clears on open, BACK, REFRESH, page change, a
+  row/add arm, panel close and fresh login.
+
+Harness section 417, 12 checks, 4928 total;
+sections 409/416 footer checks updated to the
+quarters. UNVERIFIED-ON-DEVICE until a real
+Quest runs it.
+
 Next: autopilot walk-to-sit, or another parity
 survey. First Quest run still owed; Asset
 Blacklist is Joe's call.
-
-Step 362 landed Dec 15, 2026 (remote
-8aa03ab8ae4624fb9a88fcd700a4b6df837d210f).

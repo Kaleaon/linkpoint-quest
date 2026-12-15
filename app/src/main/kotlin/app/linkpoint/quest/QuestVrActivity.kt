@@ -1409,6 +1409,12 @@ import app.linkpoint.quest.xr.parcelAccessAddition
 import app.linkpoint.quest.xr.parcelAccessRemoval
 import app.linkpoint.quest.xr.parcelAccessPageCount
 import app.linkpoint.quest.xr.renderParcelAccessPanelPixels
+import app.linkpoint.quest.xr.PARCEL_RETURN_ARM_LINE
+import app.linkpoint.quest.xr.PARCEL_RETURN_SENT_LINE
+import app.linkpoint.quest.xr.ParcelReturnArm
+import app.linkpoint.quest.xr.parcelReturnArm
+import app.linkpoint.quest.xr.parcelReturnArmStale
+import app.linkpoint.quest.xr.parcelReturnRefusal
 import app.linkpoint.quest.xr.VrSitState
 import app.linkpoint.quest.xr.renderSitPanelPixels
 import app.linkpoint.quest.xr.animationEntryOf
@@ -3917,6 +3923,16 @@ class QuestVrActivity : Activity() {
     private var parcelAccessAddSearch: ParcelAccessAddSearch? = null
     @Volatile
     private var parcelAccessAddReply: ParcelAccessAddReply? = null
+
+    /**
+     * The parcel return arm (M6 step 363): first
+     * RETURN tap arms for the standing parcel,
+     * second sends. Cleared on open, BACK, REFRESH,
+     * page change, a row/add arm, panel close and
+     * fresh login, so a standing arm can never
+     * fire later by surprise. Loop-thread only.
+     */
+    private var parcelReturnArm: ParcelReturnArm? = null
 
     /**
      * The transactions filter query standing
@@ -12032,6 +12048,7 @@ class QuestVrActivity : Activity() {
                 addArmedKind = parcelAccessAddArmedKind
                     ?: parcelAccessAddSearch?.kind,
                 addSearching = parcelAccessAddSearch != null,
+                returnArmed = parcelReturnArm != null,
                 hover = hover,
                 status = parcelAccessStatus,
                 statusError = parcelAccessStatusError,
@@ -18999,7 +19016,9 @@ class QuestVrActivity : Activity() {
             // REFRESH re-asks (inert while an ask is
             // out) and disarms; PREV / NEXT page the
             // rows (inert past either end) and disarm;
-            // BACK returns to the teleport view.
+            // RETURN arms / confirms returning other
+            // residents' objects (step 363); BACK
+            // returns to the teleport view.
             when (val hit = ParcelAccessPanelLayout.itemAt(click.u, click.v)) {
                 null -> return
                 is ParcelAccessPanelHit.Row -> {
@@ -19014,6 +19033,7 @@ class QuestVrActivity : Activity() {
                                 removeParcelAccessEntry(row)
                             } else {
                                 parcelAccessPendingRemoval = row
+                                parcelReturnArm = null
                                 val name = regionConnect?.displayNames
                                     ?.names?.get(row.agentId)
                                     ?.ifBlank { "Resident" } ?: "Resident"
@@ -19031,13 +19051,17 @@ class QuestVrActivity : Activity() {
                 ParcelAccessPanelHit.Refresh -> {
                     if (!parcelAccess.loading) {
                         parcelAccessPendingRemoval = null
+                        parcelReturnArm = null
                         refreshParcelAccess()
                     }
                 }
+                ParcelAccessPanelHit.ReturnOthers ->
+                    tapParcelReturnOthers()
                 ParcelAccessPanelHit.Prev -> {
                     if (parcelAccessPage > 0) {
                         parcelAccessPage--
                         parcelAccessPendingRemoval = null
+                        parcelReturnArm = null
                     }
                 }
                 ParcelAccessPanelHit.Next -> {
@@ -19047,11 +19071,13 @@ class QuestVrActivity : Activity() {
                     if (parcelAccessPage < pages - 1) {
                         parcelAccessPage++
                         parcelAccessPendingRemoval = null
+                        parcelReturnArm = null
                     }
                 }
                 ParcelAccessPanelHit.Back -> {
                     parcelAccessOpen = false
                     parcelAccessPendingRemoval = null
+                    parcelReturnArm = null
                     clearParcelAccessAdd()
                     parcelAccessStatus = ""
                     parcelAccessStatusError = false
@@ -19629,6 +19655,7 @@ class QuestVrActivity : Activity() {
                     parcelAccessOpen = true
                     parcelAccessPage = 0
                     parcelAccessPendingRemoval = null
+                    parcelReturnArm = null
                     clearParcelAccessAdd()
                     parcelAccessStatus = ""
                     parcelAccessStatusError = false
@@ -26749,6 +26776,49 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * RETURN on the parcel access view (M6 step
+     * 363) — loop thread, the removal two-tap: the
+     * first tap arms for the standing parcel (a
+     * standing removal arm disarms; no parcel named
+     * refuses NO PARCEL YET, nothing armed), the
+     * second sends ParcelReturnObjects Other
+     * send-first through the region connect and
+     * disarms either way — RETURN SENT, never
+     * RETURNED, the grid deciding who may return;
+     * nowhere to go reads NOT CONNECTED. An arm
+     * standing over a different parcel (walked or
+     * teleported since arming) refuses PARCEL
+     * CHANGED and disarms, returning nothing.
+     */
+    private fun tapParcelReturnOthers() {
+        val arm = parcelReturnArm
+        if (arm == null) {
+            val refusal = parcelReturnRefusal(parcelAccess)
+            if (refusal != null) {
+                parcelAccessStatus = refusal
+                parcelAccessStatusError = true
+                return
+            }
+            parcelReturnArm = parcelReturnArm(parcelAccess)
+            parcelAccessPendingRemoval = null
+            parcelAccessStatus = PARCEL_RETURN_ARM_LINE
+            parcelAccessStatusError = false
+            return
+        }
+        parcelReturnArm = null
+        if (parcelReturnArmStale(arm, parcelAccess)) {
+            parcelAccessStatus = "PARCEL CHANGED - REFRESH FIRST"
+            parcelAccessStatusError = true
+            return
+        }
+        val sent = regionConnect
+            ?.returnParcelOtherObjects(arm.parcelLocalId) ?: false
+        parcelAccessStatus =
+            if (sent) PARCEL_RETURN_SENT_LINE else "NOT CONNECTED"
+        parcelAccessStatusError = !sent
+    }
+
+    /**
      * An ADD ALLOWED / ADD BANNED tap (M6 step 362)
      * — loop thread. Inert while a list ask or an
      * add search is out (the standing list may be
@@ -26770,6 +26840,7 @@ class QuestVrActivity : Activity() {
             parcelAccessAddDraft = ""
             parcelAccessAddCursor = 0
             parcelAccessPendingRemoval = null
+            parcelReturnArm = null
             this.keyboardField = LoginFormField.PARCEL_ACCESS_ADD_NAME
             keyboard.reset()
             parcelAccessStatus = "TYPE A NAME"
@@ -34097,6 +34168,7 @@ class QuestVrActivity : Activity() {
         parcelAccessOpen = false
         parcelAccessPage = 0
         parcelAccessPendingRemoval = null
+        parcelReturnArm = null
         clearParcelAccessAdd()
         parcelAccessStatus = ""
         parcelAccessStatusError = false
@@ -37648,6 +37720,7 @@ class QuestVrActivity : Activity() {
                         parcelAccess = VrParcelAccess.EMPTY
                         parcelAccessPage = 0
                         parcelAccessPendingRemoval = null
+                        parcelReturnArm = null
                         clearParcelAccessAdd()
                         parcelAccessStatus = ""
                         parcelAccessStatusError = false

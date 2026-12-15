@@ -74,5 +74,13 @@ Harness section 424 (`tools/ProbeHarnessObjectDelink.kt`),
 child/missing empty), visibility bounds, refusals and their
 order, the arm line and tap shape, the sent line, the slot
 hit, slot geometry, and the render (shown/armed apart, long
-name fitted left of the button). Total and landing recorded
-in the follow-up below once verify and the push land.
+name fitted left of the button), 5016 total.
+
+## Landing
+
+Step 370 landed on GitHub main as
+`668952e902eea00109eea4804d0e0554d6eab916` (tree
+`e7e9c12e587e1fe7708103fb1e866cb91f5ac1f8`, verified against
+the local tree). Verify: runs 1-2 one new geometry check
+failed on harness pixel arithmetic (fixed), run 3 exit 0,
+"M2 verify OK", all 12 new checks PASS. UNVERIFIED-ON-DEVICE.

@@ -403,6 +403,20 @@ data class InventoryPanelState(
      */
     val newFolderArmed: Boolean = false,
     /**
+     * The empty-trash slot (M6, step 365 —
+     * docs/M6-INVENTORY.md): [showEmptyTrash] says
+     * the open folder is the trash itself, so the
+     * NEW FOLDER slot reads EMPTY TRASH instead —
+     * creating a folder inside the trash is not a
+     * thing the wearer needs, emptying it is.
+     * [emptyTrashArmed] says the first tap armed
+     * the purge; the button draws lit while armed,
+     * so the wearer sees the confirm is live
+     * before the second tap sends it.
+     */
+    val showEmptyTrash: Boolean = false,
+    val emptyTrashArmed: Boolean = false,
+    /**
      * The inventory filter query standing (M6 step 206 —
      * docs/M6-INVENTORY-FILTER.md): blank is no filter —
      * the whole folder, FILTER unlit. Non-blank,
@@ -497,6 +511,15 @@ sealed interface InventoryPanelHit {
      * arms it to create, not only to check the arm.
      */
     object NewFolder : InventoryPanelHit
+    /**
+     * The EMPTY TRASH button (M6 step 365,
+     * docs/M6-INVENTORY.md) — the NEW FOLDER slot
+     * while the open folder is the trash itself:
+     * first tap arms the purge, second sends it.
+     * Outside the trash the same slot is
+     * [NewFolder], never both.
+     */
+    object EmptyTrash : InventoryPanelHit
     /** BACK — to the parent folder, or to the chat view from the root. */
     object Back : InventoryPanelHit
     /** FILTER — opens the keyboard for a name/type query, or clears the standing one (step 206). */
@@ -641,7 +664,7 @@ object InventoryPanelLayout {
      * DELETE, MOVE, COPY, GIVE, RENAME and NEW FOLDER win over a row — the rects do not
      * overlap, so the order is only a guard. A non-finite UV is no hit, never a crash.
      */
-    fun hitAt(u: Float, v: Float): InventoryPanelHit? {
+    fun hitAt(u: Float, v: Float, inTrash: Boolean = false): InventoryPanelHit? {
         if (!u.isFinite() || !v.isFinite()) return null
         if (mutedButton.contains(u, v)) return InventoryPanelHit.Muted
         if (deleteButton.contains(u, v)) return InventoryPanelHit.Delete
@@ -650,7 +673,9 @@ object InventoryPanelLayout {
         if (giveButton.contains(u, v)) return InventoryPanelHit.Give
         if (linkButton.contains(u, v)) return InventoryPanelHit.Link
         if (renameButton.contains(u, v)) return InventoryPanelHit.Rename
-        if (newFolderButton.contains(u, v)) return InventoryPanelHit.NewFolder
+        if (newFolderButton.contains(u, v)) {
+            return if (inTrash) InventoryPanelHit.EmptyTrash else InventoryPanelHit.NewFolder
+        }
         if (filterButton.contains(u, v)) return InventoryPanelHit.Filter
         if (prevButton.contains(u, v)) return InventoryPanelHit.Prev
         if (nextButton.contains(u, v)) return InventoryPanelHit.Next
@@ -1034,13 +1059,17 @@ fun renderInventoryPanelPixels(
         (InventoryPanelLayout.newFolderButton.h * height).toInt(),
     )
     val newFolderHovered = state.hover?.let { InventoryPanelLayout.newFolderButton.contains(it.u, it.v) } ?: false
-    val newFolderFill = if (state.newFolderArmed) BUTTON_FILL_HOVER else BUTTON_FILL
+    val newFolderFill = if (state.newFolderArmed || state.emptyTrashArmed) BUTTON_FILL_HOVER else BUTTON_FILL
     fillRect(pixels, width, height, nx, ny, nw, nh, if (newFolderHovered) BUTTON_FILL_HOVER else newFolderFill)
     if (newFolderHovered) {
         drawRectOutline(pixels, width, height, nx, ny, nw, nh, pxScale(2, height), HOVER_OUTLINE)
     }
     val newFolderY = ny + (nh - 7 * valueScale) / 2
-    drawTextCentred(pixels, width, height, "NEW FOLDER", valueScale, nx + nw / 2, newFolderY, BUTTON_TEXT)
+    drawTextCentred(
+        pixels, width, height,
+        if (state.showEmptyTrash) "EMPTY TRASH" else "NEW FOLDER",
+        valueScale, nx + nw / 2, newFolderY, BUTTON_TEXT,
+    )
 
     // FILTER / PREV / NEXT: title-row buttons (step
     // 206). FILTER draws lit while a query stands — the

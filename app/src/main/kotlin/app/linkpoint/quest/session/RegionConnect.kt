@@ -5845,6 +5845,31 @@ class RegionConnect(
     }
 
     /**
+     * Empty the trash on the grid (M6 step 365 —
+     * docs/M6-INVENTORY.md): a reliable
+     * PurgeInventoryDescendents (Low 285) carrying
+     * the trash folder's id — the trunk builder,
+     * unused by this shell until this step, the
+     * flat viewer's Empty Trash. The caller proves
+     * the id is the skeleton's trash folder before
+     * arming; this send trusts that proof the way
+     * the folder delete trusts its protected-folder
+     * check. What the grid drops is the grid's
+     * word; nothing here claims the trash is empty
+     * afterwards. Returns false — and sends
+     * nothing — when not CONNECTED or with no
+     * circuit. The caller owns the local record:
+     * no optimistic clear, a re-fetch after a
+     * successful send is the truth.
+     */
+    fun emptyTrash(trashFolderId: UUID): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(Messages.purgeInventoryDescendents(agentId(), sessionId(), trashFolderId))
+        return true
+    }
+
+    /**
      * Move one inventory item to another folder on the grid
      * (M6 step 40 — docs/M6-INVENTORY.md): a reliable
      * MoveInventoryItem (Low 268) carrying the item's id

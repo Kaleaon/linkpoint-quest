@@ -1150,6 +1150,13 @@ import app.linkpoint.quest.xr.ClassifiedDeleteArm
 import app.linkpoint.quest.xr.classifiedDeleteArm
 import app.linkpoint.quest.xr.classifiedDeleteArmStale
 import app.linkpoint.quest.xr.classifiedDeleteRefusal
+import app.linkpoint.quest.xr.TRASH_PURGE_ARM_LINE
+import app.linkpoint.quest.xr.TRASH_PURGE_SENT_LINE
+import app.linkpoint.quest.xr.TrashPurgeArm
+import app.linkpoint.quest.xr.isTrashFolder
+import app.linkpoint.quest.xr.trashPurgeArm
+import app.linkpoint.quest.xr.trashPurgeArmStale
+import app.linkpoint.quest.xr.trashPurgeRefusal
 import app.linkpoint.quest.xr.renderClassifiedDetailPanelPixels
 import app.linkpoint.quest.xr.PEOPLE_SEARCH_NAME_MAX_LENGTH
 import app.linkpoint.quest.xr.PEOPLE_SEARCH_FILTER_MAX_LENGTH
@@ -5807,6 +5814,17 @@ class QuestVrActivity : Activity() {
      * fresh login disarms it.
      */
     private var inventoryFolderCreate: InventoryFolderCreate = InventoryFolderCreate.EMPTY
+
+    /**
+     * The empty-trash arm (M6 step 365 —
+     * docs/M6-INVENTORY.md): the trash folder id
+     * the first EMPTY TRASH tap armed for, or null
+     * disarmed. Loop-thread only, like the arms
+     * above — the pixels provider reads it, panel
+     * clicks step it, any other inventory tap and
+     * a fresh login clear it.
+     */
+    private var trashPurgePending: TrashPurgeArm? = null
 
     /**
      * The new-folder draft (M6 step 42): the name the VR
@@ -11443,6 +11461,10 @@ class QuestVrActivity : Activity() {
                 renameArmed = inventoryRename.armed,
                 pendingRenameId = inventoryRename.pendingId,
                 newFolderArmed = inventoryFolderCreate.armed,
+                showEmptyTrash = isTrashFolder(folderId, inv.state.trashFolderId()),
+                emptyTrashArmed = trashPurgePending?.let {
+                    !trashPurgeArmStale(it, folderId, inv.state.trashFolderId())
+                } ?: false,
                 filterQuery = inventoryFilterQuery,
                 listedCount = filteredEntries.size,
                 totalCount = allEntries.size,
@@ -14656,7 +14678,17 @@ class QuestVrActivity : Activity() {
         // the chat view from the root.
         if (inventoryOpen && keyboardField == null) {
             val folderId = inventoryFolderId ?: inventory.rootId
-            when (val hit = InventoryPanelLayout.hitAt(click.u, click.v)) {
+            val hit = InventoryPanelLayout.hitAt(
+                click.u, click.v,
+                inTrash = isTrashFolder(folderId, inventory.state.trashFolderId()),
+            )
+            // Any other inventory tap disarms the
+            // empty-trash confirm (step 365): the
+            // second tap must be EMPTY TRASH itself,
+            // never a confirm carried across a row,
+            // a page, an arm or BACK.
+            if (hit != InventoryPanelHit.EmptyTrash) trashPurgePending = null
+            when (hit) {
                 null -> return
                 InventoryPanelHit.Muted -> {
                     // MUTED: the mute-list view — the muted
@@ -14945,6 +14977,88 @@ class QuestVrActivity : Activity() {
                         keyboard.reset()
                         inventoryStatus = "TYPE THE FOLDER NAME"
                         inventoryStatusError = false
+                    }
+                }
+                InventoryPanelHit.EmptyTrash -> {
+                    // EMPTY TRASH (step 365): the NEW
+                    // FOLDER slot inside the trash
+                    // itself. First tap arms (disarming
+                    // the seven row arms — the radio
+                    // gains an eighth), second sends
+                    // send-first through emptyTrash;
+                    // no optimistic local clear, the
+                    // re-fetch after a successful send
+                    // is the truth, and the status
+                    // reads SENT, never EMPTIED. A
+                    // stale arm (navigated away, trash
+                    // changed) refuses and purges
+                    // nothing; either way the arm drops.
+                    val trashId = inventory.state.trashFolderId()
+                    val loaded = folderId != null &&
+                        folderId in inventory.state.loaded
+                    val knownEmpty = loaded &&
+                        folderId?.let { inventory.listedEntries(it) }
+                            .isNullOrEmpty()
+                    val arm = trashPurgePending
+                    if (arm != null) {
+                        trashPurgePending = null
+                        val refusal = trashPurgeRefusal(
+                            folderId, trashId, loaded, knownEmpty,
+                        )
+                        when {
+                            trashPurgeArmStale(arm, folderId, trashId) -> {
+                                inventoryStatus =
+                                    "TRASH CHANGED - REFRESH FIRST"
+                                inventoryStatusError = true
+                            }
+                            refusal != null -> {
+                                inventoryStatus = refusal
+                                inventoryStatusError = true
+                            }
+                            regionConnect?.emptyTrash(arm.folderId) == true -> {
+                                inventoryStatus = TRASH_PURGE_SENT_LINE
+                                inventoryStatusError = false
+                                refetchInventoryFolder(arm.folderId)
+                            }
+                            else -> {
+                                inventoryStatus = "NOT CONNECTED"
+                                inventoryStatusError = true
+                            }
+                        }
+                    } else {
+                        val refusal = trashPurgeRefusal(
+                            folderId, trashId, loaded, knownEmpty,
+                        )
+                        if (refusal != null) {
+                            inventoryStatus = refusal
+                            inventoryStatusError = true
+                        } else {
+                            trashPurgePending = trashPurgeArm(
+                                folderId, trashId, loaded, knownEmpty,
+                            )
+                            inventoryDelete = inventoryDelete.disarm()
+                            inventoryMove = inventoryMove.disarm()
+                            inventoryCopy = inventoryCopy.disarm()
+                            inventoryLink = inventoryLink.disarm()
+                            inventoryGive = inventoryGive.disarm()
+                            inventoryRename = inventoryRename.disarm()
+                            renameDraft = ""
+                            renameCursor = 0
+                            inventoryFolderCreate =
+                                inventoryFolderCreate.disarm()
+                            newFolderDraft = ""
+                            newFolderCursor = 0
+                            moveFolderOpen = false
+                            clearMoveFolderFilter()
+                            copyFolderOpen = false
+                            linkFolderOpen = false
+                            clearLinkFolderFilter()
+                            clearCopyFolderFilter()
+                            giveRecipientOpen = false
+                            clearGiveRecipientFilter()
+                            inventoryStatus = TRASH_PURGE_ARM_LINE
+                            inventoryStatusError = false
+                        }
                     }
                 }
                 InventoryPanelHit.Filter -> {
@@ -37438,6 +37552,12 @@ class QuestVrActivity : Activity() {
                         // login disarms it instead of offering
                         // the old item's confirm.
                         inventoryDelete = InventoryDelete.EMPTY
+                        // The empty-trash arm goes with it
+                        // too (M6, step 365): it names the
+                        // old account's trash folder, so a
+                        // fresh login clears it instead of
+                        // offering the old purge's confirm.
+                        trashPurgePending = null
                         // The remove arm goes with it (M6,
                         // step 50): it names a friend from the
                         // old account's list, so a fresh login

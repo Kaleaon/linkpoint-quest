@@ -243,4 +243,5 @@ internal fun rowFitSectionChecks() {
     parcelAccessAddChecks()
     parcelReturnChecks()
     classifiedDeleteChecks()
+    trashPurgeChecks()
 }

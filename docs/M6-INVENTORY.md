@@ -24,6 +24,50 @@ Step 347 landed Dec 14, 2026 (remote df32ee7aa4231a8d6a0b9feddeb906ff32280e37).
 Step 348 landed Dec 14, 2026 (remote b0117dd9a549bb9736184e42090e21802bcefd3c).
 Step 350 landed Dec 14, 2026 (remote fceb5c4cfdc86f9709374cc512ee1c8f255ec72b).
 
+## Step 365 — emptying the trash from the view
+
+Survey: 34 vendored `Messages` builders never
+called by this shell by this run's count (32 by
+step 364's count, helpers included differently);
+`Messages.purgeInventoryDescendents`
+(PurgeInventoryDescendents, Low 285) is the flat
+viewer's Empty Trash — the wearer could delete
+items and folders into the trash (steps 38/347)
+and delete them one by one inside it, but could
+not empty the trash itself. No new wire, no
+trunk change, no SEAM entry. Autopilot
+walk-to-sit stays deferred (movement failure
+modes); parcelReclaim/deed/buy rejected
+(unclear semantics); pickDelete has no pick
+surface to attach to yet.
+
+- **The slot** — inside the trash folder itself
+  the NEW FOLDER slot reads EMPTY TRASH (same
+  rect, band and footer unmoved); creating a
+  folder inside the trash is not a thing the
+  wearer needs, emptying it is. Outside the
+  trash the slot is NEW FOLDER exactly as
+  before, never both. Lit while armed.
+- **Pure model** (`VrInventoryTrashPurge`) —
+  only the skeleton's trash folder
+  (`typeDefault == 14`) may ride; refusals in
+  field order NO TRASH FOLDER / NOT IN TRASH /
+  TRASH NOT LOADED YET (never armed blind) /
+  TRASH ALREADY EMPTY; the arm carries the
+  trash folder id, a stale arm over a left or
+  changed trash refuses.
+- **Two taps** — first arms (disarming the
+  seven row arms, the radio gains an eighth),
+  any other inventory tap disarms, second sends
+  send-first through `RegionConnect.emptyTrash`
+  (false not CONNECTED / no circuit); no
+  optimistic local clear — the re-fetch after a
+  successful send is the truth, and the status
+  reads EMPTY TRASH SENT - GRID DECIDES, never
+  EMPTIED. Fresh login clears the arm.
+- Harness section 419, 12 checks, 4952 total.
+  UNVERIFIED-ON-DEVICE.
+
 ## Step 350 — filtering the link destination picker
 
 Step 348 left the link destination picker paging nine

@@ -67,3 +67,10 @@ sim offers (step 31's remainder) — the walk aims at
 the object's origin, inside the same 2 m circle.
 
 Harness section 423, 14 checks. UNVERIFIED-ON-DEVICE.
+
+## Landing
+
+Step 369 landed Dec 15, 2026 (remote
+d22596d4942912240838fdd5d4a7a66d925416aa). Harness
+section 423, 14 checks, 5004 total; verify exit 0
+"M2 verify OK". UNVERIFIED-ON-DEVICE.

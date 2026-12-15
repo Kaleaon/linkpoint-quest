@@ -1315,6 +1315,11 @@ import app.linkpoint.quest.xr.profileListsVisible
 import app.linkpoint.quest.xr.PickDetailFetch
 import app.linkpoint.quest.xr.pickDetailAnswers
 import app.linkpoint.quest.xr.pickDetailBlockText
+import app.linkpoint.quest.xr.pickSnapshotId
+import app.linkpoint.quest.xr.pickSnapshotRefusal
+import app.linkpoint.quest.xr.pickSnapshotTitle
+import app.linkpoint.quest.xr.pickTeleportDestination
+import app.linkpoint.quest.xr.pickTeleportRefusal
 import app.linkpoint.quest.xr.profileListEntryAtLine
 import app.linkpoint.quest.xr.profileClassifiedDetailBlockText
 import app.linkpoint.quest.xr.avatarNotesBlockText
@@ -2296,6 +2301,27 @@ class QuestVrActivity : Activity() {
     private var pickDetail: AvatarPickDetail? = null
     private var pickDetailFailed: Boolean = false
     private var pickDetailRequestedAtMs: Long = 0
+
+    /**
+     * The pick detail's TELEPORT / SNAPSHOT (M6 step
+     * 383 — docs/M6-PICK-TELEPORT-SNAPSHOT.md): a
+     * teleport lookup in flight (its token drops the
+     * send when the detail closes or is replaced
+     * mid-lookup, the classified detail's rule) and
+     * the snapshot picture open over the profile.
+     * Loop thread only, like [pickDetailOpenId];
+     * [clearPickDetail] clears both whole.
+     */
+    private var pickTeleporting: Boolean = false
+    private var pickTeleportToken: Int = 0
+    private var pickSnapshotOpen: Boolean = false
+    private var pickSnapshotTexture: TextureData? = null
+    private var pickSnapshotLoading: Boolean = false
+    private var pickSnapshotFailed: Boolean = false
+    private var pickSnapshotStatus: String = ""
+    private var pickSnapshotStatusError: Boolean = false
+    private var lastPickSnapshotPixels: ByteArray? = null
+    private var lastPickSnapshotState: TexturePreviewPanelState? = null
 
     /**
      * The open classified's detail over the
@@ -7592,7 +7618,13 @@ class QuestVrActivity : Activity() {
      * the first open one), so the order is only a guard.
      */
     private fun setTeleportStatus(status: String, error: Boolean) {
-        if (classifiedSearchOpen && classifiedDetailOpenId != null) {
+        if (profileOpen && pickDetailOpenId != null) {
+            // M6 step 383 — a teleport sent from the
+            // pick detail writes where the wearer
+            // tapped, the classified detail's rule.
+            profileStatus = status
+            profileStatusError = error
+        } else if (classifiedSearchOpen && classifiedDetailOpenId != null) {
             // M6 step 360 — a teleport sent from the
             // classified detail writes where the wearer
             // tapped, the place/event rule.
@@ -10009,6 +10041,58 @@ class QuestVrActivity : Activity() {
             lastFirstLifePictureState = state
             return pixels
         }
+        if (profileOpen && pickDetailOpenId != null && pickSnapshotOpen) {
+            // The pick snapshot view (M6, step 383):
+            // the open pick's snapshot picture, fitted
+            // into the list area on the texture
+            // preview's panel — the profile and its
+            // pick detail stay open underneath; BACK
+            // returns to them standing. The fetch tick
+            // is the classified snapshot's shape:
+            // request once (the fetcher dedups), peek
+            // each frame, so the picture lands the
+            // frame it decodes — and a failed fetch
+            // reads "COULD NOT LOAD" at once instead of
+            // retrying every frame. A blank pick name
+            // reads "SNAPSHOT", never a blank title.
+            val previewAssetId = pickSnapshotId(pickDetail)
+            if (previewAssetId != null &&
+                pickSnapshotTexture == null &&
+                !pickSnapshotFailed
+            ) {
+                val fetcher = regionConnect?.textureFetcher
+                fetcher?.request(previewAssetId)
+                val decoded = fetcher?.peek(previewAssetId)
+                if (decoded != null) {
+                    pickSnapshotTexture = decoded
+                    pickSnapshotLoading = false
+                } else if (fetcher?.failure(previewAssetId) != null) {
+                    pickSnapshotFailed = true
+                    pickSnapshotLoading = false
+                    pickSnapshotStatus = "COULD NOT LOAD"
+                    pickSnapshotStatusError = true
+                }
+            }
+            val state = TexturePreviewPanelState(
+                title = pickSnapshotTitle(pickDetail),
+                texture = pickSnapshotTexture,
+                loading = pickSnapshotLoading,
+                failed = pickSnapshotFailed,
+                hover = hover,
+                status = pickSnapshotStatus,
+                statusError = pickSnapshotStatusError,
+            )
+            val cached = lastPickSnapshotPixels
+            if (cached != null && lastPickSnapshotState == state) {
+                return cached
+            }
+            val pixels = renderTexturePreviewPanelPixels(
+                state, panel.geometry.pixelWidth, panel.geometry.pixelHeight,
+            )
+            lastPickSnapshotPixels = pixels
+            lastPickSnapshotState = state
+            return pixels
+        }
         if (profileOpen) {
             // The resident profile (M6 step 46): the peer's
             // cached profile, or the loading / failed state
@@ -10166,6 +10250,7 @@ profileBlockText(entry, peer),
                 pickDetail = pickDetail,
                 pickDetailLoading = pickDetailFetch != null,
                 pickDetailFailed = pickDetailFailed,
+                pickTeleporting = pickTeleporting,
                 // The open classified (step 382) rides
                 // the state the same way; its creator
                 // name is the display-name cache's
@@ -14094,6 +14179,21 @@ profileBlockText(entry, peer),
             }
             return
         }
+        // The pick snapshot view (M6 step 383) — a
+        // sub-view of the profile's pick detail, so
+        // this branch runs first: BACK closes only
+        // the picture and the detail stands
+        // underneath; the picture itself is never a
+        // hit, the texture preview's rule.
+        if (profileOpen && pickDetailOpenId != null &&
+            pickSnapshotOpen && keyboardField == null
+        ) {
+            when (TexturePreviewPanelLayout.hitAt(click.u, click.v)) {
+                TexturePreviewPanelHit.Back -> clearPickSnapshot()
+                null -> Unit
+            }
+            return
+        }
         // The resident profile (M6 step 46): BACK returns to
         // the view that opened it — the IM thread, the member
         // detail (M6, step 67), or the inventory view (M6
@@ -14410,6 +14510,8 @@ profileBlockText(entry, peer),
                 }
                 is ProfilePanelHit.ListRow -> openListRowDetail(hit.line)
                 ProfilePanelHit.PickBack -> closePickDetailToList()
+                ProfilePanelHit.PickTeleport -> teleportFromPick()
+                ProfilePanelHit.PickSnapshot -> openPickSnapshot()
                 ProfilePanelHit.ClassifiedBack -> closeClassifiedDetailToList()
                 ProfilePanelHit.EditNotes -> {
                     // Step 349 — the notes edit lives on the
@@ -27105,11 +27207,173 @@ profileBlockText(entry, notesPeer),
      * the last pick.
      */
     private fun clearPickDetail() {
+        clearPickSnapshot()
+        pickTeleportToken++
+        pickTeleporting = false
         pickDetailOpenId = null
         pickDetailFetch = null
         pickDetail = null
         pickDetailFailed = false
         pickDetailRequestedAtMs = 0
+    }
+
+    /**
+     * Closes only the pick snapshot picture (M6 step
+     * 383) — loop thread. Called from the picture's
+     * BACK and from [clearPickDetail]: the detail
+     * underneath stands untouched, and a fetch
+     * landing after the close paints nothing — the
+     * tick only runs while the picture is open, and
+     * reopening re-asks (the fetcher dedups; a failed
+     * fetch retries on reopen, the classified
+     * snapshot's rule).
+     */
+    private fun clearPickSnapshot() {
+        pickSnapshotOpen = false
+        pickSnapshotTexture = null
+        pickSnapshotLoading = false
+        pickSnapshotFailed = false
+        pickSnapshotStatus = ""
+        pickSnapshotStatusError = false
+    }
+
+    /**
+     * Opens the open pick detail's snapshot picture
+     * (M6 step 383 — docs/M6-PICK-TELEPORT-SNAPSHOT.md)
+     * — loop thread, the detail's SNAPSHOT tap. A
+     * refusal — no record answered yet, or the record
+     * carries no snapshot id — names itself on the
+     * profile status line and opens nothing.
+     * Otherwise the picture opens over the standing
+     * detail saying "LOADING...", the classified
+     * snapshot's refusals at once on its own status
+     * line: no region connect, and no GetTexture
+     * capability. The fetch rides the pixels
+     * provider's tick: the fetcher dedups the
+     * request, so asking every frame costs nothing,
+     * and the picture lands the frame it decodes.
+     */
+    private fun openPickSnapshot() {
+        val detail = pickDetail
+        val refusal = pickSnapshotRefusal(detail)
+        val assetId = pickSnapshotId(detail)
+        if (refusal != null || assetId == null) {
+            profileStatus = refusal ?: "NO SNAPSHOT"
+            profileStatusError = true
+            return
+        }
+        pickSnapshotOpen = true
+        pickSnapshotTexture = null
+        pickSnapshotLoading = true
+        pickSnapshotFailed = false
+        pickSnapshotStatus = ""
+        pickSnapshotStatusError = false
+        val rc = regionConnect ?: run {
+            pickSnapshotLoading = false
+            pickSnapshotFailed = true
+            pickSnapshotStatus = "NOT CONNECTED"
+            pickSnapshotStatusError = true
+            return
+        }
+        if (rc.textureCapability == null) {
+            pickSnapshotLoading = false
+            pickSnapshotFailed = true
+            pickSnapshotStatus = "NO GETTEXTURE CAPABILITY"
+            pickSnapshotStatusError = true
+            return
+        }
+        rc.textureFetcher?.request(assetId)
+    }
+
+    /**
+     * Teleports to the open pick detail's location
+     * (M6 step 383 — docs/M6-PICK-TELEPORT-SNAPSHOT.md)
+     * — loop thread, the detail's TELEPORT tap. The
+     * destination is the pure model's
+     * [pickTeleportDestination]; a refusal names
+     * itself on the profile status line and sends
+     * nothing. A tap while a lookup is already out
+     * is inert (the button draws dimmed). The send
+     * rides the step-19 machinery exactly as
+     * [teleportFromClassified] does — send-first:
+     * only the send is claimed, arrival narrates
+     * through the standing teleport listeners routed
+     * back to this view by [setTeleportStatus]. A
+     * detail closed or replaced while the lookup is
+     * out drops the send ("TELEPORT CANCELLED")
+     * instead of firing from a view the wearer
+     * backed away from.
+     */
+    private fun teleportFromPick() {
+        if (pickTeleporting) return
+        val detail = pickDetail
+        val refusal = pickTeleportRefusal(detail)
+        val destination = pickTeleportDestination(detail)
+        if (refusal != null || destination == null) {
+            profileStatus = refusal ?: "CANNOT TELEPORT"
+            profileStatusError = true
+            return
+        }
+        val openId = pickDetailOpenId
+        val token = ++pickTeleportToken
+        pickTeleporting = true
+        val currentRegion = regionConnect?.region?.name ?: ""
+        val crossRegion = isCrossRegion(destination.region, currentRegion)
+        setTeleportStatus("TELEPORTING...", false)
+        runOnUiThread { renderStatus() }
+        regionScope.launch {
+            try {
+                when (val lookup = regionConnect?.lookupRegionHandle(destination.region)) {
+                    null, RegionLookup.NotConnected -> {
+                        setTeleportStatus("NOT CONNECTED", true)
+                    }
+                    RegionLookup.TimedOut -> {
+                        setTeleportStatus("REGION LOOKUP TIMED OUT", true)
+                    }
+                    RegionLookup.NoSuchRegion -> {
+                        setTeleportStatus(
+                            "NO REGION NAMED ${destination.region.uppercase()}", true,
+                        )
+                    }
+                    is RegionLookup.Found -> {
+                        if (pickDetailOpenId != openId) {
+                            setTeleportStatus("TELEPORT CANCELLED", true)
+                        } else {
+                            val sent = regionConnect?.teleportTo(
+                                lookup.regionHandle,
+                                destination.x, destination.y, destination.z,
+                            ) ?: false
+                            if (sent) {
+                                teleportToResidentPeer = null
+                                teleportToResidentName = null
+                            }
+                            if (!sent) {
+                                setTeleportStatus("NOT CONNECTED", true)
+                            } else if (crossRegion) {
+                                setTeleportStatus(
+                                    if (regionConnect?.eventQueueRunning == true) {
+                                        "TELEPORTING TO " +
+                                            "${destination.region.uppercase()}..."
+                                    } else {
+                                        "TELEPORTING TO " +
+                                            "${destination.region.uppercase()} - " +
+                                            "LOG IN AGAIN AFTER THE MOVE"
+                                    },
+                                    false,
+                                )
+                            } else {
+                                setTeleportStatus("TELEPORTING...", false)
+                            }
+                        }
+                    }
+                }
+            } finally {
+                if (pickTeleportToken == token) {
+                    pickTeleporting = false
+                }
+            }
+            runOnUiThread { renderStatus() }
+        }
     }
 
     /**

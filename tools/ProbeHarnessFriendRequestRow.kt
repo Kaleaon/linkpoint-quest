@@ -261,4 +261,5 @@ internal fun rowFitSectionChecks() {
     profileListsChecks()
     pickDetailChecks()
     profileClassifiedDetailChecks()
+    pickTeleportSnapshotChecks()
 }

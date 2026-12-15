@@ -253,8 +253,8 @@ data class ProfilePanelState(
      * stands, the ABOUT block carries the pick's
      * detail instead of the picks list, labelled
      * "PICK:", wrapped / paged / filtered the same
-     * way, and the edit band halves into BACK TO
-     * PICKS and REFRESH. [pickDetail] is the reply's
+     * way, and the edit band quarters into BACK /
+     * TELEPORT / SNAPSHOT / REFRESH (step 383). [pickDetail] is the reply's
      * record, or null while the grid never answered;
      * [pickDetailLoading] while an ask is in flight,
      * [pickDetailFailed] when the last ask failed —
@@ -265,6 +265,8 @@ data class ProfilePanelState(
     val pickDetail: AvatarPickDetail? = null,
     val pickDetailLoading: Boolean = false,
     val pickDetailFailed: Boolean = false,
+    /** True while a pick teleport's lookup/send is in flight (step 383) — TELEPORT draws dimmed and a second tap is inert. */
+    val pickTeleporting: Boolean = false,
     /**
      * The open classified's detail (step 382 —
      * docs/M6-PROFILE-CLASSIFIED-DETAIL.md): while
@@ -528,11 +530,29 @@ sealed interface ProfilePanelHit {
     data class ListRow(val line: Int) : ProfilePanelHit
 
     /**
-     * BACK TO PICKS (step 381): closes the open
-     * pick's detail back to the picks list, the left
-     * half of the band while a detail stands.
+     * BACK (step 381, label shortened step 383 when
+     * the band quartered): closes the open pick's
+     * detail back to the picks list, the left
+     * quarter of the band while a detail stands.
      */
     object PickBack : ProfilePanelHit
+
+    /**
+     * TELEPORT (step 383): to the open pick's region
+     * + position; refusals name themselves on the
+     * profile status line. The pick band's second
+     * quarter while a detail stands.
+     */
+    object PickTeleport : ProfilePanelHit
+
+    /**
+     * SNAPSHOT (step 383): the open pick's snapshot
+     * picture over the profile; refusals name
+     * themselves on the profile status line. The
+     * pick band's third quarter while a detail
+     * stands.
+     */
+    object PickSnapshot : ProfilePanelHit
 
     /**
      * BACK TO CLASSIFIEDS (step 382): closes the
@@ -972,6 +992,23 @@ object ProfilePanelLayout {
     val retryButton = PanelRect(0.0469f, 0.8594f, 0.9062f, 0.0625f)
 
     /**
+     * The pick detail band's quarters (step 383):
+     * BACK / TELEPORT / SNAPSHOT / REFRESH quarter
+     * the free band the halves held (step 381) —
+     * the classified detail band's quarter fractions
+     * (x .0469/.2813/.5157/.7501, w .2031) on this
+     * band's own y/h, gaps inert. Labels fit their
+     * quarter at value type (208 px at the default
+     * panel, 18 px a char: TELEPORT/SNAPSHOT 8,
+     * REFRESH 7, BACK 4); BACK's destination is the
+     * picks list it always returned to.
+     */
+    val pickBackButton = PanelRect(0.0469f, 0.8594f, 0.2031f, 0.0625f)
+    val pickTeleportButton = PanelRect(0.2813f, 0.8594f, 0.2031f, 0.0625f)
+    val pickSnapshotButton = PanelRect(0.5157f, 0.8594f, 0.2031f, 0.0625f)
+    val pickRefreshButton = PanelRect(0.7501f, 0.8594f, 0.2031f, 0.0625f)
+
+    /**
      * The profile hit at a click's UV, or null when the click
      * lands on no hit (title, fields, gaps, status line).
      * BACK wins over OFFER TELEPORT, MUTE, PAY and ADD FRIEND — the rects do not
@@ -1082,14 +1119,20 @@ object ProfilePanelLayout {
         // halves and thirds it overlaps, so a tap in
         // the band refreshes instead of reaching an
         // edit button that is not drawn.
-        // Pick detail band (step 381): while a pick
-        // stands open the band halves — BACK TO PICKS
-        // the left half, REFRESH the right — checked
+        // Pick detail band (steps 381, 383): while a
+        // pick stands open the band quarters — BACK /
+        // TELEPORT / SNAPSHOT / REFRESH — checked
         // before the full-width list REFRESH they
         // overlap, so a tap in the band never reaches
         // a button that is not drawn.
-        if (pickDetailShowing && editAboutButton.contains(u, v)) return ProfilePanelHit.PickBack
-        if (pickDetailShowing && editUrlButton.contains(u, v)) return ProfilePanelHit.Refresh
+        if (pickDetailShowing && pickBackButton.contains(u, v)) return ProfilePanelHit.PickBack
+        if (pickDetailShowing && pickTeleportButton.contains(u, v)) return ProfilePanelHit.PickTeleport
+        if (pickDetailShowing && pickSnapshotButton.contains(u, v)) return ProfilePanelHit.PickSnapshot
+        if (pickDetailShowing && pickRefreshButton.contains(u, v)) return ProfilePanelHit.Refresh
+        // The quarters' gaps are inert (step 383): a
+        // tap between them never reaches the
+        // full-width list REFRESH underneath.
+        if (pickDetailShowing && retryButton.contains(u, v)) return null
         // Classified detail band (step 382): the pick
         // band's mirror — BACK TO CLASSIFIEDS the
         // left half, REFRESH the right, checked
@@ -1857,46 +1900,44 @@ fun renderProfilePanelPixels(
         val retryY = ry + (rh - 7 * valueScale) / 2
         drawTextCentred(pixels, width, height, "RETRY", valueScale, rx + rw / 2, retryY, BUTTON_TEXT)
     } else if (state.entry != null && state.pickDetailOpen) {
-        // BACK TO PICKS + REFRESH (step 381): the two
-        // halves of the free band while a pick's
-        // detail stands — BACK TO PICKS the left half,
-        // REFRESH the right, the notes band's shape.
-        // REFRESH dimmed while a profile or detail
-        // request is in flight. "BACK TO PICKS" is 13
-        // chars, so it fits its half at value type,
-        // and "REFRESH" 7.
-        val (bx2, by2, bw2, bh2) = intArrayOf(
-            (ProfilePanelLayout.editAboutButton.x * width).toInt(),
-            (ProfilePanelLayout.editAboutButton.y * height).toInt(),
-            (ProfilePanelLayout.editAboutButton.w * width).toInt(),
-            (ProfilePanelLayout.editAboutButton.h * height).toInt(),
+        // BACK / TELEPORT / SNAPSHOT / REFRESH
+        // (step 383): the free band quarters while a
+        // pick's detail stands — BACK to the picks
+        // list, TELEPORT to the pick (dimmed while
+        // its lookup/send is in flight), SNAPSHOT
+        // its picture, REFRESH re-asks (dimmed while
+        // a profile or detail request is in flight).
+        // The halves step 381 drew give way; no other
+        // rect moves.
+        fun drawPickBandButton(rect: PanelRect, label: String, dimmed: Boolean) {
+            val (bx2, by2, bw2, bh2) = intArrayOf(
+                (rect.x * width).toInt(), (rect.y * height).toInt(),
+                (rect.w * width).toInt(), (rect.h * height).toInt(),
+            )
+            val hovered = !dimmed &&
+                state.hover?.let { rect.contains(it.u, it.v) } ?: false
+            val fill = when {
+                dimmed -> BUTTON_FILL_BUSY
+                hovered -> BUTTON_FILL_HOVER
+                else -> BUTTON_FILL
+            }
+            fillRect(pixels, width, height, bx2, by2, bw2, bh2, fill)
+            if (hovered) {
+                drawRectOutline(pixels, width, height, bx2, by2, bw2, bh2, pxScale(2, height), HOVER_OUTLINE)
+            }
+            val labelY = by2 + (bh2 - 7 * valueScale) / 2
+            drawTextCentred(pixels, width, height, label, valueScale, bx2 + bw2 / 2, labelY, BUTTON_TEXT)
+        }
+        drawPickBandButton(ProfilePanelLayout.pickBackButton, "BACK", false)
+        drawPickBandButton(
+            ProfilePanelLayout.pickTeleportButton, "TELEPORT",
+            state.pickTeleporting,
         )
-        val pickBackHovered = state.hover?.let { ProfilePanelLayout.editAboutButton.contains(it.u, it.v) } ?: false
-        fillRect(pixels, width, height, bx2, by2, bw2, bh2, if (pickBackHovered) BUTTON_FILL_HOVER else BUTTON_FILL)
-        if (pickBackHovered) {
-            drawRectOutline(pixels, width, height, bx2, by2, bw2, bh2, pxScale(2, height), HOVER_OUTLINE)
-        }
-        val pickBackY = by2 + (bh2 - 7 * valueScale) / 2
-        drawTextCentred(pixels, width, height, "BACK TO PICKS", valueScale, bx2 + bw2 / 2, pickBackY, BUTTON_TEXT)
-        val (rx, ry, rw, rh) = intArrayOf(
-            (ProfilePanelLayout.editUrlButton.x * width).toInt(),
-            (ProfilePanelLayout.editUrlButton.y * height).toInt(),
-            (ProfilePanelLayout.editUrlButton.w * width).toInt(),
-            (ProfilePanelLayout.editUrlButton.h * height).toInt(),
+        drawPickBandButton(ProfilePanelLayout.pickSnapshotButton, "SNAPSHOT", false)
+        drawPickBandButton(
+            ProfilePanelLayout.pickRefreshButton, "REFRESH",
+            state.loading || state.pickDetailLoading,
         )
-        val pickRefreshBusy = state.loading || state.pickDetailLoading
-        val refreshHovered = state.hover?.let { ProfilePanelLayout.editUrlButton.contains(it.u, it.v) } ?: false
-        val refreshFill = when {
-            pickRefreshBusy -> BUTTON_FILL_BUSY
-            refreshHovered -> BUTTON_FILL_HOVER
-            else -> BUTTON_FILL
-        }
-        fillRect(pixels, width, height, rx, ry, rw, rh, refreshFill)
-        if (refreshHovered && !pickRefreshBusy) {
-            drawRectOutline(pixels, width, height, rx, ry, rw, rh, pxScale(2, height), HOVER_OUTLINE)
-        }
-        val refreshY = ry + (rh - 7 * valueScale) / 2
-        drawTextCentred(pixels, width, height, "REFRESH", valueScale, rx + rw / 2, refreshY, BUTTON_TEXT)
     } else if (state.entry != null && state.classifiedDetailOpen) {
         // BACK TO CLASSIFIEDS + REFRESH (step 382):
         // the pick band's mirror while a classified's

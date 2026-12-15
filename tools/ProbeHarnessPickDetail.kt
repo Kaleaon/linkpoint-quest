@@ -213,20 +213,19 @@ internal fun pickDetailChecks() {
                 cx, lineY(0), listTabShowing = true, pickDetailShowing = true,
             ) == null
     }
-    check("the detail band halves into BACK TO PICKS and REFRESH") {
-        val bandY = ProfilePanelLayout.editAboutButton.y +
-            ProfilePanelLayout.editAboutButton.h / 2
-        val leftX = ProfilePanelLayout.editAboutButton.x +
-            ProfilePanelLayout.editAboutButton.w / 2
-        val rightX = ProfilePanelLayout.editUrlButton.x +
-            ProfilePanelLayout.editUrlButton.w / 2
+    check("the detail band quarters into BACK/TELEPORT/SNAPSHOT/REFRESH (383)") {
+        fun centre(rect: app.linkpoint.quest.xr.PanelRect) =
+            (rect.x + rect.w / 2) to (rect.y + rect.h / 2)
+        val (backX, bandY) = centre(ProfilePanelLayout.pickBackButton)
+        val (refreshX, _) = centre(ProfilePanelLayout.pickRefreshButton)
         ProfilePanelLayout.hitAt(
-            leftX, bandY, listTabShowing = true, pickDetailShowing = true,
+            backX, bandY, listTabShowing = true, pickDetailShowing = true,
         ) == ProfilePanelHit.PickBack &&
             ProfilePanelLayout.hitAt(
-                rightX, bandY, listTabShowing = true, pickDetailShowing = true,
+                refreshX, bandY, listTabShowing = true,
+                pickDetailShowing = true,
             ) == ProfilePanelHit.Refresh &&
-            ProfilePanelLayout.hitAt(leftX, bandY, listTabShowing = true) ==
+            ProfilePanelLayout.hitAt(backX, bandY, listTabShowing = true) ==
             ProfilePanelHit.Refresh
     }
     check("the ask is a reliable GenericMessage, creator then pick") {

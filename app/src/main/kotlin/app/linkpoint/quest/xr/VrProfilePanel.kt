@@ -1,6 +1,7 @@
 package app.linkpoint.quest.xr
 
 import app.linkpoint.core.image.TextureData
+import app.linkpoint.core.model.AvatarPickDetail
 import java.util.UUID
 import kotlin.math.max
 
@@ -245,6 +246,24 @@ data class ProfilePanelState(
     val classifiedsNames: List<String>? = null,
     val classifiedsLoading: Boolean = false,
     val classifiedsFailed: Boolean = false,
+    /**
+     * The open pick's detail (step 381 —
+     * docs/M6-PICK-DETAIL.md): while [pickDetailOpen]
+     * stands, the ABOUT block carries the pick's
+     * detail instead of the picks list, labelled
+     * "PICK:", wrapped / paged / filtered the same
+     * way, and the edit band halves into BACK TO
+     * PICKS and REFRESH. [pickDetail] is the reply's
+     * record, or null while the grid never answered;
+     * [pickDetailLoading] while an ask is in flight,
+     * [pickDetailFailed] when the last ask failed —
+     * a standing detail wins over both, the profile
+     * refresh rule.
+     */
+    val pickDetailOpen: Boolean = false,
+    val pickDetail: AvatarPickDetail? = null,
+    val pickDetailLoading: Boolean = false,
+    val pickDetailFailed: Boolean = false,
 )
 
 /** One hit of the profile view — BACK, OFFER TELEPORT, MUTE, PAY, ADD FRIEND, EDIT ABOUT, EDIT URL, EDIT 1ST LIFE, RETRY, REFRESH, 1ST LIFE, PUBLISH, MATURE, PARTNER, FILTER, PREV, NEXT, NOTES, or EDIT NOTES. */
@@ -472,6 +491,25 @@ sealed interface ProfilePanelHit {
      * our own alike.
      */
     object PicksAds : ProfilePanelHit
+
+    /**
+     * A numbered list line (step 381): a tap on the
+     * ABOUT block's [line] (0..3, the page's drawn
+     * lines) while a list tab shows. On the picks
+     * tab it opens that line's pick in full; the
+     * classifieds rows stay read-only this step, so
+     * the activity answers those with silence. The
+     * hit lands only while a list tab shows and no
+     * pick detail stands over it.
+     */
+    data class ListRow(val line: Int) : ProfilePanelHit
+
+    /**
+     * BACK TO PICKS (step 381): closes the open
+     * pick's detail back to the picks list, the left
+     * half of the band while a detail stands.
+     */
+    object PickBack : ProfilePanelHit
     object Prev : ProfilePanelHit
 
     /** NEXT — one about page forward (a no-op on the last page, step 245). */
@@ -965,7 +1003,7 @@ object ProfilePanelLayout {
      * The defaults (false) are the loaded states the older
      * checks pin. A non-finite UV is no hit, never a crash.
      */
-    fun hitAt(u: Float, v: Float, retryVisible: Boolean = false, refreshVisible: Boolean = false, firstLifeVisible: Boolean = false, editFirstLifeVisible: Boolean = false, publishTogglesVisible: Boolean = false, editFirstLifePictureVisible: Boolean = false, editProfilePictureVisible: Boolean = false, ownRefreshVisible: Boolean = false, showFirstLife: Boolean = false, partnerJumpable: Boolean = false, aboutFilterVisible: Boolean = false, notesVisible: Boolean = false, editNotesVisible: Boolean = false, picksVisible: Boolean = false, listTabShowing: Boolean = false): ProfilePanelHit? {
+    fun hitAt(u: Float, v: Float, retryVisible: Boolean = false, refreshVisible: Boolean = false, firstLifeVisible: Boolean = false, editFirstLifeVisible: Boolean = false, publishTogglesVisible: Boolean = false, editFirstLifePictureVisible: Boolean = false, editProfilePictureVisible: Boolean = false, ownRefreshVisible: Boolean = false, showFirstLife: Boolean = false, partnerJumpable: Boolean = false, aboutFilterVisible: Boolean = false, notesVisible: Boolean = false, editNotesVisible: Boolean = false, picksVisible: Boolean = false, listTabShowing: Boolean = false, pickDetailShowing: Boolean = false): ProfilePanelHit? {
         if (!u.isFinite() || !v.isFinite()) return null
         if (ImPanelLayout.backButton.contains(u, v)) return ProfilePanelHit.Back
         if (firstLifeVisible && firstLifeButton.contains(u, v)) return ProfilePanelHit.FirstLife
@@ -1013,7 +1051,26 @@ object ProfilePanelLayout {
         // halves and thirds it overlaps, so a tap in
         // the band refreshes instead of reaching an
         // edit button that is not drawn.
+        // Pick detail band (step 381): while a pick
+        // stands open the band halves — BACK TO PICKS
+        // the left half, REFRESH the right — checked
+        // before the full-width list REFRESH they
+        // overlap, so a tap in the band never reaches
+        // a button that is not drawn.
+        if (pickDetailShowing && editAboutButton.contains(u, v)) return ProfilePanelHit.PickBack
+        if (pickDetailShowing && editUrlButton.contains(u, v)) return ProfilePanelHit.Refresh
         if (listTabShowing && retryButton.contains(u, v)) return ProfilePanelHit.Refresh
+        // A numbered list line (step 381): the ABOUT
+        // block's four drawn lines, live exactly while
+        // a list tab shows and no pick detail stands
+        // over it — the block is the list then, and a
+        // tap on a line is that entry. The area
+        // touches no button rect, so the order is only
+        // a guard.
+        if (listTabShowing && !pickDetailShowing && aboutArea.contains(u, v)) {
+            val line = ((v - aboutArea.y) / (aboutArea.h / PROFILE_ABOUT_MAX_LINES)).toInt()
+            return ProfilePanelHit.ListRow(line.coerceIn(0, PROFILE_ABOUT_MAX_LINES - 1))
+        }
         // EDIT NOTES + REFRESH (step 349): while the NOTES
         // tab shows, the band halves — EDIT NOTES the left
         // half, REFRESH the right — checked before the
@@ -1314,6 +1371,16 @@ fun renderProfilePanelPixels(
             // cached); the wrap, paging and filter below
             // are the about's, unchanged.
             val aboutText = when {
+                // Step 381 — an open pick swaps the
+                // block for its detail (or the ask's
+                // loading / failed narration while
+                // nothing stands); the wrap, paging
+                // and filter below are the about's,
+                // unchanged.
+                state.pickDetailOpen -> pickDetailBlockText(
+                    state.pickDetail, state.pickDetailLoading,
+                    state.pickDetailFailed,
+                )
                 // Step 380 — a list tab swaps the block's
                 // text for the list's numbered names (or
                 // its loading / failed / none-listed
@@ -1342,6 +1409,7 @@ fun renderProfilePanelPixels(
                 showNotes = state.showNotes,
                 showPicks = state.listTab == ProfileListTab.PICKS,
                 showClassifieds = state.listTab == ProfileListTab.CLASSIFIEDS,
+                showPickDetail = state.pickDetailOpen,
             )
             // The label fits whole (step 335): the space
             // left of FILTER holds only 29 chars at line
@@ -1741,6 +1809,47 @@ fun renderProfilePanelPixels(
         }
         val retryY = ry + (rh - 7 * valueScale) / 2
         drawTextCentred(pixels, width, height, "RETRY", valueScale, rx + rw / 2, retryY, BUTTON_TEXT)
+    } else if (state.entry != null && state.pickDetailOpen) {
+        // BACK TO PICKS + REFRESH (step 381): the two
+        // halves of the free band while a pick's
+        // detail stands — BACK TO PICKS the left half,
+        // REFRESH the right, the notes band's shape.
+        // REFRESH dimmed while a profile or detail
+        // request is in flight. "BACK TO PICKS" is 13
+        // chars, so it fits its half at value type,
+        // and "REFRESH" 7.
+        val (bx2, by2, bw2, bh2) = intArrayOf(
+            (ProfilePanelLayout.editAboutButton.x * width).toInt(),
+            (ProfilePanelLayout.editAboutButton.y * height).toInt(),
+            (ProfilePanelLayout.editAboutButton.w * width).toInt(),
+            (ProfilePanelLayout.editAboutButton.h * height).toInt(),
+        )
+        val pickBackHovered = state.hover?.let { ProfilePanelLayout.editAboutButton.contains(it.u, it.v) } ?: false
+        fillRect(pixels, width, height, bx2, by2, bw2, bh2, if (pickBackHovered) BUTTON_FILL_HOVER else BUTTON_FILL)
+        if (pickBackHovered) {
+            drawRectOutline(pixels, width, height, bx2, by2, bw2, bh2, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val pickBackY = by2 + (bh2 - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, "BACK TO PICKS", valueScale, bx2 + bw2 / 2, pickBackY, BUTTON_TEXT)
+        val (rx, ry, rw, rh) = intArrayOf(
+            (ProfilePanelLayout.editUrlButton.x * width).toInt(),
+            (ProfilePanelLayout.editUrlButton.y * height).toInt(),
+            (ProfilePanelLayout.editUrlButton.w * width).toInt(),
+            (ProfilePanelLayout.editUrlButton.h * height).toInt(),
+        )
+        val pickRefreshBusy = state.loading || state.pickDetailLoading
+        val refreshHovered = state.hover?.let { ProfilePanelLayout.editUrlButton.contains(it.u, it.v) } ?: false
+        val refreshFill = when {
+            pickRefreshBusy -> BUTTON_FILL_BUSY
+            refreshHovered -> BUTTON_FILL_HOVER
+            else -> BUTTON_FILL
+        }
+        fillRect(pixels, width, height, rx, ry, rw, rh, refreshFill)
+        if (refreshHovered && !pickRefreshBusy) {
+            drawRectOutline(pixels, width, height, rx, ry, rw, rh, pxScale(2, height), HOVER_OUTLINE)
+        }
+        val refreshY = ry + (rh - 7 * valueScale) / 2
+        drawTextCentred(pixels, width, height, "REFRESH", valueScale, rx + rw / 2, refreshY, BUTTON_TEXT)
     } else if (state.entry != null && state.listTab != ProfileListTab.NONE) {
         // REFRESH on a list tab (step 380): full width
         // in the free band while a list shows — the

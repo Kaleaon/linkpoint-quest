@@ -21,6 +21,7 @@ import app.linkpoint.core.audio.SoundScene
 import app.linkpoint.core.image.TextureData
 import app.linkpoint.core.model.CachedMuteList
 import app.linkpoint.core.model.AvatarClassifiedDetail
+import app.linkpoint.core.model.AvatarPickDetail
 import app.linkpoint.core.model.DirClassifiedResult
 import app.linkpoint.core.model.DirEventResult
 import app.linkpoint.core.model.DirGroupResult
@@ -1311,6 +1312,10 @@ import app.linkpoint.quest.xr.VrProfileLists
 import app.linkpoint.quest.xr.nextProfileListTab
 import app.linkpoint.quest.xr.profileListBlockText
 import app.linkpoint.quest.xr.profileListsVisible
+import app.linkpoint.quest.xr.PickDetailFetch
+import app.linkpoint.quest.xr.pickDetailAnswers
+import app.linkpoint.quest.xr.pickDetailBlockText
+import app.linkpoint.quest.xr.profileListEntryAtLine
 import app.linkpoint.quest.xr.avatarNotesBlockText
 import app.linkpoint.quest.xr.profileEditNotesVisible
 import app.linkpoint.quest.xr.profileNotesVisible
@@ -2271,6 +2276,25 @@ class QuestVrActivity : Activity() {
      */
     private var picksRequestedAtMs: Long = 0
     private var classifiedsRequestedAtMs: Long = 0
+
+    /**
+     * The open pick's detail (M6 pick detail, step
+     * 381 — docs/M6-PICK-DETAIL.md): which pick stands
+     * open over the picks tab, the ask in flight for
+     * it, the reply's record once it lands, and
+     * whether the last ask failed. Loop thread only,
+     * like [profileListTab] — the reply listener posts
+     * to the UI thread before touching any of it, and
+     * matches the reply to the ask by pick id, so a
+     * late reply for a closed detail drops. Leaving
+     * the picks tab, the profile or the login clears
+     * it whole ([clearPickDetail]).
+     */
+    private var pickDetailOpenId: UUID? = null
+    private var pickDetailFetch: PickDetailFetch? = null
+    private var pickDetail: AvatarPickDetail? = null
+    private var pickDetailFailed: Boolean = false
+    private var pickDetailRequestedAtMs: Long = 0
 
     /**
      * The inspected objects this login (M6 object inspector,
@@ -10107,6 +10131,14 @@ profileBlockText(entry, peer),
                 classifiedsNames = peer?.let { profileLists.classifiedsFor(it) }?.map { it.name },
                 classifiedsLoading = peer != null && profileLists.classifiedsIsLoading(peer),
                 classifiedsFailed = peer != null && profileLists.classifiedsHasFailed(peer),
+                // The open pick (step 381) rides the
+                // state the same way: the reply landing
+                // while it stands open fills the block
+                // the same frame.
+                pickDetailOpen = pickDetailOpenId != null,
+                pickDetail = pickDetail,
+                pickDetailLoading = pickDetailFetch != null,
+                pickDetailFailed = pickDetailFailed,
             )
             val cached = lastProfilePixels
             if (cached != null && lastProfileState == state) return cached
@@ -14136,7 +14168,7 @@ profileBlockText(entry, peer),
             // test carries both rules the renderer draws on.
             val picksVisible = retryPeer != null &&
                 profileListsVisible(profiles.entryFor(retryPeer))
-            when (val hit = ProfilePanelLayout.hitAt(click.u, click.v, retryVisible, refreshVisible, firstLifeVisible, editFirstLifeVisible, publishTogglesVisible, editFirstLifePictureVisible, editProfilePictureVisible, ownRefreshVisible, profileShowFirstLife, partnerJumpable, retryPeer != null && profiles.entryFor(retryPeer) != null, notesVisible, editNotesVisible, picksVisible, profileListTab != ProfileListTab.NONE)) {
+            when (val hit = ProfilePanelLayout.hitAt(click.u, click.v, retryVisible, refreshVisible, firstLifeVisible, editFirstLifeVisible, publishTogglesVisible, editFirstLifePictureVisible, editProfilePictureVisible, ownRefreshVisible, profileShowFirstLife, partnerJumpable, retryPeer != null && profiles.entryFor(retryPeer) != null, notesVisible, editNotesVisible, picksVisible, profileListTab != ProfileListTab.NONE, pickDetailOpenId != null)) {
                 null -> return
                 ProfilePanelHit.Back -> {
                     profileOpen = false
@@ -14164,6 +14196,9 @@ profileBlockText(entry, peer),
                     profileListTab = ProfileListTab.NONE
                     picksRequestedAtMs = 0
                     classifiedsRequestedAtMs = 0
+                    // Step 381 — the open pick goes with
+                    // the view too.
+                    clearPickDetail()
                     // The about filter goes with it too
                     // (step 245): the query belonged to
                     // this profile's tab.
@@ -14265,6 +14300,9 @@ profileBlockText(entry, peer),
                         profileListTab = ProfileListTab.NONE
                         picksRequestedAtMs = 0
                         classifiedsRequestedAtMs = 0
+                        // Step 381 — the open pick leaves
+                        // with the picks tab.
+                        clearPickDetail()
                     }
                     // Step 245 — the about filter belongs
                     // to one tab: the flip clears query
@@ -14288,6 +14326,9 @@ profileBlockText(entry, peer),
                         profileListTab = ProfileListTab.NONE
                         picksRequestedAtMs = 0
                         classifiedsRequestedAtMs = 0
+                        // Step 381 — the open pick leaves
+                        // with the picks tab.
+                        clearPickDetail()
                         refreshAvatarNotes()
                     } else {
                         notesArmed = false
@@ -14308,6 +14349,9 @@ profileBlockText(entry, peer),
                     // notes arm goes with it. The hit test
                     // already gated on a standing record.
                     profileListTab = nextProfileListTab(profileListTab)
+                    // Step 381 — cycling off the picks
+                    // tab closes the open pick with it.
+                    clearPickDetail()
                     clearProfileAboutFilter()
                     picksRequestedAtMs = 0
                     classifiedsRequestedAtMs = 0
@@ -14323,6 +14367,8 @@ profileBlockText(entry, peer),
                         profileStatusError = false
                     }
                 }
+                is ProfilePanelHit.ListRow -> openPickFromListLine(hit.line)
+                ProfilePanelHit.PickBack -> closePickDetailToList()
                 ProfilePanelHit.EditNotes -> {
                     // Step 349 — the notes edit lives on the
                     // NOTES tab: the button draws only there,
@@ -14485,7 +14531,18 @@ profileBlockText(entry, retryPeer),
                     // beside the profile, so a failed list
                     // ask retries from the button it
                     // failed beside.
-                    if (id != null && when (profileListTab) {
+                    // Step 381 — with a pick open the
+                    // same REFRESH re-asks that pick
+                    // beside the profile (the standing
+                    // detail stays on show while the ask
+                    // is in flight), and the list behind
+                    // it is not re-asked.
+                    if (pickDetailOpenId != null && id != null &&
+                        pickDetailFetch == null
+                    ) {
+                        refreshPickDetail()
+                    }
+                    if (id != null && pickDetailOpenId == null && when (profileListTab) {
                             ProfileListTab.PICKS -> !profileLists.picksIsLoading(id)
                             ProfileListTab.CLASSIFIEDS -> !profileLists.classifiedsIsLoading(id)
                             ProfileListTab.NONE -> false
@@ -26713,6 +26770,9 @@ profileBlockText(entry, notesPeer),
         profileListTab = ProfileListTab.NONE
         picksRequestedAtMs = 0
         classifiedsRequestedAtMs = 0
+        // Step 381 — and no pick from the last
+        // profile stands over this one.
+        clearPickDetail()
         // Step 245 — a fresh profile starts whole: the
         // about filter and page belonged to the
         // profile (and tab) before it.
@@ -26802,6 +26862,11 @@ profileBlockText(entry, notesPeer),
      * so the counted lines are the drawn lines.
      */
     private fun profileBlockText(entry: ProfileEntry, peer: UUID?): String = when {
+        // Step 381 — an open pick's detail stands
+        // over the picks list it opened from.
+        pickDetailOpenId != null -> pickDetailBlockText(
+            pickDetail, pickDetailFetch != null, pickDetailFailed,
+        )
         profileListTab == ProfileListTab.PICKS -> profileListBlockText(
             peer?.let { profileLists.picksFor(it) }?.map { it.name },
             peer != null && profileLists.picksIsLoading(peer),
@@ -26870,6 +26935,119 @@ profileBlockText(entry, notesPeer),
                 }
             }
         }
+    }
+
+    /**
+     * Opens one pick in full over the picks tab (M6
+     * pick detail, step 381 — docs/M6-PICK-DETAIL.md)
+     * — loop thread. The detail stands open from the
+     * tap, asking the grid for the pick (the base's
+     * pickinforequest shape, creator then pick); the
+     * block reads LOADING... until the reply lands,
+     * and a request with nowhere to go (not
+     * connected) marks the ask failed and says so on
+     * the status line, so a dead request never reads
+     * as a pick still coming. The filter and page
+     * belonged to the list — the detail starts whole.
+     */
+    /**
+     * A tap on a numbered list line (step 381) — loop
+     * thread: on the picks tab it opens that line's
+     * pick in full, the line mapping to its entry
+     * over the drawn wrap, filter and page, so the
+     * pick opened is the pick whose line was tapped.
+     * The classifieds rows stay read-only this step —
+     * silence there, never a detail the panel cannot
+     * draw. Extracted from onPanelClick, which hit
+     * the JVM method-size limit with the arms inline.
+     */
+    private fun openPickFromListLine(line: Int) {
+        if (profileListTab != ProfileListTab.PICKS ||
+            pickDetailOpenId != null
+        ) {
+            return
+        }
+        val peerId = profilePeer ?: return
+        val summaries = profileLists.picksFor(peerId) ?: return
+        val geometry = panelController?.geometry ?: VrPanelGeometry.DEFAULT
+        val index = profileListEntryAtLine(
+            summaries.map { it.name },
+            profileAboutFilterQuery,
+            profileAboutPage,
+            line,
+            profileAboutMaxChars(geometry.pixelWidth, geometry.pixelHeight),
+        )
+        val summary = index?.let { summaries.getOrNull(it) } ?: return
+        openPickDetail(peerId, summary.pickId)
+    }
+
+    /**
+     * BACK TO PICKS (step 381) — loop thread: the
+     * detail closes, the list stands as it was,
+     * filter and page whole again from the top.
+     */
+    private fun closePickDetailToList() {
+        clearPickDetail()
+        clearProfileAboutFilter()
+        profileStatus = ""
+        profileStatusError = false
+    }
+
+    private fun openPickDetail(creatorId: UUID, pickId: UUID) {
+        pickDetailOpenId = pickId
+        pickDetail = null
+        pickDetailFailed = false
+        clearProfileAboutFilter()
+        askPickDetail(creatorId, pickId)
+    }
+
+    /**
+     * Re-asks the grid for the open pick (step 381)
+     * — loop thread, the band REFRESH beside the
+     * profile's own: the standing detail stays on
+     * show while the ask is in flight, and a failed
+     * re-ask keeps it standing (the failure reads on
+     * the status line, never over the record).
+     */
+    private fun refreshPickDetail() {
+        val pickId = pickDetailOpenId ?: return
+        val creatorId = profilePeer ?: return
+        askPickDetail(creatorId, pickId)
+    }
+
+    /** Sends one pick-detail ask and arms its clock (step 381) — loop thread. */
+    private fun askPickDetail(creatorId: UUID, pickId: UUID) {
+        if (pickDetail == null) {
+            profileStatus = RECORD_STATUS_LOADING
+            profileStatusError = false
+        }
+        if (regionConnect?.requestPickInfo(creatorId, pickId) != true) {
+            pickDetailFetch = null
+            pickDetailRequestedAtMs = 0
+            pickDetailFailed = true
+            profileStatus = "NOT CONNECTED"
+            profileStatusError = true
+        } else {
+            val nowMs = System.currentTimeMillis()
+            pickDetailFetch = PickDetailFetch(pickId, creatorId, nowMs)
+            pickDetailRequestedAtMs = nowMs
+            pickDetailFailed = false
+        }
+    }
+
+    /**
+     * Closes the open pick whole (step 381) — loop
+     * thread: the detail, its ask and its clock go
+     * together, so a late reply has no ask to answer
+     * and drops, and a reopened profile never shows
+     * the last pick.
+     */
+    private fun clearPickDetail() {
+        pickDetailOpenId = null
+        pickDetailFetch = null
+        pickDetail = null
+        pickDetailFailed = false
+        pickDetailRequestedAtMs = 0
     }
 
     /**
@@ -27948,6 +28126,21 @@ profileBlockText(entry, notesPeer),
                 profilePeer?.let {
                     profileLists = profileLists.markClassifiedsFailed(it)
                 }
+            }
+            // Step 381 — the open pick's ask ages out
+            // on its own clock beside the lists': the
+            // same narration rule, marking the detail
+            // failed (a standing detail stands) and
+            // clearing the ask, so a late reply drops.
+            val (pickText, pickError) = recordStatusAfterTimeout(
+                profileStatus, profileStatusError, pickDetailRequestedAtMs, nowMs,
+            )
+            if (pickText != profileStatus || pickError != profileStatusError) {
+                profileStatus = pickText
+                profileStatusError = pickError
+                pickDetailRequestedAtMs = 0
+                pickDetailFetch = null
+                pickDetailFailed = true
             }
         }
         if (inspectOpen) {
@@ -36121,6 +36314,8 @@ profileBlockText(entry, notesPeer),
         profileListTab = ProfileListTab.NONE
         picksRequestedAtMs = 0
         classifiedsRequestedAtMs = 0
+        // Step 381 — the open pick goes with it too.
+        clearPickDetail()
         // The about filter goes with it too (step 245).
         clearProfileAboutFilter()
         // Step 91 — the timeout's clock goes with the view.
@@ -39542,6 +39737,9 @@ profileBlockText(entry, notesPeer),
                         profileListTab = ProfileListTab.NONE
                         picksRequestedAtMs = 0
                         classifiedsRequestedAtMs = 0
+                        // Step 381 — no pick from the old
+                        // login stands over the new one.
+                        clearPickDetail()
                         profilePictures = VrProfilePictures.EMPTY
                         profileStatus = ""
                         profileStatusError = false
@@ -41504,6 +41702,40 @@ profileBlockText(entry, notesPeer),
                                         profileStatusError = statusError
                                         if (profileOpen && reply.targetId == profilePeer) {
                                             classifiedsRequestedAtMs = 0
+                                        }
+                                        renderStatus()
+                                    }
+                                },
+                                // One profile pick in full (M6
+                                // pick detail, step 381 —
+                                // docs/M6-PICK-DETAIL.md): the
+                                // reply fills the open pick
+                                // only when it answers the
+                                // ask in flight, matched by
+                                // pick id — a late reply for
+                                // a closed or replaced detail
+                                // drops instead of painting
+                                // over the open one.
+                                onPickInfo = { reply ->
+                                    runOnUiThread {
+                                        if (pickDetailAnswers(
+                                                pickDetailFetch, reply.detail,
+                                            )
+                                        ) {
+                                            pickDetailFetch = null
+                                            pickDetailRequestedAtMs = 0
+                                            pickDetail = reply.detail
+                                            pickDetailFailed = false
+                                            val (statusText, statusError) =
+                                                recordStatusAfterLanding(
+                                                    profileStatus,
+                                                    profileStatusError,
+                                                    profileOpen &&
+                                                        pickDetailOpenId ==
+                                                        reply.detail.pickId,
+                                                )
+                                            profileStatus = statusText
+                                            profileStatusError = statusError
                                         }
                                         renderStatus()
                                     }

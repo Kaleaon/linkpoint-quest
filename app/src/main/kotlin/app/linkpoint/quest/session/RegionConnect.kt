@@ -1104,6 +1104,21 @@ class RegionConnect(
      */
     private val onAvatarClassifieds: ((Incoming.AvatarClassifiedReply) -> Unit)? = null,
     /**
+     * Called with one profile pick in full (M6 pick
+     * detail, step 381 — docs/M6-PICK-DETAIL.md): the
+     * decoded `Incoming.PickInfoReply` (PickInfoReply,
+     * Low 184), as the circuit delivers it. The
+     * simulator sends it in answer to the
+     * [requestPickInfo] this connect makes — the
+     * listener matches it to the ask in flight by
+     * pick id, so a late reply for a closed detail
+     * drops. Null means nobody listens: the reply is
+     * dropped, the connect itself is unaffected.
+     * Invoked on the circuit's collection scope — the
+     * activity posts to the UI thread itself.
+     */
+    private val onPickInfo: ((Incoming.PickInfoReply) -> Unit)? = null,
+    /**
      * Called with an object's properties (M6 object
      * inspector, step 81 — docs/M6-OBJECT-INSPECT.md): the
      * decoded `Incoming.ObjectPropertiesFamily`
@@ -3010,6 +3025,17 @@ class RegionConnect(
                 // arm's mirror.
                 onAvatarClassifieds?.invoke(m)
             }
+            is Incoming.PickInfoReply -> {
+                // One profile pick in full (M6 pick
+                // detail, step 381 — docs/M6-PICK-DETAIL.md):
+                // the reply goes to the listener (the
+                // activity's open pick); the connect
+                // itself never answers a pick on its
+                // own, and a missing listener drops the
+                // reply without affecting the
+                // connection.
+                onPickInfo?.invoke(m)
+            }
             is Incoming.ObjectPropertiesFamily -> {
                 // An object's properties (M6 object inspector,
                 // step 81 — docs/M6-OBJECT-INSPECT.md): the
@@ -4616,6 +4642,34 @@ class RegionConnect(
             Messages.genericMessage(
                 agentId(), sessionId(), "avatarclassifiedsrequest",
                 listOf(avatarId.toString()),
+            ),
+        )
+        return true
+    }
+
+    /**
+     * Ask the dataserver for one profile pick in full
+     * (M6 pick detail, step 381 —
+     * docs/M6-PICK-DETAIL.md): a reliable
+     * GenericMessage "pickinforequest" carrying the
+     * creator id then the pick id — the base's
+     * pickInfoRequest shape over the vendored
+     * genericMessage builder (its str1 parameters
+     * carry the trailing NUL the base appends by
+     * hand), the list asks' shape. The reply arrives
+     * as `Incoming.PickInfoReply` on the [onPickInfo]
+     * listener — the caller owns the ask in flight
+     * and matches the reply to it by pick id.
+     * Returns false — and sends nothing — when not
+     * CONNECTED or with no circuit.
+     */
+    fun requestPickInfo(creatorId: UUID, pickId: UUID): Boolean {
+        val c = circuit ?: return false
+        if (state != RegionConnectState.CONNECTED) return false
+        c.send(
+            Messages.genericMessage(
+                agentId(), sessionId(), "pickinforequest",
+                listOf(creatorId.toString(), pickId.toString()),
             ),
         )
         return true

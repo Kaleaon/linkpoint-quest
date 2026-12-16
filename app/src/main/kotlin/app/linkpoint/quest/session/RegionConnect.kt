@@ -2464,7 +2464,12 @@ class RegionConnect(
         // wearer logs in again after the move.
         startEventQueue(h, caps)
         val water = region?.waterHeight ?: 20f
-        val env = EnvironmentFetch.fetch(h, caps, environmentClock(), water) ?: return
+        // M6 step 399: keep the day cycle, not just its
+        // first sample — the session re-samples it at the
+        // trunk's 1 Hz (docs/M6-ENVIRONMENT-RESAMPLE.md).
+        val env = EnvironmentFetch.fetchResampler(
+            h, caps, environmentClock(), System.nanoTime(), water,
+        ) ?: return
         if (state == RegionConnectState.CONNECTED) session.applyEnvironment(env)
     }
 

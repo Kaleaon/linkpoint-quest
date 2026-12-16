@@ -80,10 +80,44 @@ class ViewerSession(
      */
     val snapshotProvider: WorldSnapshotProvider = WorldSnapshotProvider { snapshot() }
 
+    /**
+     * The retained day cycle behind [environment] (M6 step
+     * 399 — docs/M6-ENVIRONMENT-RESAMPLE.md), when the
+     * environment came from a fetch: [snapshot] re-samples it
+     * at the trunk's 1 Hz so the sun/moon move between
+     * fetches. A hand-built environment has no cycle and
+     * stands as applied. Stands across [clearWorld] with the
+     * environment until the new region's fetch replaces it;
+     * dropped on [disconnect].
+     */
+    var environmentResampler: EnvironmentResampler? = null
+        private set
+
+    /**
+     * The clocks the resample reads (injected for the
+     * harness): wall-clock seconds for the day cycle's own
+     * time base, monotonic nanos for the 1 Hz throttle.
+     */
+    var environmentClockSeconds: () -> Double =
+        { System.currentTimeMillis() / 1000.0 }
+    var environmentClockNanos: () -> Long = { System.nanoTime() }
+
     /** Apply the region's environment sample (sky / light / water). */
     fun applyEnvironment(env: WorldEnvironment) {
         if (state != ViewerSessionState.CONNECTED) return
         environment = env
+        environmentResampler = null
+    }
+
+    /**
+     * Apply a fetched environment with its day cycle kept
+     * (M6 step 399): the standing sample applies at once and
+     * [snapshot] re-samples the cycle at 1 Hz from here.
+     */
+    fun applyEnvironment(resampler: EnvironmentResampler) {
+        if (state != ViewerSessionState.CONNECTED) return
+        environmentResampler = resampler
+        environment = resampler.current
     }
 
     /**
@@ -261,6 +295,15 @@ class ViewerSession(
         val baseMaterials = baseMaterialFetch
             ?.let { arrivedBaseMaterials(objects, it) }
             ?: emptyMap()
+        // M6 step 399: the day cycle re-samples at the
+        // trunk's 1 Hz, so the snapshot's environment moves
+        // with the sun between fetches; the sync's content
+        // change-check notices it on its next run.
+        environmentResampler?.let { resampler ->
+            environment = resampler.current(
+                environmentClockSeconds(), environmentClockNanos(),
+            )
+        }
         return WorldSnapshot(objects, environment, store.version, overrides, baseMaterials)
     }
 
@@ -315,6 +358,7 @@ class ViewerSession(
         baseMaterialFetch = null
         store.clear()
         environment = null
+        environmentResampler = null
         viewerTime = null
         terrainLayers.clear()
         terrainHeightfield.clear()

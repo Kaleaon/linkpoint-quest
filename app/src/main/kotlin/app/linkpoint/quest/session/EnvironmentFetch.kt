@@ -35,12 +35,11 @@ import kotlinx.coroutines.CancellationException
  * disconnect cancels the in-flight fetch instead of letting it
  * apply a stale environment after the region is gone.
  *
- * What is NOT here yet: the event queue (`EventQueueGet` in
- * the same caps map — its own step), and re-sampling the day
- * cycle as time passes (this fetch samples once per connect;
- * the stored cycle's next sample is a follow-up — see
- * docs/M2-ENVIRONMENT.md). Until a real Quest runs it,
- * everything is UNVERIFIED-ON-DEVICE.
+ * Re-sampling the day cycle as time passes is M6 step 399
+ * (docs/M6-ENVIRONMENT-RESAMPLE.md): [fetchResampler] keeps
+ * the cycle behind an [EnvironmentResampler] the session
+ * re-samples at the trunk's 1 Hz. Until a real Quest runs
+ * it, everything is UNVERIFIED-ON-DEVICE.
  */
 object EnvironmentFetch {
     /**
@@ -78,7 +77,35 @@ object EnvironmentFetch {
         caps: Map<String, String>,
         nowSeconds: Double,
         waterHeight: Float,
-    ): WorldEnvironment? {
+    ): WorldEnvironment? =
+        fetchCycle(http, caps)?.let { env ->
+            WorldEnvironment.fromSample(env.sample(nowSeconds), waterHeight)
+        }
+
+    /**
+     * Fetch the environment as a retained day cycle (M6 step
+     * 399): the same fetch as [fetch], but the cycle is kept
+     * behind an [EnvironmentResampler] stamped at
+     * [nowSeconds]/[nowNanos], so the session can re-sample
+     * it at 1 Hz as the day turns instead of freezing the
+     * sky at connect time. Null exactly when [fetch] is.
+     */
+    suspend fun fetchResampler(
+        http: Http,
+        caps: Map<String, String>,
+        nowSeconds: Double,
+        nowNanos: Long,
+        waterHeight: Float,
+    ): EnvironmentResampler? =
+        fetchCycle(http, caps)?.let { env ->
+            EnvironmentResampler(env, waterHeight, nowSeconds, nowNanos)
+        }
+
+    /** The ExtEnvironment fetch itself: the parsed day cycle, or null. */
+    private suspend fun fetchCycle(
+        http: Http,
+        caps: Map<String, String>,
+    ): RegionEnvironment? {
         return try {
             val url = caps["ExtEnvironment"] ?: return null
             val r = http.get(
@@ -87,10 +114,9 @@ object EnvironmentFetch {
                 30_000,
             )
             if (!r.ok) return null
-            val env = RegionEnvironment.fromLlsd(
+            RegionEnvironment.fromLlsd(
                 Llsd.parseXml(r.body).asLlsdMap(),
-            ) ?: return null
-            WorldEnvironment.fromSample(env.sample(nowSeconds), waterHeight)
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {

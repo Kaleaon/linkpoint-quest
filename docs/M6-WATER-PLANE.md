@@ -110,3 +110,14 @@ half of the trunk EnvironmentRenderer), PBR
 shader chunk (MASK cutoff/slots/UV), and media
 playback remain recorded gaps. Asset Blacklist
 only if Joe wants it.
+
+## Landing
+
+Step landed Dec 16, 2026: remote
+017251723019bc4c0b2b0bf6f517bc7771064a35, tree
+113e9fcdf18413acd696bd2997d7c57c31bbce89 verified
+local = remote, sync gate OK, 422 ref-create
+standing, patch_ref 200, head re-read separately.
+Verify: exit 0, "M2 verify OK", harness
+section 451 (12 checks), 5383 total.
+UNVERIFIED-ON-DEVICE.

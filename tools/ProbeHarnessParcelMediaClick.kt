@@ -135,7 +135,7 @@ internal fun parcelMediaClickChecks(seed: File) {
     check("session: focus then delivered click forwards under parcel key") {
         val s = liveSession()
         val deliveries = ArrayList<MediaClickDelivery>()
-        s.mediaClickDelivery = { deliveries += it }
+        s.mediaTouchDelivery = { deliveries += it }
         val wrongFace = s.clickParcelMedia(
             screen.fullId!!, 0, 0.5f, 0.5f,
         )
@@ -160,7 +160,7 @@ internal fun parcelMediaClickChecks(seed: File) {
     check("session: default-texture face is the same parcel page") {
         val s = liveSession()
         val deliveries = ArrayList<MediaClickDelivery>()
-        s.mediaClickDelivery = { deliveries += it }
+        s.mediaTouchDelivery = { deliveries += it }
         s.clickParcelMedia(billboard.fullId!!, 4, 0.5f, 0.5f)
         val second = s.clickParcelMedia(
             billboard.fullId!!, 4, 0.5f, 0.5f,
@@ -179,7 +179,7 @@ internal fun parcelMediaClickChecks(seed: File) {
     check("session: malformed hit delivers nothing to the page") {
         val s = liveSession()
         val deliveries = ArrayList<MediaClickDelivery>()
-        s.mediaClickDelivery = { deliveries += it }
+        s.mediaTouchDelivery = { deliveries += it }
         s.clickParcelMedia(screen.fullId!!, 2, 0.5f, 0.5f)
         val outcome = s.clickParcelMedia(
             screen.fullId!!, 2, Float.NaN, 0.5f,

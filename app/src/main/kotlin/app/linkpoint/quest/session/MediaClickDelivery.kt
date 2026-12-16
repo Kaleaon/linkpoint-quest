@@ -79,6 +79,17 @@ data class MediaClickDelivery(
     val key: MediaFaceKey,
     val url: String,
     val point: MediaClickPoint,
+    /**
+     * Which phase of the wearer touch this
+     * is (M6 step 414): a delivered press
+     * is DOWN and held, drag movement is
+     * MOVE, the release is UP, a taken-away
+     * hold is CANCEL. Steps 411/413
+     * dispatched DOWN+UP together; the
+     * pair is now the tap shape of the
+     * unified gesture in `MediaDragScroll`.
+     */
+    val phase: MediaTouchPhase = MediaTouchPhase.DOWN,
 )
 
 /**

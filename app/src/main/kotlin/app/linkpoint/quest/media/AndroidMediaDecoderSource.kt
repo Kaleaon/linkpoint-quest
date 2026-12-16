@@ -20,6 +20,7 @@ import app.linkpoint.core.scene.ObjectMediaPlayback.MediaFrame
 import app.linkpoint.core.scene.ObjectMediaPlayback.MediaPlugin
 import app.linkpoint.quest.render.MediaFaceKey
 import app.linkpoint.quest.session.MediaClickDelivery
+import app.linkpoint.quest.session.MediaTouchPhase
 import app.linkpoint.quest.session.MediaDecoderCommand
 import app.linkpoint.quest.session.MediaDecoderSource
 import app.linkpoint.quest.session.MediaYuvPlane
@@ -143,6 +144,8 @@ class AndroidMediaDecoderSource(
         override var lastFrameMs: Long? = null
         var pageFinished: Boolean = false
         var capturePosted: Boolean = false
+        /** Down time of the standing wearer touch (M6 step 414), null when no press stands. */
+        var touchDownMs: Long? = null
     }
 
     private class VideoStanding(
@@ -174,54 +177,78 @@ class AndroidMediaDecoderSource(
     }
 
     /**
-     * One delivered wearer click into the
-     * live page (M6 step 411 —
-     * docs/M6-MEDIA-CLICK-DELIVERY.md).
+     * One wearer touch phase into the live
+     * page (M6 steps 411/414 —
+     * docs/M6-MEDIA-DRAG-SCROLL.md).
      * Marshals to the main thread like every
      * command; lookup and dispatch are one
      * main-thread step, so the standing
      * decoder at dispatch is the current
      * generation by construction. Dropped
      * whole when the face has no standing
-     * WEB decoder, the decoder was replaced
-     * (URL moved since the click), the page
-     * has not finished (the face has not
-     * switched to it yet), or it stands
-     * paused (capture stopped, page frozen).
-     * A VIDEO face has no page to click.
-     * The click is a down+up pair at the
-     * page point — the trigger press edge
-     * that decided it is the mouseDown, and
-     * no drag-into-page verb exists yet, so
-     * the up follows at once rather than
-     * holding a press the page never sees
-     * released.
+     * WEB decoder or the decoder was
+     * replaced (URL moved since the press).
+     * DOWN/MOVE also drop when the page has
+     * not finished (the face has not
+     * switched to it yet) or stands paused
+     * (capture stopped, page frozen); a
+     * VIDEO face has no page to touch.
+     * UP/CANCEL only need the standing
+     * decoder on the pinned URL — a press
+     * the page took must be released even
+     * if the page paused under the hold.
+     * MOVE/UP/CANCEL with no standing press
+     * (the DOWN dropped) drop too: the
+     * page never sees half a gesture. The
+     * DOWN's time rides every later phase,
+     * as MotionEvent gesture identity
+     * requires.
      */
-    override fun deliverClick(delivery: MediaClickDelivery) {
+    override fun deliverTouch(delivery: MediaClickDelivery) {
         handler.post {
             if (released) return@post
             val decoder = standing[delivery.key]
                 as? WebStanding ?: return@post
             if (!current(decoder)) return@post
             if (decoder.url != delivery.url) return@post
-            if (!decoder.pageFinished || decoder.paused) {
-                return@post
-            }
             val now = SystemClock.uptimeMillis()
-            val down = MotionEvent.obtain(
-                now, now, MotionEvent.ACTION_DOWN,
-                delivery.point.xPx, delivery.point.yPx, 0,
-            )
-            val up = MotionEvent.obtain(
-                now, now, MotionEvent.ACTION_UP,
+            val action = when (delivery.phase) {
+                MediaTouchPhase.DOWN -> {
+                    if (!decoder.pageFinished || decoder.paused) {
+                        return@post
+                    }
+                    decoder.touchDownMs = now
+                    MotionEvent.ACTION_DOWN
+                }
+                MediaTouchPhase.MOVE -> {
+                    if (decoder.touchDownMs == null) return@post
+                    if (!decoder.pageFinished || decoder.paused) {
+                        return@post
+                    }
+                    MotionEvent.ACTION_MOVE
+                }
+                MediaTouchPhase.UP -> {
+                    if (decoder.touchDownMs == null) return@post
+                    MotionEvent.ACTION_UP
+                }
+                MediaTouchPhase.CANCEL -> {
+                    if (decoder.touchDownMs == null) return@post
+                    MotionEvent.ACTION_CANCEL
+                }
+            }
+            val event = MotionEvent.obtain(
+                decoder.touchDownMs ?: now, now, action,
                 delivery.point.xPx, delivery.point.yPx, 0,
             )
             try {
-                decoder.webView.dispatchTouchEvent(down)
-                decoder.webView.dispatchTouchEvent(up)
+                decoder.webView.dispatchTouchEvent(event)
             } finally {
-                down.recycle()
-                up.recycle()
+                event.recycle()
+            }
+            if (delivery.phase == MediaTouchPhase.UP ||
+                delivery.phase == MediaTouchPhase.CANCEL
+            ) {
+                decoder.touchDownMs = null
             }
             // The page may have reacted; do not
             // make the face wait out the capture

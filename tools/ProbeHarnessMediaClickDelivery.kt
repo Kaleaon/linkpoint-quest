@@ -121,12 +121,29 @@ internal fun mediaClickDeliveryChecks(seed: File) {
             ),
         )
         session.snapshot()
+        // M6 step 414: a delivered press only
+        // begins its touch on a live page, so
+        // the impl takes a real frame first
+        // (PLAYING, face switched).
+        session.applyMediaPlugin(
+            MediaFaceKey(objectId, 0),
+            "https://media.example/home",
+            ObjectMediaPlayback.MediaPlugin.WEB,
+        )
+        session.submitMediaFrame(
+            objectId, 0,
+            ObjectMediaPlayback.MediaFrame(
+                640, 360, 0, 0, 640, 360,
+                ByteArray(640 * 360 * 4),
+            ),
+        )
+        session.snapshot()
         return session
     }
     check("session forwards delivered click, focus-only nothing") {
         val session = sessionWith(ObjectMediaPlayback.PERM_ALL)
         val deliveries = ArrayList<MediaClickDelivery>()
-        session.mediaClickDelivery = { deliveries += it }
+        session.mediaTouchDelivery = { deliveries += it }
         val first = session.clickMedia(objectId, 0, 0.25f, 0.75f)
         val second = session.clickMedia(objectId, 0, 0.25f, 0.75f)
         first == MediaClickOutcome.FOCUS_ONLY &&
@@ -148,7 +165,7 @@ internal fun mediaClickDeliveryChecks(seed: File) {
     check("session refused click forwards nothing, takes no focus") {
         val session = sessionWith(ObjectMediaPlayback.PERM_OWNER)
         val deliveries = ArrayList<MediaClickDelivery>()
-        session.mediaClickDelivery = { deliveries += it }
+        session.mediaTouchDelivery = { deliveries += it }
         val outcome = session.clickMedia(objectId, 0, 0.5f, 0.5f)
         outcome == MediaClickOutcome.REFUSED_PERMS &&
             deliveries.isEmpty() &&
@@ -158,7 +175,7 @@ internal fun mediaClickDeliveryChecks(seed: File) {
     check("session delivered click without hit point forwards nothing") {
         val session = sessionWith(ObjectMediaPlayback.PERM_ALL)
         val deliveries = ArrayList<MediaClickDelivery>()
-        session.mediaClickDelivery = { deliveries += it }
+        session.mediaTouchDelivery = { deliveries += it }
         session.clickMedia(objectId, 0)
         val second = session.clickMedia(objectId, 0)
         second == MediaClickOutcome.DELIVERED &&
@@ -171,11 +188,14 @@ internal fun mediaClickDeliveryChecks(seed: File) {
             "AndroidMediaDecoderSource.kt",
     ).readText()
     check("platform dispatches down up into standing webview") {
-        platform.contains("override fun deliverClick") &&
+        // M6 step 414: one phase dispatch
+        // replaces the down+up pair.
+        platform.contains("override fun deliverTouch") &&
             platform.contains("MotionEvent.ACTION_DOWN") &&
+            platform.contains("MotionEvent.ACTION_MOVE") &&
             platform.contains("MotionEvent.ACTION_UP") &&
-            platform.contains("dispatchTouchEvent(down)") &&
-            platform.contains("dispatchTouchEvent(up)")
+            platform.contains("MotionEvent.ACTION_CANCEL") &&
+            platform.contains("dispatchTouchEvent(event)")
     }
     check("platform drops stale loading paused clicks, urls unlogged") {
         platform.contains("decoder.url != delivery.url") &&
@@ -190,8 +210,8 @@ internal fun mediaClickDeliveryChecks(seed: File) {
     check("activity grab decides click, hook wired, tap consumed") {
         activity.contains("viewerSession?.clickMedia(") &&
             activity.contains("event.hit.st.x, event.hit.st.y") &&
-            activity.contains("mediaClickDelivery = { delivery ->") &&
-            activity.contains("deliverClick(delivery)") &&
+            activity.contains("mediaTouchDelivery = { delivery ->") &&
+            activity.contains("deliverTouch(delivery)") &&
             activity.contains("mediaTapLocalId")
     }
 }

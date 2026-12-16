@@ -5270,6 +5270,18 @@ class QuestVrActivity : Activity() {
     private var mediaTapLocalId: Long? = null
 
     /**
+     * The object whose standing grab holds
+     * a media touch (M6 step 414): set on
+     * the grab when a DELIVERED press began
+     * the held touch on a live page, so
+     * drag updates scroll the page instead
+     * of moving the object, and the release
+     * lifts the touch. Cleared on every
+     * release. Loop-thread only.
+     */
+    private var mediaTouchLocalId: Long? = null
+
+    /**
      * The last offer pixels rendered for the panel + the state
      * they were rendered from (M6 step 9) — loop-thread only,
      * the offer half of the chat's cache above.
@@ -37948,6 +37960,18 @@ profileBlockText(entry, notesPeer),
                 } else {
                     null
                 }
+                // The held touch (M6 step 414): a
+                // delivered press on a live page
+                // began it in the session; while
+                // it stands the hold is the
+                // page's, not the object drag's.
+                mediaTouchLocalId = if (
+                    viewerSession?.mediaTouchActive == true
+                ) {
+                    event.hit.localId
+                } else {
+                    null
+                }
                 touchStatus = when {
                     !sent -> "NOT CONNECTED"
                     mediaOutcome == MediaClickOutcome.DELIVERED ->
@@ -37965,7 +37989,42 @@ profileBlockText(entry, notesPeer),
                 runOnUiThread { renderStatus() }
             }
             is ObjectDragEvent.Moved -> {
-                regionConnect?.updateGrabbedObject(event)
+                if (mediaTouchLocalId == event.hit.localId) {
+                    // Drag-scroll (M6 step 414): the
+                    // held pointer's fresh st maps
+                    // into the page; the object
+                    // does not also drag. The
+                    // script grab/degrab still
+                    // ride as before (recorded,
+                    // step 411) — only the drag
+                    // updates are the page's. A
+                    // fresh hit on another object
+                    // or face passes no st: the
+                    // touch stands, unmoved.
+                    val current = event.currentHit?.takeIf {
+                        it.localId == event.hit.localId &&
+                            it.faceIndex == event.hit.faceIndex
+                    }
+                    val session = viewerSession
+                    session?.moveMediaTouch(
+                        event.objectId, event.hit.faceIndex,
+                        current?.st?.x, current?.st?.y,
+                    )
+                    if (session?.mediaTouchDragging == true) {
+                        touchStatus = if (
+                            session.mediaTouchParcel
+                        ) {
+                            "PARCEL DRAG ${event.hit.localId} " +
+                                "face ${event.hit.faceIndex}"
+                        } else {
+                            "MEDIA DRAG ${event.hit.localId} " +
+                                "face ${event.hit.faceIndex}"
+                        }
+                        runOnUiThread { renderStatus() }
+                    }
+                } else {
+                    regionConnect?.updateGrabbedObject(event)
+                }
             }
             is ObjectDragEvent.Released -> {
                 val sent = regionConnect?.releaseGrabbedObject(event) ?: false
@@ -37979,9 +38038,30 @@ profileBlockText(entry, notesPeer),
                 // every release either way.
                 val mediaTap = mediaTapLocalId == event.hit.localId
                 mediaTapLocalId = null
+                // The held touch lifts (M6 step
+                // 414): UP on a trigger release —
+                // under the threshold that is
+                // the tap click — CANCEL when a
+                // panel took the hold away. The
+                // drag label stands for a hold
+                // that scrolled; the updates the
+                // drag machine emitted were the
+                // page's, not a MOVED object.
+                val mediaTouch =
+                    mediaTouchLocalId == event.hit.localId
+                mediaTouchLocalId = null
+                val mediaDragged = mediaTouch &&
+                    viewerSession?.mediaTouchDragging == true
+                if (mediaTouch) {
+                    viewerSession?.endMediaTouch(
+                        cancel = event.cancelled,
+                    )
+                }
                 touchStatus = when {
                     !sent -> "NOT CONNECTED"
-                    event.updatesSent > 0 -> "MOVED ${event.hit.localId}"
+                    mediaDragged -> touchStatus
+                    event.updatesSent > 0 && !mediaTouch ->
+                        "MOVED ${event.hit.localId}"
                     mediaTap -> touchStatus
                     else -> "TOUCHED ${event.hit.localId} face ${event.hit.faceIndex}"
                 }
@@ -39685,8 +39765,8 @@ profileBlockText(entry, notesPeer),
                         // Delivered media clicks (M6
                         // step 411) dispatch into the
                         // same source's live WebView.
-                        viewerSession?.mediaClickDelivery = { delivery ->
-                            mediaDecoderSource().deliverClick(delivery)
+                        viewerSession?.mediaTouchDelivery = { delivery ->
+                            mediaDecoderSource().deliverTouch(delivery)
                         }
                         // The login pair is remembered now (M6 step
                         // 164 — docs/M6-LOGIN-PREFILL.md): the next

@@ -193,18 +193,22 @@ interface MediaDecoderSource {
     fun apply(commands: List<MediaDecoderCommand>)
 
     /**
-     * Dispatch one delivered wearer click
-     * (M6 step 411) into the face's live
-     * page at its page point. A source with
-     * no live WEB decoder for the face on
-     * the delivery's URL — stopped, replaced,
+     * Dispatch one wearer touch phase
+     * (M6 steps 411/414) into the face's
+     * live page at its page point: DOWN
+     * on the delivered press, MOVE while
+     * the held pointer drags, UP on the
+     * release, CANCEL when the hold is
+     * taken away. A source with no live
+     * WEB decoder for the face on the
+     * delivery's URL — stopped, replaced,
      * still loading, paused, or a VIDEO
-     * face (no page to click) — drops it
+     * face (no page to touch) — drops it
      * whole. The default drops everything:
      * a source that cannot take input must
      * not pretend it did.
      */
-    fun deliverClick(delivery: MediaClickDelivery) {}
+    fun deliverTouch(delivery: MediaClickDelivery) {}
 
     fun release()
 }

@@ -112,6 +112,19 @@ sealed interface ObjectDragEvent {
         /** True when this update rode the ground plane (the held hand's grip was squeezed). */
         val groundPlane: Boolean,
         override val sampledAtNs: Long,
+        /**
+         * The held hand's fresh pick this
+         * frame (M6 step 414): where the
+         * pointer actually strikes now, for
+         * a media drag-scroll mapping its
+         * st into the page. Null when the
+         * ray strikes nothing; may name
+         * another object when something
+         * occludes the held face. The grab
+         * [hit] above stays the surface the
+         * wire reports.
+         */
+        val currentHit: ObjectTouchHit? = null,
     ) : ObjectDragEvent
 
     data class Released(
@@ -120,6 +133,14 @@ sealed interface ObjectDragEvent {
         /** Updates sent during this hold — 0 means the hold was a tap, not a drag. */
         val updatesSent: Int,
         override val sampledAtNs: Long,
+        /**
+         * True when the hold was taken away
+         * (a panel opened, the world went
+         * away) rather than the trigger
+         * released (M6 step 414): a media
+         * touch cancels instead of lifting.
+         */
+        val cancelled: Boolean = false,
     ) : ObjectDragEvent
 }
 
@@ -320,7 +341,10 @@ class ObjectDrag {
             lastState = null
             return null
         }
-        val release = ObjectDragEvent.Released(hit, hand, updatesSentForHold, sampledAtNs)
+        val release = ObjectDragEvent.Released(
+            hit, hand, updatesSentForHold, sampledAtNs,
+            cancelled = true,
+        )
         clearHold()
         emit(release)
         lastState = null
@@ -431,6 +455,14 @@ class ObjectDrag {
                                 val update = ObjectDragEvent.Moved(
                                     held, heldHandNow, heldObjectId, grabOffsetInitial,
                                     point, dtMs, groundEngaged, sampledAtNs,
+                                    currentHit = if (
+                                        heldHandNow ==
+                                        PanelPointerHand.LEFT
+                                    ) {
+                                        leftHit
+                                    } else {
+                                        rightHit
+                                    },
                                 )
                                 lastSentPosition = point
                                 lastUpdateNs = sampledAtNs

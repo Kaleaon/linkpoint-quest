@@ -495,10 +495,40 @@ class ViewerSession(
      * recorded, not hidden, and counted apart
      * in [mediaClicksForwarded].
      */
-    var mediaClickDelivery: ((MediaClickDelivery) -> Unit)? = null
+    var mediaTouchDelivery: ((MediaClickDelivery) -> Unit)? = null
 
-    /** Delivered clicks handed to [mediaClickDelivery] (M6 step 411). */
+    /** Delivered presses (DOWN) handed to [mediaTouchDelivery] (M6 step 411). */
     var mediaClicksForwarded: Int = 0
+        private set
+
+    /**
+     * The standing wearer touch into a
+     * focused page (M6 step 414 —
+     * docs/M6-MEDIA-DRAG-SCROLL.md): begun
+     * by a DELIVERED press on a live WEB
+     * page (object or parcel), moved by
+     * the held pointer, ended by the
+     * release. One at a time, like the
+     * grab that carries it.
+     */
+    private val mediaDrag = MediaDragScroll()
+
+    /** True while a media touch stands: the hold belongs to the page, not the object drag. */
+    val mediaTouchActive: Boolean get() = mediaDrag.active
+
+    /** True once the standing touch crossed the drag threshold. */
+    val mediaTouchDragging: Boolean get() = mediaDrag.dragging
+
+    /** True when the standing touch is the parcel page's. */
+    val mediaTouchParcel: Boolean
+        get() = mediaDrag.activeKey == PARCEL_MEDIA_KEY
+
+    /** Drag MOVE / final UP / CANCEL deliveries handed to the hook (M6 step 414). */
+    var mediaDragMovesForwarded: Int = 0
+        private set
+    var mediaTouchUpsForwarded: Int = 0
+        private set
+    var mediaTouchCancelsForwarded: Int = 0
         private set
 
     /**
@@ -934,6 +964,110 @@ class ViewerSession(
         return decision.outcome
     }
 
+    /** Forward one touch phase to the hook, counted by phase. */
+    private fun forwardMediaTouch(delivery: MediaClickDelivery) {
+        if (mediaTouchDelivery == null) return
+        when (delivery.phase) {
+            MediaTouchPhase.DOWN -> mediaClicksForwarded++
+            MediaTouchPhase.MOVE -> mediaDragMovesForwarded++
+            MediaTouchPhase.UP -> mediaTouchUpsForwarded++
+            MediaTouchPhase.CANCEL ->
+                mediaTouchCancelsForwarded++
+        }
+        mediaTouchDelivery?.invoke(delivery)
+    }
+
+    /**
+     * Begin the held touch a DELIVERED press
+     * owes a live page (M6 step 414): DOWN
+     * forwards at once and stands until
+     * [moveMediaTouch] / [endMediaTouch].
+     * A face that is not a live WEB page
+     * (VIDEO, loading, paused, failed)
+     * begins nothing — steps 411/413
+     * forwarded a down+up the source then
+     * dropped under its own guards; now
+     * nothing is claimed and the object
+     * drag stands. No hook wired: nothing
+     * begins either, so a hold is never
+     * suppressed for a page nobody can
+     * reach.
+     */
+    private fun beginMediaTouch(
+        key: MediaFaceKey,
+        struckObjectId: UUID,
+        struckFaceIndex: Int,
+        impl: MediaImplState,
+        stU: Float,
+        stV: Float,
+    ) {
+        if (mediaTouchDelivery == null) return
+        if (!mediaPageLive(impl)) return
+        val down = mediaDrag.begin(
+            key, struckObjectId, struckFaceIndex,
+            impl.currentUrl, stU, stV,
+            impl.textureWidth, impl.textureHeight,
+        ) { cancel -> forwardMediaTouch(cancel) } ?: return
+        forwardMediaTouch(down)
+    }
+
+    /**
+     * One held-pointer update for the
+     * standing media touch (M6 step 414):
+     * the caller passes the fresh hit's st
+     * only while the pointer still strikes
+     * the same face; null st (pointer off
+     * the face, or on another object) moves
+     * nothing and the touch stands. A page
+     * that died, lost focus, or moved URL
+     * under the hold cancels the touch
+     * whole. Answers true while the touch
+     * stands — the caller suppresses the
+     * object-drag update for the hold.
+     */
+    fun moveMediaTouch(
+        objectId: UUID?,
+        faceIndex: Int,
+        stU: Float?,
+        stV: Float?,
+    ): Boolean {
+        if (!mediaDrag.active) return false
+        if (objectId != mediaDrag.struckObjectId ||
+            faceIndex != mediaDrag.struckFaceIndex
+        ) {
+            return true
+        }
+        val impl = mediaDrag.activeKey?.let { mediaImpls[it] }
+        if (!mediaPageLive(impl) || impl?.focused != true ||
+            impl.currentUrl != mediaDrag.pinnedUrl()
+        ) {
+            endMediaTouch(cancel = true)
+            return false
+        }
+        if (stU != null && stV != null) {
+            mediaDrag.move(stU, stV)?.let { move ->
+                forwardMediaTouch(move)
+            }
+        }
+        return true
+    }
+
+    /**
+     * End the standing media touch (M6 step
+     * 414): UP on the trigger release (a
+     * hold under the threshold is the tap
+     * click steps 411/413 delivered),
+     * CANCEL when the hold is taken away
+     * (panel opening, page death,
+     * disconnect). Answers whether a touch
+     * stood.
+     */
+    fun endMediaTouch(cancel: Boolean = false): Boolean {
+        val end = mediaDrag.end(cancel) ?: return false
+        forwardMediaTouch(end)
+        return true
+    }
+
     /**
      * One wearer click on a media face (M6
      * step 407): [decideMediaClick] gates on
@@ -944,7 +1078,7 @@ class ViewerSession(
      * vendored first-click rule allows. A
      * DELIVERED click carrying the hit's
      * TE-transformed ([stU], [stV]) forwards
-     * through [mediaClickDelivery] into the
+     * through [mediaTouchDelivery] into the
      * live page (M6 step 411); FOCUS_ONLY and
      * REFUSED_PERMS forward nothing, and a
      * click with no hit point (null st)
@@ -982,22 +1116,19 @@ class ViewerSession(
                 else -> v
             }
         }
-        // M6 step 411: a delivered click with a
-        // hit point goes to the live page. The
-        // pure gate answers null for FOCUS_ONLY
-        // / REFUSED_PERMS, so only DELIVERED
-        // can forward; the URL pins the decoder
-        // the click was meant for.
-        if (stU != null && stV != null) {
-            val delivery = mediaClickDeliveryFor(
-                decision.outcome, key, impl.currentUrl,
-                stU, stV,
-                impl.textureWidth, impl.textureHeight,
+        // M6 steps 411/414: a delivered press
+        // with a hit point begins the held
+        // touch on the live page (DOWN now,
+        // MOVE/UP as the hold plays out);
+        // FOCUS_ONLY and REFUSED_PERMS begin
+        // nothing, and a face that is not a
+        // live WEB page begins nothing either.
+        if (decision.outcome == MediaClickOutcome.DELIVERED &&
+            stU != null && stV != null
+        ) {
+            beginMediaTouch(
+                key, objectId, faceIndex, impl, stU, stV,
             )
-            if (delivery != null && mediaClickDelivery != null) {
-                mediaClicksForwarded++
-                mediaClickDelivery?.invoke(delivery)
-            }
         }
         return decision.outcome
     }
@@ -1014,7 +1145,7 @@ class ViewerSession(
      * parcel page, unfocusing every object-media
      * face (one focused surface at a time); a
      * click on the focused page forwards
-     * through [mediaClickDelivery] under
+     * through [mediaTouchDelivery] under
      * [PARCEL_MEDIA_KEY] exactly as step 411
      * forwards an object face's. Returns null
      * when the tap is not the parcel page's —
@@ -1051,16 +1182,14 @@ class ViewerSession(
         if (decision.outcome ==
             ParcelMediaClickOutcome.DELIVERED
         ) {
-            val delivery = mediaClickDeliveryFor(
-                MediaClickOutcome.DELIVERED,
-                PARCEL_MEDIA_KEY, impl.currentUrl,
-                stU, stV,
-                impl.textureWidth, impl.textureHeight,
+            // M6 step 414: the parcel page takes
+            // the same held touch under its
+            // synthetic key; the struck prim is
+            // remembered for move validation.
+            beginMediaTouch(
+                PARCEL_MEDIA_KEY, objectId, faceIndex,
+                impl, stU, stV,
             )
-            if (delivery != null && mediaClickDelivery != null) {
-                mediaClicksForwarded++
-                mediaClickDelivery?.invoke(delivery)
-            }
         }
         return decision.outcome
     }
@@ -1291,6 +1420,20 @@ class ViewerSession(
         } else {
             mediaPlan.impls
         }
+        // M6 step 414: a touch whose page
+        // died, lost focus, or moved URL
+        // under the hold cancels whole — the
+        // page must not keep a press this
+        // shell no longer stands behind.
+        if (mediaDrag.active) {
+            val impl = mediaDrag.activeKey?.let { mediaImpls[it] }
+            if (!mediaPageLive(impl) ||
+                impl?.focused != true ||
+                impl.currentUrl != mediaDrag.pinnedUrl()
+            ) {
+                endMediaTouch(cancel = true)
+            }
+        }
         val parcelSwitched = parcelMediaFaceSwitched(parcelImpl)
         val playingFaces = if (parcelSwitched && parcelImpl != null) {
             mediaPlan.playingFaces +
@@ -1418,6 +1561,10 @@ class ViewerSession(
         // M6 step 409: the old region's
         // decoders stop with its media; the
         // stops deliver on the next snapshot.
+        // M6 step 414: the old region's page
+        // releases its press before its
+        // decoder stops.
+        endMediaTouch(cancel = true)
         queueMediaDecoderCommands(
             mediaDecoderManager.stopAll(),
         )
@@ -1453,6 +1600,9 @@ class ViewerSession(
         terrainInfo = null
         terrainGridX = 0
         terrainGridY = 0
+        // M6 step 414: the page releases its
+        // press before its decoder stops.
+        endMediaTouch(cancel = true)
         // M6 step 409: stop every decoder and
         // deliver directly — no snapshot
         // follows a disconnect to drain the
@@ -1469,7 +1619,7 @@ class ViewerSession(
         mediaNavigatePost = null
         mediaVolumes.clear()
         mediaControlCommand = null
-        mediaClickDelivery = null
+        mediaTouchDelivery = null
         clearParcelMediaFeed()
         mediaHeadProbe = null
         mediaGroupIdRequest = null

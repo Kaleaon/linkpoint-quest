@@ -267,4 +267,5 @@ internal fun rowFitSectionChecks() {
     genericStreamingDispatchChecks()
     viewerTimeChecks()
     materialOverrideRenderChecks()
+    materialFetchChecks()
 }

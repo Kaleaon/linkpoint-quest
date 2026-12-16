@@ -30,6 +30,7 @@ import app.linkpoint.core.model.ParcelInfo
 import app.linkpoint.core.model.ParcelMedia
 import app.linkpoint.core.model.PaymentValidator
 import app.linkpoint.core.model.TaskInventoryItem
+import app.linkpoint.core.scene.MaterialFetcher
 import app.linkpoint.core.scene.MeshFetcher
 import app.linkpoint.core.scene.ObjectDecoder
 import app.linkpoint.core.tracking.PoseCalibration
@@ -1676,6 +1677,18 @@ class RegionConnect(
         private set
 
     /**
+     * The trunk [MaterialFetcher] over
+     * [viewerAssetCapability] (M6 step 389 —
+     * docs/M6-MATERIAL-FETCH.md), created once the
+     * caps land (null until then — the session's
+     * base-material hook stays unwired and faces
+     * resolve override → sDefault, never a pretend
+     * asset). Cleared on disconnect with its cache.
+     */
+    var materialFetcher: MaterialFetcher? = null
+        private set
+
+    /**
      * The display-names capability URL: `GetDisplayNames`
      * when the region offers it, else null (the lookup then
      * never POSTs and every plate keeps reading "Resident").
@@ -2187,6 +2200,9 @@ class RegionConnect(
         meshFetcher = null
         textureFetcher?.clear()
         textureFetcher = null
+        session.baseMaterialFetch = null
+        materialFetcher?.clear()
+        materialFetcher = null
         displayNames.clear()
         capabilities = emptyMap()
         // The parcel belongs to this region's circuit too
@@ -2408,6 +2424,21 @@ class RegionConnect(
         scope.launch { resolveDisplayNames(setOf(f.agentId)) }
         meshFetcher = MeshFetcher(h, scope, { meshCapability })
         textureFetcher = TextureFetcher(h, scope, { textureCapability })
+        // The base material fetch (M6 step 389): the
+        // trunk MaterialFetcher over ViewerAsset
+        // (`?material_id=`), wired into the session's
+        // snapshot hook — asking requests the
+        // download (cheap once started, the trunk's
+        // call-every-frame discipline) and peeks the
+        // cache, so an arrived asset rides the next
+        // snapshot and rebuilds its drawn objects.
+        materialFetcher = MaterialFetcher(h, scope, { viewerAssetCapability })
+        session.baseMaterialFetch = { id ->
+            materialFetcher?.let { fetcher ->
+                fetcher.request(id)
+                fetcher.peek(id)
+            }
+        }
         // The event queue (M6 step 20 — docs/M6-EVENT-QUEUE.md):
         // the long-poll starts as soon as the caps land, BEFORE
         // the environment fetch — a region that offers no

@@ -2,12 +2,14 @@ package app.linkpoint.quest.session
 
 import app.linkpoint.core.net.Incoming
 import app.linkpoint.core.net.Received
+import app.linkpoint.core.scene.GltfMaterial
 import app.linkpoint.core.scene.MaterialOverride
 import app.linkpoint.core.scene.SceneStore
 import app.linkpoint.core.scene.SimObject
 import app.linkpoint.quest.render.WorldEnvironment
 import app.linkpoint.quest.render.WorldSnapshot
 import app.linkpoint.quest.render.WorldSnapshotProvider
+import app.linkpoint.quest.render.arrivedBaseMaterials
 import java.util.UUID
 
 /** Lifecycle of the grid session behind the world feed. */
@@ -161,8 +163,29 @@ class ViewerSession(
         for (o in objects) {
             store.overridesFor(o.localId)?.let { overrides[o.localId] = it }
         }
-        return WorldSnapshot(objects, environment, store.version, overrides)
+        // M6 step 389: the arrived base materials
+        // ride the snapshot beside the overrides, so
+        // a base asset landing rebuilds its drawn
+        // objects and faces resolve through it.
+        // Asking the hook is what starts each fetch.
+        val baseMaterials = baseMaterialFetch
+            ?.let { arrivedBaseMaterials(objects, it) }
+            ?: emptyMap()
+        return WorldSnapshot(objects, environment, store.version, overrides, baseMaterials)
     }
+
+    /**
+     * The base-material fetch hook (M6 step 389):
+     * asked once per distinct material id in each
+     * snapshot, it requests the download and answers
+     * the arrived asset or null while pending/failed.
+     * RegionConnect wires it to the trunk
+     * MaterialFetcher when the caps land and clears
+     * it with the circuit; null (no caps yet, or the
+     * harness) means no base asset ever arrives and
+     * faces resolve override → sDefault, as before.
+     */
+    var baseMaterialFetch: ((UUID) -> GltfMaterial?)? = null
 
     /** Our own avatar object, when the simulator has described it. */
     fun ownAvatar(): SimObject? =
@@ -192,6 +215,7 @@ class ViewerSession(
     fun disconnect() {
         if (state == ViewerSessionState.DISCONNECTED) return
         state = ViewerSessionState.DISCONNECTED
+        baseMaterialFetch = null
         store.clear()
         environment = null
         viewerTime = null

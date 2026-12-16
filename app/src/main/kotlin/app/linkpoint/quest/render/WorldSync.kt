@@ -3,6 +3,7 @@ package app.linkpoint.quest.render
 import app.linkpoint.core.env.Env
 import app.linkpoint.core.env.EnvSample
 import app.linkpoint.core.scene.FaceAppearance
+import app.linkpoint.core.scene.GltfMaterial
 import app.linkpoint.core.scene.MaterialOverride
 import app.linkpoint.core.scene.PCode
 import app.linkpoint.core.scene.PrimMesh
@@ -95,6 +96,16 @@ data class WorldSnapshot(
      * through them. Empty when none have arrived.
      */
     val overrides: Map<Long, Map<Int, MaterialOverride>> = emptyMap(),
+    /**
+     * The arrived base material assets by asset id
+     * (M6 step 389): the MaterialFetcher cache's
+     * answers for the listed objects' material ids,
+     * so the sync signature rebuilds a drawn object
+     * when its base asset lands and the scene
+     * resolves each face override → base → sDefault.
+     * Pending/failed assets stay out of the map.
+     */
+    val baseMaterials: Map<UUID, GltfMaterial> = emptyMap(),
 )
 
 /** What the world sync reports, mirroring the trunk's `WorldStats`. */
@@ -124,6 +135,8 @@ data class SyncCreate(
     val signature: Int,
     /** The object's cached per-face material overrides (M6 step 388); empty when none. */
     val overrides: Map<Int, MaterialOverride> = emptyMap(),
+    /** The object's arrived base materials by asset id (M6 step 389); empty when none arrived. */
+    val baseMaterials: Map<UUID, GltfMaterial> = emptyMap(),
 )
 
 /** One object whose transform changed without a rebuild. */
@@ -333,7 +346,7 @@ class WorldSync {
 
         for ((o, _) in candidates) {
             if (drawnCount >= MAX_DRAWN_OBJECTS) break
-            val sig = signature(o, snapshot.overrides[o.localId])
+            val sig = signature(o, snapshot.overrides[o.localId], snapshot.baseMaterials)
             var d = drawn[o.localId]
             if (d != null && d.signature != sig) {
                 // Rebuild: the old entity is destroyed by the
@@ -350,7 +363,11 @@ class WorldSync {
                 }
                 val mesh = facesFor(o)
                 val transform = transformFor(o)
-                creates += SyncCreate(o, mesh, transform, sig, snapshot.overrides[o.localId] ?: emptyMap())
+                creates += SyncCreate(
+                    o, mesh, transform, sig,
+                    snapshot.overrides[o.localId] ?: emptyMap(),
+                    snapshot.baseMaterials.filterKeys { it in o.materialIds },
+                )
                 drawn[o.localId] = DrawnState(sig, transform)
                 created++
             } else {
@@ -393,13 +410,20 @@ class WorldSync {
     /**
      * The trunk's signature (head e5839404), minus the parts that
      * need the live session: mesh LOD and the GPU skinning flags.
-     * Scene overrides fold in since M6 step 388 ([overrideSignature]
-     * over the object's cached per-face map), so an override
-     * landing or clearing rebuilds the drawn object. Avatars keep
+     * Scene overrides fold in since M6 step 388 and the
+     * arrived base material since step 389
+     * ([resolvedMaterialSignature] over the object's
+     * per-face map and material ids), so an override
+     * landing/clearing or a base asset arriving rebuilds
+     * the drawn object. Avatars keep
      * the trunk's constant signature — appearance changes update
      * in place, never reallocating.
      */
-    fun signature(o: SimObject, overrides: Map<Int, MaterialOverride>? = null): Int {
+    fun signature(
+        o: SimObject,
+        overrides: Map<Int, MaterialOverride>? = null,
+        baseMaterials: Map<UUID, GltfMaterial> = emptyMap(),
+    ): Int {
         if (o.isAvatar) return 0x41564154
         var h = o.params.hashCode()
         h = h * 31 + 0L.hashCode()
@@ -411,7 +435,7 @@ class WorldSync {
             for (f in te.explicitFaces.sorted()) h = h * 31 + f * 7 + te.face(f).hashCode()
         }
         h = h * 31 + o.materialIds.hashCode()
-        h = h * 31 + overrideSignature(overrides)
+        h = h * 31 + resolvedMaterialSignature(o.materialIds, overrides, baseMaterials)
         return h
     }
 

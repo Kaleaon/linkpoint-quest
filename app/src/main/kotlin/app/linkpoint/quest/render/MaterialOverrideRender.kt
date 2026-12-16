@@ -35,13 +35,14 @@ import java.util.UUID
  * media wins, then the material's BASE_COLOR slot,
  * then the TextureEntry texture.
  *
- * What this shell cannot do yet, recorded rather
- * than faked: the base material asset is never
- * fetched here (`MaterialFetcher` stands in the
- * trunk, uninstantiated in this shell), so the
- * [baseMaterial] lookup the scene passes answers
- * null today and resolution is override → sDefault
- * until the fetch chunk lands; the prim material is
+ * Since M6 step 389 the base material asset is
+ * fetched (the trunk `MaterialFetcher` over the
+ * region's ViewerAsset capability, wired in
+ * RegionConnect; docs/M6-MATERIAL-FETCH.md), so the
+ * [baseMaterial] lookup answers the arrived asset
+ * and resolution is override → base → sDefault as
+ * designed. What this shell still cannot do,
+ * recorded rather than faked: the prim material is
  * the unlit subset (docs/SEAM.md via
  * [WorldMaterials]), so metallic/roughness/emissive/
  * normal slots and the MASK alpha-cutoff discard
@@ -120,9 +121,10 @@ fun resolvedFaceAppearance(
  * re-applies when it moves), face order normalised
  * so map insertion order never rebuilds. Null and
  * empty both fold to 0: no overrides, no rebuild
- * owed. The base asset is not folded — its id
- * already rides the signature through
- * `materialIds`, and its arrival has no feed yet.
+ * owed. The base asset is not folded here —
+ * [resolvedMaterialSignature] is the fold the sync
+ * uses since step 389, and it folds the arrived
+ * base in beside the override.
  */
 fun overrideSignature(overrides: Map<Int, MaterialOverride>?): Int {
     if (overrides.isNullOrEmpty()) return 0
@@ -130,6 +132,89 @@ fun overrideSignature(overrides: Map<Int, MaterialOverride>?): Int {
     for (face in overrides.keys.sorted()) {
         h = h * 31 + face
         h = h * 31 + ResolvedPbr.resolve(null, overrides[face]).fingerprint()
+    }
+    return h
+}
+
+/**
+ * The base material asset ids [objects] need fetched
+ * (M6 step 389): every face's PARAMS_RENDER_MATERIAL
+ * id, null ids dropped, duplicates folded — one
+ * asset serves every face that names it. Avatars
+ * are skipped: their faces keep the null appearance
+ * ([faceAppearance]), so fetching for them would
+ * download assets nothing draws.
+ */
+fun neededBaseMaterialIds(objects: List<SimObject>): Set<UUID> {
+    val ids = LinkedHashSet<UUID>()
+    for (o in objects) {
+        if (o.isAvatar) continue
+        for (id in o.materialIds) {
+            if (id != FaceAppearance.NULL_ID) ids += id
+        }
+    }
+    return ids
+}
+
+/**
+ * The arrived base materials for [objects] (M6 step
+ * 389): [fetch] is asked once per distinct needed
+ * id — the RegionConnect wiring requests the
+ * download and peeks the cache, so asking is what
+ * starts the fetch and a pending/failed asset
+ * answers null and stays out of the map. The
+ * snapshot carries this map; when an asset lands,
+ * the next snapshot's map gains it and
+ * [resolvedMaterialSignature] moves, rebuilding the
+ * drawn object on the next sync (the sync re-runs
+ * at least every 500 ms even at an unchanged store
+ * version, so arrival never waits for an unrelated
+ * world change).
+ */
+fun arrivedBaseMaterials(
+    objects: List<SimObject>,
+    fetch: (UUID) -> GltfMaterial?,
+): Map<UUID, GltfMaterial> {
+    val arrived = HashMap<UUID, GltfMaterial>()
+    for (id in neededBaseMaterialIds(objects)) {
+        fetch(id)?.let { arrived[id] = it }
+    }
+    return arrived
+}
+
+/**
+ * The material fold of an object's draw signature
+ * (M6 step 389): every face that carries an
+ * override or a base material id folds its
+ * RESOLVED fingerprint (override → arrived base →
+ * sDefault), face order normalised. A face whose
+ * base asset is still pending folds the
+ * override/sDefault resolve; the asset landing
+ * moves the fold and rebuilds the drawn object —
+ * unless the arrived asset resolves exactly as the
+ * pending fold did (a bare sDefault asset), in
+ * which case the drawn appearance is already what
+ * the asset would produce and no rebuild is owed.
+ * No override and no material id folds to 0.
+ */
+fun resolvedMaterialSignature(
+    materialIds: List<UUID>,
+    overrides: Map<Int, MaterialOverride>?,
+    baseMaterials: Map<UUID, GltfMaterial>,
+): Int {
+    val faces = sortedSetOf<Int>()
+    materialIds.forEachIndexed { face, id ->
+        if (id != FaceAppearance.NULL_ID) faces += face
+    }
+    overrides?.keys?.let { faces += it }
+    if (faces.isEmpty()) return 0
+    var h = 0
+    for (face in faces) {
+        val base = materialIds.getOrNull(face)
+            ?.takeIf { it != FaceAppearance.NULL_ID }
+            ?.let { baseMaterials[it] }
+        h = h * 31 + face
+        h = h * 31 + ResolvedPbr.resolve(base, overrides?.get(face)).fingerprint()
     }
     return h
 }

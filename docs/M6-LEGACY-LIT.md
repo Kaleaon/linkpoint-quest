@@ -104,8 +104,9 @@ Harness section 456
 ## Landing
 
 Step landed Dec 16, 2026: remote
-PENDING, tree PENDING verified
+5edcc3b98bf6a54ce0daeab33ea18485066b2f43, tree
+a1ffb3a5a27b962698dbfdd1ab5a105d227b4325 verified
 local = remote, sync gate OK, 422 ref-create
 standing, patch_ref 200, head re-read separately.
-Verify: PENDING.
+Verify: run 1 exit 0, "M2 verify OK", 5433 total.
 UNVERIFIED-ON-DEVICE.

@@ -345,6 +345,66 @@ class ViewerSession(
     var mediaControlCommand: ((MediaControlCommand) -> Unit)? = null
 
     /**
+     * The media decoder manager (M6 step 409
+     * — docs/M6-MEDIA-DECODER.md): reconciles
+     * the impl registry against the decoder
+     * sessions ordered so far on every
+     * [snapshot]. Per-region like the
+     * registry: [clearWorld] and [disconnect]
+     * stop every decoder.
+     */
+    private val mediaDecoderManager = MediaDecoderManager()
+
+    /**
+     * The media decoder-command hook (M6 step
+     * 409): each snapshot's decoder commands
+     * (start/stop/pause/resume/seek/volume,
+     * wearer controls translated in) are
+     * handed here for the platform frame
+     * source. The Android half wires it when
+     * it lands; null (today, or the harness)
+     * means commands are ordered and counted
+     * but no decoder runs — recorded, not
+     * hidden: impls sit LOADING, no face
+     * switches, nothing is faked as playing.
+     * A command list is only handed over when
+     * non-empty.
+     */
+    var mediaDecoderCommands:
+        ((List<MediaDecoderCommand>) -> Unit)? = null
+
+    /**
+     * The decoder manager's clock (injected
+     * for the harness, like the environment
+     * clocks): wall-clock millis for failure
+     * retry timing.
+     */
+    var mediaDecoderClockMs: () -> Long =
+        { System.currentTimeMillis() }
+
+    /** Decoder commands ordered but not yet handed to the hook. */
+    private val pendingMediaDecoderCommands =
+        ArrayList<MediaDecoderCommand>()
+
+    /** Decoders ordered live / pending over the cap / pending retry. */
+    val mediaDecodersLive: Int
+        get() = mediaDecoderManager.liveCount
+    var mediaDecodersPendingOverCap: Int = 0
+        private set
+    var mediaDecodersPendingRetry: Int = 0
+        private set
+
+    /** Decoder starts / stops ordered, failures reported, impls retired. */
+    var mediaDecoderStarts: Int = 0
+        private set
+    var mediaDecoderStops: Int = 0
+        private set
+    var mediaDecoderFailures: Int = 0
+        private set
+    var mediaDecoderExhausted: Int = 0
+        private set
+
+    /**
      * The wearer's group ids (M6 step 408 —
      * docs/M6-MEDIA-GROUP-PERMS.md), from
      * AgentGroupDataUpdate: media perms test
@@ -440,6 +500,103 @@ class ViewerSession(
     /** Media frames dropped because the queue was full (decoder outrunning the scene). */
     var mediaFramesDropped: Int = 0
         private set
+
+    /**
+     * Queue decoder commands for the hook and
+     * fold their bookkeeping into the impls:
+     * a Start marks the impl's source as
+     * standing (so the vendored pause/start
+     * memory semantics are real — never
+     * PLAYING, only a frame does that), a
+     * Stop clears it. Delivery drains on the
+     * next [snapshot], one delivery point on
+     * the snapshot thread; [disconnect]
+     * delivers directly, its last chance.
+     */
+    private fun queueMediaDecoderCommands(
+        commands: List<MediaDecoderCommand>,
+    ) {
+        if (commands.isEmpty()) return
+        for (command in commands) {
+            when (command) {
+                is MediaDecoderCommand.Start -> {
+                    mediaDecoderStarts++
+                    mediaImpls[command.key]?.let { impl ->
+                        if (!impl.hasSource) {
+                            mediaImpls = mediaImpls +
+                                (command.key to
+                                    impl.copy(hasSource = true))
+                        }
+                    }
+                }
+                is MediaDecoderCommand.Stop -> {
+                    mediaDecoderStops++
+                    mediaImpls[command.key]?.let { impl ->
+                        if (impl.hasSource) {
+                            mediaImpls = mediaImpls +
+                                (command.key to
+                                    impl.copy(hasSource = false))
+                        }
+                    }
+                }
+                else -> Unit
+            }
+        }
+        pendingMediaDecoderCommands += commands
+    }
+
+    /** Hand every queued decoder command to the hook, if wired. */
+    private fun deliverMediaDecoderCommands() {
+        if (pendingMediaDecoderCommands.isEmpty()) return
+        val commands = pendingMediaDecoderCommands.toList()
+        pendingMediaDecoderCommands.clear()
+        mediaDecoderCommands?.invoke(commands)
+    }
+
+    /**
+     * One decoder death reported by the
+     * platform frame source (M6 step 409):
+     * the decoder for the face on [url] died.
+     * [MediaDecoderManager.markFailed] bounds
+     * the retry; when the budget runs out the
+     * impl retires through the vendored
+     * `onPluginExited` + failed and nothing
+     * restarts it until the entry moves or
+     * the wearer presses PLAY. A stale report
+     * (no live decoder on that URL) or a
+     * disconnected session answers false and
+     * retires nothing. URLs are never logged.
+     */
+    fun reportMediaDecoderFailure(
+        objectId: UUID,
+        faceIndex: Int,
+        url: String,
+    ): Boolean {
+        if (state != ViewerSessionState.CONNECTED) return false
+        val key = MediaFaceKey(objectId, faceIndex)
+        val failure = mediaDecoderManager.markFailed(
+            key, url, mediaDecoderClockMs(),
+        ) ?: return false
+        mediaDecoderFailures++
+        if (failure.exhausted) {
+            mediaDecoderExhausted++
+            mediaImpls[key]?.let { impl ->
+                mediaImpls = mediaImpls + (key to
+                    ObjectMediaPlayback.onPluginExited(impl)
+                        .copy(failed = true))
+            }
+        } else {
+            // The source is gone until the retry
+            // starts a new one.
+            mediaImpls[key]?.let { impl ->
+                if (impl.hasSource) {
+                    mediaImpls = mediaImpls +
+                        (key to impl.copy(hasSource = false))
+                }
+            }
+        }
+        return true
+    }
 
     /**
      * Land one ObjectMedia capability answer
@@ -542,7 +699,17 @@ class ViewerSession(
         val decision = decideMediaNavigate(
             entry, impl, candidateUrl, isOwner, isGroupMember,
         )
-        mediaImpls = mediaImpls + (key to decision.impl)
+        // M6 step 409: a fresh navigation is a
+        // fresh attempt — a retired (failed)
+        // impl's decoder may start again.
+        mediaImpls = mediaImpls + (key to
+            if (decision.outcome ==
+                MediaNavigateOutcome.FAILED
+            ) {
+                decision.impl
+            } else {
+                decision.impl.copy(failed = false)
+            })
         val entryUrl = ObjectMediaPlayback.effectiveUrl(entry)
         when (decision.outcome) {
             MediaNavigateOutcome.ACCEPTED -> {
@@ -599,17 +766,31 @@ class ViewerSession(
         )
         when (decision.outcome) {
             MediaControlOutcome.APPLIED -> {
-                mediaImpls = mediaImpls + (key to decision.impl)
+                // M6 step 409: PLAY is a fresh
+                // attempt for a retired impl.
+                mediaImpls = mediaImpls + (key to
+                    if (action == MediaControlAction.PLAY) {
+                        decision.impl.copy(failed = false)
+                    } else {
+                        decision.impl
+                    })
                 mediaControlsApplied++
-                mediaControlCommand?.invoke(
-                    MediaControlCommand(
-                        key, action,
-                        if (action == MediaControlAction.SEEK) {
-                            seekSeconds
-                        } else {
-                            null
-                        },
-                    ),
+                val command = MediaControlCommand(
+                    key, action,
+                    if (action == MediaControlAction.SEEK) {
+                        seekSeconds
+                    } else {
+                        null
+                    },
+                )
+                mediaControlCommand?.invoke(command)
+                // M6 step 409: the live decoder
+                // takes the action too (pause /
+                // stop / seek now; play resumes or
+                // starts through the snapshot
+                // reconcile, one start path).
+                queueMediaDecoderCommands(
+                    mediaDecoderManager.applyControl(command),
                 )
             }
             MediaControlOutcome.REFUSED_PERMS ->
@@ -689,10 +870,15 @@ class ViewerSession(
         if (key !in mediaImpls) return null
         val clamped = clampMediaVolume(volume) ?: return null
         mediaVolumes[key] = clamped
-        mediaControlCommand?.invoke(
-            MediaControlCommand(
-                key, MediaControlAction.VOLUME, clamped,
-            ),
+        val command = MediaControlCommand(
+            key, MediaControlAction.VOLUME, clamped,
+        )
+        mediaControlCommand?.invoke(command)
+        // M6 step 409: a live decoder hears it
+        // now; a future Start carries the
+        // standing volume.
+        queueMediaDecoderCommands(
+            mediaDecoderManager.applyControl(command),
         )
         return clamped
     }
@@ -750,6 +936,11 @@ class ViewerSession(
         }
         mediaImpls = mediaImpls + (key to ObjectMediaPlayback
             .onTextureCreated(resumed))
+        // M6 step 409: a frame proves the
+        // decoder; its failure budget clears.
+        mediaDecoderManager.markFrame(
+            key, impl.currentUrl, mediaDecoderClockMs(),
+        )
         if (mediaFrameQueue.size >= MAX_QUEUED_MEDIA_FRAMES) {
             mediaFrameQueue.removeFirst()
             mediaFramesDropped++
@@ -862,6 +1053,36 @@ class ViewerSession(
         // every frame — the tracker folds
         // in-flight/retry/unplayable).
         mediaHeadProbe?.invoke(mediaImpls)
+        // M6 step 409: reconcile the decoder
+        // sessions against the registry that
+        // stands now (cheap every frame — a
+        // settled registry orders nothing) and
+        // deliver every queued command. An
+        // impl whose failure budget ran out
+        // retires here if the failure report
+        // did not already retire it.
+        val decoderReconcile = mediaDecoderManager.reconcile(
+            mediaImpls, mediaDecoderClockMs(),
+        ) { key ->
+            mediaVolumes[key] ?: MEDIA_VOLUME_DEFAULT
+        }
+        mediaDecodersPendingOverCap =
+            decoderReconcile.pendingOverCap
+        mediaDecodersPendingRetry =
+            decoderReconcile.pendingRetry
+        for (key in decoderReconcile.exhausted) {
+            mediaImpls[key]?.let { impl ->
+                if (!impl.failed) {
+                    mediaDecoderExhausted++
+                    mediaImpls = mediaImpls + (key to
+                        ObjectMediaPlayback
+                            .onPluginExited(impl)
+                            .copy(failed = true))
+                }
+            }
+        }
+        queueMediaDecoderCommands(decoderReconcile.commands)
+        deliverMediaDecoderCommands()
         val mediaFrames = mediaFrameQueue.toList()
         mediaFrameQueue.clear()
         return WorldSnapshot(
@@ -910,11 +1131,19 @@ class ViewerSession(
         // The media impls were the old region's
         // objects (M6 step 404): drop them and
         // any queued frames with the world.
+        // M6 step 409: the old region's
+        // decoders stop with its media; the
+        // stops deliver on the next snapshot.
+        queueMediaDecoderCommands(
+            mediaDecoderManager.stopAll(),
+        )
         mediaImpls = emptyMap()
         lastMediaPlan = null
         mediaFrameQueue.clear()
         mediaSelfNavigated.clear()
         mediaVolumes.clear()
+        mediaDecodersPendingOverCap = 0
+        mediaDecodersPendingRetry = 0
     }
 
     /**
@@ -937,6 +1166,15 @@ class ViewerSession(
         terrainInfo = null
         terrainGridX = 0
         terrainGridY = 0
+        // M6 step 409: stop every decoder and
+        // deliver directly — no snapshot
+        // follows a disconnect to drain the
+        // queue.
+        queueMediaDecoderCommands(
+            mediaDecoderManager.stopAll(),
+        )
+        deliverMediaDecoderCommands()
+        mediaDecoderCommands = null
         mediaImpls = emptyMap()
         lastMediaPlan = null
         mediaFrameQueue.clear()
@@ -944,6 +1182,7 @@ class ViewerSession(
         mediaNavigatePost = null
         mediaVolumes.clear()
         mediaControlCommand = null
+        mediaHeadProbe = null
         mediaGroupIdRequest = null
         agentGroupIds = emptySet()
     }

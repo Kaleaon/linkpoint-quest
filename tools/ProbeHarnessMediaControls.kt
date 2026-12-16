@@ -73,6 +73,10 @@ internal fun mediaControlsChecks(seed: File) {
         currentUrl = current, state = state,
         plugin = MediaPlugin.WEB, hasSource = hasSource,
         focused = focused,
+        // A standing PLAYING/PAUSED impl has
+        // had its first frame (step 409's
+        // resume guard reads this).
+        needsNewTexture = false,
     )
     fun sessionWith(entries: List<MediaEntry?>): ViewerSession {
         val session = ViewerSession("Test Resident", objectId.toString())

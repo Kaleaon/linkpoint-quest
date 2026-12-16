@@ -169,7 +169,20 @@ fun decideMediaControl(
             MediaPlaybackState.PLAYING, MediaPlaybackState.LOADING ->
                 MediaControlDecision(impl, MediaControlOutcome.NOOP)
             MediaPlaybackState.PAUSED -> MediaControlDecision(
-                ObjectMediaPlayback.start(impl),
+                // M6 step 409: a pause saved after
+                // the decoder was ordered but
+                // before its first frame
+                // (needsNewTexture still standing)
+                // resumes LOADING, never PLAYING —
+                // only a frame makes PLAYING.
+                if (impl.needsNewTexture) {
+                    impl.copy(
+                        state = MediaPlaybackState.LOADING,
+                        previousState = null,
+                    )
+                } else {
+                    ObjectMediaPlayback.start(impl)
+                },
                 MediaControlOutcome.APPLIED,
             )
             MediaPlaybackState.IDLE, MediaPlaybackState.STOPPED -> {

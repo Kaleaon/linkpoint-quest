@@ -83,6 +83,12 @@ wants it.
 
 ## Landing
 
-Step landed Dec 15, 2026: remote SHA recorded in
-the follow-up docs commit. Verify and tree
-details likewise. UNVERIFIED-ON-DEVICE.
+Step landed Dec 15, 2026: remote
+96119a4e8515bb4b647f8f4c84a3d555ff379c6a, tree
+8bcf744a1382036f050f95e813f4cc0ae8e162df verified
+local = remote, sync gate OK, 422 ref-create
+standing, patch_ref 200, head re-read separately.
+Verify: run 1 exit 0, "M2 verify OK", harness
+section 446 (18 checks), 5321 total.
+No vendored-trunk change, no SEAM entry owed.
+UNVERIFIED-ON-DEVICE.

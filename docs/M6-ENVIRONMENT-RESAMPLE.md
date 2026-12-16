@@ -77,7 +77,8 @@ invent:
 ## Landing
 
 Step landed Dec 16, 2026: remote
-PENDING, tree PENDING verified
+b8ef460e91f482d4bf72861b807d671990d3a08e, tree
+3a41871208608294a2515ef40ef4a6952665747d verified
 local = remote, sync gate OK, 422 ref-create
 standing, patch_ref 200, head re-read separately.
 Verify: exit 0, "M2 verify OK", harness

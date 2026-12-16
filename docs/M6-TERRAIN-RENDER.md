@@ -104,5 +104,12 @@ recorded gaps. Asset Blacklist only if Joe wants it.
 
 ## Landing
 
-(Pending — filled by the follow-up docs commit.)
+Step landed Dec 15, 2026: remote
+8533bc5841b1f6ff8c511d40522b46d0a77d24e5, tree
+64ba71186aab4e33b0e313552815a559a5783bed verified
+local = remote, sync gate OK, 422 ref-create
+standing, patch_ref 200, head re-read separately.
+Verify: run 1 exit 0, "M2 verify OK", harness
+section 449 (12 checks), 5359 total.
+Vendored-trunk change: SEAM entry added.
 UNVERIFIED-ON-DEVICE.

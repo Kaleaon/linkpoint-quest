@@ -123,3 +123,21 @@ type/ENTER + controls panel + link
 click + seek on a real media prim) or
 the next M6 parity piece; HOME/reload
 and Asset Blacklist only if Joe wants.
+
+## Landing
+
+Step landed Dec 16, 2026: remote
+1ec25b7a3d361ead219223d5cad595d85deac9e5,
+tree 8ce01724c8561553a919e1dbd8f0617970532143
+verified local = remote, sync gate OK,
+patch_ref 200, head re-read separately.
+The push helper's buffered blob upload
+of QuestVrActivity.kt was repeatedly
+dropped by the egress proxy
+(RemoteDisconnected); the same blob
+went up chunked (sha verified), then
+tree/commit via the Git Database API
+with the gate re-checked. Verify: one
+run, exit 0, "M2 verify OK", section
+473 all PASS, 5627 total.
+UNVERIFIED-ON-DEVICE.

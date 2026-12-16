@@ -102,4 +102,14 @@ section 445 (`tools/ProbeHarnessTextureAlphaBlend.kt`),
 
 ## Landing
 
-Pending.
+Step landed Dec 15, 2026: remote
+14473a35eb4b1bef7a9b9a2a68e315024286d18d, tree
+3499fb222798e3fd3840d55a589a0cab751fda1e verified
+local = remote, sync gate OK, 422 ref-create
+standing, patch_ref 200, head re-read separately.
+Verify run 1 exit 0, "M2 verify OK", harness
+section 445 (12 checks, all PASS), 5303 total;
+Android compile and native host suites green in
+the same run.
+No vendored-trunk change, no SEAM entry owed.
+UNVERIFIED-ON-DEVICE.

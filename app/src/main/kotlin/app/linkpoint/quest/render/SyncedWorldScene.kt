@@ -411,6 +411,15 @@ class SyncedWorldScene(
     var pbrLitFaces: Int = 0
         private set
 
+    /**
+     * Lit slot samplers (normal / metallic-
+     * roughness / emissive) sampling a real texture
+     * right now (step 401; refreshed by the rebind
+     * pass).
+     */
+    var pbrSlotTexturesBound: Int = 0
+        private set
+
     /** True while the sky dome draws. */
     val skyDomeDrawn: Boolean get() = skyDraw.drawn
 
@@ -487,6 +496,14 @@ class SyncedWorldScene(
          * in place.
          */
         val lit: PbrLitPlan? = null,
+        /**
+         * The lit face's feedable slots (M6 step
+         * 401) and the texture bound on each now
+         * (absent/null = white fallback). Empty on
+         * the unlit path.
+         */
+        val slots: List<PbrSlotBinding> = emptyList(),
+        val slotBound: MutableMap<PbrSlot, Texture?> = HashMap(),
     )
 
     private class FilamentDrawn(
@@ -825,8 +842,22 @@ class SyncedWorldScene(
                         feed, resident?.hasAlpha,
                     )
                 }
+                // Step 401: a lit face's slot textures
+                // feed like its base — resident binds
+                // at build (peekResident, never get,
+                // for the same reason as the base),
+                // the rest land on the rebind pass.
+                val slots = lit?.let { pbrSlotBindings(it) }
+                    ?: emptyList()
+                val slotBound = HashMap<PbrSlot, Texture?>()
+                for (slot in slots) {
+                    slotBound[slot.slot] =
+                        gpuTextures?.peekResident(slot.textureId)?.texture
+                }
                 val material = if (lit != null) {
-                    materials.unsharedLitFace(lit, app, texture, lighting)
+                    materials.unsharedLitFace(
+                        lit, app, texture, lighting, slotBound,
+                    )
                 } else {
                     materials.unsharedFace(app, texture, blend, lighting)
                 }
@@ -835,7 +866,7 @@ class SyncedWorldScene(
                     entity, i, app,
                     resolved.blend, resolved.textureAlphaBlends,
                     blend, resident?.hasAlpha,
-                    lit,
+                    lit, slots, slotBound,
                 )
                 b.material(i, material)
             }
@@ -966,6 +997,22 @@ class SyncedWorldScene(
                                 if (replacement != null) binding.boundHasAlpha else null,
                             )
                         }
+                        // Step 401: a slot sampler bound
+                        // to the dying texture rebinds
+                        // ahead of the destroy too —
+                        // promotion hands the
+                        // replacement, eviction falls
+                        // back to white + factor.
+                        for (slot in binding.slots) {
+                            if (binding.slotBound[slot.slot] === old) {
+                                materials.bindLitSlot(
+                                    binding.material, slot.slot,
+                                    replacement,
+                                )
+                                binding.slotBound[slot.slot] =
+                                    replacement
+                            }
+                        }
                     }
                 }
             }
@@ -1050,8 +1097,35 @@ class SyncedWorldScene(
         gpu.beginFrame()
         var bound = 0
         var alphaBlend = 0
+        var slotBoundCount = 0
         for (d in drawn.values) {
             for (binding in d.primFaces) {
+                // Step 401: the lit slots feed on the
+                // same pass and the same identity
+                // rule as the base texture — asking
+                // every frame marks each slot texture
+                // used, so the LRU never evicts what
+                // is drawn; a vanished one unbinds to
+                // white and re-fetches next frame.
+                for (slot in binding.slots) {
+                    val available = gpu.get(slot.textureId)?.texture
+                    when (primTextureAction(
+                        binding.slotBound[slot.slot], available,
+                    )) {
+                        PrimTextureAction.BIND,
+                        PrimTextureAction.UNBIND -> {
+                            materials.bindLitSlot(
+                                binding.material, slot.slot,
+                                available,
+                            )
+                            binding.slotBound[slot.slot] = available
+                        }
+                        PrimTextureAction.KEEP -> Unit
+                    }
+                    if (binding.slotBound[slot.slot] != null) {
+                        slotBoundCount++
+                    }
+                }
                 val available = when (val feed = binding.feed) {
                     is PrimTextureFeed.Asset -> gpu.get(feed.textureId)
                     is PrimTextureFeed.Media -> gpu.peekResident(feed.textureId)
@@ -1092,6 +1166,7 @@ class SyncedWorldScene(
         }
         primTexturesBound = bound
         primTextureAlphaBlendFaces = alphaBlend
+        pbrSlotTexturesBound = slotBoundCount
     }
 
     /**

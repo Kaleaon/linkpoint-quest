@@ -1329,10 +1329,12 @@ vendored — the shell's `PbrLitPlan` +
 their variant rule, parameter contract and
 fingerprint discipline, with recorded
 differences: legacy faces stay unlit (the trunk
-lights them through `LEGACY_PRIM_PBR`), the slot
-textures bind white until the feed chunk, and
+lights them through `LEGACY_PRIM_PBR`), and
 there is no projector, amblit additive or
-reflections cubemap yet.
+reflections cubemap yet. The normal /
+metallic-roughness / emissive slot textures
+feed since M6 step 401 (docs/M6-PBR-SLOT-FEED.md)
+through the shell's own `GpuTextures` shape.
 See docs/M6-PBR-LIT.md.
 
 ## Re-sync

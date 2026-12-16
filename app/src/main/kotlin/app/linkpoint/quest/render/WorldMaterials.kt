@@ -177,21 +177,25 @@ class WorldMaterials(private val engine: Engine, private val context: Context) {
      * colour, roughness, metallic, emissive, glow,
      * TE transform, base-colour KHR transform,
      * double-sided, MASK threshold), the slot
-     * samplers white with their use-flags at 0
-     * until the slot feed chunk (normal scale and
-     * occlusion strength at their glTF defaults,
-     * 1), no projector, no amblit additive, and
-     * the underwater-fog block from [light]. Lit
-     * instances take no `uLightDir` trio — the
-     * scene sun + indirect light light them, so
-     * [applyLight] must never be called on one
-     * (the parameters do not exist there).
+     * samplers fed from [slotTextures] (M6 step
+     * 401 — a slot with no resident texture yet
+     * binds white with its use-flag at 0, and the
+     * scene rebinds it in place through
+     * [bindLitSlot] when the texture lands; normal
+     * scale and occlusion strength at their glTF
+     * defaults, 1), no projector, no amblit
+     * additive, and the underwater-fog block from
+     * [light]. Lit instances take no `uLightDir`
+     * trio — the scene sun + indirect light light
+     * them, so [applyLight] must never be called on
+     * one (the parameters do not exist there).
      */
     fun unsharedLitFace(
         plan: PbrLitPlan,
         app: FaceAppearance,
         texture: Texture?,
         light: Lighting,
+        slotTextures: Map<PbrSlot, Texture?> = emptyMap(),
     ): MaterialInstance {
         val material = when (plan.variant) {
             PbrLitVariant.OPAQUE -> primLit
@@ -223,25 +227,40 @@ class WorldMaterials(private val engine: Engine, private val context: Context) {
             )
             mi.setParameter("uKhrRotation", plan.khr.rotation)
             mi.setParameter("uTexture", texture ?: white, sampler)
-            mi.setParameter("uUseNormalMap", 0f)
             mi.setParameter("uNormalScale", 1f)
             mi.setParameter("uLegacyNormalUv", 0f)
-            mi.setParameter("uKhrNormalXform", 0f, 0f, 1f, 1f)
-            mi.setParameter("uKhrNormalRotation", 0f)
-            mi.setParameter("uNormalMap", white, sampler)
-            mi.setParameter("uUseMetallicRoughnessMap", 0f)
+            mi.setParameter(
+                "uKhrNormalXform",
+                plan.normalKhr.offsetU, plan.normalKhr.offsetV,
+                plan.normalKhr.scaleU, plan.normalKhr.scaleV,
+            )
+            mi.setParameter("uKhrNormalRotation", plan.normalKhr.rotation)
             mi.setParameter("uOcclusionStrength", 1f)
             mi.setParameter("uLegacySpecularMode", 0f)
             mi.setParameter("uSpecColor", 1f, 1f, 1f)
             mi.setParameter("uSpecExp", 0f)
             mi.setParameter("uEnvIntensity", 0f)
-            mi.setParameter("uKhrMrXform", 0f, 0f, 1f, 1f)
-            mi.setParameter("uKhrMrRotation", 0f)
-            mi.setParameter("uMetallicRoughnessMap", white, sampler)
-            mi.setParameter("uUseEmissiveMap", 0f)
-            mi.setParameter("uKhrEmissiveXform", 0f, 0f, 1f, 1f)
-            mi.setParameter("uKhrEmissiveRotation", 0f)
-            mi.setParameter("uEmissiveMap", white, sampler)
+            mi.setParameter(
+                "uKhrMrXform",
+                plan.metallicRoughnessKhr.offsetU,
+                plan.metallicRoughnessKhr.offsetV,
+                plan.metallicRoughnessKhr.scaleU,
+                plan.metallicRoughnessKhr.scaleV,
+            )
+            mi.setParameter(
+                "uKhrMrRotation", plan.metallicRoughnessKhr.rotation,
+            )
+            mi.setParameter(
+                "uKhrEmissiveXform",
+                plan.emissiveKhr.offsetU, plan.emissiveKhr.offsetV,
+                plan.emissiveKhr.scaleU, plan.emissiveKhr.scaleV,
+            )
+            mi.setParameter(
+                "uKhrEmissiveRotation", plan.emissiveKhr.rotation,
+            )
+            for (slot in PbrSlot.entries) {
+                bindLitSlot(mi, slot, slotTextures[slot])
+            }
             mi.setParameter("uUseProjector", 0f)
             mi.setParameter("uProjShadow", 1f)
             mi.setParameter("uUseProjShadowMap", 0f)
@@ -265,6 +284,26 @@ class WorldMaterials(private val engine: Engine, private val context: Context) {
                 mi.setMaskThreshold(plan.alphaCutoff)
             }
         }
+    }
+
+    /**
+     * Bind one lit slot sampler (M6 step 401): the
+     * resident [texture], or white with the
+     * use-flag at 0 while it downloads / after it
+     * evicts — the factor alone stands until the
+     * real map lands. The slot's KHR transform is
+     * set whole at instance creation from the
+     * plan; only the sampler + use-flag move here.
+     */
+    fun bindLitSlot(mi: MaterialInstance, slot: PbrSlot, texture: Texture?) {
+        val (use, map) = when (slot) {
+            PbrSlot.NORMAL -> "uUseNormalMap" to "uNormalMap"
+            PbrSlot.METALLIC_ROUGHNESS ->
+                "uUseMetallicRoughnessMap" to "uMetallicRoughnessMap"
+            PbrSlot.EMISSIVE -> "uUseEmissiveMap" to "uEmissiveMap"
+        }
+        mi.setParameter(use, if (texture != null) 1f else 0f)
+        mi.setParameter(map, texture ?: white, sampler)
     }
 
     /** The lit materials' underwater-fog block, from the standing [Lighting]. */

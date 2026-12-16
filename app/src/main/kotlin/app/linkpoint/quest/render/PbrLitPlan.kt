@@ -56,13 +56,14 @@ import kotlin.math.sqrt
  * with its own on-device calibration.
  *
  * The normal / metallic-roughness / emissive slot
- * textures are not fed yet (the plan carries
- * their resolved ids so the feed chunk has them;
- * the instance binds white with the use-flags at
- * 0, the viewer's always-bound fallback reduced
- * to the factors alone). The factors, emissive,
- * cutoff, double-sided and the base-colour KHR
- * transform all land now.
+ * textures feed since M6 step 401
+ * (docs/M6-PBR-SLOT-FEED.md): the plan carries
+ * their resolved ids and per-slot KHR transforms,
+ * [pbrSlotBindings] decides which are feedable
+ * assets, and the scene binds them through the
+ * same `GpuTextures` shape as the base texture —
+ * white with the use-flag at 0 until one lands,
+ * the viewer's always-bound fallback.
  *
  * UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
@@ -93,10 +94,14 @@ data class PbrLitPlan(
     val alphaCutoff: Float,
     val doubleSided: Boolean,
     val khr: TextureTransform,
-    /** Resolved slot texture ids for the feed chunk; null where the material supplies none. */
+    /** Resolved slot texture ids for the feed (step 401); null where the material supplies none. */
     val normalTextureId: java.util.UUID?,
     val metallicRoughnessTextureId: java.util.UUID?,
     val emissiveTextureId: java.util.UUID?,
+    /** Per-slot KHR transforms (step 401); identity where the material supplies none. */
+    val normalKhr: TextureTransform = TextureTransform(),
+    val metallicRoughnessKhr: TextureTransform = TextureTransform(),
+    val emissiveKhr: TextureTransform = TextureTransform(),
 ) {
     /**
      * The viewer's `minimum_alpha` mapping (trunk
@@ -118,7 +123,10 @@ data class PbrLitPlan(
             doubleSided == other.doubleSided && khr == other.khr &&
             normalTextureId == other.normalTextureId &&
             metallicRoughnessTextureId == other.metallicRoughnessTextureId &&
-            emissiveTextureId == other.emissiveTextureId
+            emissiveTextureId == other.emissiveTextureId &&
+            normalKhr == other.normalKhr &&
+            metallicRoughnessKhr == other.metallicRoughnessKhr &&
+            emissiveKhr == other.emissiveKhr
 
     override fun hashCode(): Int {
         var h = variant.hashCode()
@@ -194,6 +202,13 @@ fun planPbrLit(
         normalTextureId = pbr.textures[TextureSlot.NORMAL],
         metallicRoughnessTextureId = pbr.textures[TextureSlot.METALLIC_ROUGHNESS],
         emissiveTextureId = pbr.textures[TextureSlot.EMISSIVE],
+        normalKhr = pbr.transforms[TextureSlot.NORMAL]
+            ?: TextureTransform(),
+        metallicRoughnessKhr =
+            pbr.transforms[TextureSlot.METALLIC_ROUGHNESS]
+                ?: TextureTransform(),
+        emissiveKhr = pbr.transforms[TextureSlot.EMISSIVE]
+            ?: TextureTransform(),
     )
 }
 

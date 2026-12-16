@@ -279,4 +279,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     skyDomeChecks(seed)
     environmentResampleChecks()
     pbrLitChecks(seed)
+    pbrSlotFeedChecks(seed)
 }

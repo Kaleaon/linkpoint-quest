@@ -110,8 +110,13 @@ prober seam; no check claims a real HEAD ran.
 
 ## Landing
 
-Step landed Dec 16, 2026: remote (pending),
-tree (pending) verified local = remote, sync
-gate OK, 422 ref-create standing, patch_ref
-200, head re-read separately. Verify: (pending)
+Step landed Dec 16, 2026: remote
+ef6217ea00994bdeea36229402b39645cb442e6f, tree
+ce54ecd5f01afbe02f0bfdf15ebf5edc2747a9a5 verified
+local = remote, sync gate OK, 422 ref-create
+standing, patch_ref 200, head re-read separately.
+Verify: run 1 section 459 all PASS with one
+unrelated texture-fetcher connect flake, run 2
+the same flake plus a kick-timing flake, run 3
+exit 0, "M2 verify OK", 5462 total.
 UNVERIFIED-ON-DEVICE.

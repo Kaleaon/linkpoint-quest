@@ -122,6 +122,32 @@ class ViewerSession(
         viewerTime?.spaceTimeUsecAt(nowMs)
 
     /**
+     * The region's retained LayerData stream (M6
+     * step 392 — docs/M6-TERRAIN-LAYER.md): decoded
+     * terrain chunks in arrival order, bounded, not
+     * yet decoded into a heightfield (no trunk
+     * decoder exists). Per-region, so [clearWorld]
+     * and [disconnect] drop it — a stale region's
+     * patches must never replay as the new one's.
+     */
+    val terrainLayers = TerrainLayerStore()
+
+    /**
+     * Land one TerrainLayer anchored at
+     * [receivedAtMs] wall-clock ms. Returns the
+     * store's answer (false: empty payload or a
+     * type the wire cannot carry). Ignored after
+     * [disconnect].
+     */
+    fun applyTerrainLayer(
+        message: Incoming.TerrainLayer,
+        receivedAtMs: Long,
+    ): Boolean {
+        if (state != ViewerSessionState.CONNECTED) return false
+        return terrainLayers.apply(message, receivedAtMs)
+    }
+
+    /**
      * Feed one raw simulator message into the store. Returns the
      * local ids the viewer should request in full (the store's
      * answer — motion for an unknown object, cached ids never
@@ -200,17 +226,20 @@ class ViewerSession(
      * after the handshake. Called by [RegionConnect] at the
      * start of a CrossedRegion re-enter, never by the renderer.
      * The viewer time drops too: it is the old sim's clock.
+     * The retained LayerData stream drops with it: it is the
+     * old region's terrain patches.
      */
     fun clearWorld() {
         store.clear()
         viewerTime = null
+        terrainLayers.clear()
     }
 
     /**
-     * Disconnect: the store is cleared, the environment and
-     * viewer time dropped, and the provider goes null. The
-     * session cannot be re-connected — log in again for a
-     * new one.
+     * Disconnect: the store is cleared, the environment,
+     * viewer time and retained LayerData dropped, and the
+     * provider goes null. The session cannot be
+     * re-connected — log in again for a new one.
      */
     fun disconnect() {
         if (state == ViewerSessionState.DISCONNECTED) return
@@ -219,5 +248,6 @@ class ViewerSession(
         store.clear()
         environment = null
         viewerTime = null
+        terrainLayers.clear()
     }
 }

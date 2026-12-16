@@ -422,8 +422,11 @@ class CircuitRegionAdapter(private val circuit: Circuit) : RegionCircuit {
  * so the wearer's calibrated facing reads zero on the grid, and
  * the head-relative rotation is unchanged by it.
  *
- * What is NOT here yet: terrain. Until a real Quest runs it, everything is
- * UNVERIFIED-ON-DEVICE.
+ * What is NOT here yet: terrain heightfield decoding /
+ * rendering (LayerData chunks are retained by the session
+ * since M6 step 392 — docs/M6-TERRAIN-LAYER.md — but no
+ * trunk decoder turns them into ground). Until a real
+ * Quest runs it, everything is UNVERIFIED-ON-DEVICE.
  */
 class RegionConnect(
     private val session: ViewerSession,
@@ -3041,6 +3044,21 @@ class RegionConnect(
                 // EEP day cycle is wall-clock + day
                 // offset), and nothing is sent back.
                 session.applyViewerTime(m, retryClock())
+            }
+            is Incoming.TerrainLayer -> {
+                // A LayerData terrain chunk (M6 step
+                // 392 — docs/M6-TERRAIN-LAYER.md):
+                // TerrainLayer (High 11) sat decoded
+                // in the trunk but undispatched until
+                // now, the last decoded type in the
+                // else-drop. It lands in the session's
+                // bounded retained-chunk store in
+                // arrival order, anchored at arrival
+                // wall-clock ms; there is no trunk
+                // heightfield decoder, so nothing is
+                // decoded or rendered from it yet, and
+                // nothing is sent back.
+                session.applyTerrainLayer(m, retryClock())
             }
             is Incoming.AvatarSitResponse -> {
                 // The object-sit handshake (M6 step 351 —

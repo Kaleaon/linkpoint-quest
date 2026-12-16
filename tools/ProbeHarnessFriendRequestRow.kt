@@ -270,4 +270,5 @@ internal fun rowFitSectionChecks() {
     materialFetchChecks()
     primTextureFeedChecks()
     textureAlphaBlendChecks()
+    terrainLayerChecks()
 }

@@ -34,6 +34,9 @@ import app.linkpoint.core.model.TaskInventoryItem
 import app.linkpoint.core.scene.MaterialFetcher
 import app.linkpoint.core.scene.MeshFetcher
 import app.linkpoint.core.scene.ObjectDecoder
+import app.linkpoint.core.scene.ObjectMediaPlayback
+import app.linkpoint.core.scene.ObjectMediaPlayback.MediaImplState
+import app.linkpoint.quest.render.MediaFaceKey
 import app.linkpoint.core.scene.SimObject
 import app.linkpoint.core.tracking.PoseCalibration
 import app.linkpoint.quest.login.LoginRegionFacts
@@ -1784,6 +1787,79 @@ class RegionConnect(
     }
 
     /**
+     * The media HEAD-probe bookkeeping (M6 step
+     * 405 — docs/M6-MEDIA-HEAD-PROBE.md):
+     * in-flight / retry / probed-unplayable per
+     * face, so the session's every-snapshot ask
+     * only HEADs genuinely due impls. Cleared
+     * with the circuit — the media was the old
+     * region's.
+     */
+    val mediaHeadProbeTracker = MediaHeadProbeTracker()
+
+    /** The HEAD prober; the platform one unless a test stands in. */
+    var mediaHeadProber: MediaHeadProber = UrlConnectionMediaHeadProber()
+
+    /** Media HEAD probes started this circuit. */
+    var mediaHeadProbesStarted: Int = 0
+        private set
+
+    /** Media HEAD probes that landed a Content-Type this circuit. */
+    var mediaHeadProbesLanded: Int = 0
+        private set
+
+    /** Media HEAD probes that failed (retry stands) this circuit. */
+    var mediaHeadProbesFailed: Int = 0
+        private set
+
+    /**
+     * Start the due media HEAD probes among
+     * [impls] (M6 step 405): the session
+     * snapshot hook's target, wired when the
+     * caps land. Each due probe HEADs on the
+     * connect scope and lands through
+     * [ViewerSession.applyMediaPlugin] with the
+     * vendored Content-Type mapping; a type
+     * with no plugin is remembered by the
+     * tracker, a failure marks the retry. No
+     * HTTP client (the harness default — no
+     * network intended) or not CONNECTED starts
+     * nothing and marks nothing. Media URLs
+     * are never logged here.
+     */
+    fun requestMediaHeadProbes(
+        impls: Map<MediaFaceKey, MediaImplState>,
+    ) {
+        if (state != RegionConnectState.CONNECTED) return
+        http ?: return
+        val nowMs = System.currentTimeMillis()
+        for (request in mediaHeadProbeTracker.due(impls, nowMs)) {
+            mediaHeadProbeTracker.markStarted(request)
+            mediaHeadProbesStarted++
+            scope.launch {
+                val contentType =
+                    mediaHeadProber.headContentType(request.url)
+                if (contentType != null &&
+                    state == RegionConnectState.CONNECTED
+                ) {
+                    val plugin = ObjectMediaPlayback
+                        .resolvePlugin(request.url, contentType)
+                    mediaHeadProbeTracker.markLanded(request, plugin)
+                    mediaHeadProbesLanded++
+                    session.applyMediaPlugin(
+                        request.key, request.url, plugin,
+                    )
+                } else {
+                    mediaHeadProbeTracker.markFailed(
+                        request, System.currentTimeMillis(),
+                    )
+                    mediaHeadProbesFailed++
+                }
+            }
+        }
+    }
+
+    /**
      * The display-names capability URL: `GetDisplayNames`
      * when the region offers it, else null (the lookup then
      * never POSTs and every plate keeps reading "Resident").
@@ -2303,6 +2379,10 @@ class RegionConnect(
         // the tracker go with the circuit.
         session.objectMediaFetch = null
         objectMediaTracker.clear()
+        // The media HEAD probes were this
+        // region's too (M6 step 405).
+        session.mediaHeadProbe = null
+        mediaHeadProbeTracker.clear()
         displayNames.clear()
         capabilities = emptyMap()
         // The parcel belongs to this region's circuit too
@@ -2545,6 +2625,13 @@ class RegionConnect(
         // media versions only.
         session.objectMediaFetch = { objects ->
             requestObjectMedia(objects)
+        }
+        // The media HEAD probe (M6 step 405):
+        // the snapshot hook asks every frame and
+        // the tracker folds it to due LOADING
+        // impls still UNKNOWN only.
+        session.mediaHeadProbe = { impls ->
+            requestMediaHeadProbes(impls)
         }
         // The event queue (M6 step 20 — docs/M6-EVENT-QUEUE.md):
         // the long-poll starts as soon as the caps land, BEFORE

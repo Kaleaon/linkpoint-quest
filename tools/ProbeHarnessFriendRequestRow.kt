@@ -283,4 +283,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     legacyLitChecks(seed)
     reflectionsCubemapChecks(seed)
     mediaPlaybackChecks(seed)
+    mediaHeadProbeChecks(seed)
 }

@@ -297,6 +297,23 @@ class ViewerSession(
      */
     var objectMediaFetch: ((List<SimObject>) -> Unit)? = null
 
+    /**
+     * The media HEAD-probe hook (M6 step 405 —
+     * docs/M6-MEDIA-HEAD-PROBE.md): asked with
+     * the impl registry on every [snapshot]
+     * after the plan steps, it starts HEAD
+     * probes for LOADING impls whose plugin is
+     * still UNKNOWN on an http/https URL (the
+     * tracker's discipline makes the
+     * every-frame ask cheap). RegionConnect
+     * wires it when the caps land and clears it
+     * with the circuit; null (no caps yet, or
+     * the harness) means plugins stay UNKNOWN
+     * and the decoder chunk would have nothing
+     * to start — never a guessed plugin.
+     */
+    var mediaHeadProbe: ((Map<MediaFaceKey, MediaImplState>) -> Unit)? = null
+
     /** Decoded media frames waiting for the scene's GPU upload. */
     private val mediaFrameQueue = ArrayDeque<MediaFrameUpload>()
 
@@ -320,6 +337,43 @@ class ViewerSession(
     ) {
         if (state != ViewerSessionState.CONNECTED) return
         store.applyObjectMedia(objectId, entries, versionString)
+    }
+
+    /**
+     * Land one HEAD-probe answer (M6 step 405):
+     * the impl standing for [key] takes
+     * [plugin] — which decoder the frame source
+     * must start for it — when it is still on
+     * the probed [url]. A stale answer (the
+     * impl navigated, unloaded, or left with
+     * the region meanwhile), an UNKNOWN plugin
+     * (a type with no decoder — the tracker
+     * remembers it, the impl is untouched), or
+     * a disconnected session applies nothing
+     * and answers false. A plugin change needs
+     * a new texture, the trunk's navigateTo
+     * rule: the old frame (none yet, by
+     * construction — only LOADING impls probe)
+     * never shows through the new decoder.
+     * The plan step preserves a standing
+     * plugin the scheme alone cannot resolve,
+     * so the answer survives later snapshots.
+     */
+    fun applyMediaPlugin(
+        key: MediaFaceKey,
+        url: String,
+        plugin: ObjectMediaPlayback.MediaPlugin,
+    ): Boolean {
+        if (state != ViewerSessionState.CONNECTED) return false
+        if (plugin == ObjectMediaPlayback.MediaPlugin.UNKNOWN) return false
+        val impl = mediaImpls[key] ?: return false
+        if (impl.currentUrl != url) return false
+        if (impl.plugin == plugin) return true
+        mediaImpls = mediaImpls + (key to impl.copy(
+            plugin = plugin,
+            needsNewTexture = true,
+        ))
+        return true
     }
 
     /**
@@ -439,6 +493,11 @@ class ViewerSession(
         )
         mediaImpls = mediaPlan.impls
         lastMediaPlan = mediaPlan
+        // M6 step 405: ask the HEAD-probe hook
+        // for LOADING impls still UNKNOWN (cheap
+        // every frame — the tracker folds
+        // in-flight/retry/unplayable).
+        mediaHeadProbe?.invoke(mediaImpls)
         val mediaFrames = mediaFrameQueue.toList()
         mediaFrameQueue.clear()
         return WorldSnapshot(

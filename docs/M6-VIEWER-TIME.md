@@ -79,8 +79,15 @@ owed. Asset Blacklist only if Joe wants it.
 
 ## Landing
 
-Step landed Dec 15, 2026: remote SHA and tree
-recorded in the follow-up docs commit, sync gate
-OK, 422 ref-create standing, patch_ref 200, head
-re-read separately. No vendored-trunk change, no
-SEAM entry owed. UNVERIFIED-ON-DEVICE.
+Step landed Dec 15, 2026: remote
+e98e60483c0d59c7b4d3ca5f5448b049c45b5e2d, tree
+9bb554f90f14ae3e2bad9e75f90044df85da1645 verified
+local = remote, sync gate OK, 422 ref-create
+standing, patch_ref 200, head re-read separately.
+Verify: run 1 exit 1 on one new check (the negative
+sun-phase wrap landed a float hair under midnight,
+23.9999996 vs 0 — the harness comparison is now
+circular), run 2 exit 0, "M2 verify OK", harness
+section 441 (16 checks), 5252 total.
+No vendored-trunk change, no SEAM entry owed.
+UNVERIFIED-ON-DEVICE.

@@ -126,8 +126,13 @@ Asset Blacklist only if Joe wants.
 ## Landing
 
 Step landed Dec 16, 2026: remote
-PENDING, tree PENDING verified local =
-remote, sync gate OK, 422 ref-create
-standing, patch_ref 200, head re-read
-separately. Verify: PENDING.
+98bd6a006cc70affccb5dfa0ca473691f5592fd1,
+tree 71aa745580fe861da0288ff1ece7fb874783b147
+verified local = remote, sync gate OK,
+422 ref-create standing, patch_ref 200,
+head re-read separately. Verify: run 1
+failed harness compile (new section file
+missing from verify.sh's explicit list,
+fixed); run 2 exit 0, "M2 verify OK",
+section 470 all PASS, 5597 total.
 UNVERIFIED-ON-DEVICE.

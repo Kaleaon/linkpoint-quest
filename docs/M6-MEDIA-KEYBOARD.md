@@ -155,3 +155,17 @@ parcel video + page click/drag/type on
 a screen prim) or the next M6 parity
 piece. Asset Blacklist only if Joe
 wants.
+
+## Landing
+
+Step landed Dec 16, 2026: remote
+f9caedb090db681162a3d8f940054c3d8196d7fd,
+tree e1c162e15a4d258aa29b20299afe2c5c919d623d
+verified local = remote, sync gate OK, 422
+ref-create standing, patch_ref 200, head
+re-read separately. Verify: run 1 section
+469 all PASS, Android compile failed on
+one exhaustive when missing the MEDIA_PAGE
+branch (fixed); run 2 exit 0, "M2 verify
+OK", section 469 all PASS, 5586 total.
+UNVERIFIED-ON-DEVICE.

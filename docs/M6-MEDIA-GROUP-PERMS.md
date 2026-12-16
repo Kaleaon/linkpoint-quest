@@ -108,3 +108,15 @@ volume and real group perms waiting for it —
 or the next M6 parity piece. First Quest
 run still owed. Asset Blacklist only if
 Joe wants.
+
+## Landing
+
+Step landed Dec 16, 2026: remote
+ebe34a30985347cd4d664924cc5872bdbbbd9d85, tree
+a7a35f6fda897972739539eeadc3176253c20a74 verified
+local = remote, sync gate OK, 422 ref-create
+standing, patch_ref 200, head re-read separately.
+Verify: run 1 section 462 all PASS + one
+unrelated kick-timing flake, run 2 exit 0,
+"M2 verify OK", 5499 total.
+UNVERIFIED-ON-DEVICE.

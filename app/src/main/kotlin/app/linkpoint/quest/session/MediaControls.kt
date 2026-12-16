@@ -1,0 +1,305 @@
+package app.linkpoint.quest.session
+
+import app.linkpoint.core.scene.MediaEntry
+import app.linkpoint.core.scene.ObjectMediaPlayback
+import app.linkpoint.core.scene.ObjectMediaPlayback.MediaImplState
+import app.linkpoint.core.scene.ObjectMediaPlayback.MediaPlaybackState
+import app.linkpoint.quest.render.MediaFaceKey
+
+/**
+ * M6 step 407 — media controls + first-click
+ * (docs/M6-MEDIA-CONTROLS.md).
+ *
+ * Survey: the vendored trunk model already
+ * pins the control contract
+ * ([ObjectMediaPlayback] play/pause/start/
+ * stop/seek + `firstClickShouldInteract`,
+ * viewer cf58687) and the entry carries
+ * `controls` (0 STANDARD, 1 MINI),
+ * `first_click_interact`, `perms_interact`
+ * and `perms_control` — but nothing in this
+ * shell could pause, stop, seek, set volume
+ * or deliver a first click: `focused` was
+ * never set, `perms_control` never read,
+ * and the decoder chunk would have had no
+ * session entry point to report a wearer's
+ * control tap or face click into. This file
+ * is that entry point's pure half: the
+ * decisions, with the session applying them
+ * to the impl registry.
+ *
+ * Honesty rules, recorded not faked:
+ * - PLAY never makes an impl PLAYING and
+ *   never sets `hasSource` — only a decoded
+ *   frame does that (step 404). PLAY on an
+ *   idle/stopped impl loads its current (else
+ *   effective entry) URL through the
+ *   vendored `navigateTo`, exactly as an
+ *   auto-play navigate does; PLAY on a paused
+ *   impl resumes through the vendored
+ *   `start`. The vendored `play` (init source
+ *   + load + PLAYING in one) is the decoder
+ *   chunk's to call when a source exists.
+ * - PAUSE/STOP/SEEK go through the vendored
+ *   helpers whole, including their
+ *   no-source-yet memory: pause/start/seek
+ *   with no source save `previousState`/
+ *   `previousTime` for the decoder to resume
+ *   on load. A pause saved before the first
+ *   frame lands PAUSED, not PLAYING
+ *   (`ViewerSession.submitMediaFrame`).
+ * - Control actions gate on `perms_control`,
+ *   clicks on `perms_interact`, both through
+ *   the vendored PERM_* bit check (the bits
+ *   are one layout, `llmediaentry.h:326-336`;
+ *   the vendored helper is named for
+ *   interact, the check is the same).
+ *   Group membership still has no object
+ *   group id to test (step 406), so callers
+ *   pass false unless they know better —
+ *   that can only refuse, never allow.
+ * - Volume is viewer-local (no entry field
+ *   carries it): clamped 0..1, NaN refused,
+ *   default full. The default is this
+ *   shell's choice, not a pinned viewer
+ *   value, and no perms gate applies — it
+ *   changes only what this wearer hears.
+ * - A click the perms refuse takes no focus
+ *   either; a permitted click always focuses
+ *   its face (the session unfocuses the
+ *   rest — one focused media face, the
+ *   trunk's first-click model) and delivers
+ *   the mouseDown only when the vendored
+ *   `firstClickShouldInteract` allows.
+ * - `controls` values other than 0/1 resolve
+ *   STANDARD; which buttons each style draws
+ *   is the panel chunk's, unpinned here.
+ *
+ * UNVERIFIED-ON-DEVICE until a real Quest runs it.
+ */
+
+/** One wearer control action on a media face. */
+enum class MediaControlAction { PLAY, PAUSE, STOP, SEEK, VOLUME }
+
+/** What one control action decided. */
+enum class MediaControlOutcome {
+    /** Applied to the impl; the decoder command is owed. */
+    APPLIED,
+
+    /** `perms_control` refuses this actor; impl untouched. */
+    REFUSED_PERMS,
+
+    /** Nothing to do in the impl's current state; impl untouched. */
+    NOOP,
+
+    /** PLAY with no URL anywhere to load; impl untouched. */
+    NO_URL,
+
+    /** A seek/volume value that cannot stand (NaN, negative seek). */
+    INVALID_VALUE,
+}
+
+/** One control decision: the impl that now stands + the outcome. */
+data class MediaControlDecision(
+    val impl: MediaImplState,
+    val outcome: MediaControlOutcome,
+)
+
+/**
+ * One owed decoder command (the session's
+ * `mediaControlCommand` hook): the face, the
+ * action, and its value — seek seconds for
+ * SEEK, 0..1 for VOLUME, null otherwise.
+ * The decoder chunk applies it to the live
+ * source when one exists; until it lands
+ * the impl state above is the whole effect.
+ */
+data class MediaControlCommand(
+    val key: MediaFaceKey,
+    val action: MediaControlAction,
+    val value: Float? = null,
+)
+
+/** The entry's controls style (`LLMediaEntry` 0 STANDARD, 1 MINI). */
+enum class MediaControlsStyle { STANDARD, MINI }
+
+/** Resolve [MediaEntry.controls]; unknown values read STANDARD. */
+fun mediaControlsStyle(entry: MediaEntry): MediaControlsStyle =
+    if (entry.controls == 1) MediaControlsStyle.MINI
+    else MediaControlsStyle.STANDARD
+
+/** Default viewer-local media volume: full (this shell's choice, unpinned). */
+const val MEDIA_VOLUME_DEFAULT: Float = 1f
+
+/**
+ * Clamp a viewer-local volume to 0..1, or
+ * null when it cannot stand (NaN — a slider
+ * that produced NaN must not silently mute
+ * or blast).
+ */
+fun clampMediaVolume(volume: Float): Float? =
+    if (volume.isNaN()) null else volume.coerceIn(0f, 1f)
+
+/**
+ * Decide one control [action] on [impl]
+ * against the standing [entry]. SEEK reads
+ * [seekSeconds] (finite, >= 0); VOLUME is
+ * not decided here (viewer-local, see
+ * [clampMediaVolume]) and answers NOOP so a
+ * stray call changes nothing.
+ */
+fun decideMediaControl(
+    entry: MediaEntry,
+    impl: MediaImplState,
+    action: MediaControlAction,
+    seekSeconds: Float = 0f,
+    isOwner: Boolean,
+    isGroupMember: Boolean,
+): MediaControlDecision {
+    if (!ObjectMediaPlayback.permitsInteract(
+            entry.permsControl, isOwner, isGroupMember,
+        )
+    ) {
+        return MediaControlDecision(
+            impl, MediaControlOutcome.REFUSED_PERMS,
+        )
+    }
+    return when (action) {
+        MediaControlAction.PLAY -> when (impl.state) {
+            MediaPlaybackState.PLAYING, MediaPlaybackState.LOADING ->
+                MediaControlDecision(impl, MediaControlOutcome.NOOP)
+            MediaPlaybackState.PAUSED -> MediaControlDecision(
+                ObjectMediaPlayback.start(impl),
+                MediaControlOutcome.APPLIED,
+            )
+            MediaPlaybackState.IDLE, MediaPlaybackState.STOPPED -> {
+                val url = impl.currentUrl.ifEmpty {
+                    ObjectMediaPlayback.effectiveUrl(entry)
+                }
+                if (url.isEmpty()) {
+                    MediaControlDecision(
+                        impl, MediaControlOutcome.NO_URL,
+                    )
+                } else {
+                    // Load, never fake playing: the
+                    // first decoded frame is what
+                    // makes PLAYING (step 404). A
+                    // changed http URL drops a stale
+                    // plugin so the HEAD probe
+                    // re-arms, step 406's rule.
+                    val plugin = ObjectMediaPlayback
+                        .resolvePlugin(url, null)
+                    var next = ObjectMediaPlayback
+                        .navigateTo(impl, url, plugin)
+                    if (plugin ==
+                        ObjectMediaPlayback.MediaPlugin.UNKNOWN &&
+                        url != impl.currentUrl &&
+                        next.plugin !=
+                        ObjectMediaPlayback.MediaPlugin.UNKNOWN
+                    ) {
+                        next = next.copy(
+                            plugin = ObjectMediaPlayback
+                                .MediaPlugin.UNKNOWN,
+                            needsNewTexture = true,
+                        )
+                    }
+                    MediaControlDecision(
+                        next, MediaControlOutcome.APPLIED,
+                    )
+                }
+            }
+        }
+        MediaControlAction.PAUSE -> when {
+            impl.state == MediaPlaybackState.PAUSED ||
+                impl.previousState ==
+                MediaPlaybackState.PAUSED ->
+                MediaControlDecision(impl, MediaControlOutcome.NOOP)
+            impl.state == MediaPlaybackState.PLAYING ||
+                impl.state == MediaPlaybackState.LOADING ->
+                MediaControlDecision(
+                    ObjectMediaPlayback.pause(impl),
+                    MediaControlOutcome.APPLIED,
+                )
+            else ->
+                MediaControlDecision(impl, MediaControlOutcome.NOOP)
+        }
+        MediaControlAction.STOP ->
+            if (impl.state == MediaPlaybackState.IDLE ||
+                impl.state == MediaPlaybackState.STOPPED
+            ) {
+                MediaControlDecision(impl, MediaControlOutcome.NOOP)
+            } else {
+                MediaControlDecision(
+                    ObjectMediaPlayback.stop(impl),
+                    MediaControlOutcome.APPLIED,
+                )
+            }
+        MediaControlAction.SEEK ->
+            if (!seekSeconds.isFinite() || seekSeconds < 0f) {
+                MediaControlDecision(
+                    impl, MediaControlOutcome.INVALID_VALUE,
+                )
+            } else {
+                MediaControlDecision(
+                    ObjectMediaPlayback.seek(impl, seekSeconds),
+                    MediaControlOutcome.APPLIED,
+                )
+            }
+        MediaControlAction.VOLUME ->
+            MediaControlDecision(impl, MediaControlOutcome.NOOP)
+    }
+}
+
+/** What one wearer click on a media face decided. */
+enum class MediaClickOutcome {
+    /** The mouseDown reaches the media (focused, or first-click allowed). */
+    DELIVERED,
+
+    /** The click only focused the face; the mouseDown is swallowed. */
+    FOCUS_ONLY,
+
+    /** `perms_interact` refuses this actor; no focus, no delivery. */
+    REFUSED_PERMS,
+}
+
+/** One click decision: the impl that now stands + the outcome. */
+data class MediaClickDecision(
+    val impl: MediaImplState,
+    val outcome: MediaClickOutcome,
+)
+
+/**
+ * Decide one wearer click on [impl]'s face
+ * against the standing [entry]: refused
+ * outright when `perms_interact` denies the
+ * actor; otherwise the face takes focus and
+ * the mouseDown delivers only when the
+ * vendored first-click rule allows (already
+ * focused, or the entry's
+ * `first_click_interact` AND the shell's
+ * [settingAllows] verdict both stand).
+ */
+fun decideMediaClick(
+    entry: MediaEntry,
+    impl: MediaImplState,
+    settingAllows: Boolean,
+    isOwner: Boolean,
+    isGroupMember: Boolean,
+): MediaClickDecision {
+    if (!ObjectMediaPlayback.permitsInteract(
+            entry.permsInteract, isOwner, isGroupMember,
+        )
+    ) {
+        return MediaClickDecision(
+            impl, MediaClickOutcome.REFUSED_PERMS,
+        )
+    }
+    val deliver = ObjectMediaPlayback.firstClickShouldInteract(
+        impl.focused, entry.firstClickInteract, settingAllows,
+    )
+    return MediaClickDecision(
+        impl.copy(focused = true),
+        if (deliver) MediaClickOutcome.DELIVERED
+        else MediaClickOutcome.FOCUS_ONLY,
+    )
+}

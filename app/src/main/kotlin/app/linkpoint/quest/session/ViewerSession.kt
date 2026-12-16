@@ -332,6 +332,45 @@ class ViewerSession(
     var mediaNavigatePost: ((MediaNavigateRequest) -> Unit)? = null
 
     /**
+     * The media decoder-command hook (M6 step
+     * 407 — docs/M6-MEDIA-CONTROLS.md):
+     * [controlMedia] / [setMediaVolume] hand
+     * each applied action here for the live
+     * decoder source. The decoder chunk wires
+     * it when it lands; null (today, or the
+     * harness) means the impl state is the
+     * whole effect — recorded, not hidden:
+     * nothing is playing to command yet.
+     */
+    var mediaControlCommand: ((MediaControlCommand) -> Unit)? = null
+
+    /**
+     * The shell's first-click setting verdict
+     * (M6 step 407): the vendored
+     * `firstClickShouldInteract` ANDs it with
+     * the entry's `first_click_interact`. No
+     * settings row exists yet; it stands true
+     * as a named value a settings chunk can
+     * flip, like the auto-play flags above.
+     */
+    var mediaFirstClickSettingAllows: Boolean = true
+
+    /** Viewer-local per-face media volumes (M6 step 407); absent = default. */
+    private val mediaVolumes = HashMap<MediaFaceKey, Float>()
+
+    /** Control actions applied / refused by perms (M6 step 407). */
+    var mediaControlsApplied: Int = 0
+        private set
+    var mediaControlsRefused: Int = 0
+        private set
+
+    /** Clicks delivered to media / swallowed as focus-only (M6 step 407). */
+    var mediaClicksDelivered: Int = 0
+        private set
+    var mediaClicksFocusOnly: Int = 0
+        private set
+
+    /**
      * Navigations this viewer made whose sim
      * echo has not landed (M6 step 406): the
      * plan step reads them so the standing
@@ -478,6 +517,138 @@ class ViewerSession(
     }
 
     /**
+     * One wearer control action on a media
+     * face (M6 step 407 —
+     * docs/M6-MEDIA-CONTROLS.md): PLAY loads
+     * or resumes, PAUSE/STOP/SEEK go through
+     * the vendored helpers, all gated on the
+     * entry's `perms_control` by
+     * [decideMediaControl]. An applied action
+     * queues its decoder command through
+     * [mediaControlCommand]; PLAY never makes
+     * PLAYING — only a decoded frame does.
+     * Ownership reads off the standing object;
+     * [isGroupMember] stands false unless a
+     * caller knows better (step 406's gap).
+     * Returns the outcome, or null when
+     * disconnected or no entry/impl stands.
+     */
+    fun controlMedia(
+        objectId: UUID,
+        faceIndex: Int,
+        action: MediaControlAction,
+        seekSeconds: Float = 0f,
+        isGroupMember: Boolean = false,
+    ): MediaControlOutcome? {
+        if (state != ViewerSessionState.CONNECTED) return null
+        val key = MediaFaceKey(objectId, faceIndex)
+        val impl = mediaImpls[key] ?: return null
+        val obj = store.findByFullId(objectId) ?: return null
+        val entry = obj.mediaEntries.getOrNull(faceIndex) ?: return null
+        val isOwner = agentUuid != null && obj.ownerId == agentUuid
+        val decision = decideMediaControl(
+            entry, impl, action, seekSeconds, isOwner, isGroupMember,
+        )
+        when (decision.outcome) {
+            MediaControlOutcome.APPLIED -> {
+                mediaImpls = mediaImpls + (key to decision.impl)
+                mediaControlsApplied++
+                mediaControlCommand?.invoke(
+                    MediaControlCommand(
+                        key, action,
+                        if (action == MediaControlAction.SEEK) {
+                            seekSeconds
+                        } else {
+                            null
+                        },
+                    ),
+                )
+            }
+            MediaControlOutcome.REFUSED_PERMS ->
+                mediaControlsRefused++
+            else -> Unit
+        }
+        return decision.outcome
+    }
+
+    /**
+     * One wearer click on a media face (M6
+     * step 407): [decideMediaClick] gates on
+     * `perms_interact`, focuses the face
+     * (unfocusing every other media face —
+     * one focused face at a time), and
+     * delivers the mouseDown only when the
+     * vendored first-click rule allows. The
+     * decoder chunk forwards a DELIVERED
+     * click into the page; until it lands the
+     * focus state is the whole effect.
+     * Returns the outcome, or null when
+     * disconnected or no entry/impl stands.
+     */
+    fun clickMedia(
+        objectId: UUID,
+        faceIndex: Int,
+        isGroupMember: Boolean = false,
+    ): MediaClickOutcome? {
+        if (state != ViewerSessionState.CONNECTED) return null
+        val key = MediaFaceKey(objectId, faceIndex)
+        val impl = mediaImpls[key] ?: return null
+        val obj = store.findByFullId(objectId) ?: return null
+        val entry = obj.mediaEntries.getOrNull(faceIndex) ?: return null
+        val isOwner = agentUuid != null && obj.ownerId == agentUuid
+        val decision = decideMediaClick(
+            entry, impl, mediaFirstClickSettingAllows,
+            isOwner, isGroupMember,
+        )
+        when (decision.outcome) {
+            MediaClickOutcome.DELIVERED -> mediaClicksDelivered++
+            MediaClickOutcome.FOCUS_ONLY -> mediaClicksFocusOnly++
+            MediaClickOutcome.REFUSED_PERMS -> return decision.outcome
+        }
+        mediaImpls = mediaImpls.mapValues { (k, v) ->
+            when {
+                k == key -> decision.impl
+                v.focused -> v.copy(focused = false)
+                else -> v
+            }
+        }
+        return decision.outcome
+    }
+
+    /** The viewer-local volume standing for a media face (M6 step 407). */
+    fun mediaVolume(objectId: UUID, faceIndex: Int): Float =
+        mediaVolumes[MediaFaceKey(objectId, faceIndex)]
+            ?: MEDIA_VOLUME_DEFAULT
+
+    /**
+     * Set a media face's viewer-local volume
+     * (M6 step 407): clamped 0..1, NaN
+     * refused, no perms gate (it changes only
+     * what this wearer hears). An applied set
+     * queues its decoder command. Returns
+     * the volume now standing, or null when
+     * disconnected, no impl stands, or the
+     * value cannot stand.
+     */
+    fun setMediaVolume(
+        objectId: UUID,
+        faceIndex: Int,
+        volume: Float,
+    ): Float? {
+        if (state != ViewerSessionState.CONNECTED) return null
+        val key = MediaFaceKey(objectId, faceIndex)
+        if (key !in mediaImpls) return null
+        val clamped = clampMediaVolume(volume) ?: return null
+        mediaVolumes[key] = clamped
+        mediaControlCommand?.invoke(
+            MediaControlCommand(
+                key, MediaControlAction.VOLUME, clamped,
+            ),
+        )
+        return clamped
+    }
+
+    /**
      * Submit one decoded media frame (M6 step
      * 404 — the seam the trunk's
      * `ViewerSession.submitMediaFrame` names):
@@ -507,8 +678,29 @@ class ViewerSession(
         val key = MediaFaceKey(objectId, faceIndex)
         val impl = mediaImpls[key] ?: return false
         val clearFirst = impl.needsNewTexture
+        // M6 step 407: a pause saved before the
+        // first frame (the vendored pause's
+        // no-source memory) resumes as PAUSED,
+        // not PLAYING — the frame still uploads,
+        // the face still switches, playback
+        // waits for the wearer's PLAY.
+        val arrived = ObjectMediaPlayback.onFrameArrived(impl)
+        val resumed = if (
+            impl.previousState ==
+            ObjectMediaPlayback.MediaPlaybackState.PAUSED &&
+            arrived.state ==
+            ObjectMediaPlayback.MediaPlaybackState.PLAYING
+        ) {
+            arrived.copy(
+                state = ObjectMediaPlayback
+                    .MediaPlaybackState.PAUSED,
+                previousState = null,
+            )
+        } else {
+            arrived
+        }
         mediaImpls = mediaImpls + (key to ObjectMediaPlayback
-            .onTextureCreated(ObjectMediaPlayback.onFrameArrived(impl)))
+            .onTextureCreated(resumed))
         if (mediaFrameQueue.size >= MAX_QUEUED_MEDIA_FRAMES) {
             mediaFrameQueue.removeFirst()
             mediaFramesDropped++
@@ -667,6 +859,7 @@ class ViewerSession(
         lastMediaPlan = null
         mediaFrameQueue.clear()
         mediaSelfNavigated.clear()
+        mediaVolumes.clear()
     }
 
     /**
@@ -694,6 +887,8 @@ class ViewerSession(
         mediaFrameQueue.clear()
         mediaSelfNavigated.clear()
         mediaNavigatePost = null
+        mediaVolumes.clear()
+        mediaControlCommand = null
     }
 
     companion object {

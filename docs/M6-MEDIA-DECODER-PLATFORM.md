@@ -129,6 +129,12 @@ Asset Blacklist only if Joe wants.
 
 ## Landing
 
-Step landed Dec 16, 2026: remote and
-verify recorded in the follow-up docs
-commit. UNVERIFIED-ON-DEVICE.
+Step landed Dec 16, 2026: remote
+64fd896eac67548cd53d96734ad4e4da04d8e4ba, tree
+d8a359dded129122fd4be2837e47635712009546 verified
+local = remote, sync gate OK, 422 ref-create
+standing, patch_ref 200, head re-read separately.
+Verify: run 1 section 464 all PASS with the known
+texture-fetcher + kick-timing flakes, run 2 exit
+0, "M2 verify OK", 5527 total.
+UNVERIFIED-ON-DEVICE.

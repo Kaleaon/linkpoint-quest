@@ -84,3 +84,17 @@ base material asset fetch is its own chunk.
 No trunk change, no SEAM entry owed. Harness
 section 442 (`tools/ProbeHarnessMaterialOverrideRender.kt`),
 17 checks.
+
+## Landing
+
+Step landed Dec 15, 2026: remote
+e17bcff3c6cb0a4775ca05597030d23291d30699, tree
+1066e210e63b589c36b5b127f797eb12ea0c0bdc verified
+local = remote, sync gate OK, 422 ref-create
+standing, patch_ref 200, head re-read separately.
+Verify: run 1 exit 0, "M2 verify OK", harness
+section 442 (17 checks, all PASS), 5269 total;
+Android compile and native host suites green in
+the same run.
+No vendored-trunk change, no SEAM entry owed.
+UNVERIFIED-ON-DEVICE.

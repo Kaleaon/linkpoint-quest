@@ -9,7 +9,6 @@ import app.linkpoint.core.tracking.AvatarPoseBridge
 import app.linkpoint.core.tracking.AvatarTurn
 import app.linkpoint.core.tracking.BridgedPose
 import app.linkpoint.core.tracking.JointId
-import app.linkpoint.quest.session.TerrainHeightfield
 import app.linkpoint.quest.session.AttachmentFaceTextures
 import app.linkpoint.quest.session.BakedTextures
 import app.linkpoint.quest.session.WornMeshAttachments
@@ -241,17 +240,17 @@ class SyncedWorldScene(
      */
     private val derenderedProvider: (() -> Set<UUID>)? = null,
     /**
-     * The session's decoded terrain heightfield (M6
-     * step 395, docs/M6-TERRAIN-RENDER.md): read once
-     * per frame, the ground rebuilds on its version
-     * (throttled while patches stream). Null (no
+     * The session's terrain frame (M6 step 395
+     * heightfield + step 396 handshake info/grid,
+     * docs/M6-TERRAIN-RENDER.md +
+     * docs/M6-TERRAIN-HANDSHAKE.md): read once per
+     * frame, the ground rebuilds on its version
+     * (throttled while patches stream) and at once
+     * when the composition inputs change. Null (no
      * session) or an empty heightfield (crossing
      * clear, disconnect) removes the ground whole.
-     * The RegionHandshake terrain fields are not read
-     * yet, so the composition stays the trunk's
-     * no-info fallback until that chunk lands.
      */
-    private val terrainProvider: (() -> TerrainHeightfield?)? = null,
+    private val terrainProvider: (() -> TerrainFrame?)? = null,
 ) : FilamentWorldScene {
 
     private val materials = WorldMaterials(engine, context)
@@ -334,6 +333,9 @@ class SyncedWorldScene(
 
     /** Whether the drawn ground claimed complete terrain (step 394 rule). */
     val terrainDrawnComplete: Boolean get() = terrainDraw.drawnCompleteTerrain
+
+    /** Terrain detail layers bound to real textures (step 396); the rest wear fallbacks. */
+    val terrainBoundDetailCount: Int get() = terrainDraw.boundDetailCount
 
     /**
      * True once the skinned body failed to build: the failure is
@@ -525,20 +527,25 @@ class SyncedWorldScene(
         // own pose draws whenever a driven frame exists, even
         // before login, so it updates ahead of the object sync.
         updateAvatar(headPosition)
-        // The ground (M6 step 395) updates ahead of
-        // the snapshot check so a crossing clear or
+        // The ground (M6 steps 395+396) updates ahead
+        // of the snapshot check so a crossing clear or
         // disconnect removes it the same frame the
         // heightfield empties, snapshot or not. The
-        // handshake terrain fields are unread yet:
-        // info null, grid 0,0 (composition fallback).
+        // handshake info/grid ride the same frame
+        // read; the detail layers bind through the
+        // texture upload the prim pass already opened
+        // this frame (its budget frame stands).
         terrainDraw.setLight(
             lighting,
             headPosition[0].toFloat(),
             headPosition[1].toFloat(),
             headPosition[2].toFloat(),
         )
+        val terrain = terrainProvider?.invoke()
         terrainDraw.update(
-            terrainProvider?.invoke(), null, 0, 0, nowNanos,
+            terrain?.heightfield, terrain?.info,
+            terrain?.gridX ?: 0, terrain?.gridY ?: 0,
+            nowNanos, gpuTextures,
         )
         val snapshot = provider?.snapshot()
         if (snapshot == null) {
@@ -707,6 +714,9 @@ class SyncedWorldScene(
         val fetcher = textureFetcher?.invoke() ?: return null
         return GpuTextures(engine, fetcher).also { created ->
             created.onBeforeDestroyTexture = { _, old, replacement ->
+                // The ground's detail layers (step 396)
+                // rebind ahead of the destroy too.
+                terrainDraw.onTextureDestroyed(old, replacement)
                 for (d in drawn.values) {
                     for (binding in d.primFaces) {
                         if (binding.bound === old) {

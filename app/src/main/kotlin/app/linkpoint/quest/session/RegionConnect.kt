@@ -27,6 +27,7 @@ import app.linkpoint.core.model.MediaPlayback
 import app.linkpoint.core.model.MuteCacheStore
 import app.linkpoint.core.model.ParcelAccessEntry
 import app.linkpoint.core.model.ParcelInfo
+import app.linkpoint.core.model.TerrainInfo
 import app.linkpoint.core.model.ParcelMedia
 import app.linkpoint.core.model.PaymentValidator
 import app.linkpoint.core.model.TaskInventoryItem
@@ -194,7 +195,18 @@ data class RegionInfo(
     val position: FloatArray,
     /** Our look direction from AgentMovementComplete. */
     val lookAt: FloatArray,
-)
+    /**
+     * Terrain texturing parameters from the
+     * RegionHandshake (M6 step 396 —
+     * docs/M6-TERRAIN-HANDSHAKE.md), or null when
+     * the handshake carried no terrain block.
+     */
+    val terrain: TerrainInfo? = null,
+) {
+    /** Region grid coordinates from the handle (the core model's derivation). */
+    val gridX: Int get() = regionGridX(regionHandle)
+    val gridY: Int get() = regionGridY(regionHandle)
+}
 
 /** A region crossing the simulator announced (CrossedRegion). */
 data class CrossedRegionFacts(
@@ -2615,7 +2627,14 @@ class RegionConnect(
                     regionHandle = m.regionHandle,
                     position = m.position,
                     lookAt = m.lookAt,
+                    terrain = h?.let { terrainInfoFromHandshake(it) },
                 )
+                // The terrain parameters land in the
+                // session with the region itself (step
+                // 396): patches may already have arrived
+                // under the composition fallback, and the
+                // draw rebuilds when the info lands.
+                session.applyTerrainHandshake(h, m.regionHandle)
                 cameraPosition = m.position.copyOf()
                 // Complete once: a duplicate movement-complete
                 // (teleport echo) must not re-send the wearables.

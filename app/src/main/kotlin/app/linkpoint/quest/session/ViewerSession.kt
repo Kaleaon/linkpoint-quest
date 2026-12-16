@@ -1,5 +1,6 @@
 package app.linkpoint.quest.session
 
+import app.linkpoint.core.model.TerrainInfo
 import app.linkpoint.core.net.Incoming
 import app.linkpoint.core.net.Received
 import app.linkpoint.core.scene.GltfMaterial
@@ -145,6 +146,47 @@ class ViewerSession(
     val terrainHeightfield = TerrainHeightfield()
 
     /**
+     * The region's terrain texturing parameters
+     * (M6 step 396 — docs/M6-TERRAIN-HANDSHAKE.md):
+     * the RegionHandshake detail ids + corner start
+     * heights / height ranges as a real
+     * [TerrainInfo], or null when the handshake
+     * carried no terrain block (the composition
+     * fallback then stands). Per-region like the
+     * heightfield: [clearWorld] and [disconnect]
+     * drop it, so the old region's detail textures
+     * never colour the new region's ground.
+     */
+    var terrainInfo: TerrainInfo? = null
+        private set
+
+    /** Grid coordinates the composition noise offsets by; 0,0 until movement completes. */
+    var terrainGridX: Int = 0
+        private set
+    var terrainGridY: Int = 0
+        private set
+
+    /**
+     * Land the entered region's terrain parameters,
+     * from its RegionHandshake + the movement-
+     * complete handle (the grid coordinates derive
+     * from the handle, the core model's rule). A
+     * handshake with no terrain block lands null
+     * info with real grid coordinates — honest
+     * absence, not the previous region's values.
+     * Ignored after [disconnect].
+     */
+    fun applyTerrainHandshake(
+        message: Incoming.RegionHandshake?,
+        regionHandle: Long,
+    ) {
+        if (state != ViewerSessionState.CONNECTED) return
+        terrainInfo = message?.let { terrainInfoFromHandshake(it) }
+        terrainGridX = regionGridX(regionHandle)
+        terrainGridY = regionGridY(regionHandle)
+    }
+
+    /**
      * Land one TerrainLayer anchored at
      * [receivedAtMs] wall-clock ms: retain it in
      * [terrainLayers], and decode it into
@@ -256,6 +298,9 @@ class ViewerSession(
         viewerTime = null
         terrainLayers.clear()
         terrainHeightfield.clear()
+        terrainInfo = null
+        terrainGridX = 0
+        terrainGridY = 0
     }
 
     /**
@@ -273,5 +318,8 @@ class ViewerSession(
         viewerTime = null
         terrainLayers.clear()
         terrainHeightfield.clear()
+        terrainInfo = null
+        terrainGridX = 0
+        terrainGridY = 0
     }
 }

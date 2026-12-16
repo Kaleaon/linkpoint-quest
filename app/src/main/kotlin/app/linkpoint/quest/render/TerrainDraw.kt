@@ -4,6 +4,8 @@ import app.linkpoint.core.model.TerrainInfo
 import app.linkpoint.core.terrain.Heightmap
 import app.linkpoint.core.terrain.TerrainComposition
 import app.linkpoint.quest.session.TerrainHeightfield
+import app.linkpoint.quest.session.terrainDetailIds
+import app.linkpoint.viewer.world.GpuTextures
 import app.linkpoint.viewer.world.Geometry
 import app.linkpoint.viewer.world.GpuFace
 import com.google.android.filament.Engine
@@ -27,15 +29,26 @@ import java.nio.ByteOrder
  * with the trunk's compiled terrain material
  * vendored byte-identical (docs/SEAM.md).
  *
- * Honest limits, recorded rather than papered over:
- * the shell does not read the RegionHandshake
- * terrain detail/start-height fields yet, so the
- * composition is the trunk's no-info fallback and
- * the four detail textures stay unbound
- * (`uDetailUse` 0, fallback colours) — [update]
- * already takes the [TerrainInfo] and grid
- * coordinates the handshake chunk will supply.
- * Incomplete terrain draws with holes (the planner
+ * Since step 396 (docs/M6-TERRAIN-HANDSHAKE.md)
+ * [update] receives the real RegionHandshake
+ * [TerrainInfo] + grid coordinates: the
+ * composition composes from the region's corner
+ * start heights / ranges, and the four detail
+ * textures bind through the scene's [GpuTextures]
+ * as they download (fallback colour per layer
+ * until then, `uDetailUse` naming which layers
+ * are real). The binding reconciles every frame
+ * like the prim texture feed (step 390) — asking
+ * marks a detail texture used so the LRU never
+ * evicts the ground's own layers, a crossing's
+ * new ids rebind, an evicted layer unbinds to its
+ * fallback and re-fetches — and
+ * [onTextureDestroyed] rebinds ahead of a
+ * promotion/eviction destroy, so the instance
+ * never samples a destroyed texture. A handshake
+ * with no terrain block keeps the trunk's no-info
+ * fallback whole. Incomplete terrain draws with
+ * holes (the planner
  * emits no quad over unarrived patches); an empty
  * heightfield — before the first patch, after a
  * crossing clear, after disconnect — removes the
@@ -60,7 +73,10 @@ class TerrainDraw(
         TextureSampler.WrapMode.CLAMP_TO_EDGE,
     )
     private var shownVersion = -1
+    private var shownCompositionKey: List<Any?>? = null
+    private var compositionShown = false
     private var lastBuild = 0L
+    private val boundDetail = arrayOfNulls<Texture>(4)
 
     /** Patches in the mesh currently drawn; 0 while nothing draws. */
     var drawnPatchCount: Int = 0
@@ -72,6 +88,9 @@ class TerrainDraw(
 
     /** True while the terrain entity is in the scene. */
     val drawn: Boolean get() = entity != 0
+
+    /** Detail layers currently bound to a real texture; the rest wear fallback colours. */
+    val boundDetailCount: Int get() = boundDetail.count { it != null }
 
     init {
         instance.setParameter("uComposition", materials.white, clampSampler)
@@ -115,14 +134,29 @@ class TerrainDraw(
         gridX: Int,
         gridY: Int,
         nowNanos: Long,
+        gpuTextures: GpuTextures? = null,
     ) {
+        // Detail binding reconciles even with no
+        // ground drawn: the handshake usually lands
+        // before the patches, so the layers download
+        // while the mesh streams in — and a crossing
+        // (info null) unbinds the old region's layers
+        // the same frame the ground clears.
+        updateDetail(info, gpuTextures)
         if (heightfield == null || heightfield.patchCount == 0) {
             clear()
             return
         }
-        if (!terrainRebuildDue(shownVersion, heightfield, lastBuild, nowNanos)) {
+        val key = terrainCompositionKey(info, gridX, gridY)
+        if (!terrainRebuildDue(
+                shownVersion, heightfield, lastBuild, nowNanos,
+                compositionChanged = compositionShown && key != shownCompositionKey,
+            )
+        ) {
             return
         }
+        shownCompositionKey = key
+        compositionShown = true
         val plan = planTerrainMesh(heightfield, info, gridX, gridY) ?: run {
             clear()
             return
@@ -171,6 +205,72 @@ class TerrainDraw(
         old?.destroy(engine)
     }
 
+    /**
+     * Reconcile the four detail layers with [info]
+     * (step 396), the trunk `updateDetail` contract
+     * made per-frame: a layer binds its downloaded
+     * texture, keeps its fallback colour while the
+     * download runs (or forever, for a zero id),
+     * and unbinds when the region or the texture
+     * goes away. Without [gpuTextures] (no
+     * GetTexture cap yet) every layer stays on its
+     * fallback — never a failure.
+     */
+    private fun updateDetail(info: TerrainInfo?, gpuTextures: GpuTextures?) {
+        val ids = terrainDetailIds(info)
+        var changed = false
+        for (i in 0..3) {
+            val id = ids[i]
+            val desired = if (id != null && gpuTextures != null) {
+                gpuTextures.get(id)?.texture
+            } else {
+                null
+            }
+            if (boundDetail[i] !== desired) {
+                boundDetail[i] = desired
+                instance.setParameter(
+                    "uDetail$i", desired ?: materials.white, materials.sampler,
+                )
+                changed = true
+            }
+        }
+        if (changed) applyDetailUse()
+    }
+
+    private fun applyDetailUse() {
+        instance.setParameter(
+            "uDetailUse",
+            if (boundDetail[0] != null) 1f else 0f,
+            if (boundDetail[1] != null) 1f else 0f,
+            if (boundDetail[2] != null) 1f else 0f,
+            if (boundDetail[3] != null) 1f else 0f,
+        )
+    }
+
+    /**
+     * A bound detail texture is about to be
+     * destroyed (preview promotion hands the
+     * replacement, eviction hands null): rebind
+     * before the destroy lands, the step-390 rule,
+     * so no frame samples a destroyed texture. The
+     * next [update] reconciles from the fresh
+     * references either way.
+     */
+    fun onTextureDestroyed(old: Texture, replacement: Texture?) {
+        var changed = false
+        for (i in 0..3) {
+            if (boundDetail[i] === old) {
+                boundDetail[i] = replacement
+                instance.setParameter(
+                    "uDetail$i", replacement ?: materials.white,
+                    materials.sampler,
+                )
+                changed = true
+            }
+        }
+        if (changed) applyDetailUse()
+    }
+
     /** Remove the ground whole (crossing clear / disconnect / no session). */
     fun clear() {
         if (entity != 0) {
@@ -184,6 +284,8 @@ class TerrainDraw(
         composition?.let { engine.destroyTexture(it) }
         composition = null
         shownVersion = -1
+        shownCompositionKey = null
+        compositionShown = false
         drawnPatchCount = 0
         drawnCompleteTerrain = false
     }

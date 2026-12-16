@@ -62,9 +62,10 @@ class TerrainMeshPlan(
  * Plan the terrain mesh for [heightfield], or null
  * when no patch has arrived (nothing honest to draw).
  * [info] is the RegionHandshake terrain parameters
- * when the shell has them (null today); [gridX] /
- * [gridY] are the region's grid coordinates, used
- * only to offset the composition noise.
+ * when the region sent them (null on a short
+ * handshake); [gridX] / [gridY] are the region's
+ * grid coordinates, used only to offset the
+ * composition noise.
  */
 fun planTerrainMesh(
     heightfield: TerrainHeightfield,
@@ -173,11 +174,58 @@ fun terrainRebuildDue(
     heightfield: TerrainHeightfield,
     lastBuildNanos: Long,
     nowNanos: Long,
+    compositionChanged: Boolean = false,
 ): Boolean {
     val h = heightfield.heightmap
-    if (h.patchCount == 0 || h.version == shownVersion) return false
+    if (h.patchCount == 0) return false
+    // The handshake info can land after patches
+    // already drew under the fallback (step 396):
+    // a composition change rebuilds at once, past
+    // both the same-version and throttle rules —
+    // the mesh is the same, its colours are not.
+    if (compositionChanged) return true
+    if (h.version == shownVersion) return false
     if (nowNanos - lastBuildNanos < 1_000_000_000L && !h.isComplete) {
         return false
     }
     return true
+}
+
+/**
+ * One frame's terrain inputs (M6 step 396): the
+ * session heightfield plus the entered region's
+ * handshake [TerrainInfo] and grid coordinates,
+ * read together once per frame so the draw never
+ * mixes one region's patches with another's
+ * detail textures. A null [heightfield] (no
+ * session) removes the ground whole.
+ */
+class TerrainFrame(
+    val heightfield: TerrainHeightfield?,
+    val info: TerrainInfo?,
+    val gridX: Int,
+    val gridY: Int,
+)
+
+/**
+ * What the composition texture was built from, as
+ * a comparable value: the detail ids, corner
+ * start heights / height ranges, and grid
+ * coordinates — or null for the no-info fallback.
+ * Equal content keys equal even across distinct
+ * [TerrainInfo] instances, so a re-landed
+ * handshake with the same values rebuilds
+ * nothing; any real change rebuilds (step 396).
+ */
+fun terrainCompositionKey(
+    info: TerrainInfo?,
+    gridX: Int,
+    gridY: Int,
+): List<Any?>? = info?.let {
+    listOf<Any?>(
+        it.detailTextureIds.toList(),
+        it.startHeights.toList(),
+        it.heightRanges.toList(),
+        gridX, gridY,
+    )
 }

@@ -117,3 +117,14 @@ orientation, parcel video + page click on a
 real screen prim) — or the next M6 parity
 piece: drag/scroll into a focused page.
 Asset Blacklist only if Joe wants.
+
+## Landing
+
+Step landed Dec 16, 2026: remote
+11a07a8cd6fb3329fcc5fca511418ba1167de419,
+tree 7ed97766bcb47bc20c38ab0789c27d8f186bb494
+verified local = remote, sync gate OK, 422
+ref-create standing, patch_ref 200, head
+re-read separately. Verify: one run, exit 0,
+"M2 verify OK", section 467 all PASS, 5562
+total. UNVERIFIED-ON-DEVICE.

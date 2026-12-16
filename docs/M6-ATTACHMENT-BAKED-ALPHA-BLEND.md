@@ -87,3 +87,17 @@ playback registration still owed.
 No trunk change, no SEAM entry owed. Harness
 section 447 (`tools/ProbeHarnessAvatarFaceBlend.kt`),
 10 checks.
+
+## Landing
+
+Step landed Dec 15, 2026: remote
+36e3a12dfc8f5fb9c7df632e330e45216cf61a17, tree
+372689b6bfa0890ac7968b23ebb74f7bf293f3f6 verified
+local = remote, sync gate OK, 422 ref-create
+standing, patch_ref 200, head re-read separately.
+Verify run 1 exit 0, "M2 verify OK", harness
+section 447 (10 checks, all PASS), 5331 total;
+Android compile and native host suites green in
+the same run.
+No vendored-trunk change, no SEAM entry owed.
+UNVERIFIED-ON-DEVICE.

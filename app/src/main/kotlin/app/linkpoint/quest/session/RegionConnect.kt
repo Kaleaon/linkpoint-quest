@@ -1959,6 +1959,47 @@ class RegionConnect(
     }
 
     /**
+     * The media group-id request bookkeeping
+     * (M6 step 408 —
+     * docs/M6-MEDIA-GROUP-PERMS.md): one
+     * properties request per media object
+     * whose group bit could decide a perms
+     * verdict, resolved by any properties
+     * reply for it. Cleared with the circuit.
+     */
+    val mediaGroupIdTracker = MediaGroupIdTracker()
+
+    /** Media group-id properties requests sent this circuit. */
+    var mediaGroupIdRequestsStarted: Int = 0
+        private set
+
+    /**
+     * Ask for the group ids media perms need
+     * (M6 step 408): the session snapshot
+     * hook's target, wired when the caps
+     * land. Each due object gets one
+     * RequestObjectPropertiesFamily (the
+     * inspect pair's sender); the reply lands
+     * ownership in the store and resolves the
+     * tracker. Not CONNECTED starts nothing
+     * and marks nothing.
+     */
+    fun requestMediaGroupIds(objects: List<SimObject>) {
+        if (state != RegionConnectState.CONNECTED) return
+        for (objectId in mediaGroupIdTracker.due(
+            objects, session.agentUuid,
+            System.currentTimeMillis(),
+        )) {
+            if (requestObjectProperties(objectId)) {
+                mediaGroupIdTracker.markStarted(
+                    objectId, System.currentTimeMillis(),
+                )
+                mediaGroupIdRequestsStarted++
+            }
+        }
+    }
+
+    /**
      * The display-names capability URL: `GetDisplayNames`
      * when the region offers it, else null (the lookup then
      * never POSTs and every plate keeps reading "Resident").
@@ -2489,6 +2530,10 @@ class RegionConnect(
         session.mediaNavigatePost = null
         mediaNavigateTracker.clear()
         mediaNavigateEpoch++
+        // The media group-id asks were this
+        // region's too (M6 step 408).
+        session.mediaGroupIdRequest = null
+        mediaGroupIdTracker.clear()
         displayNames.clear()
         capabilities = emptyMap()
         // The parcel belongs to this region's circuit too
@@ -2745,6 +2790,14 @@ class RegionConnect(
         // folds duplicates and failures.
         session.mediaNavigatePost = { request ->
             requestMediaNavigate(request)
+        }
+        // The media group-id request (M6 step
+        // 408): the snapshot hook asks every
+        // frame and the tracker folds it to
+        // media objects still missing a group
+        // id their perms could need.
+        session.mediaGroupIdRequest = { objects ->
+            requestMediaGroupIds(objects)
         }
         // The event queue (M6 step 20 — docs/M6-EVENT-QUEUE.md):
         // the long-poll starts as soon as the caps land, BEFORE
@@ -3282,7 +3335,10 @@ class RegionConnect(
                 // (the activity's group log); the connect itself
                 // never answers a group list on its own, and a
                 // missing listener drops the update without
-                // affecting the connection.
+                // affecting the connection. The ids also land
+                // in the session (M6 step 408) — media perms
+                // test object group ids against them.
+                session.applyAgentGroups(m.groups.map { it.id })
                 onAgentGroupData?.invoke(m)
             }
             is Incoming.CoarseLocations -> {
@@ -3456,7 +3512,16 @@ class RegionConnect(
                 // inspect cache); the connect itself never
                 // answers properties on its own, and a missing
                 // listener drops the reply without affecting
-                // the connection.
+                // the connection. Ownership also lands in the
+                // store (M6 step 408) — this reply is where an
+                // object's group id comes from — and resolves
+                // any media group-id ask for it.
+                session.store.applyObjectOwnership(
+                    m.objectId,
+                    m.ownerId.takeIf { it != UUID(0, 0) },
+                    m.groupId.takeIf { it != UUID(0, 0) },
+                )
+                mediaGroupIdTracker.markResolved(m.objectId)
                 onObjectPropertiesFamily?.invoke(m)
             }
             is Incoming.ObjectProperties -> {
@@ -3464,7 +3529,15 @@ class RegionConnect(
                 // select's answer goes to the listener
                 // (the activity's inspect cache merge);
                 // a missing listener drops it without
-                // affecting the connection.
+                // affecting the connection. Ownership
+                // lands in the store too (M6 step 408),
+                // like the Family reply.
+                for (item in m.items) {
+                    session.store.applyObjectOwnership(
+                        item.objectId, item.ownerId, item.groupId,
+                    )
+                    mediaGroupIdTracker.markResolved(item.objectId)
+                }
                 onObjectProperties?.invoke(m)
             }
             is Incoming.PayPriceReply -> {

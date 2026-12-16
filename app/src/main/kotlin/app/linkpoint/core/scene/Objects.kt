@@ -124,6 +124,16 @@ data class SimObject(
     val textureAnim: TextureAnimParams? = null,
     val isAnimesh: Boolean = false,
     val ownerId: UUID? = null,
+    /**
+     * The group this object is set to, when the simulator has told us
+     * (M6 step 408 — docs/M6-MEDIA-GROUP-PERMS.md). ObjectUpdate carries
+     * no group id (the compressed form carries the owner only), so this
+     * arrives via ObjectPropertiesFamily / ObjectProperties and is
+     * carried by SceneStore.applyObjectOwnership; null = not told yet
+     * (or told no group), never guessed. Media perms test membership
+     * against it.
+     */
+    val groupId: UUID? = null,
     val text: String? = null,
     val particles: ParticleParams? = null,
     val updateFlags: Long = 0,

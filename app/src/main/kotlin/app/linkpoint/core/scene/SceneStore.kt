@@ -27,6 +27,31 @@ class SceneStore {
         version++
     }
 
+    /**
+     * Ownership learned via ObjectPropertiesFamily / ObjectProperties
+     * for objects not yet known (M6 step 408), keyed by full id and
+     * applied when the Full update arrives, like [pendingMedia].
+     * A null field means the reply named no owner/group (null UUID on
+     * the wire) — a told answer, not an unknown.
+     */
+    private val pendingOwnership = ConcurrentHashMap<java.util.UUID, Pair<java.util.UUID?, java.util.UUID?>>()
+
+    /**
+     * Land one ownership answer (M6 step 408): the standing object
+     * takes [ownerId] / [groupId] whole (null = the reply named
+     * none); an unknown object caches the answer for its Full
+     * arrival. Bumps [version] only when a standing object changes.
+     */
+    fun applyObjectOwnership(fullId: java.util.UUID, ownerId: java.util.UUID?, groupId: java.util.UUID?) {
+        val existing = findByFullId(fullId)
+        if (existing == null) { pendingOwnership[fullId] = ownerId to groupId; return }
+        if (existing.ownerId == ownerId && existing.groupId == groupId) return
+        objects.computeIfPresent(existing.localId) { _, obj ->
+            obj.copy(ownerId = ownerId, groupId = groupId)
+        }
+        version++
+    }
+
     /** Apply an optimistic local edit (shape, texture entry, flags, transform) to [localId] and bump [version]. */
     fun updateObjectLocal(localId: Long, transform: (SimObject) -> SimObject) {
         if (objects.computeIfPresent(localId) { _, obj -> transform(obj) } != null) {
@@ -34,7 +59,7 @@ class SceneStore {
         }
     }
 
-    fun clear() { objects.clear(); overrides.clear(); pendingMedia.clear(); avatarStates.clear(); version++ }
+    fun clear() { objects.clear(); overrides.clear(); pendingMedia.clear(); pendingOwnership.clear(); avatarStates.clear(); version++ }
     internal fun putForTest(obj: SimObject) { objects[obj.localId] = obj; version++ }
 
     /**
@@ -160,7 +185,18 @@ class SceneStore {
         for (c in ObjectDecoder.decode(rx.id, rx.body)) {
             when (c) {
                 is ObjectChange.Full -> {
-                    objects[c.obj.localId] = c.obj
+                    // ObjectUpdate carries no group id (and the plain
+                    // form no owner), so a Full replacement must not
+                    // erase ownership a properties reply already told
+                    // us for the same object (M6 step 408); a pending
+                    // ownership answer for a not-yet-known object
+                    // lands here too.
+                    val prev = objects[c.obj.localId]?.takeIf { it.fullId == c.obj.fullId }
+                    val pending = c.obj.fullId?.let { pendingOwnership.remove(it) }
+                    objects[c.obj.localId] = c.obj.copy(
+                        ownerId = pending?.first ?: c.obj.ownerId ?: prev?.ownerId,
+                        groupId = pending?.second ?: c.obj.groupId ?: prev?.groupId,
+                    )
                     if (c.obj.isAvatar && c.obj.fullId != null && c.obj.textures != null) {
                         val id = c.obj.fullId
                         val te = c.obj.textures

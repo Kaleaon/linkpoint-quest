@@ -282,8 +282,16 @@ preview").
   — blob `60d059b526da129074bb780cd05edb3e4c96f55c`
   (`MeshFace` / `PrimMesh` / `PrimVolume.build`)
 - `core/src/main/kotlin/app/linkpoint/core/scene/Objects.kt`
-  — blob `7f95056699605ea908e1331066f071f32b0370a5`
-  (`PrimParams` / `SimObject` / `ObjectChange`)
+  — blob `ffc80a755d9d01df01683022876b45b7a068c875`
+  (`PrimParams` / `SimObject` / `ObjectChange`).
+  Diverged Dec 16, 2026 (M6 step 408 —
+  docs/M6-MEDIA-GROUP-PERMS.md): `SimObject`
+  also carries `groupId` (the object's group,
+  from ObjectPropertiesFamily /
+  ObjectProperties; ObjectUpdate carries none),
+  which neither trunk carries yet — quest-first
+  until a trunk re-vendor brings it in. Was
+  byte-identical at `7f950566…`.
 - `core/src/main/kotlin/app/linkpoint/core/scene/Math.kt`
   — blob `db1c125cd75eb940db82198c8d18eac5b29a13a5`
   (`Vec3` / `Quat`)
@@ -370,7 +378,15 @@ SHA-pinned, re-sync by re-fetch + harness check. Trunk head:
 Dec 4, 2026 — the remote main head read this run).
 
 - `core/src/main/kotlin/app/linkpoint/core/scene/SceneStore.kt`
-  — blob `9017d9e3d0b75cbd6e458b51d4a6a8036eef6ace`
+  — blob `b3c61f41401cde9cf4330fc56db706b6ca075d25`.
+  Diverged Dec 16, 2026 (M6 step 408):
+  `applyObjectOwnership` lands owner/group
+  answers (pending for not-yet-known objects,
+  preserved across a Full replacement, which
+  carries neither) beside the trunk's
+  `applyObjectOwner` — quest-first, same
+  divergence class as Objects.kt above. Was
+  byte-identical at `9017d9e3…`.
   (the region's objects as the simulator described them:
   `process(Received)` → `ObjectChange`s, `worldTransform` /
   `root` / `members` / `relativeTransform` /

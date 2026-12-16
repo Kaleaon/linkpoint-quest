@@ -345,6 +345,55 @@ class ViewerSession(
     var mediaControlCommand: ((MediaControlCommand) -> Unit)? = null
 
     /**
+     * The wearer's group ids (M6 step 408 —
+     * docs/M6-MEDIA-GROUP-PERMS.md), from
+     * AgentGroupDataUpdate: media perms test
+     * the object's group id against this set.
+     * Membership is the agent's, not the
+     * region's, so it stands across
+     * [clearWorld] until the new region's
+     * AgentGroupDataUpdate replaces it whole;
+     * dropped on [disconnect]. Empty until
+     * the first update lands — group-only
+     * media refuses until then, never the
+     * reverse.
+     */
+    var agentGroupIds: Set<UUID> = emptySet()
+        private set
+
+    /**
+     * Land one AgentGroupDataUpdate's group
+     * ids (M6 step 408): replaces the set
+     * whole, the update's own semantics; the
+     * null UUID never stands as a group.
+     * Ignored after [disconnect].
+     */
+    fun applyAgentGroups(groupIds: Collection<UUID>) {
+        if (state != ViewerSessionState.CONNECTED) return
+        agentGroupIds = groupIds.filter {
+            it.mostSignificantBits != 0L ||
+                it.leastSignificantBits != 0L
+        }.toSet()
+    }
+
+    /**
+     * The media group-id request hook (M6
+     * step 408): asked with the snapshot
+     * objects on every [snapshot], it starts
+     * a properties request for media objects
+     * whose group bit could decide a perms
+     * verdict but whose group id is not yet
+     * known ([mediaObjectNeedsGroupId]; the
+     * tracker's discipline makes the
+     * every-frame ask cheap). RegionConnect
+     * wires it when the caps land and clears
+     * it with the circuit; null (no caps yet,
+     * or the harness) means group ids arrive
+     * only via inspect/area-search replies.
+     */
+    var mediaGroupIdRequest: ((List<SimObject>) -> Unit)? = null
+
+    /**
      * The shell's first-click setting verdict
      * (M6 step 407): the vendored
      * `firstClickShouldInteract` ANDs it with
@@ -463,14 +512,12 @@ class ViewerSession(
      * (whitelist or `perms_interact`) bounce
      * back to the current URL, else the home
      * URL, else fail + unload, and POST
-     * nothing. Ownership is read off the
-     * standing object (`ownerId` vs the agent
-     * id); group membership has no data
-     * source in this shell yet, so
-     * [isGroupMember] stands false unless a
-     * caller knows better — that can only
-     * refuse a group-only navigation, never
-     * allow one the perms forbid. Returns the
+     * nothing. Ownership and group membership
+     * are read off the standing object
+     * (`ownerId` vs the agent id, `groupId`
+     * vs [agentGroupIds] — M6 step 408); an
+     * unknown group id is not membership.
+     * Returns the
      * outcome, or null when disconnected or
      * no entry/impl stands for the face
      * (nothing to navigate). The accepted /
@@ -483,7 +530,6 @@ class ViewerSession(
         objectId: UUID,
         faceIndex: Int,
         candidateUrl: String,
-        isGroupMember: Boolean = false,
     ): MediaNavigateOutcome? {
         if (state != ViewerSessionState.CONNECTED) return null
         val key = MediaFaceKey(objectId, faceIndex)
@@ -491,6 +537,8 @@ class ViewerSession(
         val obj = store.findByFullId(objectId) ?: return null
         val entry = obj.mediaEntries.getOrNull(faceIndex) ?: return null
         val isOwner = agentUuid != null && obj.ownerId == agentUuid
+        val isGroupMember =
+            mediaGroupMember(obj.groupId, agentGroupIds)
         val decision = decideMediaNavigate(
             entry, impl, candidateUrl, isOwner, isGroupMember,
         )
@@ -527,9 +575,8 @@ class ViewerSession(
      * queues its decoder command through
      * [mediaControlCommand]; PLAY never makes
      * PLAYING — only a decoded frame does.
-     * Ownership reads off the standing object;
-     * [isGroupMember] stands false unless a
-     * caller knows better (step 406's gap).
+     * Ownership and group membership read
+     * off the standing object (M6 step 408).
      * Returns the outcome, or null when
      * disconnected or no entry/impl stands.
      */
@@ -538,7 +585,6 @@ class ViewerSession(
         faceIndex: Int,
         action: MediaControlAction,
         seekSeconds: Float = 0f,
-        isGroupMember: Boolean = false,
     ): MediaControlOutcome? {
         if (state != ViewerSessionState.CONNECTED) return null
         val key = MediaFaceKey(objectId, faceIndex)
@@ -546,6 +592,8 @@ class ViewerSession(
         val obj = store.findByFullId(objectId) ?: return null
         val entry = obj.mediaEntries.getOrNull(faceIndex) ?: return null
         val isOwner = agentUuid != null && obj.ownerId == agentUuid
+        val isGroupMember =
+            mediaGroupMember(obj.groupId, agentGroupIds)
         val decision = decideMediaControl(
             entry, impl, action, seekSeconds, isOwner, isGroupMember,
         )
@@ -588,7 +636,6 @@ class ViewerSession(
     fun clickMedia(
         objectId: UUID,
         faceIndex: Int,
-        isGroupMember: Boolean = false,
     ): MediaClickOutcome? {
         if (state != ViewerSessionState.CONNECTED) return null
         val key = MediaFaceKey(objectId, faceIndex)
@@ -596,6 +643,8 @@ class ViewerSession(
         val obj = store.findByFullId(objectId) ?: return null
         val entry = obj.mediaEntries.getOrNull(faceIndex) ?: return null
         val isOwner = agentUuid != null && obj.ownerId == agentUuid
+        val isGroupMember =
+            mediaGroupMember(obj.groupId, agentGroupIds)
         val decision = decideMediaClick(
             entry, impl, mediaFirstClickSettingAllows,
             isOwner, isGroupMember,
@@ -780,6 +829,12 @@ class ViewerSession(
         // entries, and drain the decoded-frame queue
         // for the scene's GPU upload.
         objectMediaFetch?.invoke(objects)
+        // M6 step 408: ask the group-id hook
+        // for media objects whose group bit
+        // could decide a perms verdict (cheap
+        // every frame — the tracker folds
+        // asked/resolved/retry).
+        mediaGroupIdRequest?.invoke(objects)
         // M6 step 406: prune self-navigations
         // whose entry has moved — to our URL
         // (the sim's echo landed) or anywhere
@@ -889,6 +944,8 @@ class ViewerSession(
         mediaNavigatePost = null
         mediaVolumes.clear()
         mediaControlCommand = null
+        mediaGroupIdRequest = null
+        agentGroupIds = emptySet()
     }
 
     companion object {

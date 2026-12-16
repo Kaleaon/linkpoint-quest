@@ -4116,7 +4116,7 @@ fun main(args: Array<String>) {
     }
     check("world Objects blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/scene/Objects.kt").readBytes()
-        gitBlobSha(bytes) == "7f95056699605ea908e1331066f071f32b0370a5"
+        gitBlobSha(bytes) == "ffc80a755d9d01df01683022876b45b7a068c875"
     }
     check("world Math blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/scene/Math.kt").readBytes()
@@ -4449,7 +4449,7 @@ fun main(args: Array<String>) {
     // --- 18. M2 session feed: vendored wire/scene files + ViewerSession.
     check("feed SceneStore blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/scene/SceneStore.kt").readBytes()
-        gitBlobSha(bytes) == "9017d9e3d0b75cbd6e458b51d4a6a8036eef6ace"
+        gitBlobSha(bytes) == "b3c61f41401cde9cf4330fc56db706b6ca075d25"
     }
     check("feed ObjectDecoder blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/scene/ObjectDecoder.kt").readBytes()

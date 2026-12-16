@@ -119,5 +119,13 @@ Harness section 454
 
 ## Landing
 
-Pending.
+Step landed Dec 16, 2026: remote
+f5197da875931170574e7c3b7d85f0474f9c9c8e, tree
+c26ff7eee7339a9e9b3c568f137d6b2c6b394700 verified
+local = remote, sync gate OK, 422 ref-create
+standing, patch_ref 200, head re-read separately.
+Verify: run 1 SIGTERM in the Android compile
+after all harness checks passed (section 454,
+14 checks, all PASS); run 2 exit 0, "M2 verify
+OK", 5421 total.
 UNVERIFIED-ON-DEVICE.

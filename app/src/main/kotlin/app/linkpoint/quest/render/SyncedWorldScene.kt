@@ -1,6 +1,7 @@
 package app.linkpoint.quest.render
 
 import android.content.Context
+import app.linkpoint.core.env.DynamicSH
 import app.linkpoint.core.image.TextureFetcher
 import app.linkpoint.core.scene.FaceAppearance
 import app.linkpoint.core.scene.Vec3
@@ -36,6 +37,8 @@ import com.google.android.filament.Texture
 import com.google.android.filament.Box
 import com.google.android.filament.Engine
 import com.google.android.filament.EntityManager
+import com.google.android.filament.IndirectLight
+import com.google.android.filament.LightManager
 import com.google.android.filament.MaterialInstance
 import com.google.android.filament.RenderableManager
 import com.google.android.filament.Scene
@@ -86,7 +89,12 @@ import java.util.UUID
  * icosphere under the sample's atmosphere and
  * sun/moon settings, likewise only while a real
  * environment stands, the flat skybox colour
- * staying behind it as the clear colour.
+ * staying behind it as the clear colour. PBR lit
+ * material faces landed at M6 step 400
+ * (docs/M6-PBR-LIT.md): a face with a resolved
+ * GLTF material draws through the trunk lit
+ * variants, lit by the scene sun + indirect
+ * light the environment sample drives.
  * That follow-up has landed for the system body
  * (docs/M3-AVATAR-MESH.md): the trunk's procedural
  * `AvatarBodyMesh`, GPU-skinned from the same driven pose, now
@@ -360,6 +368,49 @@ class SyncedWorldScene(
      */
     private val skyDraw = SkyDraw(engine, scene, materials)
 
+    /**
+     * The directional sun for the lit PBR faces
+     * (M6 step 400 — docs/M6-PBR-LIT.md), built at
+     * init from the trunk `Lighting` defaults and
+     * following the environment sample on every
+     * environment change, the trunk
+     * `WorldRenderer` shape: a lit material with
+     * no light in the scene is black, so the sun
+     * is a real scene light, never a shader
+     * parameter. Shadowless — casters are the
+     * shadow chunk's.
+     */
+    private val sunEntity: Int = EntityManager.get().create().also { sun ->
+        LightManager.Builder(LightManager.Type.DIRECTIONAL)
+            .color(
+                lighting.lightColor[0],
+                lighting.lightColor[1],
+                lighting.lightColor[2],
+            )
+            .intensity(PBR_SUN_INTENSITY)
+            .direction(
+                -lighting.lightDir[0],
+                -lighting.lightDir[1],
+                -lighting.lightDir[2],
+            )
+            .castShadows(false)
+            .build(engine, sun)
+        scene.addEntity(sun)
+    }
+
+    /** The scene indirect light (step 400); null until a real environment stands. */
+    private var indirectLight: IndirectLight? = null
+
+    /** The SH fingerprint the standing [indirectLight] was built from. */
+    private var indirectLightFingerprint: Long? = null
+
+    /** The intensity last applied to [indirectLight]. */
+    private var indirectLightIntensity: Float = -1f
+
+    /** Drawn prim faces on a lit PBR material right now (step 400). */
+    var pbrLitFaces: Int = 0
+        private set
+
     /** True while the sky dome draws. */
     val skyDomeDrawn: Boolean get() = skyDraw.drawn
 
@@ -426,6 +477,16 @@ class SyncedWorldScene(
         var blend: Boolean,
         /** Alpha presence of [bound] as last known; null while unbound. */
         var boundHasAlpha: Boolean?,
+        /**
+         * The face's lit PBR plan (M6 step 400), null
+         * on the unlit path. A lit face's variant is
+         * fixed by its alpha mode — texture alpha
+         * never swaps it — so [blend] only records
+         * whether the variant is the transparent
+         * one, and the rebind pass binds the sampler
+         * in place.
+         */
+        val lit: PbrLitPlan? = null,
     )
 
     private class FilamentDrawn(
@@ -598,6 +659,7 @@ class SyncedWorldScene(
             // plane goes too: no session, no invented sea.
             waterDraw.clear()
             skyDraw.clear()
+            clearIndirectLight()
             lastEnvironment = null
             waterAnchorNanos = 0L
             clearNameplates()
@@ -653,10 +715,21 @@ class SyncedWorldScene(
             // (M6 step 390) are not in the shared cache
             // relight walks — re-apply the light to
             // them here, or textured prims would keep
-            // the old environment forever.
+            // the old environment forever. Lit faces
+            // (step 400) take no light trio — their
+            // fog block follows the water height, and
+            // the scene sun + indirect light below
+            // carry the sample itself.
             for (d in drawn.values) {
-                for (binding in d.primFaces) materials.applyLight(binding.material, lighting)
+                for (binding in d.primFaces) {
+                    if (binding.lit != null) {
+                        materials.applyLitFog(binding.material, lighting)
+                    } else {
+                        materials.applyLight(binding.material, lighting)
+                    }
+                }
             }
+            applySceneLight(planSceneLight(env))
         }
         for (localId in plan.destroys) destroyDrawn(localId)
         for (create in plan.creates) buildDrawn(create)
@@ -715,35 +788,56 @@ class SyncedWorldScene(
                 resolved.appearance,
                 obj.mediaTextureIds.getOrNull(f.faceIndex),
             )
-            when (feed) {
-                is PrimTextureFeed.None ->
-                    b.material(i, materials.face(app, null, resolved.blend, lighting))
-                is PrimTextureFeed.Asset, is PrimTextureFeed.Media -> {
-                    val id = when (feed) {
-                        is PrimTextureFeed.Asset -> feed.textureId
-                        is PrimTextureFeed.Media -> feed.textureId
-                        is PrimTextureFeed.None -> error("unreachable")
-                    }
-                    val resident = gpuTextures?.peekResident(id)
-                    val texture = resident?.texture
-                    // Step 391: a resident texture that
-                    // carries alpha blends a legacy face
-                    // from the first frame; a pending
-                    // one switches on the rebind pass
-                    // when it lands.
-                    val blend = primFaceBlend(
+            // Step 400: a face with a resolved GLTF
+            // material takes the trunk lit variant
+            // (planPbrLit — fullbright and legacy
+            // faces stay unlit). A lit face owns its
+            // instance even with no texture feed, so
+            // it rides the same binding record and
+            // dies with the object.
+            val lit = planPbrLit(
+                app, resolved.rawColor, resolved.pbr,
+                resolved.blend, resolved.baseTextureFromMaterial,
+            )
+            if (feed is PrimTextureFeed.None && lit == null) {
+                b.material(i, materials.face(app, null, resolved.blend, lighting))
+            } else {
+                val resident = when (feed) {
+                    is PrimTextureFeed.Asset ->
+                        gpuTextures?.peekResident(feed.textureId)
+                    is PrimTextureFeed.Media ->
+                        gpuTextures?.peekResident(feed.textureId)
+                    is PrimTextureFeed.None -> null
+                }
+                val texture = resident?.texture
+                // Step 391: a resident texture that
+                // carries alpha blends a legacy face
+                // from the first frame; a pending
+                // one switches on the rebind pass
+                // when it lands. A lit face's variant
+                // is its alpha mode's, never the
+                // texture's.
+                val blend = if (lit != null) {
+                    lit.variant == PbrLitVariant.BLEND
+                } else {
+                    primFaceBlend(
                         resolved.blend, resolved.textureAlphaBlends,
                         feed, resident?.hasAlpha,
                     )
-                    val material = materials.unsharedFace(app, texture, blend, lighting)
-                    primFaces += PrimFaceBinding(
-                        feed, material, texture,
-                        entity, i, app,
-                        resolved.blend, resolved.textureAlphaBlends,
-                        blend, resident?.hasAlpha,
-                    )
-                    b.material(i, material)
                 }
+                val material = if (lit != null) {
+                    materials.unsharedLitFace(lit, app, texture, lighting)
+                } else {
+                    materials.unsharedFace(app, texture, blend, lighting)
+                }
+                primFaces += PrimFaceBinding(
+                    feed, material, texture,
+                    entity, i, app,
+                    resolved.blend, resolved.textureAlphaBlends,
+                    blend, resident?.hasAlpha,
+                    lit,
+                )
+                b.material(i, material)
             }
             val bx = f.bounds
             val ctr = bx.center
@@ -766,6 +860,71 @@ class SyncedWorldScene(
         scene.addEntity(entity)
         tm.setTransform(tm.getInstance(entity), create.transform)
         drawn[obj.localId] = FilamentDrawn(entity, faces, apps, create.transform, primFaces)
+        pbrLitFaces += primFaces.count { it.lit != null }
+    }
+
+    /**
+     * Apply one environment's scene light (M6
+     * step 400): the sun follows the sample's
+     * direction and colour; the indirect light
+     * rebuilds only when the SH fingerprint moves
+     * (the trunk `IndirectLightManager` rule —
+     * intensity alone updates in place). A null
+     * plan (no real environment) removes the
+     * indirect light whole; the sun stands at its
+     * last sample, invisible without lit faces.
+     */
+    private fun applySceneLight(plan: SceneLightPlan?) {
+        if (plan == null) {
+            clearIndirectLight()
+            return
+        }
+        val lm = engine.lightManager
+        val sun = lm.getInstance(sunEntity)
+        if (sun != 0) {
+            lm.setDirection(
+                sun,
+                plan.sunDirection[0],
+                plan.sunDirection[1],
+                plan.sunDirection[2],
+            )
+            lm.setColor(
+                sun, plan.sunColor[0], plan.sunColor[1], plan.sunColor[2],
+            )
+        }
+        val fingerprint = DynamicSH.fingerprint(plan.shIrradiance, 0f)
+        val existing = indirectLight
+        if (existing != null &&
+            fingerprint == indirectLightFingerprint
+        ) {
+            if (kotlin.math.abs(
+                    plan.iblIntensity - indirectLightIntensity,
+                ) >= 1e-3f
+            ) {
+                existing.intensity = plan.iblIntensity
+                indirectLightIntensity = plan.iblIntensity
+            }
+            return
+        }
+        val built = IndirectLight.Builder()
+            .irradiance(3, plan.shIrradiance)
+            .intensity(plan.iblIntensity)
+            .build(engine)
+        indirectLight = built
+        scene.indirectLight = built
+        if (existing != null) engine.destroyIndirectLight(existing)
+        indirectLightFingerprint = fingerprint
+        indirectLightIntensity = plan.iblIntensity
+    }
+
+    /** Remove the indirect light whole (no environment stands). */
+    private fun clearIndirectLight() {
+        val existing = indirectLight ?: return
+        scene.indirectLight = null
+        engine.destroyIndirectLight(existing)
+        indirectLight = null
+        indirectLightFingerprint = null
+        indirectLightIntensity = -1f
     }
 
     /**
@@ -840,6 +999,14 @@ class SyncedWorldScene(
         texture: Texture?,
         hasAlpha: Boolean?,
     ) {
+        if (binding.lit != null) {
+            // Step 400: the lit variant is fixed by
+            // the alpha mode; arrival, promotion and
+            // eviction only rebind the sampler.
+            bindPrimTexture(binding, texture)
+            binding.boundHasAlpha = if (texture != null) hasAlpha else null
+            return
+        }
         val desired = primFaceBlend(
             binding.baseBlend, binding.textureAlphaBlends,
             binding.feed, hasAlpha,
@@ -1530,6 +1697,7 @@ class SyncedWorldScene(
         // The prim faces' caller-owned instances (M6
         // step 390) die with the object; the shared
         // cache's instances belong to WorldMaterials.
+        pbrLitFaces -= d.primFaces.count { it.lit != null }
         for (binding in d.primFaces) engine.destroyMaterialInstance(binding.material)
         for (f in d.faces) f.destroy(engine)
         engine.destroyEntity(d.entity)
@@ -1561,6 +1729,10 @@ class SyncedWorldScene(
         nameplateFace?.destroy(engine)
         nameplateFace = null
         materials.destroy()
+        clearIndirectLight()
+        scene.remove(sunEntity)
+        engine.destroyEntity(sunEntity)
+        EntityManager.get().destroy(sunEntity)
         engine.destroySkybox(skybox)
         engine.destroyScene(scene)
     }

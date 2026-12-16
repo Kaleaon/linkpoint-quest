@@ -1300,6 +1300,41 @@ environment stands, instead of from renderer
 init).
 See docs/M6-SKY-DOME.md.
 
+## PBR lit materials (M6 step 400)
+
+The compiled lit materials
+`app/src/main/assets/materials/prim_lit.filamat`
+(blob `e29d82be77c74db05e70fbf17425f06d3805e8d8`),
+`prim_lit_mask.filamat`
+(blob `2a4506dc6d64a060f22bb920130a02d662b286dc`)
+and `prim_lit_blend.filamat`
+(blob `9ac7b9e0a3485ab2b9edf60d654de78259b05820`)
+are vendored byte-identical from trunk main
+`b985a09924d0083a095d4caf31195d0797f19661`
+(fetched as bytes through the contents API,
+blob SHAs verified against the trunk tree).
+Provenance divergence, recorded honestly: unlike
+the terrain/water/sky entries above, these do
+NOT come from the android-seed snapshot — that
+snapshot's `Materials.kt` is the 83-line unlit
+loader and has no lit materials at all — and
+they are newer than the e5839404 prim pair, so
+the shell now carries materials from two trunk
+heads. The harness asserts all three blob SHAs
+(section 454). The trunk's `Materials` /
+`WorldRenderer` / `IndirectLightManager` are NOT
+vendored — the shell's `PbrLitPlan` +
+`WorldMaterials.unsharedLitFace` +
+`SyncedWorldScene` sun/indirect-light rig follow
+their variant rule, parameter contract and
+fingerprint discipline, with recorded
+differences: legacy faces stay unlit (the trunk
+lights them through `LEGACY_PRIM_PBR`), the slot
+textures bind white until the feed chunk, and
+there is no projector, amblit additive or
+reflections cubemap yet.
+See docs/M6-PBR-LIT.md.
+
 ## Re-sync
 
 Re-fetch the blobs from the trunk head, replace the vendored

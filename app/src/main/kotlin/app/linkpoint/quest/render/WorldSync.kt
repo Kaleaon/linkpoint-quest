@@ -1,5 +1,6 @@
 package app.linkpoint.quest.render
 
+import app.linkpoint.core.env.DynamicSH
 import app.linkpoint.core.env.Env
 import app.linkpoint.core.env.EnvSample
 import app.linkpoint.core.scene.FaceAppearance
@@ -25,6 +26,33 @@ import java.util.UUID
  * The session feed builds this from the environment sample; the
  * harness builds it by hand.
  */
+/**
+ * The indirect-light sample fields (M6 step 400 —
+ * docs/M6-PBR-LIT.md): the sample's pre-scaled
+ * irradiance SH (27 coefficients, Filament
+ * IndirectLight order, computed by the vendored
+ * [DynamicSH] on every sample) and the
+ * ambient-derived intensity (the trunk
+ * `IndirectLightManager` rule: [DynamicSH.iblIntensity]
+ * over the raw ambient, probe-weighted by the
+ * sky's reflection-probe ambiance). Null on a
+ * hand-built environment — no invented sky light.
+ */
+data class IblEnvironment(
+    val shIrradiance: FloatArray,
+    val intensity: Float,
+) {
+    fun contentEquals(other: IblEnvironment?): Boolean =
+        other != null && intensity == other.intensity &&
+            shIrradiance.contentEquals(other.shIrradiance)
+
+    override fun equals(other: Any?): Boolean =
+        other is IblEnvironment && contentEquals(other)
+
+    override fun hashCode(): Int =
+        shIrradiance.contentHashCode() * 31 + intensity.hashCode()
+}
+
 data class WorldEnvironment(
     val sky: FloatArray,
     val lightDir: FloatArray,
@@ -47,6 +75,13 @@ data class WorldEnvironment(
      * rather than inventing an atmosphere.
      */
     val skyDome: SkyDomeEnvironment? = null,
+    /**
+     * The indirect-light fields (M6 step 400),
+     * filled by [fromSample]; null on a hand-built
+     * environment, which then plans no scene light
+     * rather than inventing one.
+     */
+    val ibl: IblEnvironment? = null,
 ) {
     companion object {
         /**
@@ -142,6 +177,15 @@ data class WorldEnvironment(
                     moonBrightness =
                         sky.moonBrightness.toFloat(),
                     moonUp = state.moonUp,
+                ),
+                ibl = IblEnvironment(
+                    shIrradiance = sample.shIrradiance.copyOf(),
+                    intensity = DynamicSH.iblIntensity(
+                        FloatArray(3) {
+                            sample.ambientColor[it].toFloat()
+                        },
+                        sky.reflectionProbeAmbiance,
+                    ),
                 ),
             )
         }
@@ -372,7 +416,9 @@ class WorldSync {
                 !(env.water?.contentEquals(prevEnv.water)
                     ?: (prevEnv.water == null)) ||
                 !(env.skyDome?.contentEquals(prevEnv.skyDome)
-                    ?: (prevEnv.skyDome == null))
+                    ?: (prevEnv.skyDome == null)) ||
+                !(env.ibl?.contentEquals(prevEnv.ibl)
+                    ?: (prevEnv.ibl == null))
         }
         lastEnvironment = env
 

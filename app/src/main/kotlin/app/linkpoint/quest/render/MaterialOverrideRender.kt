@@ -5,6 +5,7 @@ import app.linkpoint.core.scene.FaceAppearance
 import app.linkpoint.core.scene.GltfMaterial
 import app.linkpoint.core.scene.MaterialOverride
 import app.linkpoint.core.scene.ResolvedPbr
+import app.linkpoint.core.scene.TextureSlot
 import app.linkpoint.core.scene.SimObject
 import app.linkpoint.core.scene.effectiveBaseColorTexture
 import java.util.UUID
@@ -55,10 +56,15 @@ import java.util.UUID
  * switches it to blend, while a material face's
  * alpha mode governs ([ResolvedFace.textureAlphaBlends]).
  * The TE
- * repeat/offset/rotation/glow/fullbright stand —
- * the material's UV transform rides with the PBR
- * shader chunk, where its conventions can be
- * honoured whole.
+ * repeat/offset/rotation/glow/fullbright stand.
+ * Since M6 step 400 the resolved values also ride
+ * the face ([ResolvedFace.pbr] + the raw TE
+ * colour) for the PBR lit plan
+ * (docs/M6-PBR-LIT.md): metallic/roughness/
+ * emissive, the MASK cutoff discard, double-sided
+ * and the base-colour KHR transform land in the
+ * trunk lit materials there; the slot textures
+ * stay the feed chunk's.
  *
  * UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
@@ -80,6 +86,25 @@ data class ResolvedFace(
      * `hasAlpha` in `primFaceBlend`.
      */
     val textureAlphaBlends: Boolean = false,
+    /**
+     * The resolved PBR values (M6 step 400), null
+     * on the legacy path. [appearance]'s colour
+     * already carries the base-colour factor in
+     * display space for the unlit path; the lit
+     * plan linearises [rawColor] and multiplies
+     * the factor itself (the trunk rule), so both
+     * ride here.
+     */
+    val pbr: ResolvedPbr? = null,
+    /** The un-multiplied TextureEntry colour; null on the legacy path. */
+    val rawColor: FloatArray? = null,
+    /**
+     * The sampled base-colour texture is the
+     * material's BASE_COLOR slot — only then does
+     * its KHR transform apply (media and TE
+     * textures never pick one up).
+     */
+    val baseTextureFromMaterial: Boolean = false,
 )
 
 /**
@@ -133,6 +158,11 @@ fun resolvedFaceAppearance(
     return ResolvedFace(
         appearance = raw.copy(textureId = textureId, color = color),
         blend = pbr.alphaMode == AlphaMode.BLEND || color[3] < 0.99f,
+        pbr = pbr,
+        rawColor = raw.color.copyOf(),
+        baseTextureFromMaterial = mediaTexture == null &&
+            pbr.textures[TextureSlot.BASE_COLOR] != null &&
+            textureId == pbr.textures[TextureSlot.BASE_COLOR],
     )
 }
 

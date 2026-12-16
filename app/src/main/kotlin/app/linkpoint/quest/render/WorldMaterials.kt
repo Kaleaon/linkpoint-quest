@@ -54,7 +54,13 @@ class Lighting(
  * the water material at M6 step 397
  * (docs/M6-WATER-PLANE.md) for [WaterDraw], and
  * the sky material at M6 step 398
- * (docs/M6-SKY-DOME.md) for [SkyDraw].
+ * (docs/M6-SKY-DOME.md) for [SkyDraw], and the
+ * three lit PBR materials at M6 step 400
+ * (docs/M6-PBR-LIT.md) for material faces —
+ * vendored from trunk main b985a099, newer than
+ * the e5839404 prim pair, because the lit
+ * materials did not exist at that head in this
+ * form (docs/SEAM.md records the divergence).
  */
 class WorldMaterials(private val engine: Engine, private val context: Context) {
 
@@ -100,6 +106,20 @@ class WorldMaterials(private val engine: Engine, private val context: Context) {
      * `uMoonBrightness`, `uMoonUp`).
      */
     val sky = load("sky")
+
+    /**
+     * The trunk's lit PBR materials (M6 step 400 —
+     * docs/M6-PBR-LIT.md), vendored byte-identical
+     * from trunk main b985a099 (docs/SEAM.md);
+     * [unsharedLitFace] owns the parameter contract
+     * (the trunk `applyLitParams` subset this
+     * shell's resolved values can fill, the rest at
+     * the trunk's no-projector / no-amblit /
+     * white-slot defaults).
+     */
+    val primLit = load("prim_lit")
+    val primLitMask = load("prim_lit_mask")
+    val primLitBlend = load("prim_lit_blend")
 
     /** A 1x1 white texture bound to every sampler that has no real texture, so shaders can always sample. */
     val white: Texture = Texture.Builder().width(1).height(1).levels(1).sampler(Texture.Sampler.SAMPLER_2D)
@@ -149,6 +169,114 @@ class WorldMaterials(private val engine: Engine, private val context: Context) {
         applyLight(mi, light)
     }
 
+    /**
+     * A fresh lit material instance the caller owns
+     * (M6 step 400), configured whole from [plan]
+     * and [app]: the trunk `applyLitParams` values
+     * for the fields this shell resolves (linear
+     * colour, roughness, metallic, emissive, glow,
+     * TE transform, base-colour KHR transform,
+     * double-sided, MASK threshold), the slot
+     * samplers white with their use-flags at 0
+     * until the slot feed chunk (normal scale and
+     * occlusion strength at their glTF defaults,
+     * 1), no projector, no amblit additive, and
+     * the underwater-fog block from [light]. Lit
+     * instances take no `uLightDir` trio — the
+     * scene sun + indirect light light them, so
+     * [applyLight] must never be called on one
+     * (the parameters do not exist there).
+     */
+    fun unsharedLitFace(
+        plan: PbrLitPlan,
+        app: FaceAppearance,
+        texture: Texture?,
+        light: Lighting,
+    ): MaterialInstance {
+        val material = when (plan.variant) {
+            PbrLitVariant.OPAQUE -> primLit
+            PbrLitVariant.MASKED -> primLitMask
+            PbrLitVariant.BLEND -> primLitBlend
+        }
+        return material.createInstance().also { mi ->
+            mi.setParameter(
+                "uColor",
+                plan.color[0], plan.color[1], plan.color[2], plan.color[3],
+            )
+            mi.setParameter("uRoughness", plan.roughness)
+            mi.setParameter("uMetallic", plan.metallic)
+            mi.setParameter(
+                "uEmissive",
+                plan.emissive[0], plan.emissive[1], plan.emissive[2],
+            )
+            mi.setParameter("uGlow", app.glow)
+            mi.setParameter("uEmissiveMask", 0f)
+            mi.setParameter("uUseTexture", if (texture != null) 1f else 0f)
+            mi.setParameter(
+                "uUvXform", app.repeatU, app.repeatV, app.offsetU, app.offsetV,
+            )
+            mi.setParameter("uRotation", app.rotation)
+            mi.setParameter(
+                "uKhrXform",
+                plan.khr.offsetU, plan.khr.offsetV,
+                plan.khr.scaleU, plan.khr.scaleV,
+            )
+            mi.setParameter("uKhrRotation", plan.khr.rotation)
+            mi.setParameter("uTexture", texture ?: white, sampler)
+            mi.setParameter("uUseNormalMap", 0f)
+            mi.setParameter("uNormalScale", 1f)
+            mi.setParameter("uLegacyNormalUv", 0f)
+            mi.setParameter("uKhrNormalXform", 0f, 0f, 1f, 1f)
+            mi.setParameter("uKhrNormalRotation", 0f)
+            mi.setParameter("uNormalMap", white, sampler)
+            mi.setParameter("uUseMetallicRoughnessMap", 0f)
+            mi.setParameter("uOcclusionStrength", 1f)
+            mi.setParameter("uLegacySpecularMode", 0f)
+            mi.setParameter("uSpecColor", 1f, 1f, 1f)
+            mi.setParameter("uSpecExp", 0f)
+            mi.setParameter("uEnvIntensity", 0f)
+            mi.setParameter("uKhrMrXform", 0f, 0f, 1f, 1f)
+            mi.setParameter("uKhrMrRotation", 0f)
+            mi.setParameter("uMetallicRoughnessMap", white, sampler)
+            mi.setParameter("uUseEmissiveMap", 0f)
+            mi.setParameter("uKhrEmissiveXform", 0f, 0f, 1f, 1f)
+            mi.setParameter("uKhrEmissiveRotation", 0f)
+            mi.setParameter("uEmissiveMap", white, sampler)
+            mi.setParameter("uUseProjector", 0f)
+            mi.setParameter("uProjShadow", 1f)
+            mi.setParameter("uUseProjShadowMap", 0f)
+            mi.setParameter(
+                "uProjLightSpaceMatrix",
+                MaterialInstance.FloatElement.MAT4,
+                floatArrayOf(
+                    1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f,
+                    0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f,
+                ),
+                0, 1,
+            )
+            mi.setParameter("uProjShadowMap", white, sampler)
+            mi.setParameter("uProjMap", white, sampler)
+            mi.setParameter("uAmblitGrey", 0f)
+            mi.setParameter("uAmblitLightDir", 0f, 0f, 1f)
+            mi.setParameter("uAmblitWeight", 0f)
+            applyLitFog(mi, light)
+            mi.setDoubleSided(plan.doubleSided)
+            if (plan.variant == PbrLitVariant.MASKED) {
+                mi.setMaskThreshold(plan.alphaCutoff)
+            }
+        }
+    }
+
+    /** The lit materials' underwater-fog block, from the standing [Lighting]. */
+    fun applyLitFog(mi: MaterialInstance, l: Lighting) {
+        mi.setParameter(
+            "uWaterFogColor", l.fogColor[0], l.fogColor[1], l.fogColor[2],
+        )
+        mi.setParameter("uWaterFogDensity", l.fogDensity)
+        mi.setParameter("uWaterFogKS", l.fogKS)
+        mi.setParameter("uWaterHeight", l.waterHeight)
+    }
+
     fun applyLight(mi: MaterialInstance, l: Lighting) {
         mi.setParameter("uLightDir", l.lightDir[0], l.lightDir[1], l.lightDir[2])
         mi.setParameter("uLightColor", l.lightColor[0], l.lightColor[1], l.lightColor[2])
@@ -169,5 +297,8 @@ class WorldMaterials(private val engine: Engine, private val context: Context) {
         engine.destroyMaterial(terrain)
         engine.destroyMaterial(water)
         engine.destroyMaterial(sky)
+        engine.destroyMaterial(primLit)
+        engine.destroyMaterial(primLitMask)
+        engine.destroyMaterial(primLitBlend)
     }
 }

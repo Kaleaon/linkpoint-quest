@@ -278,4 +278,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     waterPlaneChecks(seed)
     skyDomeChecks(seed)
     environmentResampleChecks()
+    pbrLitChecks(seed)
 }

@@ -23666,7 +23666,19 @@ profileBlockText(entry, notesPeer),
                     keyboard.reset()
                 }
                 is VrKeyboardEdit.Char, VrKeyboardEdit.Backspace,
-                VrKeyboardEdit.CursorLeft, VrKeyboardEdit.CursorRight -> {
+                VrKeyboardEdit.CursorLeft, VrKeyboardEdit.CursorRight,
+                VrKeyboardEdit.Enter -> {
+                    // ENTER (M6 step 416): on the
+                    // media page it forwards as
+                    // the real key below and the
+                    // mirror stands (applyKeyboardEdit
+                    // returns null for it); on every
+                    // panel draft each branch below
+                    // returns on that null — nothing
+                    // inserted, nothing submitted,
+                    // keyboard stays up. DONE + the
+                    // panel's own button remain the
+                    // send path.
                     if (keyboardField == LoginFormField.MEDIA_PAGE) {
                         // The media page's field (M6
                         // step 415): the edit goes to

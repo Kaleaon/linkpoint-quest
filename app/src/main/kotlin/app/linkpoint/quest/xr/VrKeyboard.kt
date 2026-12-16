@@ -68,6 +68,15 @@ enum class VrKeyboardKeyKind {
 
     /** Moves the cursor one character right (M4 step 7). */
     CURSOR_RIGHT,
+
+    /**
+     * Enter (M6 step 416): a real ENTER to a
+     * media page's field; on panel drafts it
+     * inserts nothing and submits nothing —
+     * DONE + the panel's own button stay the
+     * send path (docs/M6-ENTER-KEY.md).
+     */
+    ENTER,
 }
 
 /** One key: its kind, the label drawn on it, its character (CHAR keys only), its rect in panel fractions. */
@@ -94,6 +103,15 @@ sealed interface VrKeyboardEdit {
 
     /** Move the cursor one character right (clamped at the end). */
     data object CursorRight : VrKeyboardEdit
+
+    /**
+     * Enter (M6 step 416): no text change
+     * anywhere — a media page receives the
+     * real key, panel drafts receive
+     * nothing (never a faked submit or an
+     * invented newline).
+     */
+    data object Enter : VrKeyboardEdit
 }
 
 /** The result of applying a keyboard edit at a cursor: the new text and the new cursor. */
@@ -108,8 +126,10 @@ data class KeyboardEditResult(val text: String, val cursor: Int)
  * the status line at y 477), so the layout survives any panel
  * size. Ten columns; the bottom row is SPACE (cols 0–2), the
  * cursor keys "<" / ">" (cols 3–4, M4 step 7), the SYM / ABC
- * page toggle (col 5), "_" (col 6), "@" (col 7), DONE (cols 8–9)
- * — the same bottom row on both pages, so the toggle never moves.
+ * page toggle (col 5), "_" (col 6), "@" (col 7), ENTER (col 8,
+ * M6 step 416), DONE (col 9 — one column since step 416, its
+ * label still fits) — the same bottom row on both pages, so
+ * the toggle never moves.
  *
  * Two pages share the grid: [keys] is the letters page (digits,
  * QWERTY letters, ".", "-"), [symbolKeys] is the symbols page
@@ -156,7 +176,10 @@ object VrKeyboardLayout {
         charKey(4, 6, '_'),
         charKey(4, 7, '@'),
         VrKeyboardKey(
-            VrKeyboardKeyKind.DONE, "DONE", null, keyRect(4, 8, 2),
+            VrKeyboardKeyKind.ENTER, "ENTER", null, keyRect(4, 8),
+        ),
+        VrKeyboardKey(
+            VrKeyboardKeyKind.DONE, "DONE", null, keyRect(4, 9),
         ),
     )
 
@@ -312,6 +335,7 @@ class VrKeyboard {
         VrKeyboardKeyKind.DONE -> VrKeyboardEdit.Done
         VrKeyboardKeyKind.CURSOR_LEFT -> VrKeyboardEdit.CursorLeft
         VrKeyboardKeyKind.CURSOR_RIGHT -> VrKeyboardEdit.CursorRight
+        VrKeyboardKeyKind.ENTER -> VrKeyboardEdit.Enter
         VrKeyboardKeyKind.CHAR -> {
             val c = key.char ?: return null
             val out = if (shift && c in 'a'..'z') c.uppercaseChar() else c
@@ -344,6 +368,11 @@ fun applyKeyboardEdit(text: String, cursor: Int, edit: VrKeyboardEdit): Keyboard
         VrKeyboardEdit.CursorLeft -> KeyboardEditResult(text, (at - 1).coerceAtLeast(0))
         VrKeyboardEdit.CursorRight -> KeyboardEditResult(text, (at + 1).coerceAtMost(text.length))
         VrKeyboardEdit.Done -> null
+        // Enter changes no panel text (M6
+        // step 416): the media page gets the
+        // real key from the activity, panel
+        // drafts get nothing.
+        VrKeyboardEdit.Enter -> null
     }
 }
 
@@ -443,6 +472,7 @@ fun renderKeyboardPixels(
         val isHovered = state.hover?.let { key.rect.contains(it.u, it.v) } ?: false
         val fill = when {
             key.kind == VrKeyboardKeyKind.DONE -> BUTTON_FILL
+            key.kind == VrKeyboardKeyKind.ENTER -> BUTTON_FILL
             key.kind == VrKeyboardKeyKind.SHIFT && state.shift -> BUTTON_FILL
             key.kind == VrKeyboardKeyKind.MODE && state.symbols -> BUTTON_FILL
             isHovered -> BOX_FILL_HOVER
@@ -450,6 +480,7 @@ fun renderKeyboardPixels(
         }
         val textColor = when {
             key.kind == VrKeyboardKeyKind.DONE -> BUTTON_TEXT
+            key.kind == VrKeyboardKeyKind.ENTER -> BUTTON_TEXT
             key.kind == VrKeyboardKeyKind.SHIFT && state.shift -> BUTTON_TEXT
             key.kind == VrKeyboardKeyKind.MODE && state.symbols -> BUTTON_TEXT
             else -> VALUE_TEXT

@@ -39,9 +39,13 @@ import app.linkpoint.quest.xr.VrKeyboardEdit
  *   keyboard edit into the key action
  *   owed to the page. DONE owes nothing:
  *   it closes the keyboard, it does not
- *   submit the form (the keyboard has no
- *   ENTER key — a recorded gap, not a
- *   silent submit).
+ *   submit the form. ENTER (M6 step 416,
+ *   docs/M6-ENTER-KEY.md) is its own key:
+ *   the real ENTER a hardware keyboard
+ *   sends, so a form that submits on
+ *   Enter submits because the wearer
+ *   pressed Enter, never because they
+ *   left.
  *
  * The session forwards actions only to
  * the focused live page, URL pinned like
@@ -137,6 +141,9 @@ sealed interface MediaKeyAction {
 
     /** Move the field's caret one character right. */
     data object CursorRight : MediaKeyAction
+
+    /** The real ENTER key (M6 step 416). */
+    data object Enter : MediaKeyAction
 }
 
 /**
@@ -153,6 +160,7 @@ fun mediaKeyActionFor(edit: VrKeyboardEdit): MediaKeyAction? =
         VrKeyboardEdit.Backspace -> MediaKeyAction.Backspace
         VrKeyboardEdit.CursorLeft -> MediaKeyAction.CursorLeft
         VrKeyboardEdit.CursorRight -> MediaKeyAction.CursorRight
+        VrKeyboardEdit.Enter -> MediaKeyAction.Enter
         VrKeyboardEdit.Done -> null
     }
 

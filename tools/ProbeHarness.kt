@@ -11536,7 +11536,7 @@ fun main(args: Array<String>) {
     check("the bottom row is the same on both pages except the toggle label") {
         val lettersBottom = VrKeyboardLayout.keys.filter { it.rect.y > 0.78f }
         val symbolsBottom = VrKeyboardLayout.symbolKeys.filter { it.rect.y > 0.78f }
-        lettersBottom.size == 7 && symbolsBottom.size == 7 &&
+        lettersBottom.size == 8 && symbolsBottom.size == 8 &&
             lettersBottom.map { it.rect } == symbolsBottom.map { it.rect } &&
             kbKeyByLabel("SYM").label == "SYM" &&
             kbSymKeyByLabel("ABC").label == "ABC" &&

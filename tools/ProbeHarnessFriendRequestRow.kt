@@ -294,4 +294,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     parcelMediaClickChecks(seed)
     mediaDragScrollChecks(seed)
     mediaKeyboardChecks(seed)
+    enterKeyChecks(seed)
 }

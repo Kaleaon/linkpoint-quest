@@ -353,6 +353,8 @@ class AndroidMediaDecoderSource(
                     keyPair(KeyEvent.KEYCODE_DPAD_LEFT)
                 MediaKeyAction.CursorRight ->
                     keyPair(KeyEvent.KEYCODE_DPAD_RIGHT)
+                MediaKeyAction.Enter ->
+                    keyPair(KeyEvent.KEYCODE_ENTER)
             }
             decoder.webView.isFocusable = true
             decoder.webView.isFocusableInTouchMode = true

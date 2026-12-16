@@ -9,6 +9,8 @@ import android.media.ImageReader
 import android.media.MediaPlayer
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.View
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -17,6 +19,7 @@ import android.webkit.WebViewClient
 import app.linkpoint.core.scene.ObjectMediaPlayback.MediaFrame
 import app.linkpoint.core.scene.ObjectMediaPlayback.MediaPlugin
 import app.linkpoint.quest.render.MediaFaceKey
+import app.linkpoint.quest.session.MediaClickDelivery
 import app.linkpoint.quest.session.MediaDecoderCommand
 import app.linkpoint.quest.session.MediaDecoderSource
 import app.linkpoint.quest.session.MediaYuvPlane
@@ -167,6 +170,64 @@ class AndroidMediaDecoderSource(
         handler.post {
             if (released) return@post
             for (command in commands) applyOne(command)
+        }
+    }
+
+    /**
+     * One delivered wearer click into the
+     * live page (M6 step 411 —
+     * docs/M6-MEDIA-CLICK-DELIVERY.md).
+     * Marshals to the main thread like every
+     * command; lookup and dispatch are one
+     * main-thread step, so the standing
+     * decoder at dispatch is the current
+     * generation by construction. Dropped
+     * whole when the face has no standing
+     * WEB decoder, the decoder was replaced
+     * (URL moved since the click), the page
+     * has not finished (the face has not
+     * switched to it yet), or it stands
+     * paused (capture stopped, page frozen).
+     * A VIDEO face has no page to click.
+     * The click is a down+up pair at the
+     * page point — the trigger press edge
+     * that decided it is the mouseDown, and
+     * no drag-into-page verb exists yet, so
+     * the up follows at once rather than
+     * holding a press the page never sees
+     * released.
+     */
+    override fun deliverClick(delivery: MediaClickDelivery) {
+        handler.post {
+            if (released) return@post
+            val decoder = standing[delivery.key]
+                as? WebStanding ?: return@post
+            if (!current(decoder)) return@post
+            if (decoder.url != delivery.url) return@post
+            if (!decoder.pageFinished || decoder.paused) {
+                return@post
+            }
+            val now = SystemClock.uptimeMillis()
+            val down = MotionEvent.obtain(
+                now, now, MotionEvent.ACTION_DOWN,
+                delivery.point.xPx, delivery.point.yPx, 0,
+            )
+            val up = MotionEvent.obtain(
+                now, now, MotionEvent.ACTION_UP,
+                delivery.point.xPx, delivery.point.yPx, 0,
+            )
+            try {
+                decoder.webView.dispatchTouchEvent(down)
+                decoder.webView.dispatchTouchEvent(up)
+            } finally {
+                down.recycle()
+                up.recycle()
+            }
+            // The page may have reacted; do not
+            // make the face wait out the capture
+            // cadence to show it.
+            decoder.lastFrameMs = null
+            postCapture(decoder)
         }
     }
 

@@ -191,6 +191,21 @@ sealed interface MediaDecoderCommand {
  */
 interface MediaDecoderSource {
     fun apply(commands: List<MediaDecoderCommand>)
+
+    /**
+     * Dispatch one delivered wearer click
+     * (M6 step 411) into the face's live
+     * page at its page point. A source with
+     * no live WEB decoder for the face on
+     * the delivery's URL — stopped, replaced,
+     * still loading, paused, or a VIDEO
+     * face (no page to click) — drops it
+     * whole. The default drops everything:
+     * a source that cannot take input must
+     * not pretend it did.
+     */
+    fun deliverClick(delivery: MediaClickDelivery) {}
+
     fun release()
 }
 

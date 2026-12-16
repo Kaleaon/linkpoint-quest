@@ -176,6 +176,7 @@ import app.linkpoint.quest.session.RegionLookup
 import app.linkpoint.quest.session.kickStatusText
 import app.linkpoint.quest.session.regionChangeStatusText
 import app.linkpoint.quest.session.teleportArrivedStatusText
+import app.linkpoint.quest.session.MediaClickOutcome
 import app.linkpoint.quest.session.ViewerSession
 import app.linkpoint.quest.session.WornMeshAttachments
 import kotlinx.coroutines.CoroutineScope
@@ -5252,6 +5253,19 @@ class QuestVrActivity : Activity() {
      * Loop-thread only.
      */
     private var touchStatus: String = ""
+
+    /**
+     * The object whose standing grab consumed
+     * a media click (M6 step 411 —
+     * docs/M6-MEDIA-CLICK-DELIVERY.md): set on
+     * the grab when the face took focus or the
+     * click delivered, so the tap's release
+     * does not also open the inspector — a
+     * media tap is page interaction, not a
+     * selection. Cleared on every release.
+     * Loop-thread only.
+     */
+    private var mediaTapLocalId: Long? = null
 
     /**
      * The last offer pixels rendered for the panel + the state
@@ -37836,10 +37850,43 @@ profileBlockText(entry, notesPeer),
                 // never carried one) names nothing — the sit
                 // target stands as it was.
                 event.objectId?.let { sitState = sitState.withTouchedObject(it, event.hit.localId) }
-                touchStatus = if (sent) {
-                    "GRABBED ${event.hit.localId}"
+                // The media click (M6 step 411 —
+                // docs/M6-MEDIA-CLICK-DELIVERY.md):
+                // the trigger press edge is the
+                // mouseDown, so the grab decides
+                // the click on the struck face
+                // with the hit's TE-transformed
+                // st. A DELIVERED click forwards
+                // into the live page through the
+                // session hook; FOCUS_ONLY only
+                // focuses; REFUSED_PERMS and a
+                // face with no media impl decide
+                // nothing here. The grab itself
+                // still rides as before — the
+                // script touch is not suppressed
+                // for media faces (recorded in
+                // the doc, not silently changed).
+                val mediaOutcome = event.objectId?.let { objectId ->
+                    viewerSession?.clickMedia(
+                        objectId, event.hit.faceIndex,
+                        event.hit.st.x, event.hit.st.y,
+                    )
+                }
+                mediaTapLocalId = if (
+                    mediaOutcome == MediaClickOutcome.DELIVERED ||
+                    mediaOutcome == MediaClickOutcome.FOCUS_ONLY
+                ) {
+                    event.hit.localId
                 } else {
-                    "NOT CONNECTED"
+                    null
+                }
+                touchStatus = when {
+                    !sent -> "NOT CONNECTED"
+                    mediaOutcome == MediaClickOutcome.DELIVERED ->
+                        "MEDIA CLICK ${event.hit.localId} face ${event.hit.faceIndex}"
+                    mediaOutcome == MediaClickOutcome.FOCUS_ONLY ->
+                        "MEDIA FOCUS ${event.hit.localId} face ${event.hit.faceIndex}"
+                    else -> "GRABBED ${event.hit.localId}"
                 }
                 runOnUiThread { renderStatus() }
             }
@@ -37848,9 +37895,20 @@ profileBlockText(entry, notesPeer),
             }
             is ObjectDragEvent.Released -> {
                 val sent = regionConnect?.releaseGrabbedObject(event) ?: false
+                // A tap the media click consumed
+                // (M6 step 411) keeps the grab's
+                // MEDIA CLICK / MEDIA FOCUS label
+                // and opens no inspector below:
+                // the wearer is interacting with
+                // the page, not selecting the
+                // object. The mark clears on
+                // every release either way.
+                val mediaTap = mediaTapLocalId == event.hit.localId
+                mediaTapLocalId = null
                 touchStatus = when {
                     !sent -> "NOT CONNECTED"
                     event.updatesSent > 0 -> "MOVED ${event.hit.localId}"
+                    mediaTap -> touchStatus
                     else -> "TOUCHED ${event.hit.localId} face ${event.hit.faceIndex}"
                 }
                 // A tap (M6 object inspector, step 81 —
@@ -37867,7 +37925,7 @@ profileBlockText(entry, notesPeer),
                 // still opens it: the inspector says NOT
                 // CONNECTED itself when the request has nowhere
                 // to go, the profile's discipline.
-                if (event.updatesSent == 0) {
+                if (event.updatesSent == 0 && !mediaTap) {
                     val target = sitState.touchedObjectId
                     if (target != null && sitState.touchedObjectLocalId == event.hit.localId) {
                         openObjectInspect(target)
@@ -39549,6 +39607,12 @@ profileBlockText(entry, notesPeer),
                         // delivered its stops there.
                         viewerSession?.mediaDecoderCommands = { commands ->
                             mediaDecoderSource().apply(commands)
+                        }
+                        // Delivered media clicks (M6
+                        // step 411) dispatch into the
+                        // same source's live WebView.
+                        viewerSession?.mediaClickDelivery = { delivery ->
+                            mediaDecoderSource().deliverClick(delivery)
                         }
                         // The login pair is remembered now (M6 step
                         // 164 — docs/M6-LOGIN-PREFILL.md): the next

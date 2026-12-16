@@ -480,6 +480,23 @@ class ViewerSession(
         private set
 
     /**
+     * The media click-delivery hook (M6 step
+     * 411): a DELIVERED click with a standing
+     * hit point is handed here for the live
+     * decoder source to dispatch into the
+     * page. Null (the harness, or no source
+     * wired) means the decision and focus
+     * stand but nothing reaches a page —
+     * recorded, not hidden, and counted apart
+     * in [mediaClicksForwarded].
+     */
+    var mediaClickDelivery: ((MediaClickDelivery) -> Unit)? = null
+
+    /** Delivered clicks handed to [mediaClickDelivery] (M6 step 411). */
+    var mediaClicksForwarded: Int = 0
+        private set
+
+    /**
      * Navigations this viewer made whose sim
      * echo has not landed (M6 step 406): the
      * plan step reads them so the standing
@@ -807,16 +824,22 @@ class ViewerSession(
      * (unfocusing every other media face —
      * one focused face at a time), and
      * delivers the mouseDown only when the
-     * vendored first-click rule allows. The
-     * decoder chunk forwards a DELIVERED
-     * click into the page; until it lands the
-     * focus state is the whole effect.
-     * Returns the outcome, or null when
+     * vendored first-click rule allows. A
+     * DELIVERED click carrying the hit's
+     * TE-transformed ([stU], [stV]) forwards
+     * through [mediaClickDelivery] into the
+     * live page (M6 step 411); FOCUS_ONLY and
+     * REFUSED_PERMS forward nothing, and a
+     * click with no hit point (null st)
+     * decides and focuses but reaches no
+     * page. Returns the outcome, or null when
      * disconnected or no entry/impl stands.
      */
     fun clickMedia(
         objectId: UUID,
         faceIndex: Int,
+        stU: Float? = null,
+        stV: Float? = null,
     ): MediaClickOutcome? {
         if (state != ViewerSessionState.CONNECTED) return null
         val key = MediaFaceKey(objectId, faceIndex)
@@ -840,6 +863,23 @@ class ViewerSession(
                 k == key -> decision.impl
                 v.focused -> v.copy(focused = false)
                 else -> v
+            }
+        }
+        // M6 step 411: a delivered click with a
+        // hit point goes to the live page. The
+        // pure gate answers null for FOCUS_ONLY
+        // / REFUSED_PERMS, so only DELIVERED
+        // can forward; the URL pins the decoder
+        // the click was meant for.
+        if (stU != null && stV != null) {
+            val delivery = mediaClickDeliveryFor(
+                decision.outcome, key, impl.currentUrl,
+                stU, stV,
+                impl.textureWidth, impl.textureHeight,
+            )
+            if (delivery != null && mediaClickDelivery != null) {
+                mediaClicksForwarded++
+                mediaClickDelivery?.invoke(delivery)
             }
         }
         return decision.outcome
@@ -1182,6 +1222,7 @@ class ViewerSession(
         mediaNavigatePost = null
         mediaVolumes.clear()
         mediaControlCommand = null
+        mediaClickDelivery = null
         mediaHeadProbe = null
         mediaGroupIdRequest = null
         agentGroupIds = emptySet()

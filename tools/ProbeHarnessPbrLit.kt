@@ -114,14 +114,19 @@ internal fun pbrLitChecks(seed: File) {
         pbrLitBlobSha(bytes) ==
             "9ac7b9e0a3485ab2b9edf60d654de78259b05820"
     }
-    check("legacy and fullbright faces stay unlit") {
+    check("fullbright and no-real-face stay unlit; legacy lights since step 402") {
         val raw = floatArrayOf(1f, 1f, 1f, 1f)
-        planPbrLit(app(), raw, null, blend = false, true) == null &&
+        planPbrLit(app(), raw, null, blend = false, true) != null &&
             planPbrLit(
                 app(fullbright = true), raw, pbr(),
                 blend = false, true,
             ) == null &&
-            planPbrLit(app(), null, pbr(), blend = false, true) == null
+            planPbrLit(
+                app(fullbright = true), raw, null,
+                blend = false, true,
+            ) == null &&
+            planPbrLit(app(), null, pbr(), blend = false, true) == null &&
+            planPbrLit(app(), null, null, blend = false, true) == null
     }
     check("opaque material face takes the opaque lit variant, colour linearised") {
         val plan = planPbrLit(
@@ -220,7 +225,10 @@ internal fun pbrLitChecks(seed: File) {
             ) &&
             !withMedia.baseTextureFromMaterial &&
             noMedia.baseTextureFromMaterial &&
-            legacy.pbr == null && legacy.rawColor == null
+            legacy.pbr == null &&
+            legacy.rawColor!!.contentEquals(
+                floatArrayOf(0.8f, 0.5f, 0.25f, 1f),
+            )
     }
     check("fromSample carries the irradiance SH and intensity whole") {
         val sample = RegionEnvironment.FALLBACK.sample(0.0)

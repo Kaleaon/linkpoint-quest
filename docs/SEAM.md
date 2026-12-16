@@ -1328,13 +1328,17 @@ vendored — the shell's `PbrLitPlan` +
 `SyncedWorldScene` sun/indirect-light rig follow
 their variant rule, parameter contract and
 fingerprint discipline, with recorded
-differences: legacy faces stay unlit (the trunk
-lights them through `LEGACY_PRIM_PBR`), and
-there is no projector, amblit additive or
-reflections cubemap yet. The normal /
+differences: there is no projector, amblit
+additive or reflections cubemap yet. The normal /
 metallic-roughness / emissive slot textures
 feed since M6 step 401 (docs/M6-PBR-SLOT-FEED.md)
 through the shell's own `GpuTextures` shape.
+Legacy faces light through the trunk's
+`LEGACY_PRIM_PBR` matte fallback since M6 step
+402 (docs/M6-LEGACY-LIT.md), closing step 400's
+recorded divergence; legacy normal/specular
+channels are not resolved in this shell
+(`uLegacySpecularMode` stays 0).
 See docs/M6-PBR-LIT.md.
 
 ## Re-sync

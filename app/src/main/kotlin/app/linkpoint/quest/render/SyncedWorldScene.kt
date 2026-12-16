@@ -412,6 +412,14 @@ class SyncedWorldScene(
         private set
 
     /**
+     * Of [pbrLitFaces], the legacy faces lit
+     * through `LEGACY_PRIM_PBR` (step 402) — the
+     * unmaterialled world, now lit like the trunk.
+     */
+    var legacyLitFaces: Int = 0
+        private set
+
+    /**
      * Lit slot samplers (normal / metallic-
      * roughness / emissive) sampling a real texture
      * right now (step 401; refreshed by the rebind
@@ -488,14 +496,18 @@ class SyncedWorldScene(
         var boundHasAlpha: Boolean?,
         /**
          * The face's lit PBR plan (M6 step 400), null
-         * on the unlit path. A lit face's variant is
-         * fixed by its alpha mode — texture alpha
+         * on the unlit path (fullbright, or no real
+         * face resolved). A material face's variant
+         * is fixed by its alpha mode — texture alpha
          * never swaps it — so [blend] only records
          * whether the variant is the transparent
          * one, and the rebind pass binds the sampler
-         * in place.
+         * in place. A legacy plan (step 402) is the
+         * exception: its variant follows the bound
+         * texture's alpha (step 391's rule), so the
+         * plan itself is replaced on a swap.
          */
-        val lit: PbrLitPlan? = null,
+        var lit: PbrLitPlan? = null,
         /**
          * The lit face's feedable slots (M6 step
          * 401) and the texture bound on each now
@@ -806,13 +818,15 @@ class SyncedWorldScene(
                 obj.mediaTextureIds.getOrNull(f.faceIndex),
             )
             // Step 400: a face with a resolved GLTF
-            // material takes the trunk lit variant
-            // (planPbrLit — fullbright and legacy
-            // faces stay unlit). A lit face owns its
+            // material takes the trunk lit variant;
+            // step 402: a legacy face lights through
+            // LEGACY_PRIM_PBR the same way (only
+            // fullbright and no-real-face fallbacks
+            // stay unlit). A lit face owns its
             // instance even with no texture feed, so
             // it rides the same binding record and
             // dies with the object.
-            val lit = planPbrLit(
+            var lit = planPbrLit(
                 app, resolved.rawColor, resolved.pbr,
                 resolved.blend, resolved.baseTextureFromMaterial,
             )
@@ -831,16 +845,21 @@ class SyncedWorldScene(
                 // carries alpha blends a legacy face
                 // from the first frame; a pending
                 // one switches on the rebind pass
-                // when it lands. A lit face's variant
-                // is its alpha mode's, never the
-                // texture's.
-                val blend = if (lit != null) {
+                // when it lands. A material face's
+                // variant is its alpha mode's, never
+                // the texture's; a legacy lit face
+                // (step 402) takes the blend lit
+                // variant under the same rule.
+                val blend = if (lit != null && !lit.legacy) {
                     lit.variant == PbrLitVariant.BLEND
                 } else {
                     primFaceBlend(
                         resolved.blend, resolved.textureAlphaBlends,
                         feed, resident?.hasAlpha,
                     )
+                }
+                if (lit != null && lit.legacy) {
+                    lit = lit.forTextureAlphaBlend(blend)
                 }
                 // Step 401: a lit face's slot textures
                 // feed like its base — resident binds
@@ -892,6 +911,7 @@ class SyncedWorldScene(
         tm.setTransform(tm.getInstance(entity), create.transform)
         drawn[obj.localId] = FilamentDrawn(entity, faces, apps, create.transform, primFaces)
         pbrLitFaces += primFaces.count { it.lit != null }
+        legacyLitFaces += primFaces.count { it.lit?.legacy == true }
     }
 
     /**
@@ -1046,11 +1066,46 @@ class SyncedWorldScene(
         texture: Texture?,
         hasAlpha: Boolean?,
     ) {
-        if (binding.lit != null) {
-            // Step 400: the lit variant is fixed by
-            // the alpha mode; arrival, promotion and
-            // eviction only rebind the sampler.
+        val lit = binding.lit
+        if (lit != null && !lit.legacy) {
+            // Step 400: the material lit variant is
+            // fixed by the alpha mode; arrival,
+            // promotion and eviction only rebind the
+            // sampler.
             bindPrimTexture(binding, texture)
+            binding.boundHasAlpha = if (texture != null) hasAlpha else null
+            return
+        }
+        if (lit != null) {
+            // Step 402: a legacy lit face follows
+            // step 391's texture-alpha rule between
+            // the opaque and blend lit variants — a
+            // switch replaces the caller-owned
+            // instance whole (plan + appearance +
+            // texture + current lighting; legacy
+            // plans carry no slots), no switch
+            // rebinds the sampler in place.
+            val desired = primFaceBlend(
+                binding.baseBlend, binding.textureAlphaBlends,
+                binding.feed, hasAlpha,
+            )
+            if (desired == binding.blend) {
+                bindPrimTexture(binding, texture)
+            } else {
+                val plan = lit.forTextureAlphaBlend(desired)
+                val fresh = materials.unsharedLitFace(
+                    plan, binding.appearance, texture, lighting,
+                )
+                rm.setMaterialInstanceAt(
+                    rm.getInstance(binding.entity),
+                    binding.primitiveIndex, fresh,
+                )
+                engine.destroyMaterialInstance(binding.material)
+                binding.material = fresh
+                binding.lit = plan
+                binding.blend = desired
+                binding.bound = texture
+            }
             binding.boundHasAlpha = if (texture != null) hasAlpha else null
             return
         }
@@ -1773,6 +1828,7 @@ class SyncedWorldScene(
         // step 390) die with the object; the shared
         // cache's instances belong to WorldMaterials.
         pbrLitFaces -= d.primFaces.count { it.lit != null }
+        legacyLitFaces -= d.primFaces.count { it.lit?.legacy == true }
         for (binding in d.primFaces) engine.destroyMaterialInstance(binding.material)
         for (f in d.faces) f.destroy(engine)
         engine.destroyEntity(d.entity)

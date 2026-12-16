@@ -44,16 +44,21 @@ import kotlin.math.sqrt
  * space for the unlit path, and multiplying again
  * would square it.
  *
- * One deliberate divergence from the trunk,
- * recorded in docs/SEAM.md: the trunk routes
- * legacy faces with no material through the lit
- * path too (its `LEGACY_PRIM_PBR` matte fallback).
- * This shell keeps legacy faces on the unlit prim
- * path exactly as they draw today and lights only
- * faces that carry a resolved material, so the
- * step changes nothing for the unmaterialled
- * world; the legacy-lit switch is its own chunk
- * with its own on-device calibration.
+ * Since M6 step 402 (docs/M6-LEGACY-LIT.md) the
+ * recorded divergence is closed: a legacy face
+ * with no material takes the trunk's
+ * `LEGACY_PRIM_PBR` matte fallback through the
+ * same lit variants, exactly as the trunk routes
+ * it (`pbr ?: LEGACY_PRIM_PBR`). Fullbright faces
+ * stay unlit, and a face with no raw
+ * TextureEntry colour — the avatar placeholder /
+ * white fallback, which never resolved a real
+ * face — stays unlit too: the trunk lights legacy
+ * prims, not its avatar placeholder (that has its
+ * own `AVATAR_SKIN_PBR`, not consumed here).
+ * Legacy normal/specular channels are not faked:
+ * this shell resolves none, so the lit instance
+ * keeps `uLegacySpecularMode` 0.
  *
  * The normal / metallic-roughness / emissive slot
  * textures feed since M6 step 401
@@ -73,6 +78,27 @@ enum class PbrLitVariant { OPAQUE, MASKED, BLEND }
 
 /** The trunk's normalized (non-physical) sun intensity (`WorldRenderer.SUN_INTENSITY`). */
 const val PBR_SUN_INTENSITY = 3.0f
+
+/**
+ * The trunk's matte dielectric fallback for legacy
+ * (non-PBR) prims (`LitMaterial.LEGACY_PRIM_PBR`,
+ * trunk main b985a099, M6 step 402): metallic 0 so
+ * wood/stone/foliage do not render as solid metal
+ * (glTF sDefault metallic is 1), roughness 0.85,
+ * no emissive, OPAQUE, single-sided, no slot
+ * textures or transforms.
+ */
+val LEGACY_PRIM_PBR = ResolvedPbr(
+    baseColor = floatArrayOf(1f, 1f, 1f, 1f),
+    metallic = 0.0f,
+    roughness = 0.85f,
+    emissive = floatArrayOf(0f, 0f, 0f),
+    alphaMode = AlphaMode.OPAQUE,
+    alphaCutoff = 0.5f,
+    doubleSided = false,
+    textures = emptyMap(),
+    transforms = emptyMap(),
+)
 
 /**
  * One face's lit configuration: the variant, the
@@ -102,6 +128,17 @@ data class PbrLitPlan(
     val normalKhr: TextureTransform = TextureTransform(),
     val metallicRoughnessKhr: TextureTransform = TextureTransform(),
     val emissiveKhr: TextureTransform = TextureTransform(),
+    /**
+     * The face had no material and rides
+     * [LEGACY_PRIM_PBR] (step 402). Only a legacy
+     * plan's variant may move after build: its
+     * bound texture's alpha switches it between
+     * the opaque and blend lit variants (the
+     * step-391 rule, [forTextureAlphaBlend]); a
+     * material face's variant is fixed by its
+     * alpha mode.
+     */
+    val legacy: Boolean = false,
 ) {
     /**
      * The viewer's `minimum_alpha` mapping (trunk
@@ -126,7 +163,8 @@ data class PbrLitPlan(
             emissiveTextureId == other.emissiveTextureId &&
             normalKhr == other.normalKhr &&
             metallicRoughnessKhr == other.metallicRoughnessKhr &&
-            emissiveKhr == other.emissiveKhr
+            emissiveKhr == other.emissiveKhr &&
+            legacy == other.legacy
 
     override fun hashCode(): Int {
         var h = variant.hashCode()
@@ -137,18 +175,22 @@ data class PbrLitPlan(
         h = h * 31 + alphaCutoff.hashCode()
         h = h * 31 + doubleSided.hashCode()
         h = h * 31 + khr.hashCode()
+        h = h * 31 + legacy.hashCode()
         return h
     }
 }
 
 /**
  * The lit plan for one face, or null when the
- * face stays unlit: no resolved material (the
- * legacy path — see the file note), a fullbright
- * face, or no raw TextureEntry colour to
- * linearise ([rawColor] is the un-multiplied TE
- * colour [ResolvedFace] carries beside the
- * display-space appearance).
+ * face stays unlit: a fullbright face, or no raw
+ * TextureEntry colour to linearise ([rawColor]
+ * is the un-multiplied TE colour [ResolvedFace]
+ * carries beside the display-space appearance;
+ * null only where no real face resolved — the
+ * avatar placeholder / white fallback). No
+ * resolved material is the legacy path (step
+ * 402): [LEGACY_PRIM_PBR] stands in, as the
+ * trunk's `pbr ?: LEGACY_PRIM_PBR`.
  *
  * [app] is the resolved appearance (its alpha is
  * the multiplied alpha the opaque test reads, as
@@ -167,8 +209,9 @@ fun planPbrLit(
     blend: Boolean,
     baseTextureFromMaterial: Boolean,
 ): PbrLitPlan? {
-    if (pbr == null || rawColor == null || app.fullbright) return null
-    val variant = when (pbr.alphaMode) {
+    if (rawColor == null || app.fullbright) return null
+    val resolved = pbr ?: LEGACY_PRIM_PBR
+    val variant = when (resolved.alphaMode) {
         AlphaMode.MASK -> PbrLitVariant.MASKED
         AlphaMode.BLEND -> PbrLitVariant.BLEND
         AlphaMode.OPAQUE ->
@@ -181,36 +224,64 @@ fun planPbrLit(
     fun linear(channel: Float): Float =
         DynamicSH.srgbToLinear(channel.coerceIn(0f, 1f).toDouble()).toFloat()
     val color = floatArrayOf(
-        linear(rawColor.getOrElse(0) { 1f }) * pbr.baseColor.getOrElse(0) { 1f },
-        linear(rawColor.getOrElse(1) { 1f }) * pbr.baseColor.getOrElse(1) { 1f },
-        linear(rawColor.getOrElse(2) { 1f }) * pbr.baseColor.getOrElse(2) { 1f },
-        rawColor.getOrElse(3) { 1f } * pbr.baseColor.getOrElse(3) { 1f },
+        linear(rawColor.getOrElse(0) { 1f }) * resolved.baseColor.getOrElse(0) { 1f },
+        linear(rawColor.getOrElse(1) { 1f }) * resolved.baseColor.getOrElse(1) { 1f },
+        linear(rawColor.getOrElse(2) { 1f }) * resolved.baseColor.getOrElse(2) { 1f },
+        rawColor.getOrElse(3) { 1f } * resolved.baseColor.getOrElse(3) { 1f },
     )
     return PbrLitPlan(
         variant = variant,
         color = color,
-        roughness = pbr.roughness,
-        metallic = pbr.metallic,
-        emissive = FloatArray(3) { pbr.emissive.getOrElse(it) { 0f } },
-        alphaCutoff = pbr.alphaCutoff,
-        doubleSided = pbr.doubleSided,
+        roughness = resolved.roughness,
+        metallic = resolved.metallic,
+        emissive = FloatArray(3) { resolved.emissive.getOrElse(it) { 0f } },
+        alphaCutoff = resolved.alphaCutoff,
+        doubleSided = resolved.doubleSided,
         khr = if (baseTextureFromMaterial) {
-            pbr.transforms[TextureSlot.BASE_COLOR] ?: TextureTransform()
+            resolved.transforms[TextureSlot.BASE_COLOR] ?: TextureTransform()
         } else {
             TextureTransform()
         },
-        normalTextureId = pbr.textures[TextureSlot.NORMAL],
-        metallicRoughnessTextureId = pbr.textures[TextureSlot.METALLIC_ROUGHNESS],
-        emissiveTextureId = pbr.textures[TextureSlot.EMISSIVE],
-        normalKhr = pbr.transforms[TextureSlot.NORMAL]
+        normalTextureId = resolved.textures[TextureSlot.NORMAL],
+        metallicRoughnessTextureId = resolved.textures[TextureSlot.METALLIC_ROUGHNESS],
+        emissiveTextureId = resolved.textures[TextureSlot.EMISSIVE],
+        normalKhr = resolved.transforms[TextureSlot.NORMAL]
             ?: TextureTransform(),
         metallicRoughnessKhr =
-            pbr.transforms[TextureSlot.METALLIC_ROUGHNESS]
+            resolved.transforms[TextureSlot.METALLIC_ROUGHNESS]
                 ?: TextureTransform(),
-        emissiveKhr = pbr.transforms[TextureSlot.EMISSIVE]
+        emissiveKhr = resolved.transforms[TextureSlot.EMISSIVE]
             ?: TextureTransform(),
+        legacy = pbr == null,
     )
 }
+
+/**
+ * This plan at the blend state the bound texture
+ * decides (M6 step 402, carrying step 391's
+ * texture-alpha rule onto the lit path): a legacy
+ * face whose bound texture carries alpha draws
+ * through the blend lit variant and switches back
+ * to opaque when that texture evicts or is
+ * replaced by an opaque one — [blend] is
+ * `primFaceBlend`'s answer, which already folds
+ * the appearance's own alpha choice in, so a
+ * translucent legacy face stays blend either way.
+ * A material face's variant is its alpha mode's
+ * and never moves: the plan returns unchanged.
+ */
+fun PbrLitPlan.forTextureAlphaBlend(blend: Boolean): PbrLitPlan =
+    if (!legacy) {
+        this
+    } else {
+        copy(
+            variant = if (blend) {
+                PbrLitVariant.BLEND
+            } else {
+                PbrLitVariant.OPAQUE
+            },
+        )
+    }
 
 /**
  * The scene-light plan a lit face needs: the

@@ -88,15 +88,22 @@ data class ResolvedFace(
     val textureAlphaBlends: Boolean = false,
     /**
      * The resolved PBR values (M6 step 400), null
-     * on the legacy path. [appearance]'s colour
-     * already carries the base-colour factor in
-     * display space for the unlit path; the lit
-     * plan linearises [rawColor] and multiplies
-     * the factor itself (the trunk rule), so both
-     * ride here.
+     * on the legacy path — where the lit plan
+     * stands `LEGACY_PRIM_PBR` in (step 402).
+     * [appearance]'s colour already carries the
+     * base-colour factor in display space for the
+     * unlit path; the lit plan linearises
+     * [rawColor] and multiplies the factor itself
+     * (the trunk rule), so both ride here.
      */
     val pbr: ResolvedPbr? = null,
-    /** The un-multiplied TextureEntry colour; null on the legacy path. */
+    /**
+     * The un-multiplied TextureEntry colour; null
+     * only where no real face resolved (the
+     * avatar placeholder / white fallback), which
+     * is what keeps those unlit while a legacy
+     * face lights (step 402).
+     */
     val rawColor: FloatArray? = null,
     /**
      * The sampled base-colour texture is the
@@ -137,10 +144,15 @@ fun resolvedFaceAppearance(
         // Legacy path: colour alpha blends now, and
         // the bound texture's alpha may switch the
         // face to blend when it lands (step 391).
+        // The raw colour rides so the lit plan can
+        // light it through LEGACY_PRIM_PBR (step
+        // 402); pbr stays null, which is the
+        // legacy marker the plan reads.
         return ResolvedFace(
             raw,
             blend = raw.color[3] < 0.99f,
             textureAlphaBlends = true,
+            rawColor = raw.color.copyOf(),
         )
     }
     val pbr = ResolvedPbr.resolve(base, override)

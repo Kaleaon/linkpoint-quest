@@ -50,7 +50,11 @@ import java.util.UUID
  * unless the multiplied alpha itself blends. Since
  * M6 step 390 the resolved texture id feeds the
  * drawn face (docs/M6-PRIM-TEXTURE-FEED.md), beside
- * the colour multiply and the blend choice. The TE
+ * the colour multiply and the blend choice; since
+ * step 391 a legacy face's bound texture alpha
+ * switches it to blend, while a material face's
+ * alpha mode governs ([ResolvedFace.textureAlphaBlends]).
+ * The TE
  * repeat/offset/rotation/glow/fullbright stand —
  * the material's UV transform rides with the PBR
  * shader chunk, where its conventions can be
@@ -64,6 +68,18 @@ data class ResolvedFace(
     val appearance: FaceAppearance?,
     /** Draw through the blend material: material BLEND, or multiplied alpha under the opaque line. */
     val blend: Boolean,
+    /**
+     * The bound texture's own alpha may switch the
+     * face to blend (M6 step 391): true only on the
+     * legacy TextureEntry path. A face with a GLTF
+     * material follows its alpha mode instead —
+     * OPAQUE ignores texture alpha, MASK waits for
+     * the cutoff discard, BLEND already blends — so
+     * the material path answers false. The scene
+     * combines this with the bound texture's
+     * `hasAlpha` in `primFaceBlend`.
+     */
+    val textureAlphaBlends: Boolean = false,
 )
 
 /**
@@ -93,7 +109,14 @@ fun resolvedFaceAppearance(
         ?.takeIf { it != FaceAppearance.NULL_ID }
     val base = baseId?.let(baseMaterial)
     if (override == null && base == null) {
-        return ResolvedFace(raw, blend = raw.color[3] < 0.99f)
+        // Legacy path: colour alpha blends now, and
+        // the bound texture's alpha may switch the
+        // face to blend when it lands (step 391).
+        return ResolvedFace(
+            raw,
+            blend = raw.color[3] < 0.99f,
+            textureAlphaBlends = true,
+        )
     }
     val pbr = ResolvedPbr.resolve(base, override)
     // Face colour × material factor, clamped to the

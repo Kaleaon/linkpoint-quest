@@ -316,15 +316,33 @@ class SyncedWorldScene(
      * whose texture lands, promotes, or evicts must
      * rebind without dragging every face that shared
      * its untextured instance along), and the texture
-     * bound now (null = white fallback). Faces with
+     * bound now (null = white fallback). Since step
+     * 391 the binding also carries what the
+     * texture-alpha blend switch needs: the entity +
+     * primitive to swap the material instance on,
+     * the appearance to configure a fresh instance
+     * from, and the current blend state. Faces with
      * no feed keep the shared instance and carry no
      * binding. The instance dies with the drawn
      * object in [destroyDrawn].
      */
     private class PrimFaceBinding(
         val feed: PrimTextureFeed,
-        val material: MaterialInstance,
+        var material: MaterialInstance,
         var bound: Texture?,
+        /** The renderable entity + primitive this face draws as (for material swaps). */
+        val entity: Int,
+        val primitiveIndex: Int,
+        /** The resolved appearance the instance is configured from. */
+        val appearance: FaceAppearance,
+        /** The appearance's own blend choice, before texture alpha (step 391). */
+        val baseBlend: Boolean,
+        /** Whether the bound texture's alpha may switch this face to blend. */
+        val textureAlphaBlends: Boolean,
+        /** Whether [material] is currently a blend-material instance. */
+        var blend: Boolean,
+        /** Alpha presence of [bound] as last known; null while unbound. */
+        var boundHasAlpha: Boolean?,
     )
 
     private class FilamentDrawn(
@@ -337,6 +355,15 @@ class SyncedWorldScene(
 
     /** Drawn prim faces sampling a real texture right now (M6 step 390). */
     var primTexturesBound: Int = 0
+        private set
+
+    /**
+     * Drawn prim faces on the blend material because
+     * their bound texture carries alpha, beyond the
+     * appearance's own blend choice (M6 step 391;
+     * refreshed by the rebind pass).
+     */
+    var primTextureAlphaBlendFaces: Int = 0
         private set
 
     private val drawn = HashMap<Long, FilamentDrawn>()
@@ -559,9 +586,24 @@ class SyncedWorldScene(
                         is PrimTextureFeed.Media -> feed.textureId
                         is PrimTextureFeed.None -> error("unreachable")
                     }
-                    val texture = gpuTextures?.peekResident(id)?.texture
-                    val material = materials.unsharedFace(app, texture, resolved.blend, lighting)
-                    primFaces += PrimFaceBinding(feed, material, texture)
+                    val resident = gpuTextures?.peekResident(id)
+                    val texture = resident?.texture
+                    // Step 391: a resident texture that
+                    // carries alpha blends a legacy face
+                    // from the first frame; a pending
+                    // one switches on the rebind pass
+                    // when it lands.
+                    val blend = primFaceBlend(
+                        resolved.blend, resolved.textureAlphaBlends,
+                        feed, resident?.hasAlpha,
+                    )
+                    val material = materials.unsharedFace(app, texture, blend, lighting)
+                    primFaces += PrimFaceBinding(
+                        feed, material, texture,
+                        entity, i, app,
+                        resolved.blend, resolved.textureAlphaBlends,
+                        blend, resident?.hasAlpha,
+                    )
                     b.material(i, material)
                 }
             }
@@ -609,7 +651,21 @@ class SyncedWorldScene(
             created.onBeforeDestroyTexture = { _, old, replacement ->
                 for (d in drawn.values) {
                     for (binding in d.primFaces) {
-                        if (binding.bound === old) bindPrimTexture(binding, replacement)
+                        if (binding.bound === old) {
+                            // The callback carries no alpha
+                            // presence for the replacement:
+                            // promotion keeps the old
+                            // texture's (same asset; the
+                            // rebind pass reconciles from
+                            // the uploaded texture next
+                            // frame), eviction unbinds and
+                            // the blend switch falls back
+                            // to the appearance alone.
+                            applyPrimFaceState(
+                                binding, replacement,
+                                if (replacement != null) binding.boundHasAlpha else null,
+                            )
+                        }
                     }
                 }
             }
@@ -622,6 +678,46 @@ class SyncedWorldScene(
         binding.material.setParameter("uUseTexture", if (texture != null) 1f else 0f)
         binding.material.setParameter("uTexture", texture ?: materials.white, materials.sampler)
         binding.bound = texture
+    }
+
+    /**
+     * Put one prim face on [texture] (null = white
+     * fallback) with the blend state [primFaceBlend]
+     * decides from [hasAlpha] (M6 step 391). Blend is
+     * a material-level choice — `prim` vs `prim_blend`
+     * — so a switch replaces the caller-owned instance
+     * on the renderable primitive and destroys the old
+     * one only after the swap, never leaving the
+     * primitive pointing at a destroyed instance; no
+     * switch rebinds the sampler in place as step 390
+     * did. The fresh instance is configured whole
+     * (appearance + texture + current lighting), so a
+     * swap loses nothing the old instance carried.
+     */
+    private fun applyPrimFaceState(
+        binding: PrimFaceBinding,
+        texture: Texture?,
+        hasAlpha: Boolean?,
+    ) {
+        val desired = primFaceBlend(
+            binding.baseBlend, binding.textureAlphaBlends,
+            binding.feed, hasAlpha,
+        )
+        if (desired == binding.blend) {
+            bindPrimTexture(binding, texture)
+        } else {
+            val fresh = materials.unsharedFace(
+                binding.appearance, texture, desired, lighting,
+            )
+            rm.setMaterialInstanceAt(
+                rm.getInstance(binding.entity), binding.primitiveIndex, fresh,
+            )
+            engine.destroyMaterialInstance(binding.material)
+            binding.material = fresh
+            binding.blend = desired
+            binding.bound = texture
+        }
+        binding.boundHasAlpha = if (texture != null) hasAlpha else null
     }
 
     /**
@@ -645,22 +741,49 @@ class SyncedWorldScene(
         val gpu = ensureGpuTextures() ?: return
         gpu.beginFrame()
         var bound = 0
+        var alphaBlend = 0
         for (d in drawn.values) {
             for (binding in d.primFaces) {
                 val available = when (val feed = binding.feed) {
-                    is PrimTextureFeed.Asset -> gpu.get(feed.textureId)?.texture
-                    is PrimTextureFeed.Media -> gpu.peekResident(feed.textureId)?.texture
+                    is PrimTextureFeed.Asset -> gpu.get(feed.textureId)
+                    is PrimTextureFeed.Media -> gpu.peekResident(feed.textureId)
                     is PrimTextureFeed.None -> null
                 }
-                when (primTextureAction(binding.bound, available)) {
-                    PrimTextureAction.BIND -> bindPrimTexture(binding, available)
-                    PrimTextureAction.UNBIND -> bindPrimTexture(binding, null)
-                    PrimTextureAction.KEEP -> Unit
+                when (primTextureAction(binding.bound, available?.texture)) {
+                    PrimTextureAction.BIND -> applyPrimFaceState(
+                        binding, available?.texture, available?.hasAlpha,
+                    )
+                    PrimTextureAction.UNBIND -> applyPrimFaceState(binding, null, null)
+                    PrimTextureAction.KEEP -> {
+                        // Same texture object, but the
+                        // blend state can still owe a
+                        // reconciliation: a promotion the
+                        // destroy callback bound without
+                        // alpha knowledge, or a preview
+                        // whose alpha presence the full
+                        // decode revises. Reconcile from
+                        // the available texture every
+                        // frame; steady state is a no-op.
+                        if (available != null &&
+                            primFaceBlend(
+                                binding.baseBlend, binding.textureAlphaBlends,
+                                binding.feed, available.hasAlpha,
+                            ) != binding.blend
+                        ) {
+                            applyPrimFaceState(
+                                binding, available.texture, available.hasAlpha,
+                            )
+                        } else if (available != null) {
+                            binding.boundHasAlpha = available.hasAlpha
+                        }
+                    }
                 }
                 if (binding.bound != null) bound++
+                if (binding.blend && !binding.baseBlend) alphaBlend++
             }
         }
         primTexturesBound = bound
+        primTextureAlphaBlendFaces = alphaBlend
     }
 
     /**

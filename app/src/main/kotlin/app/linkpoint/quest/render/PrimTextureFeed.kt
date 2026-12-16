@@ -36,6 +36,13 @@ import java.util.UUID
  * chunk registers frames there, and until it does
  * the face stays untextured rather than fetching).
  *
+ * Since M6 step 391 this file also carries the
+ * texture-alpha blend switch step 390 recorded as a
+ * gap: a legacy face whose bound texture carries
+ * alpha draws through the blend material, and
+ * switches back when that texture evicts or is
+ * replaced by an opaque one ([primFaceBlend]).
+ *
  * UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
 
@@ -115,3 +122,49 @@ fun <T> primTextureAction(bound: T?, available: T?): PrimTextureAction = when {
     available == null && bound != null -> PrimTextureAction.UNBIND
     else -> PrimTextureAction.KEEP
 }
+
+/**
+ * Whether one fed prim face draws through the blend
+ * material right now (M6 step 391,
+ * docs/M6-TEXTURE-ALPHA-BLEND.md).
+ *
+ * [baseBlend] is the resolved appearance's own
+ * choice (face colour alpha, or a material's BLEND
+ * alpha mode — [ResolvedFace.blend]); it always
+ * stands. On top of it, a bound texture that
+ * carries alpha switches the face to blend — the
+ * legacy diffuse rule, foliage and window textures
+ * being the usual case — but only where
+ * [textureAlphaBlends] allows it. That allowance is
+ * the resolver's call ([ResolvedFace.textureAlphaBlends]):
+ * a face with a GLTF material (override or arrived
+ * base) follows its alpha mode, so OPAQUE ignores
+ * texture alpha and MASK waits for the cutoff
+ * discard rather than blending; only the legacy
+ * TextureEntry path lets the texture decide.
+ *
+ * [boundHasAlpha] is the bound texture's decoded
+ * alpha presence (`GpuTexture.hasAlpha`, from
+ * `TextureData`'s pixel scan), or null when no
+ * texture is bound — the white fallback is opaque,
+ * so an evicted or still-downloading face falls
+ * back to [baseBlend] alone, and switches back to
+ * blend when an alpha texture lands again.
+ *
+ * A [PrimTextureFeed.Media] face never switches on
+ * texture alpha: media textures are registered with
+ * a hardcoded `hasAlpha = true`
+ * (`GpuTextures.createMediaTexture`), so the flag
+ * carries no information there, and media alpha
+ * semantics belong to the playback chunk.
+ * [PrimTextureFeed.None] faces carry no binding and
+ * never reach here; they answer [baseBlend] so the
+ * decision is total.
+ */
+fun primFaceBlend(
+    baseBlend: Boolean,
+    textureAlphaBlends: Boolean,
+    feed: PrimTextureFeed,
+    boundHasAlpha: Boolean?,
+): Boolean = baseBlend ||
+    (textureAlphaBlends && feed is PrimTextureFeed.Asset && boundHasAlpha == true)

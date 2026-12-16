@@ -269,4 +269,5 @@ internal fun rowFitSectionChecks() {
     materialOverrideRenderChecks()
     materialFetchChecks()
     primTextureFeedChecks()
+    textureAlphaBlendChecks()
 }

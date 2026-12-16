@@ -107,8 +107,10 @@ recorded gaps. Asset Blacklist only if Joe wants it.
 
 ## Landing
 
-Step landed Dec 15, 2026: remote (recorded in the
-docs follow-up), tree verified local = remote,
+Step landed Dec 15, 2026: remote
+4ab684019bb16371111a7ff92d5abd8efa0370aa, tree
+f6e8e7ed815edb2c1f4e1227ec75f1679e70ec7b verified
+local = remote,
 sync gate OK, 422 ref-create standing, patch_ref
 200, head re-read separately. Verify: run 1 exit 0,
 "M2 verify OK", harness section 448 (16 checks),

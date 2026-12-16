@@ -120,5 +120,12 @@ only if Joe wants it.
 
 ## Landing
 
-To be filled by the docs follow-up once the step
-commit lands. UNVERIFIED-ON-DEVICE.
+Step landed Dec 15, 2026: remote
+cabd5c94cad457e3fb74921c3cc954e9e4770fbe, tree
+1d819bf6395a815bfb3f85e72bb59d656bd1deaf verified
+local = remote, sync gate OK, 422 ref-create
+standing, patch_ref 200, head re-read separately.
+Verify: run 1 exit 0, "M2 verify OK", harness
+section 450 (12 checks), 5371 total.
+No trunk change, no SEAM entry owed.
+UNVERIFIED-ON-DEVICE.

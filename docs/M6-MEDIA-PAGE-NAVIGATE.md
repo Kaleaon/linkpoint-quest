@@ -172,3 +172,16 @@ prim) or the next M6 parity piece (seek
 once a decoder reports position, or a
 HOME/reload affordance if Joe wants
 one); Asset Blacklist only if Joe wants.
+
+## Landing
+
+Step landed Dec 16, 2026: remote
+edf3908ab212deb00dac481f68fb19ab9a89d661,
+tree f65b49b09394bcbae252a78ff692ab8ab71f91d0
+verified local = remote, sync gate OK,
+422 ref-create standing, patch_ref 200,
+head re-read separately. Verify: run 1
+section 472 all PASS with the known
+kick mid-handshake timing flake (step
+348's), run 2 exit 0, "M2 verify OK",
+5617 total. UNVERIFIED-ON-DEVICE.

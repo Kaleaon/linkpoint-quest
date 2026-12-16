@@ -2982,6 +2982,20 @@ class RegionConnect(
                 // and a zero-UUID message touches nothing.
                 applyAvatarAppearanceMessage(session.store, m)
             }
+            is Incoming.GenericStreaming -> {
+                // A GLTF material override (M6 step 386 —
+                // docs/M6-GENERIC-STREAMING-DISPATCH.md):
+                // GenericStreaming (High 31) sat decoded
+                // in the trunk with parseOverridePayload +
+                // SceneStore.applyOverride ready, but
+                // undispatched until now, so every 0x4175
+                // per-face override was dropped on
+                // arrival. It lands in the session store
+                // whole; other methods, empty or
+                // unparseable payloads and local id 0
+                // touch nothing, and nothing is sent back.
+                applyGenericStreamingMessage(session.store, m)
+            }
             is Incoming.AvatarSitResponse -> {
                 // The object-sit handshake (M6 step 351 —
                 // docs/M6-SIT.md): the grid's answer to our

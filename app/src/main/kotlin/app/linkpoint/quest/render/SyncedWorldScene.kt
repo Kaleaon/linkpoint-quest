@@ -77,7 +77,11 @@ import java.util.UUID
  * mesh is the follow-up that consumes the same kinematics).
  * Terrain landed at M6 step 395 (docs/M6-TERRAIN-RENDER.md):
  * the ground draws from the session heightfield with holes
- * where patches have not arrived.
+ * where patches have not arrived. The water plane landed
+ * at M6 step 397 (docs/M6-WATER-PLANE.md): the trunk quad
+ * at the handshake water height under the sample's
+ * atmosphere/water settings, only while a real
+ * environment stands.
  * That follow-up has landed for the system body
  * (docs/M3-AVATAR-MESH.md): the trunk's procedural
  * `AvatarBodyMesh`, GPU-skinned from the same driven pose, now
@@ -338,6 +342,25 @@ class SyncedWorldScene(
     val terrainBoundDetailCount: Int get() = terrainDraw.boundDetailCount
 
     /**
+     * The region's water surface (M6 step 397):
+     * trunk quad at the handshake height, removed
+     * whole when no environment stands.
+     */
+    private val waterDraw = WaterDraw(engine, scene, materials)
+
+    /** True while the water plane draws. */
+    val waterDrawn: Boolean get() = waterDraw.drawn
+
+    /** Height of the drawn water plane; null while none draws. */
+    val waterDrawnHeight: Float? get() = waterDraw.drawnWaterHeight
+
+    /** Last applied environment; water rides it between syncs. */
+    private var lastEnvironment: WorldEnvironment? = null
+
+    /** Water shader clock anchor (first drawn frame). */
+    private var waterAnchorNanos: Long = 0L
+
+    /**
      * True once the skinned body failed to build: the failure is
      * deterministic for the session (same code, same mesh), so
      * the mesh is not retried every frame — the proxy keeps
@@ -512,7 +535,12 @@ class SyncedWorldScene(
     var destroyed: Boolean = false
         private set
 
-    override fun update(dtSeconds: Float, nowNanos: Long, headPosition: DoubleArray) {
+    override fun update(
+        dtSeconds: Float,
+        nowNanos: Long,
+        headPosition: DoubleArray,
+        pixelAngle: Float?,
+    ) {
         if (destroyed) return
         // The prim texture feed (M6 step 390) runs
         // first: its fetches/uploads can evict or
@@ -551,7 +579,11 @@ class SyncedWorldScene(
         if (snapshot == null) {
             // No region: no residents, so no plates — and the
             // listener hears the empty presence, so the status
-            // line drops the count with the world.
+            // line drops the count with the world. The water
+            // plane goes too: no session, no invented sea.
+            waterDraw.clear()
+            lastEnvironment = null
+            waterAnchorNanos = 0L
             clearNameplates()
             return
         }
@@ -566,6 +598,26 @@ class SyncedWorldScene(
         val derendered = derenderedProvider?.invoke() ?: emptySet()
         val plan = sync.sync(snapshot, head, nowNanos, derendered)
         stats = plan.stats
+        if (plan.synced && plan.environmentChanged) {
+            lastEnvironment = plan.environment
+        }
+        // The water plane (M6 step 397) refreshes
+        // camera/time every frame over the last
+        // applied environment — ahead of the sync
+        // throttle return, so waves never freeze
+        // between syncs; no environment (or a
+        // hand-built one without sample fields)
+        // removes the plane whole.
+        if (waterAnchorNanos == 0L || nowNanos < waterAnchorNanos) {
+            waterAnchorNanos = nowNanos
+        }
+        waterDraw.update(
+            planWaterPlane(
+                lastEnvironment, head,
+                waterTimeSeconds(waterAnchorNanos, nowNanos),
+                pixelAngle,
+            ),
+        )
         if (!plan.synced) return
         if (plan.environmentChanged && plan.environment != null) {
             val env = plan.environment
@@ -1474,6 +1526,7 @@ class SyncedWorldScene(
         avatarMesh.destroy()
         wornMeshDraw.destroy()
         terrainDraw.destroy()
+        waterDraw.destroy()
         // The body, the draw, and the prim faces (M6
         // step 390) hold material instances bound to
         // the uploaded textures: instances first, the

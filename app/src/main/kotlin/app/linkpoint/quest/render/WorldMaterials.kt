@@ -47,10 +47,12 @@ class Lighting(
  * `uLightDir` / `uLightColor` / `uAmbientColor` trio from
  * `applyLight`), so a face instance built here is the same
  * instance the trunk's `face()` builds for the same appearance.
- * The full Materials vendor lands with the water /
+ * The full Materials vendor lands with the
  * lit-material steps that need those materials; the
  * terrain material alone vendored at M6 step 395
- * (docs/M6-TERRAIN-RENDER.md) for [TerrainDraw].
+ * (docs/M6-TERRAIN-RENDER.md) for [TerrainDraw] and
+ * the water material at M6 step 397
+ * (docs/M6-WATER-PLANE.md) for [WaterDraw].
  */
 class WorldMaterials(private val engine: Engine, private val context: Context) {
 
@@ -73,6 +75,18 @@ class WorldMaterials(private val engine: Engine, private val context: Context) {
      * `uLightPos` / `uLightColor` / `uAmbientColor`).
      */
     val terrain = load("terrain")
+
+    /**
+     * The trunk's water material (M6 step 397 —
+     * docs/M6-WATER-PLANE.md), vendored
+     * byte-identical with the prim pair
+     * (docs/SEAM.md); [WaterDraw] owns its instance
+     * and parameter contract (atmosphere block,
+     * `uFogColor` / `uFogDensity`, fresnel, light
+     * trio, `uCameraPos`, `uTime`, `uPixelAngle`,
+     * `uWaterHeight`, wave tables).
+     */
+    val water = load("water")
 
     /** A 1x1 white texture bound to every sampler that has no real texture, so shaders can always sample. */
     val white: Texture = Texture.Builder().width(1).height(1).levels(1).sampler(Texture.Sampler.SAMPLER_2D)
@@ -140,5 +154,6 @@ class WorldMaterials(private val engine: Engine, private val context: Context) {
         engine.destroyMaterial(prim)
         engine.destroyMaterial(primBlend)
         engine.destroyMaterial(terrain)
+        engine.destroyMaterial(water)
     }
 }

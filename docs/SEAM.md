@@ -1259,6 +1259,27 @@ difference (holes where patches have not arrived,
 instead of the trunk's flat-at-zero whole grid).
 See docs/M6-TERRAIN-RENDER.md.
 
+## Water plane (M6 step 397)
+
+The compiled water material
+`app/src/main/assets/materials/water.filamat`
+(blob `de78fd313cf504a499878fa073f263988f11bbd5`) is
+vendored byte-identical from the same android-seed
+snapshot (same provenance caveat as the terrain
+entries: upstream drift unverified). The harness
+asserts the blob SHA (section 451). The trunk's
+`EnvironmentRenderer` (viewer/world/) is NOT
+vendored — its `Materials` closure is the full
+materials system and it also owns the sky dome;
+the shell's `WaterDraw` + `WaterPlanePlan` follow
+its quad/wave-table/parameter contract over the
+vendored material, with two honest differences
+(the entity exists only while a real environment
+stands, instead of from renderer init; the pixel
+angle derives from the eye projection instead of
+the trunk's flat 60-degree guess).
+See docs/M6-WATER-PLANE.md.
+
 ## Re-sync
 
 Re-fetch the blobs from the trunk head, replace the vendored

@@ -31,6 +31,14 @@ data class WorldEnvironment(
     val lightColor: FloatArray,
     val ambient: FloatArray,
     val waterHeight: Float,
+    /**
+     * The water material's sample fields (M6 step
+     * 397 — docs/M6-WATER-PLANE.md), filled by
+     * [fromSample]; null on a hand-built environment,
+     * which then plans no water plane rather than
+     * inventing atmosphere/water settings.
+     */
+    val water: WaterPlaneEnvironment? = null,
 ) {
     companion object {
         /**
@@ -55,12 +63,48 @@ data class WorldEnvironment(
             val horizon = Env.toneMapSky(
                 Env.atmosphereColor(sky, state, doubleArrayOf(1.0, 0.0, 0.05)),
             )
+            fun f3(a: DoubleArray) =
+                FloatArray(3) { a[it].toFloat() }
+            val w = sample.water
             return WorldEnvironment(
                 sky = FloatArray(3) { horizon[it].toFloat() },
                 lightDir = FloatArray(3) { state.lightDirection[it].toFloat() },
                 lightColor = FloatArray(3) { state.lightDiffuse[it].toFloat() },
                 ambient = FloatArray(3) { sample.ambientColor[it].toFloat() },
                 waterHeight = waterHeight,
+                // The trunk EnvironmentRenderer.update
+                // mapping whole (atmosphere block +
+                // water fog/fresnel + light trio).
+                water = WaterPlaneEnvironment(
+                    blueHorizon = f3(sky.blueHorizon),
+                    blueDensity = f3(sky.blueDensity),
+                    ambient = f3(sky.ambient),
+                    sunlight = f3(sky.sunlightColor),
+                    glow = f3(sky.glow),
+                    lightNorm = f3(state.lightDirection),
+                    hazeHorizon = sky.hazeHorizon.toFloat(),
+                    hazeDensity = sky.hazeDensity.toFloat(),
+                    densityMultiplier =
+                        sky.densityMultiplier.toFloat(),
+                    maxY = sky.maxY.toFloat(),
+                    cloudShadow = sky.cloudShadow.toFloat(),
+                    sunUp = state.sunUp,
+                    sunMoonGlow =
+                        state.sunMoonGlowFactor.toFloat(),
+                    fogColor = f3(w.fogColor),
+                    fogDensity = w.fogDensity.toFloat(),
+                    fresnelScale = w.fresnelScale.toFloat(),
+                    fresnelOffset = w.fresnelOffset.toFloat(),
+                    lightDir = f3(state.lightDirection),
+                    lightColor = f3(
+                        if (state.sunUp) state.sunDiffuse
+                        else state.moonDiffuse,
+                    ),
+                    surfaceAmbient = f3(
+                        if (state.sunUp) state.sunAmbient
+                        else state.moonAmbient,
+                    ),
+                ),
             )
         }
     }
@@ -286,7 +330,9 @@ class WorldSync {
                 !env.lightDir.contentEquals(prevEnv.lightDir) ||
                 !env.lightColor.contentEquals(prevEnv.lightColor) ||
                 !env.ambient.contentEquals(prevEnv.ambient) ||
-                env.waterHeight != prevEnv.waterHeight
+                env.waterHeight != prevEnv.waterHeight ||
+                !(env.water?.contentEquals(prevEnv.water)
+                    ?: (prevEnv.water == null))
         }
         lastEnvironment = env
 

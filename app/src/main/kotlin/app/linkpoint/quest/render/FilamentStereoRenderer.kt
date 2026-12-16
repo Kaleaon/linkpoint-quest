@@ -47,8 +47,18 @@ interface FilamentWorldScene {
      * culls from its camera position. It is a `DoubleArray`
      * because the rig's lookAt triples are doubles; the sync
      * itself works in the scene types' floats.
+     * [pixelAngle] is the vertical angle one viewport
+     * pixel subtends for the left eye (M6 step 397,
+     * derived from its projection + viewport height by
+     * [waterPixelAngle]), or null when that cannot be
+     * answered — the water plane then does not draw.
      */
-    fun update(dtSeconds: Float, nowNanos: Long, headPosition: DoubleArray)
+    fun update(
+        dtSeconds: Float,
+        nowNanos: Long,
+        headPosition: DoubleArray,
+        pixelAngle: Float?,
+    )
 
     /** Tears the scene's own resources down (not the engine). */
     fun destroy()
@@ -332,7 +342,13 @@ class FilamentStereoRenderer(
                 val dt = if (nowNanos == 0L || lastFrameNanos == 0L) 0.016f
                 else ((nowNanos - lastFrameNanos) / 1e9f).coerceIn(0f, 0.1f)
                 if (nowNanos != 0L) lastFrameNanos = nowNanos
-                worldScene.update(dt, nowNanos, eyeFrame.view.eye)
+                worldScene.update(
+                    dt, nowNanos, eyeFrame.view.eye,
+                    waterPixelAngle(
+                        eyeFrame.projection,
+                        eyeFrame.viewport.height,
+                    ),
+                )
             }
             renderer.render(view)
             if (readbackEnabled) {
@@ -397,7 +413,13 @@ class FilamentStereoRenderer(
                 val dt = if (nowNanos == 0L || lastFrameNanos == 0L) 0.016f
                 else ((nowNanos - lastFrameNanos) / 1e9f).coerceIn(0f, 0.1f)
                 if (nowNanos != 0L) lastFrameNanos = nowNanos
-                worldScene.update(dt, nowNanos, eyeFrame.view.eye)
+                worldScene.update(
+                    dt, nowNanos, eyeFrame.view.eye,
+                    waterPixelAngle(
+                        eyeFrame.projection,
+                        eyeFrame.viewport.height,
+                    ),
+                )
             }
             renderer.render(view)
             eyesRendered++

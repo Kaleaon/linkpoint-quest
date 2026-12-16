@@ -165,6 +165,11 @@ Blacklist only if Joe wants.
 
 ## Landing
 
-Step landed Dec 16, 2026: remote sha
-recorded in the docs follow-up commit.
-UNVERIFIED-ON-DEVICE.
+Step landed Dec 16, 2026: remote
+2bdb48bc825f1154bee5a25305ae5de0bd1ecdaf,
+tree 0a367c0dcf6ba8c434a2de4ba225f6ea423d92f8
+verified local = remote, sync gate OK, 422
+ref-create standing, patch_ref 200, head
+re-read separately. Verify: one run, exit 0,
+"M2 verify OK", section 468 all PASS, 5574
+total. UNVERIFIED-ON-DEVICE.

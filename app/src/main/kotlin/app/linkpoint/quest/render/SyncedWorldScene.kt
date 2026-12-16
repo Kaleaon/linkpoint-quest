@@ -905,6 +905,8 @@ class SyncedWorldScene(
             val resolved = resolvedFaceAppearance(
                 obj, f.faceIndex, create.overrides,
                 mediaPlaying = mediaPlaying,
+                parcelMediaTextureId =
+                    create.parcelMediaTextureId,
             ) { create.baseMaterials[it] }
             apps += resolved.appearance
             val app = resolved.appearance ?: if (obj.isAvatar) AVATAR_APPEARANCE else WHITE_APPEARANCE
@@ -913,6 +915,10 @@ class SyncedWorldScene(
                 resolved.appearance,
                 if (mediaPlaying) {
                     obj.mediaTextureIds.getOrNull(f.faceIndex)
+                        // Step 412: parcel faces feed
+                        // resident-only under the
+                        // parcel media id.
+                        ?: create.parcelMediaTextureId
                 } else {
                     null
                 },

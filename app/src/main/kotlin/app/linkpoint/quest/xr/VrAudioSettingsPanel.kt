@@ -31,7 +31,7 @@ import kotlin.math.max
  * NO STREAM / PLAYING / PAUSED / LOADING STREAM... /
  * COULD NOT PLAY / MUSIC OFF), MEDIA (M6 step 186 —
  * the parcel media player's row: the description names
- * the media state — NO MEDIA / VIDEO - NOT PLAYED /
+ * the media state — NO MEDIA / LOADING VIDEO... /
  * PLAYING / PAUSED / STOPPED — and the right edge
  * carries PLAY / PAUSE while audio media stands, a
  * tap toggling the wearer's local play override).
@@ -444,7 +444,7 @@ private fun drawMediaRow(
     // The label + the media state under it, at the row's
     // left edge — no box on this row, the action at the
     // right edge is the control. The state is the
-    // activity's line (NO MEDIA / VIDEO - NOT PLAYED /
+    // activity's line (NO MEDIA / LOADING VIDEO... /
     // PLAYING / PAUSED / STOPPED), "NO MEDIA" while none
     // stands.
     val labelX = (0.0469f * width).toInt()

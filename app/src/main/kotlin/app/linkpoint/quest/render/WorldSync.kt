@@ -272,6 +272,18 @@ data class WorldSnapshot(
      * Empty until a decoder submits frames.
      */
     val mediaFrames: List<MediaFrameUpload> = emptyList(),
+    /**
+     * The parcel media texture id whose faces are
+     * switched to decoded frames (M6 step 412), or
+     * null when no parcel video frame stands: faces
+     * whose TextureEntry texture is this id sample
+     * the resident media texture under it, never an
+     * asset fetch. [mediaPlayingFaces] already
+     * names those faces; this id is what the scene
+     * resolves them through, and the sync signature
+     * folds it so a media-id move rebuilds.
+     */
+    val parcelMediaTextureId: UUID? = null,
 )
 
 /** What the world sync reports, mirroring the trunk's `WorldStats`. */
@@ -305,6 +317,8 @@ data class SyncCreate(
     val baseMaterials: Map<UUID, GltfMaterial> = emptyMap(),
     /** The object's PLAYING media face indices (M6 step 404); empty when none play. */
     val mediaPlayingFaceIndices: Set<Int> = emptySet(),
+    /** The switched parcel media texture id (M6 step 412), null when none stands. */
+    val parcelMediaTextureId: UUID? = null,
 )
 
 /** One object whose transform changed without a rebuild. */
@@ -523,6 +537,7 @@ class WorldSync {
             val sig = signature(
                 o, snapshot.overrides[o.localId], snapshot.baseMaterials,
                 snapshot.mediaPlayingFaces,
+                snapshot.parcelMediaTextureId,
             )
             var d = drawn[o.localId]
             if (d != null && d.signature != sig) {
@@ -547,6 +562,7 @@ class WorldSync {
                     snapshot.mediaPlayingFaces
                         .filter { it.first == o.localId }
                         .map { it.second }.toSet(),
+                    snapshot.parcelMediaTextureId,
                 )
                 drawn[o.localId] = DrawnState(sig, transform)
                 created++
@@ -604,6 +620,7 @@ class WorldSync {
         overrides: Map<Int, MaterialOverride>? = null,
         baseMaterials: Map<UUID, GltfMaterial> = emptyMap(),
         mediaPlayingFaces: Set<Pair<Long, Int>> = emptySet(),
+        parcelMediaTextureId: UUID? = null,
     ): Int {
         if (o.isAvatar) return 0x41564154
         var h = o.params.hashCode()
@@ -622,6 +639,12 @@ class WorldSync {
         // so the face switches texture the frame
         // the impl state moves.
         h = h * 31 + mediaFaceSignature(o, mediaPlayingFaces)
+        // M6 step 412: a parcel media-id move under
+        // the same switched faces rebuilds too —
+        // the feed's resident id changed.
+        if (mediaPlayingFaces.any { it.first == o.localId }) {
+            h = h * 31 + (parcelMediaTextureId?.hashCode() ?: 0)
+        }
         return h
     }
 

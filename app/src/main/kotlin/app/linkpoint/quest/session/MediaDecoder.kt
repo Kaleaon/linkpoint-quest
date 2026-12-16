@@ -254,6 +254,7 @@ class MediaDecoderManager {
         val textureHeight: Int,
         var paused: Boolean,
         var volume: Float,
+        val autoLoop: Boolean,
         var lastFrameMs: Long? = null,
     )
 
@@ -360,7 +361,14 @@ class MediaDecoderManager {
                 impl.currentUrl != session.url ||
                 impl.plugin != session.plugin ||
                 impl.textureWidth != session.textureWidth ||
-                impl.textureHeight != session.textureHeight
+                impl.textureHeight != session.textureHeight ||
+                // Step 412: the source has no
+                // set-loop verb, so a loop move
+                // (parcel LOOP_SET, an entry edit)
+                // restarts the decoder on the new
+                // loop rather than silently keeping
+                // the old one.
+                impl.autoLoop != session.autoLoop
         }
         for (key in stopKeys) {
             val impl = impls[key]
@@ -397,6 +405,7 @@ class MediaDecoderManager {
                 textureHeight = impl.textureHeight,
                 paused = paused,
                 volume = volume,
+                autoLoop = impl.autoLoop,
             )
         }
         // Sync: pause/resume and volume follow

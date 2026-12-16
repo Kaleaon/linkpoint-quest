@@ -44098,21 +44098,24 @@ fun main(args: Array<String>) {
             held.plan.music.play && held.plan.mediaSeekMs == 12500
     }
     check("media row status names no media, video, and each playing state") {
+        // Step 412: video with a screen stands as
+        // parcel video — STOPPED while the sim holds
+        // it, never VIDEO - NOT PLAYED.
         val stopped = MediaPlayback(MediaState.STOPPED, 0f, false)
         val playing = MediaPlayback(MediaState.PLAYING, 12.5f, false)
         mediaRowStatus(null, MediaPlayback(), UserMediaControl.FOLLOW) == "NO MEDIA" &&
-            mediaRowStatus(videoMedia, MediaPlayback(), UserMediaControl.FOLLOW) == "VIDEO - NOT PLAYED" &&
+            mediaRowStatus(videoMedia, MediaPlayback(), UserMediaControl.FOLLOW) == "STOPPED" &&
             mediaRowStatus(parcelMediaAudio, playing, UserMediaControl.FOLLOW) == "PLAYING" &&
             mediaRowStatus(parcelMediaAudio, stopped, UserMediaControl.FOLLOW) == "STOPPED" &&
             mediaRowStatus(parcelMediaAudio, MediaPlayback(MediaState.PAUSED, 3f, false), UserMediaControl.FOLLOW) == "PAUSED" &&
             mediaRowStatus(parcelMediaAudio, playing, UserMediaControl.PAUSE) == "PAUSED" &&
             mediaRowStatus(parcelMediaAudio, stopped, UserMediaControl.PLAY) == "PLAYING"
     }
-    check("media row action label: PLAY / PAUSE while audio stands, nothing otherwise") {
+    check("media row action label: PLAY / PAUSE while playable media stands, nothing otherwise") {
         val stopped = MediaPlayback(MediaState.STOPPED, 0f, false)
         val playing = MediaPlayback(MediaState.PLAYING, 12.5f, false)
         mediaRowActionLabel(null, MediaPlayback(), UserMediaControl.FOLLOW) == "" &&
-            mediaRowActionLabel(videoMedia, MediaPlayback(), UserMediaControl.FOLLOW) == "" &&
+            mediaRowActionLabel(videoMedia, MediaPlayback(), UserMediaControl.FOLLOW) == "PLAY" &&
             mediaRowActionLabel(parcelMediaAudio, playing, UserMediaControl.FOLLOW) == "PAUSE" &&
             mediaRowActionLabel(parcelMediaAudio, stopped, UserMediaControl.FOLLOW) == "PLAY" &&
             mediaRowActionLabel(parcelMediaAudio, stopped, UserMediaControl.PLAY) == "PAUSE" &&

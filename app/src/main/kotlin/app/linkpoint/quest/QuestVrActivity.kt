@@ -199,11 +199,12 @@ import app.linkpoint.quest.xr.AudioSettingsPanelState
 import app.linkpoint.quest.xr.VrAudioSettings
 import app.linkpoint.quest.xr.UserMediaControl
 import app.linkpoint.quest.xr.mediaControlToggle
-import app.linkpoint.quest.xr.mediaEffectivelyPlaying
 import app.linkpoint.quest.xr.mediaRowActionLabel
 import app.linkpoint.quest.xr.mediaRowStatus
 import app.linkpoint.quest.xr.parcelMusicPlan
 import app.linkpoint.quest.xr.parcelMusicStatusLine
+import app.linkpoint.quest.xr.parcelMediaWanted
+import app.linkpoint.quest.xr.parcelVideoMedia
 import app.linkpoint.quest.xr.playableParcelMedia
 import app.linkpoint.quest.xr.CaptureSettingsItem
 import app.linkpoint.quest.xr.CaptureSettingsLayout
@@ -8420,6 +8421,21 @@ class QuestVrActivity : Activity() {
         )
         parcelMusicLastSeekSeconds = result.lastSeekSeconds
         parcelMusicPlayer().apply(result.plan)
+        // Parcel video/page (M6 step 412): the same
+        // feed drives the session's parcel impl —
+        // audio-only media never becomes one (the
+        // music player above owns it, no
+        // double-play); video/page plays through
+        // the step-410 decoder source onto faces
+        // whose texture is the media id.
+        viewerSession?.applyParcelMedia(
+            connected = connected,
+            media = rc?.parcelMedia,
+            playback = rc?.mediaPlayback ?: MediaPlayback(),
+            control = userMediaControl,
+            musicOn = audioSettings.musicOn,
+            musicVolume = audioSettings.musicVolume,
+        )
     }
 
     /**
@@ -8436,6 +8452,17 @@ class QuestVrActivity : Activity() {
         userMediaControl = UserMediaControl.FOLLOW
         lastParcelMediaForControl = null
         parcelMusicPlayer?.stop()
+        // Step 412: the parcel video stops with the
+        // music — the feed clears, the next snapshot
+        // stops its decoder and faces revert.
+        viewerSession?.applyParcelMedia(
+            connected = false,
+            media = null,
+            playback = MediaPlayback(),
+            control = UserMediaControl.FOLLOW,
+            musicOn = false,
+            musicVolume = 0f,
+        )
     }
 
     /**
@@ -8907,6 +8934,9 @@ class QuestVrActivity : Activity() {
                     regionConnect?.parcelMedia,
                     regionConnect?.mediaPlayback ?: MediaPlayback(),
                     userMediaControl,
+                    viewerSession?.parcelVideoState()
+                        ?: app.linkpoint.quest.xr
+                            .ParcelVideoState.NONE,
                 ),
                 mediaAction = mediaRowActionLabel(
                     regionConnect?.parcelMedia,
@@ -21436,8 +21466,13 @@ profileBlockText(entry, retryPeer),
                 // promises a play it cannot start.
                 val media = regionConnect?.parcelMedia
                 val playback = regionConnect?.mediaPlayback ?: MediaPlayback()
-                val audio = playableParcelMedia(media)
-                if (audio == null) {
+                // Step 412: audio media and video/page
+                // media both answer the row — audio
+                // through the music player, video
+                // through the decoder source.
+                if (playableParcelMedia(media) == null &&
+                    parcelVideoMedia(media) == null
+                ) {
                     soundStatus = if (media == null || media.isAudioOnly) "NO MEDIA" else "VIDEO - NOT PLAYED"
                     soundStatusError = true
                     return
@@ -21449,11 +21484,18 @@ profileBlockText(entry, retryPeer),
                 }
                 userMediaControl = mediaControlToggle(
                     userMediaControl,
-                    mediaEffectivelyPlaying(media, playback, userMediaControl),
+                    parcelMediaWanted(media, playback, userMediaControl),
                 )
                 applyParcelMusic()
-                val playing = mediaEffectivelyPlaying(media, playback, userMediaControl)
-                soundStatus = "MEDIA ${if (playing) "PLAYING" else "PAUSED"}"
+                // The row's own words: video reads
+                // LOADING VIDEO... until a frame
+                // lands, never PLAYING on the tap.
+                soundStatus = "MEDIA " + mediaRowStatus(
+                    media, playback, userMediaControl,
+                    viewerSession?.parcelVideoState()
+                        ?: app.linkpoint.quest.xr
+                            .ParcelVideoState.NONE,
+                )
                 soundStatusError = false
                 return
             }

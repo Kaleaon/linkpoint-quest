@@ -1,5 +1,7 @@
 package app.linkpoint.quest.session
 
+import app.linkpoint.core.model.MediaPlayback
+import app.linkpoint.core.model.ParcelMedia
 import app.linkpoint.core.model.TerrainInfo
 import app.linkpoint.core.net.Incoming
 import app.linkpoint.core.net.Received
@@ -20,6 +22,9 @@ import app.linkpoint.quest.render.WorldSnapshot
 import app.linkpoint.quest.render.WorldSnapshotProvider
 import app.linkpoint.quest.render.arrivedBaseMaterials
 import app.linkpoint.quest.render.planMediaImpls
+import app.linkpoint.quest.xr.ParcelVideoState
+import app.linkpoint.quest.xr.UserMediaControl
+import app.linkpoint.quest.xr.parcelVideoMedia
 import java.util.UUID
 
 /** Lifecycle of the grid session behind the world feed. */
@@ -495,6 +500,106 @@ class ViewerSession(
     /** Delivered clicks handed to [mediaClickDelivery] (M6 step 411). */
     var mediaClicksForwarded: Int = 0
         private set
+
+    /**
+     * The parcel media feed (M6 step 412 — docs/
+     * M6-PARCEL-VIDEO.md): the activity hands the
+     * parcel media + simulator playback + wearer
+     * control + music settings here on every parcel
+     * apply (the same feed the parcel music plan
+     * reads), and [snapshot] steps the parcel impl
+     * from it into the registry under
+     * [PARCEL_MEDIA_KEY]. Audio-only media stands
+     * in the feed but never becomes an impl — the
+     * parcel music player owns it. Per-region:
+     * [clearWorld] and [disconnect] drop the feed
+     * with the impls.
+     */
+    private var parcelMediaFeed: ParcelMedia? = null
+    private var parcelPlaybackFeed: MediaPlayback = MediaPlayback()
+    private var parcelControlFeed: UserMediaControl =
+        UserMediaControl.FOLLOW
+    private var parcelMusicOnFeed: Boolean = false
+    private var parcelMusicVolumeFeed: Float = 0f
+    private var parcelConnectedFeed: Boolean = false
+
+    /** A simulator TIME seek not yet carried by a Start. */
+    private var parcelPendingSeekSeconds: Float? = null
+
+    /** The last TIME value seen — a seek fires once per distinct target. */
+    private var parcelLastSeekSeconds: Float = Float.NaN
+
+    /** The wearer pressed PLAY over a failed parcel impl: restart it once. */
+    private var parcelRestartFailed: Boolean = false
+
+    /**
+     * Land one parcel media feed (M6 step 412).
+     * A distinct simulator TIME target seeks a live
+     * parcel decoder at once and otherwise rides
+     * the impl's `previousTime` into its Start; a
+     * control move to PLAY over a failed impl arms
+     * its one restart. Ignored after [disconnect].
+     * URLs are never logged.
+     */
+    fun applyParcelMedia(
+        connected: Boolean,
+        media: ParcelMedia?,
+        playback: MediaPlayback,
+        control: UserMediaControl,
+        musicOn: Boolean,
+        musicVolume: Float,
+    ) {
+        if (state != ViewerSessionState.CONNECTED) return
+        if (control == UserMediaControl.PLAY &&
+            parcelControlFeed != UserMediaControl.PLAY &&
+            mediaImpls[PARCEL_MEDIA_KEY]?.failed == true
+        ) {
+            parcelRestartFailed = true
+        }
+        parcelConnectedFeed = connected
+        parcelMediaFeed = media
+        parcelPlaybackFeed = playback
+        parcelControlFeed = control
+        parcelMusicOnFeed = musicOn
+        parcelMusicVolumeFeed = musicVolume.coerceIn(0f, 1f)
+        if (parcelVideoMedia(media) != null &&
+            playback.timeSeconds != parcelLastSeekSeconds &&
+            playback.timeSeconds > 0f
+        ) {
+            parcelPendingSeekSeconds = playback.timeSeconds
+            val live = mediaDecoderManager.applyControl(
+                MediaControlCommand(
+                    PARCEL_MEDIA_KEY,
+                    MediaControlAction.SEEK,
+                    playback.timeSeconds,
+                ),
+            )
+            if (live.isNotEmpty()) {
+                queueMediaDecoderCommands(live)
+                parcelPendingSeekSeconds = null
+            }
+        }
+        if (parcelVideoMedia(media) != null) {
+            parcelLastSeekSeconds = playback.timeSeconds
+        }
+    }
+
+    /** The parcel video state for the MEDIA row (M6 step 412). */
+    fun parcelVideoState(): ParcelVideoState =
+        parcelVideoStateOf(mediaImpls[PARCEL_MEDIA_KEY])
+
+    /** Drop the parcel feed whole (region change / disconnect). */
+    private fun clearParcelMediaFeed() {
+        parcelMediaFeed = null
+        parcelPlaybackFeed = MediaPlayback()
+        parcelControlFeed = UserMediaControl.FOLLOW
+        parcelMusicOnFeed = false
+        parcelMusicVolumeFeed = 0f
+        parcelConnectedFeed = false
+        parcelPendingSeekSeconds = null
+        parcelLastSeekSeconds = Float.NaN
+        parcelRestartFailed = false
+    }
 
     /**
      * Navigations this viewer made whose sim
@@ -1081,13 +1186,49 @@ class ViewerSession(
                     ObjectMediaPlayback.effectiveUrl(entry) != self.entryUrl
             }
         }
+        // M6 step 412: the parcel impl standing
+        // from the last snapshot (frame, plugin,
+        // failure all ride it) steps over the
+        // parcel feed and merges into the registry
+        // the plan rebuilt from objects alone.
+        val parcelPrevious = mediaImpls[PARCEL_MEDIA_KEY]
         val mediaPlan = planMediaImpls(
             objects, mediaImpls,
             parcelMediaAutoPlayEnabled, tentativeMediaAutoPlay,
             mediaSelfNavigated,
         )
-        mediaImpls = mediaPlan.impls
-        lastMediaPlan = mediaPlan
+        val parcelImpl = stepParcelMediaImpl(
+            previous = parcelPrevious,
+            media = if (parcelConnectedFeed) {
+                parcelMediaFeed
+            } else {
+                null
+            },
+            playback = parcelPlaybackFeed,
+            control = parcelControlFeed,
+            musicOn = parcelMusicOnFeed,
+            seekSeconds = parcelPendingSeekSeconds,
+            restartFailed = parcelRestartFailed,
+        )
+        parcelRestartFailed = false
+        mediaImpls = if (parcelImpl != null) {
+            mediaPlan.impls + (PARCEL_MEDIA_KEY to parcelImpl)
+        } else {
+            mediaPlan.impls
+        }
+        val parcelSwitched = parcelMediaFaceSwitched(parcelImpl)
+        val playingFaces = if (parcelSwitched && parcelImpl != null) {
+            mediaPlan.playingFaces +
+                parcelMediaFaces(
+                    objects, parcelImpl.mediaTextureId,
+                )
+        } else {
+            mediaPlan.playingFaces
+        }
+        lastMediaPlan = mediaPlan.copy(
+            impls = mediaImpls,
+            playingFaces = playingFaces,
+        )
         // M6 step 405: ask the HEAD-probe hook
         // for LOADING impls still UNKNOWN (cheap
         // every frame — the tracker folds
@@ -1104,7 +1245,13 @@ class ViewerSession(
         val decoderReconcile = mediaDecoderManager.reconcile(
             mediaImpls, mediaDecoderClockMs(),
         ) { key ->
-            mediaVolumes[key] ?: MEDIA_VOLUME_DEFAULT
+            // Step 412: parcel video sounds at the
+            // music volume, the parcel media rule.
+            if (key == PARCEL_MEDIA_KEY) {
+                parcelMusicVolumeFeed
+            } else {
+                mediaVolumes[key] ?: MEDIA_VOLUME_DEFAULT
+            }
         }
         mediaDecodersPendingOverCap =
             decoderReconcile.pendingOverCap
@@ -1122,12 +1269,34 @@ class ViewerSession(
             }
         }
         queueMediaDecoderCommands(decoderReconcile.commands)
+        // A Start ordered this snapshot carries the
+        // pending seek; it must not re-seek a later
+        // restart to the same stale TIME.
+        if (decoderReconcile.commands.any {
+                it is MediaDecoderCommand.Start &&
+                    it.key == PARCEL_MEDIA_KEY
+            }
+        ) {
+            parcelPendingSeekSeconds = null
+            mediaImpls[PARCEL_MEDIA_KEY]?.let { impl ->
+                if (impl.previousTime != 0f) {
+                    mediaImpls = mediaImpls +
+                        (PARCEL_MEDIA_KEY to
+                            impl.copy(previousTime = 0f))
+                }
+            }
+        }
         deliverMediaDecoderCommands()
         val mediaFrames = mediaFrameQueue.toList()
         mediaFrameQueue.clear()
         return WorldSnapshot(
             objects, environment, store.version, overrides, baseMaterials,
-            mediaPlan.playingFaces, mediaFrames,
+            playingFaces, mediaFrames,
+            parcelMediaTextureId = if (parcelSwitched) {
+                parcelImpl?.mediaTextureId
+            } else {
+                null
+            },
         )
     }
 
@@ -1184,6 +1353,9 @@ class ViewerSession(
         mediaVolumes.clear()
         mediaDecodersPendingOverCap = 0
         mediaDecodersPendingRetry = 0
+        // Step 412: the parcel feed was the old
+        // region's media; the new parcel re-feeds.
+        clearParcelMediaFeed()
     }
 
     /**
@@ -1223,6 +1395,7 @@ class ViewerSession(
         mediaVolumes.clear()
         mediaControlCommand = null
         mediaClickDelivery = null
+        clearParcelMediaFeed()
         mediaHeadProbe = null
         mediaGroupIdRequest = null
         agentGroupIds = emptySet()

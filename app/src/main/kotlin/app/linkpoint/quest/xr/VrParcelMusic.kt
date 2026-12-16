@@ -7,6 +7,8 @@ import app.linkpoint.core.model.MediaState
 import app.linkpoint.core.model.ParcelInfo
 import app.linkpoint.core.model.ParcelMedia
 import app.linkpoint.core.net.Incoming
+import app.linkpoint.core.scene.FaceAppearance
+import app.linkpoint.core.scene.ObjectMediaPlayback
 import java.util.UUID
 
 /**
@@ -203,6 +205,87 @@ fun mediaEffectivelyPlaying(media: ParcelMedia?, playback: MediaPlayback, contro
         mediaWantedByControl(control, playback.state == MediaState.PLAYING)
 
 /**
+ * The parcel media the decoder source can put on a
+ * face (M6 step 412 — docs/M6-PARCEL-VIDEO.md):
+ * non-audio media with a URL and a real media id —
+ * the texture it replaces on faces that use it
+ * ([ParcelMedia.mediaId]). Audio-only media is the
+ * parcel music player's, never the decoder's (no
+ * double-play); a blank URL, no media id (nowhere
+ * to put frames), or a size past the viewer's 2048
+ * ceiling (rejected, never clamped — the object
+ * media rule) is no candidate. A page is a
+ * candidate like a video: the plugin resolution
+ * below decides WEB vs VIDEO, and an unknown type
+ * on http/https waits for the HEAD probe.
+ */
+fun parcelVideoMedia(media: ParcelMedia?): ParcelMedia? =
+    media?.takeIf {
+        !it.isAudioOnly && it.url.isNotBlank() &&
+            it.mediaId != null &&
+            it.mediaId != ZERO_UUID &&
+            it.mediaId != FaceAppearance.BLANK_ID &&
+            ObjectMediaPlayback.isValidEntrySize(it.width, it.height)
+    }
+
+/**
+ * Which decoder plays parcel [media]: the parcel's
+ * own type first (video types the MediaPlayer, text/html
+ * the WebView — the mime_types.xml mapping the
+ * vendored resolver pins), else the URL scheme
+ * through [ObjectMediaPlayback.resolvePlugin]
+ * (http/https UNKNOWN until the HEAD probe, never
+ * guessed). A non-blank type with no plugin (image,
+ * application, audio — audio never reaches here)
+ * stays UNKNOWN and nothing starts: the type the
+ * parcel declared is not overridden by a guess.
+ * Whether the official viewer HEAD-probes parcel
+ * media whose type is already declared is not
+ * pinned in the vendored code; recorded in
+ * docs/M6-PARCEL-VIDEO.md.
+ */
+fun parcelMediaPlugin(
+    media: ParcelMedia,
+): ObjectMediaPlayback.MediaPlugin {
+    val type = media.type.substringBefore(';').trim().lowercase()
+    return when {
+        type.startsWith("video/") ->
+            ObjectMediaPlayback.MediaPlugin.VIDEO
+        type == "text/html" ->
+            ObjectMediaPlayback.MediaPlugin.WEB
+        type.isNotEmpty() ->
+            ObjectMediaPlayback.MediaPlugin.UNKNOWN
+        else -> ObjectMediaPlayback.resolvePlugin(media.url, null)
+    }
+}
+
+/** Whether parcel media (audio or video/page) is wanted under [control]. */
+fun parcelMediaWanted(
+    media: ParcelMedia?,
+    playback: MediaPlayback,
+    control: UserMediaControl,
+): Boolean =
+    (playableParcelMedia(media) != null ||
+        parcelVideoMedia(media) != null) &&
+        mediaWantedByControl(
+            control, playback.state == MediaState.PLAYING,
+        )
+
+/**
+ * The parcel video decoder's standing state, for
+ * the MEDIA row (M6 step 412): NONE before any
+ * candidate stands, LOADING while wanted with no
+ * frame yet (never PLAYING — only a decoded frame
+ * earns that), PLAYING / PAUSED once a frame has
+ * landed, STOPPED while the simulator/control
+ * holds it stopped, FAILED when the decoder's
+ * bounded retry ran out.
+ */
+enum class ParcelVideoState {
+    NONE, LOADING, PLAYING, PAUSED, STOPPED, FAILED,
+}
+
+/**
  * The MEDIA row's tap: playing media pauses, silent
  * media plays — the toggle, never a set, so the row
  * never needs to know which state it is leaving.
@@ -217,23 +300,53 @@ fun mediaControlToggle(control: UserMediaControl, effectivePlaying: Boolean): Us
  * PLAYING — the line names what the wearer hears,
  * not what the grid commanded.
  */
-fun mediaRowStatus(media: ParcelMedia?, playback: MediaPlayback, control: UserMediaControl): String = when {
+fun mediaRowStatus(
+    media: ParcelMedia?,
+    playback: MediaPlayback,
+    control: UserMediaControl,
+    parcelVideo: ParcelVideoState = ParcelVideoState.NONE,
+): String = when {
     media == null -> "NO MEDIA"
-    playableParcelMedia(media) == null -> "VIDEO - NOT PLAYED"
-    mediaEffectivelyPlaying(media, playback, control) -> "PLAYING"
-    control == UserMediaControl.PAUSE -> "PAUSED"
-    playback.state == MediaState.PAUSED -> "PAUSED"
+    playableParcelMedia(media) != null -> when {
+        mediaEffectivelyPlaying(media, playback, control) -> "PLAYING"
+        control == UserMediaControl.PAUSE -> "PAUSED"
+        playback.state == MediaState.PAUSED -> "PAUSED"
+        else -> "STOPPED"
+    }
+    // Video/page media with no screen (no media id),
+    // no URL, or an oversize ask: nothing can play
+    // it here, and the row says so (step 412).
+    parcelVideoMedia(media) == null -> "VIDEO - NOT PLAYED"
+    parcelVideo == ParcelVideoState.FAILED -> "COULD NOT PLAY"
+    parcelMediaWanted(media, playback, control) ->
+        // Wanted is not playing: PLAYING only once a
+        // frame has landed (the session's state).
+        if (parcelVideo == ParcelVideoState.PLAYING) {
+            "PLAYING"
+        } else {
+            "LOADING VIDEO..."
+        }
+    control == UserMediaControl.PAUSE ||
+        playback.state == MediaState.PAUSED -> "PAUSED"
     else -> "STOPPED"
 }
 
 /**
  * The MEDIA row's action at the right edge: PLAY /
- * PAUSE while audio media stands, nothing when there
+ * PAUSE while playable media stands, nothing when there
  * is nothing to play — the row never offers a button
  * it cannot honour.
  */
 fun mediaRowActionLabel(media: ParcelMedia?, playback: MediaPlayback, control: UserMediaControl): String =
-    if (playableParcelMedia(media) == null) "" else if (mediaEffectivelyPlaying(media, playback, control)) "PAUSE" else "PLAY"
+    if (playableParcelMedia(media) == null &&
+        parcelVideoMedia(media) == null
+    ) {
+        ""
+    } else if (parcelMediaWanted(media, playback, control)) {
+        "PAUSE"
+    } else {
+        "PLAY"
+    }
 
 /** One stream the player is asked to carry — the address, whether it should sound, its loop, its volume. */
 data class ParcelStreamPlan(

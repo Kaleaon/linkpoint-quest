@@ -133,6 +133,7 @@ fun resolvedFaceAppearance(
     faceIndex: Int,
     overrides: Map<Int, MaterialOverride>?,
     mediaPlaying: Boolean = false,
+    parcelMediaTextureId: UUID? = null,
     baseMaterial: (UUID) -> GltfMaterial? = { null },
 ): ResolvedFace {
     val raw = faceAppearance(obj, faceIndex)
@@ -151,6 +152,14 @@ fun resolvedFaceAppearance(
             ?.takeIf {
                 it != FaceAppearance.NULL_ID &&
                     it != FaceAppearance.BLANK_ID
+            }
+            // M6 step 412: a parcel-media face has
+            // no per-face media id — its own
+            // TextureEntry texture IS the parcel
+            // media id, and the decoded frames
+            // upload under that id.
+            ?: parcelMediaTextureId?.takeIf {
+                raw.textureId == it
             }
     } else {
         null

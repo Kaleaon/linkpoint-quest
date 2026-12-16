@@ -226,7 +226,18 @@ fun planMediaImpls(
                 synced
             }
             impls[key] = impl
-            if (impl.state == MediaPlaybackState.PLAYING) {
+            // A face shows its media texture once a
+            // frame has landed: PLAYING, or PAUSED
+            // with the texture created (pause keeps
+            // the last frame — step 412; a pause
+            // saved before the first frame lands
+            // PAUSED through submitMediaFrame with
+            // the texture created, and the face
+            // switches then, not before).
+            if (impl.state == MediaPlaybackState.PLAYING ||
+                (impl.state == MediaPlaybackState.PAUSED &&
+                    !impl.needsNewTexture)
+            ) {
                 playing += o.localId to faceIndex
             }
         }

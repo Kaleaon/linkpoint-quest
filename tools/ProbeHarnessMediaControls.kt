@@ -325,7 +325,10 @@ internal fun mediaControlsChecks(seed: File) {
             impl.state == MediaPlaybackState.PAUSED &&
             impl.previousState == null &&
             snapshot != null &&
-            snapshot.mediaPlayingFaces.isEmpty() &&
+            // Step 412: the landed frame switches
+            // the face even though playback waits
+            // PAUSED (submitMediaFrame's rule).
+            snapshot.mediaPlayingFaces == setOf(7L to 0) &&
             session.mediaImpls.values.single().state ==
             MediaPlaybackState.PAUSED
     }

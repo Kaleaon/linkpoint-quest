@@ -75,5 +75,12 @@ stand ready, same shape as this step),
 
 ## Landing
 
-Pending at step commit; the docs follow-up names
-the remote sha and verify runs. UNVERIFIED-ON-DEVICE.
+Step landed Dec 15, 2026: remote
+a4de12ccd9cee23ce21f9daa4a21844dbb76d854, tree
+adeb4fda3c1dbee8ee6d24a132d0eba22b714524 verified
+local = remote, sync gate OK, 422 ref-create
+standing, patch_ref 200, head re-read separately.
+Verify: one run exit 0, "M2 verify OK", harness
+section 439 (16 checks), 5220 total. No
+vendored-trunk change, no SEAM entry owed.
+UNVERIFIED-ON-DEVICE.

@@ -1,5 +1,6 @@
 package app.linkpoint.quest.session
 
+import app.linkpoint.core.net.Incoming
 import app.linkpoint.core.net.Received
 import app.linkpoint.core.scene.SceneStore
 import app.linkpoint.core.scene.SimObject
@@ -82,6 +83,42 @@ class ViewerSession(
     }
 
     /**
+     * The simulator's viewer time (M6 step 387 —
+     * docs/M6-VIEWER-TIME.md), when one has arrived:
+     * the space-time counter anchored at its arrival,
+     * sun fields for diagnostics only. Per-simulator,
+     * so [clearWorld] and [disconnect] drop it — a
+     * stale anchor would dead-reckon the old sim's
+     * clock as the new one's. (The environment sample
+     * stands across a crossing until replaced; a clock
+     * cannot.)
+     */
+    var viewerTime: VrViewerTime? = null
+        private set
+
+    /**
+     * Land one SimulatorViewerTime, anchored at
+     * [receivedAtMs] wall-clock ms. A second message
+     * replaces the first wholesale and re-anchors.
+     * Ignored after [disconnect].
+     */
+    fun applyViewerTime(
+        message: Incoming.SimulatorViewerTime,
+        receivedAtMs: Long,
+    ) {
+        if (state != ViewerSessionState.CONNECTED) return
+        viewerTime = viewerTimeFrom(message, receivedAtMs)
+    }
+
+    /**
+     * The space-time counter dead-reckoned to [nowMs],
+     * or null before the first SimulatorViewerTime (or
+     * after a crossing cleared it).
+     */
+    fun spaceTimeUsecNow(nowMs: Long): Long? =
+        viewerTime?.spaceTimeUsecAt(nowMs)
+
+    /**
      * Feed one raw simulator message into the store. Returns the
      * local ids the viewer should request in full (the store's
      * answer — motion for an unknown object, cached ids never
@@ -129,20 +166,24 @@ class ViewerSession(
      * starts, and its `startCaps` re-fetches the environment
      * after the handshake. Called by [RegionConnect] at the
      * start of a CrossedRegion re-enter, never by the renderer.
+     * The viewer time drops too: it is the old sim's clock.
      */
     fun clearWorld() {
         store.clear()
+        viewerTime = null
     }
 
     /**
-     * Disconnect: the store is cleared, the environment dropped,
-     * and the provider goes null. The session cannot be
-     * re-connected — log in again for a new one.
+     * Disconnect: the store is cleared, the environment and
+     * viewer time dropped, and the provider goes null. The
+     * session cannot be re-connected — log in again for a
+     * new one.
      */
     fun disconnect() {
         if (state == ViewerSessionState.DISCONNECTED) return
         state = ViewerSessionState.DISCONNECTED
         store.clear()
         environment = null
+        viewerTime = null
     }
 }

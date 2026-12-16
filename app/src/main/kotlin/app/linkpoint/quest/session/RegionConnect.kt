@@ -2996,6 +2996,21 @@ class RegionConnect(
                 // touch nothing, and nothing is sent back.
                 applyGenericStreamingMessage(session.store, m)
             }
+            is Incoming.SimulatorViewerTime -> {
+                // The simulator's clock (M6 step 387 —
+                // docs/M6-VIEWER-TIME.md):
+                // SimulatorViewerTime (Low 150) sat
+                // decoded in the trunk but undispatched
+                // until now, so the space-time counter
+                // was dropped on arrival. It lands on
+                // the session anchored at arrival
+                // wall-clock ms for dead-reckoning; the
+                // sun fields are diagnostics only and
+                // never feed environment sampling (the
+                // EEP day cycle is wall-clock + day
+                // offset), and nothing is sent back.
+                session.applyViewerTime(m, retryClock())
+            }
             is Incoming.AvatarSitResponse -> {
                 // The object-sit handshake (M6 step 351 —
                 // docs/M6-SIT.md): the grid's answer to our

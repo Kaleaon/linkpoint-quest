@@ -265,4 +265,5 @@ internal fun rowFitSectionChecks() {
     profileClassifiedTeleportSnapshotChecks()
     avatarStateDispatchChecks()
     genericStreamingDispatchChecks()
+    viewerTimeChecks()
 }

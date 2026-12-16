@@ -92,3 +92,21 @@ need the PBR shader chunk.
 No trunk change, no SEAM entry owed. Harness
 section 444 (`tools/ProbeHarnessPrimTextureFeed.kt`),
 10 checks.
+
+## Landing
+
+Step landed Dec 15, 2026: remote
+4325e86fb0220b0e51ca95aef783460330a54ff4, tree
+af21cff5b797a640500e755ad08d52766f953268 verified
+local = remote, sync gate OK, 422 ref-create
+standing, patch_ref 200, head re-read separately.
+Verify: runs 1, 2 and 4 each failed one unrelated
+RegionConnect timing check under VM load (a
+different check each run; section 444's 10 checks
+passed in every run), run 3 SIGTERM-interrupted
+during the harness compile, run 5 exit 0, "M2
+verify OK", harness section 444 (10 checks, all
+PASS), 5291 total; Android compile and native
+host suites green in the same run.
+No vendored-trunk change, no SEAM entry owed.
+UNVERIFIED-ON-DEVICE.

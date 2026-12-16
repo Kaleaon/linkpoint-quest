@@ -1280,6 +1280,26 @@ angle derives from the eye projection instead of
 the trunk's flat 60-degree guess).
 See docs/M6-WATER-PLANE.md.
 
+## Sky dome (M6 step 398)
+
+The compiled sky material
+`app/src/main/assets/materials/sky.filamat`
+(blob `302249f68990ceb64b7b8a63ff79214a82686ff6`) is
+vendored byte-identical from the same android-seed
+snapshot (same provenance caveat as the terrain
+entries: upstream drift unverified). The harness
+asserts the blob SHA (section 452). The trunk's
+`EnvironmentRenderer` (viewer/world/) is NOT
+vendored — its `Materials` closure is the full
+materials system and it also owns the water
+plane; the shell's `SkyDraw` + `SkyDomePlan`
+follow its icosphere/parameter contract over
+the vendored material, with one honest
+difference (the entity exists only while a real
+environment stands, instead of from renderer
+init).
+See docs/M6-SKY-DOME.md.
+
 ## Re-sync
 
 Re-fetch the blobs from the trunk head, replace the vendored

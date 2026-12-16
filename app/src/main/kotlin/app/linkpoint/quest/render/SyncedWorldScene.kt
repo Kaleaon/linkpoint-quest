@@ -63,8 +63,8 @@ import java.util.UUID
  * 0.86), nothing else, and no fake world. The session feed (a
  * `ViewerSession` → scene snapshot provider, docs/M2-SESSION-FEED.md)
  * supplies the provider; until a session exists the provider is
- * null. The water plane, the sky dome, textures,
- * mesh/sculpt fetching, and the avatar body are follow-ups
+ * null. Textures, mesh/sculpt fetching, and the
+ * avatar body are follow-ups
  * (docs/M2-WORLD-SYNC.md) — the sync counts them as pending /
  * skipped rather than inventing them. The one exception is the
  * wearer's own avatar: the frame loop's driven pose
@@ -81,7 +81,12 @@ import java.util.UUID
  * at M6 step 397 (docs/M6-WATER-PLANE.md): the trunk quad
  * at the handshake water height under the sample's
  * atmosphere/water settings, only while a real
- * environment stands.
+ * environment stands. The sky dome landed at M6
+ * step 398 (docs/M6-SKY-DOME.md): the trunk
+ * icosphere under the sample's atmosphere and
+ * sun/moon settings, likewise only while a real
+ * environment stands, the flat skybox colour
+ * staying behind it as the clear colour.
  * That follow-up has landed for the system body
  * (docs/M3-AVATAR-MESH.md): the trunk's procedural
  * `AvatarBodyMesh`, GPU-skinned from the same driven pose, now
@@ -348,6 +353,16 @@ class SyncedWorldScene(
      */
     private val waterDraw = WaterDraw(engine, scene, materials)
 
+    /**
+     * The region's sky dome (M6 step 398): trunk
+     * icosphere under the sample's atmosphere,
+     * removed whole when no environment stands.
+     */
+    private val skyDraw = SkyDraw(engine, scene, materials)
+
+    /** True while the sky dome draws. */
+    val skyDomeDrawn: Boolean get() = skyDraw.drawn
+
     /** True while the water plane draws. */
     val waterDrawn: Boolean get() = waterDraw.drawn
 
@@ -582,6 +597,7 @@ class SyncedWorldScene(
             // line drops the count with the world. The water
             // plane goes too: no session, no invented sea.
             waterDraw.clear()
+            skyDraw.clear()
             lastEnvironment = null
             waterAnchorNanos = 0L
             clearNameplates()
@@ -618,6 +634,11 @@ class SyncedWorldScene(
                 pixelAngle,
             ),
         )
+        // The sky dome (M6 step 398) rides the same
+        // last applied environment: built on the
+        // first real sample, removed whole when
+        // none stands.
+        skyDraw.update(planSkyDome(lastEnvironment))
         if (!plan.synced) return
         if (plan.environmentChanged && plan.environment != null) {
             val env = plan.environment
@@ -1527,6 +1548,7 @@ class SyncedWorldScene(
         wornMeshDraw.destroy()
         terrainDraw.destroy()
         waterDraw.destroy()
+        skyDraw.destroy()
         // The body, the draw, and the prim faces (M6
         // step 390) hold material instances bound to
         // the uploaded textures: instances first, the

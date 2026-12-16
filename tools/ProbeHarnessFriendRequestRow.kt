@@ -276,4 +276,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     terrainRenderChecks(seed)
     terrainHandshakeChecks()
     waterPlaneChecks(seed)
+    skyDomeChecks(seed)
 }

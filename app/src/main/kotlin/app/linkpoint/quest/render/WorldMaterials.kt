@@ -50,9 +50,11 @@ class Lighting(
  * The full Materials vendor lands with the
  * lit-material steps that need those materials; the
  * terrain material alone vendored at M6 step 395
- * (docs/M6-TERRAIN-RENDER.md) for [TerrainDraw] and
+ * (docs/M6-TERRAIN-RENDER.md) for [TerrainDraw],
  * the water material at M6 step 397
- * (docs/M6-WATER-PLANE.md) for [WaterDraw].
+ * (docs/M6-WATER-PLANE.md) for [WaterDraw], and
+ * the sky material at M6 step 398
+ * (docs/M6-SKY-DOME.md) for [SkyDraw].
  */
 class WorldMaterials(private val engine: Engine, private val context: Context) {
 
@@ -87,6 +89,17 @@ class WorldMaterials(private val engine: Engine, private val context: Context) {
      * `uWaterHeight`, wave tables).
      */
     val water = load("water")
+
+    /**
+     * The trunk's sky material (M6 step 398 —
+     * docs/M6-SKY-DOME.md), vendored
+     * byte-identical with the prim pair
+     * (docs/SEAM.md); [SkyDraw] owns its instance
+     * and parameter contract (atmosphere block,
+     * `uSunDir` / `uMoonDir`, disc radii,
+     * `uMoonBrightness`, `uMoonUp`).
+     */
+    val sky = load("sky")
 
     /** A 1x1 white texture bound to every sampler that has no real texture, so shaders can always sample. */
     val white: Texture = Texture.Builder().width(1).height(1).levels(1).sampler(Texture.Sampler.SAMPLER_2D)
@@ -155,5 +168,6 @@ class WorldMaterials(private val engine: Engine, private val context: Context) {
         engine.destroyMaterial(primBlend)
         engine.destroyMaterial(terrain)
         engine.destroyMaterial(water)
+        engine.destroyMaterial(sky)
     }
 }

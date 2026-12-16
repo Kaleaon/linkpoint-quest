@@ -39,6 +39,14 @@ data class WorldEnvironment(
      * inventing atmosphere/water settings.
      */
     val water: WaterPlaneEnvironment? = null,
+    /**
+     * The sky material's sample fields (M6 step
+     * 398 — docs/M6-SKY-DOME.md), filled by
+     * [fromSample]; null on a hand-built
+     * environment, which then plans no sky dome
+     * rather than inventing an atmosphere.
+     */
+    val skyDome: SkyDomeEnvironment? = null,
 ) {
     companion object {
         /**
@@ -104,6 +112,36 @@ data class WorldEnvironment(
                         if (state.sunUp) state.sunAmbient
                         else state.moonAmbient,
                     ),
+                ),
+                // The trunk EnvironmentRenderer.update
+                // sky mapping whole (atmosphere block
+                // + sun/moon dirs, disc radii, moon
+                // brightness/up).
+                skyDome = SkyDomeEnvironment(
+                    blueHorizon = f3(sky.blueHorizon),
+                    blueDensity = f3(sky.blueDensity),
+                    ambient = f3(sky.ambient),
+                    sunlight = f3(sky.sunlightColor),
+                    glow = f3(sky.glow),
+                    lightNorm = f3(state.lightDirection),
+                    hazeHorizon = sky.hazeHorizon.toFloat(),
+                    hazeDensity = sky.hazeDensity.toFloat(),
+                    densityMultiplier =
+                        sky.densityMultiplier.toFloat(),
+                    maxY = sky.maxY.toFloat(),
+                    cloudShadow = sky.cloudShadow.toFloat(),
+                    sunUp = state.sunUp,
+                    sunMoonGlow =
+                        state.sunMoonGlowFactor.toFloat(),
+                    sunDir = f3(state.sunDirection),
+                    moonDir = f3(state.moonDirection),
+                    sunRadius = (SKY_DISC_RADIUS_SCALE *
+                        sky.sunScale).toFloat(),
+                    moonRadius = (SKY_DISC_RADIUS_SCALE *
+                        sky.moonScale).toFloat(),
+                    moonBrightness =
+                        sky.moonBrightness.toFloat(),
+                    moonUp = state.moonUp,
                 ),
             )
         }
@@ -332,7 +370,9 @@ class WorldSync {
                 !env.ambient.contentEquals(prevEnv.ambient) ||
                 env.waterHeight != prevEnv.waterHeight ||
                 !(env.water?.contentEquals(prevEnv.water)
-                    ?: (prevEnv.water == null))
+                    ?: (prevEnv.water == null)) ||
+                !(env.skyDome?.contentEquals(prevEnv.skyDome)
+                    ?: (prevEnv.skyDome == null))
         }
         lastEnvironment = env
 

@@ -1222,6 +1222,25 @@ already vendored but never called. A re-vendor should
 bring the same fields; if the trunk's shape moves, this
 entry is the diff to check.
 
+## Terrain decoder (M6 step 394 — heightfield)
+
+`app/src/main/kotlin/app/linkpoint/core/terrain/BitReader.kt`
+(blob `ca8d0bb11975bc92ba484a7041426eef1c27c530`) and
+`app/src/main/kotlin/app/linkpoint/core/terrain/TerrainDecoder.kt`
+(blob `12a6cffd5c0c8bafbb9e11b6b774e2394ee63569`, carrying
+`TerrainPatch` and the 256x256 `Heightmap`) are vendored
+byte-identical from the trunk (Linkpoint-Android core
+terrain). Provenance caveat: the copies came from the
+local android-seed snapshot (single import commit
+`df950a1`, "Import android-kotlin from React-Linkpoint @
+67ea26df"), not a fresh fetch of current trunk main —
+whether upstream has moved these files since is
+unverified; the base-seed commonMain copies differ only
+in multiplatform spellings. The harness asserts both
+blob SHAs (section 448). `TerrainComposition.kt` is not
+vendored yet; it lands with the terrain render chunk.
+See docs/M6-TERRAIN-DECODER.md.
+
 ## Re-sync
 
 Re-fetch the blobs from the trunk head, replace the vendored

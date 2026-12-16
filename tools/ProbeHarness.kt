@@ -55650,7 +55650,7 @@ fun main(args: Array<String>) {
     // one more call in main pushed this file's
     // class past the JVM class-size limit (step
     // 287), so the sibling sections ride one call.
-    rowFitSectionChecks()
+    rowFitSectionChecks(seed)
     println()
     if (failed > 0) {
         println("Failures:")

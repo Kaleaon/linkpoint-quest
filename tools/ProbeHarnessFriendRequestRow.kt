@@ -156,7 +156,7 @@ internal fun friendRequestRowFitChecks() {
  * call instead of nine. Order unchanged.
  * UNVERIFIED-ON-DEVICE.
  */
-internal fun rowFitSectionChecks() {
+internal fun rowFitSectionChecks(seed: java.io.File) {
     friendRowFitChecks()
     transactionsRowFitChecks()
     groupNoticesRowFitChecks()
@@ -272,4 +272,5 @@ internal fun rowFitSectionChecks() {
     textureAlphaBlendChecks()
     terrainLayerChecks()
     avatarFaceBlendChecks()
+    terrainDecoderChecks(seed)
 }

@@ -14,8 +14,10 @@ import app.linkpoint.core.net.Incoming
  * shell retained no terrain data at all.
  *
  * What this is, honestly: a store, not a decoder.
- * There is no terrain heightfield decoder in the
- * trunk, and this step does not invent one. LayerData
+ * (Step 392 believed no trunk decoder existed;
+ * step 394 found and vendored it — see
+ * TerrainHeightfield. This store remains the
+ * retained stream that decoder replays.) LayerData
  * payloads are a stream of compressed patches per
  * layer type, not a whole heightfield per message,
  * so keeping only the latest chunk per type would
@@ -148,6 +150,10 @@ class TerrainLayerStore(
 
     /** Raw layer types with at least one retained chunk. */
     fun types(): Set<Int> = chunks.mapTo(LinkedHashSet()) { it.type }
+
+    /** Every retained chunk in arrival order (copies) — the decoder's replay stream. */
+    fun chunks(): List<TerrainLayerChunk> =
+        chunks.map { it.copy(data = it.data.copyOf()) }
 
     /** Retained chunks of [type] in arrival order (copies). */
     fun chunksFor(type: Int): List<TerrainLayerChunk> =

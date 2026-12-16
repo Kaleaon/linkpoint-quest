@@ -124,27 +124,49 @@ class ViewerSession(
     /**
      * The region's retained LayerData stream (M6
      * step 392 — docs/M6-TERRAIN-LAYER.md): decoded
-     * terrain chunks in arrival order, bounded, not
-     * yet decoded into a heightfield (no trunk
-     * decoder exists). Per-region, so [clearWorld]
-     * and [disconnect] drop it — a stale region's
-     * patches must never replay as the new one's.
+     * terrain chunks in arrival order, bounded.
+     * Per-region, so [clearWorld] and [disconnect]
+     * drop it — a stale region's patches must never
+     * replay as the new one's.
      */
     val terrainLayers = TerrainLayerStore()
 
     /**
+     * The region's decoded heightfield (M6 step 394
+     * — docs/M6-TERRAIN-DECODER.md): the vendored
+     * trunk decoder over [terrainLayers]' retained
+     * prefix, in arrival order. A chunk past the
+     * retention cap is never decoded, so the grid
+     * never claims terrain from a holed stream;
+     * [TerrainHeightfield.isCompleteTerrain] carries
+     * the overflow/damage caveat. Cleared with the
+     * store on [clearWorld] and [disconnect].
+     */
+    val terrainHeightfield = TerrainHeightfield()
+
+    /**
      * Land one TerrainLayer anchored at
-     * [receivedAtMs] wall-clock ms. Returns the
-     * store's answer (false: empty payload or a
-     * type the wire cannot carry). Ignored after
-     * [disconnect].
+     * [receivedAtMs] wall-clock ms: retain it in
+     * [terrainLayers], and decode it into
+     * [terrainHeightfield] only if the store retained
+     * it. Returns the store's answer (false: empty
+     * payload or a type the wire cannot carry).
+     * Ignored after [disconnect].
      */
     fun applyTerrainLayer(
         message: Incoming.TerrainLayer,
         receivedAtMs: Long,
     ): Boolean {
         if (state != ViewerSessionState.CONNECTED) return false
-        return terrainLayers.apply(message, receivedAtMs)
+        val retainedBefore = terrainLayers.retainedChunks
+        val accepted = terrainLayers.apply(message, receivedAtMs)
+        if (accepted && terrainLayers.retainedChunks > retainedBefore) {
+            val chunk = terrainLayers.chunks().last()
+            terrainHeightfield.applyRetained(chunk, terrainLayers.overflowed)
+        } else if (accepted) {
+            terrainHeightfield.noteStreamOverflowed()
+        }
+        return accepted
     }
 
     /**
@@ -233,6 +255,7 @@ class ViewerSession(
         store.clear()
         viewerTime = null
         terrainLayers.clear()
+        terrainHeightfield.clear()
     }
 
     /**
@@ -249,5 +272,6 @@ class ViewerSession(
         environment = null
         viewerTime = null
         terrainLayers.clear()
+        terrainHeightfield.clear()
     }
 }

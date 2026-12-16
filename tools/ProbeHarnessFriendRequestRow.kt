@@ -295,4 +295,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaDragScrollChecks(seed)
     mediaKeyboardChecks(seed)
     enterKeyChecks(seed)
+    mediaControlsPanelChecks(seed)
 }

@@ -316,3 +316,126 @@ fun decideMediaClick(
         else MediaClickOutcome.FOCUS_ONLY,
     )
 }
+
+/**
+ * One media face as the controls panel
+ * shows it (M6 step 417 —
+ * docs/M6-MEDIA-CONTROLS-PANEL.md): the
+ * face, its playback state, the entry's
+ * controls style, the viewer-local volume
+ * standing, and whether it holds focus or
+ * stands failed. Built only for a face
+ * whose entry AND impl both stand — a
+ * face with an entry but no impl yet has
+ * nothing to control, and the panel never
+ * invents one.
+ */
+data class MediaFaceControls(
+    val faceIndex: Int,
+    val state: MediaPlaybackState,
+    val style: MediaControlsStyle,
+    val volume: Float,
+    val focused: Boolean,
+    val failed: Boolean,
+)
+
+/**
+ * The control rows for one object (M6 step
+ * 417): one per face whose entry and impl
+ * both stand, in face order. [impls] and
+ * [volumes] key by face index; a face
+ * with no volume standing reads the full
+ * default, [ViewerSession.mediaVolume]'s
+ * rule.
+ */
+fun mediaFaceControls(
+    entries: List<MediaEntry?>,
+    impls: Map<Int, MediaImplState>,
+    volumes: Map<Int, Float>,
+): List<MediaFaceControls> =
+    entries.mapIndexedNotNull { face, entry ->
+        val impl = impls[face] ?: return@mapIndexedNotNull null
+        if (entry == null) return@mapIndexedNotNull null
+        MediaFaceControls(
+            faceIndex = face,
+            state = impl.state,
+            style = mediaControlsStyle(entry),
+            volume = volumes[face] ?: MEDIA_VOLUME_DEFAULT,
+            focused = impl.focused,
+            failed = impl.failed,
+        )
+    }
+
+/** One volume step on the panel (M6 step 417): the audio rows' 0.1 tap. */
+const val MEDIA_VOLUME_STEP: Float = 0.1f
+
+/**
+ * The volume one panel step lands on (M6
+ * step 417): [current] moved by [steps]
+ * whole [MEDIA_VOLUME_STEP]s, clamped
+ * 0..1 through [clampMediaVolume] — a NaN
+ * current answers null, never a guess.
+ * Rounded to whole steps so repeated taps
+ * land on clean tenths, not float dust.
+ */
+fun mediaVolumeStepped(current: Float, steps: Int): Float? {
+    if (!current.isFinite()) return null
+    val tenths = kotlin.math.round(current * 10f).toInt() + steps
+    return clampMediaVolume(tenths / 10f)
+}
+
+/**
+ * The panel status line for one control
+ * tap (M6 step 417): what the session
+ * decided, in the panel's words. A null
+ * outcome (disconnected, or the face left
+ * under the open panel) reads MEDIA GONE —
+ * never a success the session did not
+ * report. PLAY applied reads LOADING /
+ * RESUMING by the state it left, never
+ * PLAYING: only a decoded frame makes
+ * PLAYING (step 407's honesty rule).
+ */
+fun mediaControlStatusLine(
+    faceIndex: Int,
+    action: MediaControlAction,
+    outcome: MediaControlOutcome?,
+    stateBefore: MediaPlaybackState?,
+): String = when (outcome) {
+    null -> "FACE $faceIndex MEDIA GONE"
+    MediaControlOutcome.REFUSED_PERMS ->
+        "FACE $faceIndex NO CONTROL PERM"
+    MediaControlOutcome.NO_URL ->
+        "FACE $faceIndex NO MEDIA URL"
+    MediaControlOutcome.INVALID_VALUE ->
+        "FACE $faceIndex BAD VALUE"
+    MediaControlOutcome.NOOP -> when (action) {
+        MediaControlAction.PLAY ->
+            "FACE $faceIndex ALREADY ${stateBefore?.name ?: "PLAYING"}"
+        MediaControlAction.PAUSE ->
+            "FACE $faceIndex NOT PLAYING"
+        MediaControlAction.STOP ->
+            "FACE $faceIndex ALREADY STOPPED"
+        else -> "FACE $faceIndex NO CHANGE"
+    }
+    MediaControlOutcome.APPLIED -> when (action) {
+        MediaControlAction.PLAY ->
+            if (stateBefore == MediaPlaybackState.PAUSED) {
+                "FACE $faceIndex RESUMING"
+            } else {
+                "FACE $faceIndex LOADING"
+            }
+        MediaControlAction.PAUSE -> "FACE $faceIndex PAUSED"
+        MediaControlAction.STOP -> "FACE $faceIndex STOPPED"
+        MediaControlAction.SEEK -> "FACE $faceIndex SEEKED"
+        MediaControlAction.VOLUME -> "FACE $faceIndex VOLUME SET"
+    }
+}
+
+/** The panel status line for one volume step (M6 step 417). */
+fun mediaVolumeStatusLine(faceIndex: Int, volume: Float?): String =
+    if (volume == null) {
+        "FACE $faceIndex MEDIA GONE"
+    } else {
+        "FACE $faceIndex VOLUME ${(volume * 100f).toInt()}%"
+    }

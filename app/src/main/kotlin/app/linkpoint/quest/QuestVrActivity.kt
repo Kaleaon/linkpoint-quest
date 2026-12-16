@@ -178,6 +178,12 @@ import app.linkpoint.quest.session.regionChangeStatusText
 import app.linkpoint.quest.session.teleportArrivedStatusText
 import app.linkpoint.quest.render.MediaFaceKey
 import app.linkpoint.quest.session.MediaClickOutcome
+import app.linkpoint.quest.session.MediaControlAction
+import app.linkpoint.quest.session.MediaControlOutcome
+import app.linkpoint.quest.session.MediaControlsStyle
+import app.linkpoint.quest.session.mediaControlStatusLine
+import app.linkpoint.quest.session.mediaVolumeStatusLine
+import app.linkpoint.quest.session.mediaVolumeStepped
 import app.linkpoint.quest.session.MediaFieldKind
 import app.linkpoint.quest.session.mediaFieldKind
 import app.linkpoint.quest.session.mediaKeyActionFor
@@ -677,7 +683,12 @@ import app.linkpoint.quest.xr.derenderStatusLine
 import app.linkpoint.quest.xr.underenderStatusLine
 import app.linkpoint.quest.xr.ObjectPayNotice
 import app.linkpoint.quest.xr.ObjectPayPanelHit
+import app.linkpoint.quest.xr.MediaControlsPanelHit
+import app.linkpoint.quest.xr.MediaControlsPanelLayout
+import app.linkpoint.quest.xr.MediaControlsPanelRow
+import app.linkpoint.quest.xr.MediaControlsPanelState
 import app.linkpoint.quest.xr.ObjectPayPanelLayout
+import app.linkpoint.quest.xr.renderMediaControlsPanelPixels
 import app.linkpoint.quest.xr.ObjectPayPanelState
 import app.linkpoint.quest.xr.PendingObjectPayment
 import app.linkpoint.quest.xr.classifyObjectPayNotice
@@ -5028,6 +5039,27 @@ class QuestVrActivity : Activity() {
      */
     private var lastPayObjectPixels: ByteArray? = null
     private var lastPayObjectState: ObjectPayPanelState? = null
+
+    /**
+     * Whether the panel shows the media
+     * controls view instead of the inspector
+     * (M6 step 417 —
+     * docs/M6-MEDIA-CONTROLS-PANEL.md) — one
+     * row per media face of the inspected
+     * object, PLAY / PAUSE / STOP / volume
+     * riding the session's controlMedia /
+     * setMediaVolume. A sub-view of the
+     * inspector like the pay view: it sits
+     * over the inspector in the pixels
+     * provider and the click dispatch, and
+     * BACK returns to the inspector.
+     * Loop-thread only, like [inspectOpen].
+     */
+    private var mediaControlsOpen: Boolean = false
+    private var mediaControlsStatus: String = ""
+    private var mediaControlsStatusError: Boolean = false
+    private var lastMediaControlsPixels: ByteArray? = null
+    private var lastMediaControlsState: MediaControlsPanelState? = null
 
     /**
      * Whether the panel shows the group view instead of the
@@ -9388,6 +9420,61 @@ class QuestVrActivity : Activity() {
                 return pixels
             }
         }
+        if (mediaControlsOpen) {
+            // The media controls view (M6 step
+            // 417): a sub-view of the inspector,
+            // so this branch sits before the
+            // inspector's — while it is open it
+            // takes the panel, and BACK returns
+            // to the inspector. Rows read live
+            // from the session each frame, so a
+            // state change (LOADING -> PLAYING
+            // on the first frame) shows at once;
+            // a view whose object or media went
+            // away closes itself instead of
+            // drawing a dead view.
+            val id = inspectObjectId
+            val rows = id?.let {
+                viewerSession?.mediaControlRows(it)
+            } ?: emptyList()
+            if (id == null || rows.isEmpty()) {
+                closeMediaControlsView()
+            } else {
+                val state = MediaControlsPanelState(
+                    objectName = objectInspect.entryFor(id)?.name ?: "",
+                    rows = rows.map { row ->
+                        MediaControlsPanelRow(
+                            faceIndex = row.faceIndex,
+                            stateLabel = if (row.failed) {
+                                "FAILED"
+                            } else {
+                                row.state.name
+                            },
+                            mini = row.style ==
+                                MediaControlsStyle.MINI,
+                            volumePercent =
+                                (row.volume * 100f).toInt(),
+                            focused = row.focused,
+                        )
+                    },
+                    hover = hover,
+                    status = mediaControlsStatus,
+                    statusError = mediaControlsStatusError,
+                )
+                val cached = lastMediaControlsPixels
+                if (cached != null && lastMediaControlsState == state) {
+                    return cached
+                }
+                val pixels = renderMediaControlsPanelPixels(
+                    state,
+                    panel.geometry.pixelWidth,
+                    panel.geometry.pixelHeight,
+                )
+                lastMediaControlsPixels = pixels
+                lastMediaControlsState = state
+                return pixels
+            }
+        }
         if (payObjectOpen) {
             // The object pay view (M6 object pay, step 109):
             // the quick-pay presets and the custom amount for
@@ -9599,6 +9686,12 @@ class QuestVrActivity : Activity() {
                     hidden = derendered.isDerendered(id),
                     descriptionFilterQuery = objectDescriptionFilterQuery,
                     descriptionPage = objectDescriptionPage,
+                    // M6 step 417 — MEDIA shows while
+                    // a media face with a standing
+                    // impl exists on this object.
+                    mediaVisible = viewerSession
+                        ?.mediaControlRows(id)
+                        ?.isNotEmpty() == true,
                 )
                 val cached = lastInspectPixels
                 if (cached != null && lastInspectState == state) return cached
@@ -14059,6 +14152,82 @@ profileBlockText(entry, retryPeer),
                     }
                 }
                 ObjectPayPanelHit.Send -> payFromInspectObject()
+            }
+            return
+        }
+        if (mediaControlsOpen && keyboardField == null) {
+            // The media controls view (M6 step
+            // 417): a sub-view of the inspector,
+            // so this branch sits before the
+            // inspector's. Each button rides the
+            // session entry point step 407
+            // landed — controlMedia for PLAY /
+            // PAUSE / STOP (perms_control gated
+            // there), setMediaVolume for the
+            // steppers — and the status line
+            // reports what the session decided,
+            // never a success it did not.
+            val id = inspectObjectId
+            val session = viewerSession
+            val rows = if (id != null && session != null) {
+                session.mediaControlRows(id)
+            } else {
+                emptyList()
+            }
+            if (id == null || session == null || rows.isEmpty()) {
+                closeMediaControlsView()
+                return
+            }
+            val panelRows = rows.map { row ->
+                MediaControlsPanelRow(
+                    faceIndex = row.faceIndex,
+                    stateLabel = if (row.failed) {
+                        "FAILED"
+                    } else {
+                        row.state.name
+                    },
+                    mini = row.style == MediaControlsStyle.MINI,
+                    volumePercent = (row.volume * 100f).toInt(),
+                    focused = row.focused,
+                )
+            }
+            fun control(face: Int, action: MediaControlAction) {
+                val before = rows.firstOrNull {
+                    it.faceIndex == face
+                }?.state
+                val outcome = session.controlMedia(id, face, action)
+                mediaControlsStatus = mediaControlStatusLine(
+                    face, action, outcome, before,
+                )
+                mediaControlsStatusError =
+                    outcome != MediaControlOutcome.APPLIED
+            }
+            fun volume(face: Int, steps: Int) {
+                val stepped = mediaVolumeStepped(
+                    session.mediaVolume(id, face), steps,
+                )
+                val standing = stepped?.let {
+                    session.setMediaVolume(id, face, it)
+                }
+                mediaControlsStatus =
+                    mediaVolumeStatusLine(face, standing)
+                mediaControlsStatusError = standing == null
+            }
+            when (val hit = MediaControlsPanelLayout.hitAt(
+                click.u, click.v, panelRows,
+            )) {
+                null -> return
+                MediaControlsPanelHit.Back -> closeMediaControlsView()
+                is MediaControlsPanelHit.Play ->
+                    control(hit.faceIndex, MediaControlAction.PLAY)
+                is MediaControlsPanelHit.Pause ->
+                    control(hit.faceIndex, MediaControlAction.PAUSE)
+                is MediaControlsPanelHit.Stop ->
+                    control(hit.faceIndex, MediaControlAction.STOP)
+                is MediaControlsPanelHit.VolumeDown ->
+                    volume(hit.faceIndex, -1)
+                is MediaControlsPanelHit.VolumeUp ->
+                    volume(hit.faceIndex, 1)
             }
             return
         }
@@ -28187,6 +28356,7 @@ profileBlockText(entry, notesPeer),
         // pay view never carries a selection or a draft into
         // another object's inspector.
         closePayObjectView()
+        closeMediaControlsView() // M6 step 417, the pay rule
         if (panelController?.visible != true) {
             inspectOpenedPanel = true
             panelController?.show()
@@ -29857,6 +30027,9 @@ profileBlockText(entry, notesPeer),
         // inspector closes it and clears its selection and
         // draft.
         closePayObjectView()
+        // M6 step 417 — the media controls view
+        // goes with the view, the pay rule.
+        closeMediaControlsView()
         // M6 step 189 — the contents view goes with the view:
         // it is the inspector's sub-view, so closing the
         // inspector closes it too. The cache stands, so a
@@ -30302,7 +30475,7 @@ profileBlockText(entry, notesPeer),
     private fun handleInspectClick(click: PanelClick) {
         val inspectEntry = inspectObjectId?.let { objectInspect.entryFor(it) }
         val inspectPayPrice = inspectObjectId?.let { objectInspect.payPriceFor(it) }
-        when (ObjectInspectPanelLayout.hitAt(click.u, click.v, buyVisible(inspectEntry), payObjectVisible(inspectPayPrice), hideVisible = inspectEntry != null, takeVisible = takeVisible(inspectEntry, viewerSession?.agentUuid), takeCopyVisible = takeCopyVisible(inspectEntry, viewerSession?.agentUuid), deleteVisible = deleteVisible(inspectEntry, viewerSession?.agentUuid), returnVisible = returnVisible(inspectEntry, viewerSession?.agentUuid), contentsVisible = inspectEntry != null, descriptionFilterVisible = inspectEntry != null, duplicateVisible = duplicateVisible(inspectEntry, viewerSession?.agentUuid), renameVisible = renameVisible(inspectEntry, viewerSession?.agentUuid), descriptionEditVisible = descriptionEditVisible(inspectEntry, viewerSession?.agentUuid), delinkVisible = delinkVisible(inspectEntry, viewerSession?.agentUuid, if (duplicateVisible(inspectEntry, viewerSession?.agentUuid)) inspectObjectId?.let { delinkLocalIds(viewerSession?.snapshotProvider?.snapshot()?.objects ?: emptyList(), it).size } ?: 0 else 0))) {
+        when (ObjectInspectPanelLayout.hitAt(click.u, click.v, buyVisible(inspectEntry), payObjectVisible(inspectPayPrice), hideVisible = inspectEntry != null, takeVisible = takeVisible(inspectEntry, viewerSession?.agentUuid), takeCopyVisible = takeCopyVisible(inspectEntry, viewerSession?.agentUuid), deleteVisible = deleteVisible(inspectEntry, viewerSession?.agentUuid), returnVisible = returnVisible(inspectEntry, viewerSession?.agentUuid), contentsVisible = inspectEntry != null, descriptionFilterVisible = inspectEntry != null, duplicateVisible = duplicateVisible(inspectEntry, viewerSession?.agentUuid), renameVisible = renameVisible(inspectEntry, viewerSession?.agentUuid), descriptionEditVisible = descriptionEditVisible(inspectEntry, viewerSession?.agentUuid), delinkVisible = delinkVisible(inspectEntry, viewerSession?.agentUuid, if (duplicateVisible(inspectEntry, viewerSession?.agentUuid)) inspectObjectId?.let { delinkLocalIds(viewerSession?.snapshotProvider?.snapshot()?.objects ?: emptyList(), it).size } ?: 0 else 0), mediaVisible = inspectObjectId?.let { viewerSession?.mediaControlRows(it)?.isNotEmpty() } == true)) {
             null -> return
             ObjectInspectPanelHit.Back -> closeInspectPanel()
             ObjectInspectPanelHit.Filter -> {
@@ -30349,6 +30522,22 @@ profileBlockText(entry, notesPeer),
                     )
                 } ?: 1
                 if (objectDescriptionPage < pages - 1) objectDescriptionPage++
+            }
+            ObjectInspectPanelHit.Media -> {
+                // M6 step 417 — the media controls
+                // view: opens only while a media
+                // face with a standing impl exists
+                // (the button's own rule, re-read
+                // at the tap).
+                val id = inspectObjectId
+                if (id != null && viewerSession
+                        ?.mediaControlRows(id)
+                        ?.isNotEmpty() == true
+                ) {
+                    mediaControlsStatus = ""
+                    mediaControlsStatusError = false
+                    mediaControlsOpen = true
+                }
             }
             ObjectInspectPanelHit.Contents -> {
                 // M6 step 189 — the contents view: the
@@ -30687,6 +30876,13 @@ profileBlockText(entry, notesPeer),
      * view, so reopening starts from the price's suggestion
      * again.
      */
+    /** Closes the media controls view (M6 step 417) — loop thread; the inspector stands underneath. */
+    private fun closeMediaControlsView() {
+        mediaControlsOpen = false
+        mediaControlsStatus = ""
+        mediaControlsStatusError = false
+    }
+
     private fun closePayObjectView() {
         payObjectOpen = false
         payObjectSelected = null
@@ -37509,6 +37705,7 @@ profileBlockText(entry, notesPeer),
         // untouched — its confirmation still lands on the
         // inspector's status line.
         closePayObjectView()
+        closeMediaControlsView() // M6 step 417, the pay rule
         // The mute-list view goes with it too (M6, step 37) —
         // it is a sub-view of the inventory view, so it closes
         // with the chat panel; the mute set stands, and the
@@ -41165,6 +41362,7 @@ profileBlockText(entry, notesPeer),
                         pendingObjectPayment = null
                         objectPayNotice = ObjectPayNotice.Other
                         closePayObjectView()
+                        closeMediaControlsView() // M6 step 417, the pay rule
                         // The lure arm disarms with its draft
                         // too (M6 step 79) — the profile itself
                         // closes with the panel above.

@@ -373,6 +373,17 @@ data class ObjectInspectPanelState(
     val descriptionFilterQuery: String = "",
     /** The description page standing (step 250) — clamped in the renderer and written back by the activity. */
     val descriptionPage: Int = 0,
+    /**
+     * While the object carries a media face
+     * with a standing impl (M6 step 417 —
+     * docs/M6-MEDIA-CONTROLS-PANEL.md — the
+     * MEDIA button shows then, on the BASE
+     * PERMS row's right span; the activity
+     * computes it from the session's control
+     * rows, so the button never shows for a
+     * face with nothing to control).
+     */
+    val mediaVisible: Boolean = false,
 )
 
 /** One hit of the inspector view — BACK, REFRESH (M6 step 89), BUY (M6 step 95), PAY (M6 step 109), TAKE (M6 step 167), TAKE COPY (M6 step 168), DELETE (M6 step 169), RETURN (M6 step 170), HIDE (M6 step 150), CONTENTS (M6 step 189), FILTER, PREV or NEXT (M6 step 250). */
@@ -554,6 +565,19 @@ sealed interface ObjectInspectPanelHit {
     object Prev : ObjectInspectPanelHit
     /** NEXT — one description page forward (a no-op on the last page, step 250). */
     object Next : ObjectInspectPanelHit
+    /**
+     * MEDIA — opens the media controls view
+     * for this object's media faces (M6 step
+     * 417): PLAY / PAUSE / STOP / volume per
+     * face, riding the session's controlMedia
+     * / setMediaVolume. Drawn only while a
+     * media face with a standing impl exists
+     * ([ObjectInspectPanelState.mediaVisible])
+     * — on the BASE PERMS row's right span,
+     * EDIT's x geometry on the last field
+     * row, so no rect moves for it.
+     */
+    object Media : ObjectInspectPanelHit
 }
 
 /**
@@ -861,6 +885,21 @@ object ObjectInspectPanelLayout {
      * holds, so no rect moves for it.
      */
     val delinkButton = PanelRect(0.8164f, 0.1015625f, 0.1367f, 0.0547f)
+    /**
+     * MEDIA — the media controls view (M6 step
+     * 417): the BASE PERMS row's right span —
+     * x 836..976 at 1024 wide, EDIT's x
+     * geometry on the last field row (y
+     * 364..389, the row's own height, clear
+     * of BACK at 392). The BASE PERMS line is
+     * a short fixed line and fits left of it.
+     * The label "MEDIA" is 5 characters at
+     * value type — 90 px inside its 140 px
+     * width. Drawn only while
+     * [ObjectInspectPanelState.mediaVisible]
+     * holds, so no rect moves for it.
+     */
+    val mediaButton = PanelRect(0.8164f, 0.7109375f, 0.1367f, 0.0488f)
 
     /**
      * The inspector hit at a click's UV, or null when the click
@@ -914,7 +953,7 @@ object ObjectInspectPanelLayout {
      * mirrored left. A non-finite UV
      * is no hit, never a crash.
      */
-    fun hitAt(u: Float, v: Float, buyVisible: Boolean = false, payVisible: Boolean = false, hideVisible: Boolean = false, takeVisible: Boolean = false, takeCopyVisible: Boolean = false, deleteVisible: Boolean = false, returnVisible: Boolean = false, contentsVisible: Boolean = false, descriptionFilterVisible: Boolean = false, duplicateVisible: Boolean = false, renameVisible: Boolean = false, descriptionEditVisible: Boolean = false, delinkVisible: Boolean = false): ObjectInspectPanelHit? {
+    fun hitAt(u: Float, v: Float, buyVisible: Boolean = false, payVisible: Boolean = false, hideVisible: Boolean = false, takeVisible: Boolean = false, takeCopyVisible: Boolean = false, deleteVisible: Boolean = false, returnVisible: Boolean = false, contentsVisible: Boolean = false, descriptionFilterVisible: Boolean = false, duplicateVisible: Boolean = false, renameVisible: Boolean = false, descriptionEditVisible: Boolean = false, delinkVisible: Boolean = false, mediaVisible: Boolean = false): ObjectInspectPanelHit? {
         if (!u.isFinite() || !v.isFinite()) return null
         if (ImPanelLayout.backButton.contains(u, v)) return ObjectInspectPanelHit.Back
         if (hideVisible && hideButton.contains(u, v)) return ObjectInspectPanelHit.Hide
@@ -933,6 +972,7 @@ object ObjectInspectPanelLayout {
         if (descriptionFilterVisible && descriptionNextButton.contains(u, v)) return ObjectInspectPanelHit.Next
         if (descriptionEditVisible && descriptionEditButton.contains(u, v)) return ObjectInspectPanelHit.EditDescription
         if (delinkVisible && delinkButton.contains(u, v)) return ObjectInspectPanelHit.Delink
+        if (mediaVisible && mediaButton.contains(u, v)) return ObjectInspectPanelHit.Media
         val actionShows = takeVisible || buyVisible
         if (takeCopyVisible && buyVisible && payVisible) {
             if (payButtonQuarter.contains(u, v)) return ObjectInspectPanelHit.Pay
@@ -1242,6 +1282,16 @@ fun renderObjectInspectPanelPixels(
                 drawDescriptionButton(
                     ObjectInspectPanelLayout.descriptionEditButton, "EDIT",
                     lit = state.descriptionEditPending, dimmed = false,
+                )
+            }
+            // MEDIA (M6 step 417): the BASE PERMS
+            // row's right span, drawn only while
+            // a media face with a standing impl
+            // exists; opens the controls view.
+            if (state.mediaVisible) {
+                drawDescriptionButton(
+                    ObjectInspectPanelLayout.mediaButton, "MEDIA",
+                    lit = false, dimmed = false,
                 )
             }
         }

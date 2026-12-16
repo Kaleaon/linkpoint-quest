@@ -1256,6 +1256,30 @@ class ViewerSession(
             ?: MEDIA_VOLUME_DEFAULT
 
     /**
+     * The control rows for one object's
+     * media faces (M6 step 417 —
+     * docs/M6-MEDIA-CONTROLS-PANEL.md): one
+     * per face whose entry and impl both
+     * stand, empty when the object is gone
+     * or carries no media — the inspector's
+     * MEDIA button and its panel read this,
+     * so the button never shows for a face
+     * [controlMedia] would answer null on.
+     */
+    fun mediaControlRows(objectId: UUID): List<MediaFaceControls> {
+        val obj = store.findByFullId(objectId) ?: return emptyList()
+        val impls = HashMap<Int, MediaImplState>()
+        val volumes = HashMap<Int, Float>()
+        for ((key, impl) in mediaImpls) {
+            if (key.objectId == objectId) {
+                impls[key.faceIndex] = impl
+                mediaVolumes[key]?.let { volumes[key.faceIndex] = it }
+            }
+        }
+        return mediaFaceControls(obj.mediaEntries, impls, volumes)
+    }
+
+    /**
      * Set a media face's viewer-local volume
      * (M6 step 407): clamped 0..1, NaN
      * refused, no perms gate (it changes only

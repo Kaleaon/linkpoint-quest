@@ -145,3 +145,17 @@ parcel video on a real screen prim) — or the
 next M6 parity piece: drag/scroll into a focused
 page, parcel-page click delivery. Asset
 Blacklist only if Joe wants.
+
+## Landing
+
+Step landed Dec 16, 2026: remote
+244e3ecf993e498d4309b752e098c877061816f0, tree
+f871afa3ec9304d196494633dcfa3c9a3d8c1cb6 verified
+local = remote, sync gate OK, 422 ref-create
+standing, patch_ref 200, head re-read separately.
+Verify: run 1 harness compile failed on a nested
+comment opener in a KDoc (fixed), run 2 section
+466 all PASS with one pre-existing check pinning
+the old paused-face behaviour (updated to the
+landed-frame rule), run 3 exit 0, "M2 verify OK",
+5551 total. UNVERIFIED-ON-DEVICE.

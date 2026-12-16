@@ -2,6 +2,7 @@ package app.linkpoint.quest.session
 
 import app.linkpoint.core.net.Incoming
 import app.linkpoint.core.net.Received
+import app.linkpoint.core.scene.MaterialOverride
 import app.linkpoint.core.scene.SceneStore
 import app.linkpoint.core.scene.SimObject
 import app.linkpoint.quest.render.WorldEnvironment
@@ -151,7 +152,16 @@ class ViewerSession(
             val (pos, rot) = store.worldTransform(o) ?: continue
             objects += o.copy(position = pos, rotation = rot)
         }
-        return WorldSnapshot(objects, environment, store.version)
+        // M6 step 388: the cached GLTF material
+        // overrides ride the snapshot, so the sync
+        // rebuilds a drawn object when they land or
+        // clear and the scene resolves faces through
+        // them. Objects with none stay out of the map.
+        val overrides = HashMap<Long, Map<Int, MaterialOverride>>()
+        for (o in objects) {
+            store.overridesFor(o.localId)?.let { overrides[o.localId] = it }
+        }
+        return WorldSnapshot(objects, environment, store.version, overrides)
     }
 
     /** Our own avatar object, when the simulator has described it. */

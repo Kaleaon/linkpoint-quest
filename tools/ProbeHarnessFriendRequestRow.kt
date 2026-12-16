@@ -266,4 +266,5 @@ internal fun rowFitSectionChecks() {
     avatarStateDispatchChecks()
     genericStreamingDispatchChecks()
     viewerTimeChecks()
+    materialOverrideRenderChecks()
 }

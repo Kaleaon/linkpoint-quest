@@ -483,11 +483,19 @@ class SyncedWorldScene(
         var maxZ = -Float.MAX_VALUE
         val apps = ArrayList<FaceAppearance?>()
         for ((i, f) in faces.withIndex()) {
-            val rawApp = faceAppearance(obj, f.faceIndex)
-            apps += rawApp
-            val app = rawApp ?: if (obj.isAvatar) AVATAR_APPEARANCE else WHITE_APPEARANCE
+            // M6 step 388: the face resolves through
+            // its cached GLTF material override (the
+            // base-asset lookup answers null until the
+            // MaterialFetcher chunk; the colour
+            // multiply and blend choice land now, the
+            // resolved texture id rides the appearance
+            // for the texture feed — faces still build
+            // untextured).
+            val resolved = resolvedFaceAppearance(obj, f.faceIndex, create.overrides)
+            apps += resolved.appearance
+            val app = resolved.appearance ?: if (obj.isAvatar) AVATAR_APPEARANCE else WHITE_APPEARANCE
             b.geometry(i, RenderableManager.PrimitiveType.TRIANGLES, f.vb, f.ib, 0, f.indexCount)
-            b.material(i, materials.face(app, null, app.color[3] < 0.99f, lighting))
+            b.material(i, materials.face(app, null, resolved.blend, lighting))
             val bx = f.bounds
             val ctr = bx.center
             val h = bx.halfExtent

@@ -3,6 +3,7 @@ package app.linkpoint.quest.render
 import app.linkpoint.core.env.Env
 import app.linkpoint.core.env.EnvSample
 import app.linkpoint.core.scene.FaceAppearance
+import app.linkpoint.core.scene.MaterialOverride
 import app.linkpoint.core.scene.PCode
 import app.linkpoint.core.scene.PrimMesh
 import app.linkpoint.core.scene.PrimParams
@@ -85,6 +86,15 @@ data class WorldSnapshot(
     val environment: WorldEnvironment?,
     /** The scene-store version; a bump means the world changed. */
     val version: Long,
+    /**
+     * Per-object GLTF material overrides by local id
+     * (M6 step 388): the store's `overridesFor` maps
+     * for the listed objects, so the sync signature
+     * rebuilds a drawn object when its overrides land
+     * or clear and the scene resolves each face
+     * through them. Empty when none have arrived.
+     */
+    val overrides: Map<Long, Map<Int, MaterialOverride>> = emptyMap(),
 )
 
 /** What the world sync reports, mirroring the trunk's `WorldStats`. */
@@ -112,6 +122,8 @@ data class SyncCreate(
     val faces: PrimMesh,
     val transform: FloatArray,
     val signature: Int,
+    /** The object's cached per-face material overrides (M6 step 388); empty when none. */
+    val overrides: Map<Int, MaterialOverride> = emptyMap(),
 )
 
 /** One object whose transform changed without a rebuild. */
@@ -321,7 +333,7 @@ class WorldSync {
 
         for ((o, _) in candidates) {
             if (drawnCount >= MAX_DRAWN_OBJECTS) break
-            val sig = signature(o)
+            val sig = signature(o, snapshot.overrides[o.localId])
             var d = drawn[o.localId]
             if (d != null && d.signature != sig) {
                 // Rebuild: the old entity is destroyed by the
@@ -338,7 +350,7 @@ class WorldSync {
                 }
                 val mesh = facesFor(o)
                 val transform = transformFor(o)
-                creates += SyncCreate(o, mesh, transform, sig)
+                creates += SyncCreate(o, mesh, transform, sig, snapshot.overrides[o.localId] ?: emptyMap())
                 drawn[o.localId] = DrawnState(sig, transform)
                 created++
             } else {
@@ -380,11 +392,14 @@ class WorldSync {
 
     /**
      * The trunk's signature (head e5839404), minus the parts that
-     * need the live session: scene overrides, mesh LOD, and the GPU
-     * skinning flags. Avatars keep the trunk's constant signature —
-     * appearance changes update in place, never reallocating.
+     * need the live session: mesh LOD and the GPU skinning flags.
+     * Scene overrides fold in since M6 step 388 ([overrideSignature]
+     * over the object's cached per-face map), so an override
+     * landing or clearing rebuilds the drawn object. Avatars keep
+     * the trunk's constant signature — appearance changes update
+     * in place, never reallocating.
      */
-    fun signature(o: SimObject): Int {
+    fun signature(o: SimObject, overrides: Map<Int, MaterialOverride>? = null): Int {
         if (o.isAvatar) return 0x41564154
         var h = o.params.hashCode()
         h = h * 31 + 0L.hashCode()
@@ -396,6 +411,7 @@ class WorldSync {
             for (f in te.explicitFaces.sorted()) h = h * 31 + f * 7 + te.face(f).hashCode()
         }
         h = h * 31 + o.materialIds.hashCode()
+        h = h * 31 + overrideSignature(overrides)
         return h
     }
 

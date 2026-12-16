@@ -177,6 +177,7 @@ import app.linkpoint.quest.session.kickStatusText
 import app.linkpoint.quest.session.regionChangeStatusText
 import app.linkpoint.quest.session.teleportArrivedStatusText
 import app.linkpoint.quest.session.MediaClickOutcome
+import app.linkpoint.quest.session.ParcelMediaClickOutcome
 import app.linkpoint.quest.session.ViewerSession
 import app.linkpoint.quest.session.WornMeshAttachments
 import kotlinx.coroutines.CoroutineScope
@@ -37914,9 +37915,34 @@ profileBlockText(entry, notesPeer),
                         event.hit.st.x, event.hit.st.y,
                     )
                 }
+                // The parcel-page click (M6 step
+                // 413 — docs/M6-PARCEL-MEDIA-CLICK.md):
+                // only when object media decided
+                // nothing (a face carrying both an
+                // entry and the parcel texture is
+                // the entry's — recorded in the
+                // doc). A live parcel page behind
+                // the struck face focuses on the
+                // first click and takes the
+                // mouseDown on the next, forwarded
+                // into the same WebView delivery
+                // step 411 wired; anything else
+                // decides nothing here and the tap
+                // stays unconsumed.
+                val parcelOutcome = if (mediaOutcome == null) {
+                    event.objectId?.let { objectId ->
+                        viewerSession?.clickParcelMedia(
+                            objectId, event.hit.faceIndex,
+                            event.hit.st.x, event.hit.st.y,
+                        )
+                    }
+                } else {
+                    null
+                }
                 mediaTapLocalId = if (
                     mediaOutcome == MediaClickOutcome.DELIVERED ||
-                    mediaOutcome == MediaClickOutcome.FOCUS_ONLY
+                    mediaOutcome == MediaClickOutcome.FOCUS_ONLY ||
+                    parcelOutcome != null
                 ) {
                     event.hit.localId
                 } else {
@@ -37928,6 +37954,12 @@ profileBlockText(entry, notesPeer),
                         "MEDIA CLICK ${event.hit.localId} face ${event.hit.faceIndex}"
                     mediaOutcome == MediaClickOutcome.FOCUS_ONLY ->
                         "MEDIA FOCUS ${event.hit.localId} face ${event.hit.faceIndex}"
+                    parcelOutcome ==
+                        ParcelMediaClickOutcome.DELIVERED ->
+                        "PARCEL CLICK ${event.hit.localId} face ${event.hit.faceIndex}"
+                    parcelOutcome ==
+                        ParcelMediaClickOutcome.FOCUS_ONLY ->
+                        "PARCEL FOCUS ${event.hit.localId} face ${event.hit.faceIndex}"
                     else -> "GRABBED ${event.hit.localId}"
                 }
                 runOnUiThread { renderStatus() }

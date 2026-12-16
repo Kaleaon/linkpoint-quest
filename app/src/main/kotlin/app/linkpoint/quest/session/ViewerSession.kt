@@ -502,6 +502,18 @@ class ViewerSession(
         private set
 
     /**
+     * Parcel-page clicks delivered / swallowed
+     * as focus-only (M6 step 413); forwarded
+     * deliveries count in [mediaClicksForwarded]
+     * with the object-media ones — one hook,
+     * one count of what reached a page.
+     */
+    var parcelMediaClicksDelivered: Int = 0
+        private set
+    var parcelMediaClicksFocusOnly: Int = 0
+        private set
+
+    /**
      * The parcel media feed (M6 step 412 — docs/
      * M6-PARCEL-VIDEO.md): the activity hands the
      * parcel media + simulator playback + wearer
@@ -979,6 +991,69 @@ class ViewerSession(
         if (stU != null && stV != null) {
             val delivery = mediaClickDeliveryFor(
                 decision.outcome, key, impl.currentUrl,
+                stU, stV,
+                impl.textureWidth, impl.textureHeight,
+            )
+            if (delivery != null && mediaClickDelivery != null) {
+                mediaClicksForwarded++
+                mediaClickDelivery?.invoke(delivery)
+            }
+        }
+        return decision.outcome
+    }
+
+    /**
+     * One wearer click on a face that may show
+     * the parcel page (M6 step 413 —
+     * docs/M6-PARCEL-MEDIA-CLICK.md): the struck
+     * face's TextureEntry texture is read from
+     * the store and [decideParcelMediaClick]
+     * answers only for a live parcel page
+     * behind that face (WEB, PLAYING, frame
+     * landed). The first click focuses the
+     * parcel page, unfocusing every object-media
+     * face (one focused surface at a time); a
+     * click on the focused page forwards
+     * through [mediaClickDelivery] under
+     * [PARCEL_MEDIA_KEY] exactly as step 411
+     * forwards an object face's. Returns null
+     * when the tap is not the parcel page's —
+     * the caller leaves it unconsumed.
+     */
+    fun clickParcelMedia(
+        objectId: UUID,
+        faceIndex: Int,
+        stU: Float,
+        stV: Float,
+    ): ParcelMediaClickOutcome? {
+        if (state != ViewerSessionState.CONNECTED) return null
+        val impl = mediaImpls[PARCEL_MEDIA_KEY] ?: return null
+        val obj = store.findByFullId(objectId) ?: return null
+        if (obj.isAvatar) return null
+        val faceTextureId =
+            obj.textures?.face(faceIndex)?.textureId
+        val decision = decideParcelMediaClick(
+            impl, faceTextureId,
+        ) ?: return null
+        when (decision.outcome) {
+            ParcelMediaClickOutcome.DELIVERED ->
+                parcelMediaClicksDelivered++
+            ParcelMediaClickOutcome.FOCUS_ONLY ->
+                parcelMediaClicksFocusOnly++
+        }
+        mediaImpls = mediaImpls.mapValues { (k, v) ->
+            when {
+                k == PARCEL_MEDIA_KEY -> decision.impl
+                v.focused -> v.copy(focused = false)
+                else -> v
+            }
+        }
+        if (decision.outcome ==
+            ParcelMediaClickOutcome.DELIVERED
+        ) {
+            val delivery = mediaClickDeliveryFor(
+                MediaClickOutcome.DELIVERED,
+                PARCEL_MEDIA_KEY, impl.currentUrl,
                 stU, stV,
                 impl.textureWidth, impl.textureHeight,
             )

@@ -182,7 +182,15 @@ fun stepParcelMediaImpl(
         plugin = plugin,
         hasSource = standing?.hasSource ?: false,
         needsNewTexture = standing?.needsNewTexture ?: true,
-        focused = false,
+        // M6 step 413: focus survives the step
+        // while the switched frame stands
+        // (PLAYING, or PAUSED keeping it);
+        // loading / stopped / failed drops it,
+        // so a later page never inherits a
+        // focus the wearer gave an earlier one.
+        focused = standing?.focused == true &&
+            frameLanded &&
+            (wantedPlaying || wantedPaused),
         failed = false,
         backgroundColorArgb = standing?.backgroundColorArgb
             ?: 0xFFFFFFFF.toInt(),
@@ -259,4 +267,94 @@ fun parcelMediaFaces(
         }
     }
     return faces
+}
+
+/**
+ * M6 step 413 — parcel-page click delivery
+ * (docs/M6-PARCEL-MEDIA-CLICK.md).
+ *
+ * Step 412 stood the parcel page as one impl
+ * under [PARCEL_MEDIA_KEY] and switched faces
+ * whose TextureEntry texture is the media id,
+ * but a click on such a face decided nothing:
+ * `clickMedia` looks up an object-media entry
+ * the parcel screen prim does not carry. The
+ * grab hit already names the struck object,
+ * face, and TE-transformed st, so the parcel
+ * impl is reachable from it — the face's TE
+ * texture is the media id exactly when
+ * [parcelMediaFaces] switches that face.
+ *
+ * Honesty rules, recorded not faked:
+ * - Only a live page takes a click: plugin
+ *   WEB, state PLAYING, face switched (a real
+ *   frame landed). LOADING (placeholder still
+ *   showing), PAUSED (the step-411 source
+ *   drops clicks into a frozen page), STOPPED,
+ *   FAILED, and VIDEO (no page) answer null —
+ *   the tap is not consumed and the inspector
+ *   path stands, never a click claimed into a
+ *   page that cannot receive it.
+ * - Parcel media carries no MediaEntry, so
+ *   there is no perms_interact to gate on and
+ *   no first_click_interact to read; neither
+ *   is invented. The shell's recorded choice
+ *   mirrors the object rule's conservative
+ *   half: the first click focuses the parcel
+ *   page (one focused media surface at a
+ *   time, the step-407 invariant) and only a
+ *   click on the already-focused page
+ *   delivers. Whether the official viewer
+ *   makes parcel pages clickable at all is
+ *   not pinned in the vendored code.
+ * - Delivery itself is step 411's unchanged:
+ *   the session forwards a [MediaClickDelivery]
+ *   under [PARCEL_MEDIA_KEY] through the same
+ *   hook, and the Android source's guards
+ *   (standing WEB decoder, URL pinned, page
+ *   finished, not paused) apply as they stand.
+ *
+ * UNVERIFIED-ON-DEVICE until a real Quest
+ * runs it.
+ */
+
+/** One decided parcel-page click. */
+enum class ParcelMediaClickOutcome {
+    /** The mouseDown reaches the parcel page. */
+    DELIVERED,
+    /** The click only focused the parcel page. */
+    FOCUS_ONLY,
+}
+
+/** The parcel impl after a click + its outcome. */
+data class ParcelMediaClickDecision(
+    val impl: MediaImplState,
+    val outcome: ParcelMediaClickOutcome,
+)
+
+/**
+ * Decide one wearer click on a face whose
+ * TextureEntry texture is [faceTextureId]
+ * against the standing parcel [impl], or null
+ * when the click is not the parcel page's to
+ * take (not a parcel face, or no live page
+ * stands behind it).
+ */
+fun decideParcelMediaClick(
+    impl: MediaImplState?,
+    faceTextureId: UUID?,
+): ParcelMediaClickDecision? {
+    if (impl == null || faceTextureId == null) return null
+    if (faceTextureId != impl.mediaTextureId) return null
+    if (impl.plugin != MediaPlugin.WEB) return null
+    if (impl.state != MediaPlaybackState.PLAYING) return null
+    if (!parcelMediaFaceSwitched(impl)) return null
+    return ParcelMediaClickDecision(
+        impl.copy(focused = true),
+        if (impl.focused) {
+            ParcelMediaClickOutcome.DELIVERED
+        } else {
+            ParcelMediaClickOutcome.FOCUS_ONLY
+        },
+    )
 }

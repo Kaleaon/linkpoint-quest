@@ -291,4 +291,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaDecoderPlatformChecks(seed)
     mediaClickDeliveryChecks(seed)
     parcelVideoChecks(seed)
+    parcelMediaClickChecks(seed)
 }

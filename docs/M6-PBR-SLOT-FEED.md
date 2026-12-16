@@ -78,3 +78,13 @@ still its own chunk.
 
 Harness section 455
 (`tools/ProbeHarnessPbrSlotFeed.kt`), 5 checks.
+
+## Landing
+
+Step landed Dec 16, 2026: remote
+a9bc47b7213b9eb4d6cb4497b2bc793ca9ea3060, tree
+7b6f2e861b57fbf9c415d22c2e86a09467442a4a verified
+local = remote, sync gate OK, 422 ref-create
+standing, patch_ref 200, head re-read separately.
+Verify: run 1 exit 0, "M2 verify OK", 5426 total.
+UNVERIFIED-ON-DEVICE.

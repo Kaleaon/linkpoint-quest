@@ -14,6 +14,7 @@ import app.linkpoint.core.scene.SimObject
 import app.linkpoint.quest.render.MediaFaceKey
 import app.linkpoint.quest.render.MediaFrameUpload
 import app.linkpoint.quest.render.MediaPlaybackPlan
+import app.linkpoint.quest.render.MediaSelfNavigation
 import app.linkpoint.quest.render.WorldEnvironment
 import app.linkpoint.quest.render.WorldSnapshot
 import app.linkpoint.quest.render.WorldSnapshotProvider
@@ -314,6 +315,37 @@ class ViewerSession(
      */
     var mediaHeadProbe: ((Map<MediaFaceKey, MediaImplState>) -> Unit)? = null
 
+    /**
+     * The ObjectMediaNavigate POST hook (M6
+     * step 406 — docs/M6-MEDIA-NAVIGATE.md):
+     * [navigateMedia] hands each accepted
+     * navigation here for the capability POST.
+     * RegionConnect wires it when the caps
+     * land and clears it with the circuit;
+     * null (no caps yet, or the harness) means
+     * the navigation stands locally and the
+     * sim is never told — recorded, not
+     * hidden: without the POST no echo comes
+     * and other residents keep seeing the old
+     * URL.
+     */
+    var mediaNavigatePost: ((MediaNavigateRequest) -> Unit)? = null
+
+    /**
+     * Navigations this viewer made whose sim
+     * echo has not landed (M6 step 406): the
+     * plan step reads them so the standing
+     * entry does not navigate the impl
+     * straight back; [snapshot] prunes each
+     * once its entry moves. Per-region like
+     * the registry.
+     */
+    private val mediaSelfNavigated =
+        HashMap<MediaFaceKey, MediaSelfNavigation>()
+
+    /** Self-navigations still awaiting the sim's echo. */
+    val mediaSelfNavigatedCount: Int get() = mediaSelfNavigated.size
+
     /** Decoded media frames waiting for the scene's GPU upload. */
     private val mediaFrameQueue = ArrayDeque<MediaFrameUpload>()
 
@@ -374,6 +406,75 @@ class ViewerSession(
             needsNewTexture = true,
         ))
         return true
+    }
+
+    /**
+     * One user navigation of a media face (M6
+     * step 406 — docs/M6-MEDIA-NAVIGATE.md):
+     * the decoder chunk reports the URL the
+     * wearer navigated to (a clicked link, a
+     * redirect the page itself made), and
+     * [decideMediaNavigate] applies the
+     * trunk's rule against the standing entry
+     * and impl — allowed navigations load
+     * through `navigateTo` (LOADING; only a
+     * decoded frame makes PLAYING) and queue
+     * the ObjectMediaNavigate POST through
+     * [mediaNavigatePost]; blocked ones
+     * (whitelist or `perms_interact`) bounce
+     * back to the current URL, else the home
+     * URL, else fail + unload, and POST
+     * nothing. Ownership is read off the
+     * standing object (`ownerId` vs the agent
+     * id); group membership has no data
+     * source in this shell yet, so
+     * [isGroupMember] stands false unless a
+     * caller knows better — that can only
+     * refuse a group-only navigation, never
+     * allow one the perms forbid. Returns the
+     * outcome, or null when disconnected or
+     * no entry/impl stands for the face
+     * (nothing to navigate). The accepted /
+     * bounced URL is remembered as a
+     * self-navigation so the next plan step
+     * does not revert it before the sim's
+     * echo lands.
+     */
+    fun navigateMedia(
+        objectId: UUID,
+        faceIndex: Int,
+        candidateUrl: String,
+        isGroupMember: Boolean = false,
+    ): MediaNavigateOutcome? {
+        if (state != ViewerSessionState.CONNECTED) return null
+        val key = MediaFaceKey(objectId, faceIndex)
+        val impl = mediaImpls[key] ?: return null
+        val obj = store.findByFullId(objectId) ?: return null
+        val entry = obj.mediaEntries.getOrNull(faceIndex) ?: return null
+        val isOwner = agentUuid != null && obj.ownerId == agentUuid
+        val decision = decideMediaNavigate(
+            entry, impl, candidateUrl, isOwner, isGroupMember,
+        )
+        mediaImpls = mediaImpls + (key to decision.impl)
+        val entryUrl = ObjectMediaPlayback.effectiveUrl(entry)
+        when (decision.outcome) {
+            MediaNavigateOutcome.ACCEPTED -> {
+                mediaSelfNavigated[key] = MediaSelfNavigation(
+                    decision.postUrl!!, entryUrl,
+                )
+                mediaNavigatePost?.invoke(
+                    MediaNavigateRequest(key, decision.postUrl),
+                )
+            }
+            MediaNavigateOutcome.BOUNCED -> {
+                mediaSelfNavigated[key] = MediaSelfNavigation(
+                    decision.bounceUrl!!, entryUrl,
+                )
+            }
+            MediaNavigateOutcome.FAILED ->
+                mediaSelfNavigated.remove(key)
+        }
+        return decision.outcome
     }
 
     /**
@@ -487,9 +588,25 @@ class ViewerSession(
         // entries, and drain the decoded-frame queue
         // for the scene's GPU upload.
         objectMediaFetch?.invoke(objects)
+        // M6 step 406: prune self-navigations
+        // whose entry has moved — to our URL
+        // (the sim's echo landed) or anywhere
+        // else (someone else navigated, or the
+        // entry unloaded) — and protect the
+        // rest from the plan navigating back.
+        if (mediaSelfNavigated.isNotEmpty()) {
+            val byId = objects.associateBy { it.fullId }
+            mediaSelfNavigated.entries.removeAll { (key, self) ->
+                val entry = byId[key.objectId]
+                    ?.mediaEntries?.getOrNull(key.faceIndex)
+                entry == null ||
+                    ObjectMediaPlayback.effectiveUrl(entry) != self.entryUrl
+            }
+        }
         val mediaPlan = planMediaImpls(
             objects, mediaImpls,
             parcelMediaAutoPlayEnabled, tentativeMediaAutoPlay,
+            mediaSelfNavigated,
         )
         mediaImpls = mediaPlan.impls
         lastMediaPlan = mediaPlan
@@ -549,6 +666,7 @@ class ViewerSession(
         mediaImpls = emptyMap()
         lastMediaPlan = null
         mediaFrameQueue.clear()
+        mediaSelfNavigated.clear()
     }
 
     /**
@@ -574,6 +692,8 @@ class ViewerSession(
         mediaImpls = emptyMap()
         lastMediaPlan = null
         mediaFrameQueue.clear()
+        mediaSelfNavigated.clear()
+        mediaNavigatePost = null
     }
 
     companion object {

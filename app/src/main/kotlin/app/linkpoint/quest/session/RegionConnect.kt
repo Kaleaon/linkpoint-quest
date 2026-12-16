@@ -1860,6 +1860,105 @@ class RegionConnect(
     }
 
     /**
+     * The object-media navigate capability
+     * URL: `ObjectMediaNavigate` when the
+     * region offers it, else null (accepted
+     * navigations then stand locally, the sim
+     * never told). It IS in the trunk's
+     * [Caps.WANTED] list, so the seed fetch
+     * already asks for it (M6 step 406 —
+     * docs/M6-MEDIA-NAVIGATE.md).
+     */
+    val objectMediaNavigateCapability: String?
+        get() = capabilities["ObjectMediaNavigate"]
+
+    /**
+     * The ObjectMediaNavigate POST bookkeeping
+     * (M6 step 406): in-flight / retry per
+     * face, so a repeat navigation to the
+     * same URL never double-POSTs and a failed
+     * POST retries only after 30 s. Cleared
+     * with the circuit — the media was the
+     * old region's.
+     */
+    val mediaNavigateTracker = MediaNavigateTracker()
+
+    /**
+     * Circuit epoch for navigate POSTs: bumped
+     * when the tracker clears, so a POST that
+     * completes after a disconnect / re-enter
+     * is stale and dropped whole — no counter,
+     * no retry mark against the new region.
+     */
+    private var mediaNavigateEpoch: Int = 0
+
+    /** ObjectMediaNavigate POSTs started this circuit. */
+    var mediaNavigatePostsStarted: Int = 0
+        private set
+
+    /** ObjectMediaNavigate POSTs the sim accepted this circuit. */
+    var mediaNavigatePostsLanded: Int = 0
+        private set
+
+    /** ObjectMediaNavigate POSTs that failed (retry stands) this circuit. */
+    var mediaNavigatePostsFailed: Int = 0
+        private set
+
+    /** Navigations suppressed as duplicates / inside the retry window. */
+    var mediaNavigatePostsSuppressed: Int = 0
+        private set
+
+    /**
+     * POST one accepted media navigation (M6
+     * step 406): the session hook's target,
+     * wired when the caps land. The POST runs
+     * on the connect scope through
+     * [MediaNavigatePost] with the vendored
+     * payload shape; the tracker's dedup /
+     * retry discipline decides whether it goes
+     * out at all. No HTTP client, no
+     * capability, or not CONNECTED starts
+     * nothing and marks nothing. A completion
+     * from a dead circuit (epoch moved) is
+     * dropped stale. Media URLs are never
+     * logged here.
+     */
+    fun requestMediaNavigate(request: MediaNavigateRequest) {
+        if (state != RegionConnectState.CONNECTED) return
+        val h = http ?: return
+        val url = objectMediaNavigateCapability ?: return
+        if (!mediaNavigateTracker.tryStart(
+                request, System.currentTimeMillis(),
+            )
+        ) {
+            mediaNavigatePostsSuppressed++
+            return
+        }
+        mediaNavigatePostsStarted++
+        val epoch = mediaNavigateEpoch
+        scope.launch {
+            val ok = MediaNavigatePost.post(h, url, request)
+            if (epoch != mediaNavigateEpoch ||
+                state != RegionConnectState.CONNECTED
+            ) {
+                // Stale: the circuit this POST
+                // belonged to is gone; its answer
+                // says nothing about the new one.
+                return@launch
+            }
+            if (ok) {
+                mediaNavigateTracker.markLanded(request)
+                mediaNavigatePostsLanded++
+            } else {
+                mediaNavigateTracker.markFailed(
+                    request, System.currentTimeMillis(),
+                )
+                mediaNavigatePostsFailed++
+            }
+        }
+    }
+
+    /**
      * The display-names capability URL: `GetDisplayNames`
      * when the region offers it, else null (the lookup then
      * never POSTs and every plate keeps reading "Resident").
@@ -2383,6 +2482,13 @@ class RegionConnect(
         // region's too (M6 step 405).
         session.mediaHeadProbe = null
         mediaHeadProbeTracker.clear()
+        // The media navigations were this
+        // region's too (M6 step 406): hook and
+        // tracker go, and the epoch moves so a
+        // POST still out completes stale.
+        session.mediaNavigatePost = null
+        mediaNavigateTracker.clear()
+        mediaNavigateEpoch++
         displayNames.clear()
         capabilities = emptyMap()
         // The parcel belongs to this region's circuit too
@@ -2632,6 +2738,13 @@ class RegionConnect(
         // impls still UNKNOWN only.
         session.mediaHeadProbe = { impls ->
             requestMediaHeadProbes(impls)
+        }
+        // The media navigation POST (M6 step
+        // 406): each accepted navigation POSTs
+        // to ObjectMediaNavigate; the tracker
+        // folds duplicates and failures.
+        session.mediaNavigatePost = { request ->
+            requestMediaNavigate(request)
         }
         // The event queue (M6 step 20 — docs/M6-EVENT-QUEUE.md):
         // the long-poll starts as soon as the caps land, BEFORE

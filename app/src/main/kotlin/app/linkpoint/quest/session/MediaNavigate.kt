@@ -1,0 +1,307 @@
+package app.linkpoint.quest.session
+
+import app.linkpoint.core.llsd.Llsd
+import app.linkpoint.core.net.Http
+import app.linkpoint.core.scene.MediaEntry
+import app.linkpoint.core.scene.ObjectMediaPlayback
+import app.linkpoint.core.scene.ObjectMediaPlayback.MediaImplState
+import app.linkpoint.core.scene.ObjectMediaPlayback.MediaPlugin
+import app.linkpoint.quest.render.MediaFaceKey
+import kotlinx.coroutines.CancellationException
+
+/**
+ * M6 step 406 — outbound object-media
+ * navigation (docs/M6-MEDIA-NAVIGATE.md).
+ *
+ * Survey: the vendored trunk model already
+ * pins the whole navigation contract
+ * ([ObjectMediaPlayback] docstring, viewer
+ * cf58687) — navigation POSTs exactly
+ * `{object_id, current_url, texture_index}`
+ * to the `ObjectMediaNavigate` capability
+ * (already in `Caps.WANTED`, so the seed
+ * fetch asks for it), and a navigation the
+ * whitelist or `perms_interact` blocks
+ * bounces back to the current URL, else the
+ * home URL, else fails + unloads. The
+ * helpers all stood vendored
+ * (`navigatePayload`, `passesWhitelist`,
+ * `permitsInteract`, `isNavigationAllowed`,
+ * `navigateTo`, `bounceBack`) with no
+ * caller: nothing POSTed the capability and
+ * the session had no user-navigation entry
+ * point. This file is that caller: the pure
+ * decision, the POST bookkeeping, and the
+ * capability POST itself. The decoder chunk
+ * (WebView/MediaPlayer frame source) will
+ * report user navigations into
+ * `ViewerSession.navigateMedia`; until it
+ * lands nothing calls it in production and
+ * no impl reaches PLAYING from here —
+ * navigation only moves an impl to LOADING,
+ * exactly as the trunk's `navigateTo` does.
+ *
+ * Unpinned parts, recorded not invented:
+ * the whitelist match rule is the trunk's
+ * prefix treatment (flagged in the vendored
+ * helper); a blank candidate URL is treated
+ * as blocked (bounce-back) rather than an
+ * unload — the viewer rule for it is not
+ * pinned; the capability reply body is
+ * ignored (only the HTTP status counts —
+ * the reply shape is not pinned); group
+ * membership has no data source in this
+ * shell yet (no object group id is decoded
+ * into `SimObject`), so the session passes
+ * `isGroupMember = false` unless a caller
+ * knows better, which can only refuse a
+ * group-only navigation, never allow one
+ * the perms forbid. Media URLs are user
+ * content: never logged (diagnostics keep
+ * step 404's [redactedMediaUrl]).
+ *
+ * UNVERIFIED-ON-DEVICE until a real Quest runs it.
+ */
+
+/** What one user navigation decided. */
+enum class MediaNavigateOutcome {
+    /** Allowed: the impl navigated and the capability POST is owed. */
+    ACCEPTED,
+
+    /** Blocked: the impl bounced back to its current (else home) URL. */
+    BOUNCED,
+
+    /** Blocked with nothing to bounce to: the impl failed and unloaded. */
+    FAILED,
+}
+
+/**
+ * One navigation decision: the impl state
+ * that now stands, the outcome, and the URL
+ * the capability POST must carry (accepted
+ * only — a bounce is local, the sim never
+ * hears about a navigation it would have
+ * refused).
+ */
+data class MediaNavigateDecision(
+    val impl: MediaImplState,
+    val outcome: MediaNavigateOutcome,
+    /** The accepted candidate URL to POST, else null. */
+    val postUrl: String?,
+    /** The URL bounced back to, else null. */
+    val bounceUrl: String?,
+)
+
+/**
+ * Decide one user navigation of [impl] to
+ * [candidateUrl] against the standing
+ * [entry] (the trunk's `mediaNavigated`
+ * rule): allowed when the whitelist passes
+ * AND the actor may interact
+ * ([ObjectMediaPlayback.isNavigationAllowed]);
+ * an allowed navigation loads through
+ * [ObjectMediaPlayback.navigateTo]; a
+ * blocked one bounces back
+ * ([ObjectMediaPlayback.bounceBack]) —
+ * current URL, else home URL, else the impl
+ * fails and unloads.
+ *
+ * Plugin handling: the scheme-resolved
+ * plugin rides `navigateTo`; an http/https
+ * candidate resolves UNKNOWN, and when the
+ * URL actually changed the standing plugin
+ * is dropped back to UNKNOWN (needs a new
+ * texture) so step 405's HEAD probe re-arms
+ * for the new URL instead of a stale decoder
+ * choice standing over different media. A
+ * same-URL reload keeps its known plugin —
+ * the type cannot have changed under the
+ * same URL in any way the probe would
+ * answer differently. The same rule applies
+ * to a bounce that lands on a different URL
+ * than the impl was on.
+ */
+fun decideMediaNavigate(
+    entry: MediaEntry,
+    impl: MediaImplState,
+    candidateUrl: String,
+    isOwner: Boolean,
+    isGroupMember: Boolean,
+): MediaNavigateDecision {
+    val allowed = candidateUrl.isNotBlank() &&
+        ObjectMediaPlayback.isNavigationAllowed(
+            entry, candidateUrl, isOwner, isGroupMember,
+        )
+    if (allowed) {
+        val plugin = ObjectMediaPlayback.resolvePlugin(candidateUrl, null)
+        var next = ObjectMediaPlayback.navigateTo(impl, candidateUrl, plugin)
+        if (plugin == MediaPlugin.UNKNOWN &&
+            candidateUrl != impl.currentUrl &&
+            next.plugin != MediaPlugin.UNKNOWN
+        ) {
+            next = next.copy(
+                plugin = MediaPlugin.UNKNOWN,
+                needsNewTexture = true,
+            )
+        }
+        return MediaNavigateDecision(
+            next, MediaNavigateOutcome.ACCEPTED, candidateUrl, null,
+        )
+    }
+    val (bounced, back) = ObjectMediaPlayback.bounceBack(impl)
+    if (back == null) {
+        // Fails + unloads (the trunk docstring):
+        // bounceBack marks failed; unload clears
+        // the source and URLs it left standing.
+        val failed = ObjectMediaPlayback.unload(bounced)
+            .copy(failed = true)
+        return MediaNavigateDecision(
+            failed, MediaNavigateOutcome.FAILED, null, null,
+        )
+    }
+    var next = bounced
+    val plugin = ObjectMediaPlayback.resolvePlugin(back, null)
+    if (back != impl.currentUrl) {
+        next = if (plugin != MediaPlugin.UNKNOWN) {
+            next.copy(plugin = plugin, needsNewTexture = true)
+        } else if (next.plugin != MediaPlugin.UNKNOWN) {
+            next.copy(
+                plugin = MediaPlugin.UNKNOWN,
+                needsNewTexture = true,
+            )
+        } else {
+            next
+        }
+    }
+    return MediaNavigateDecision(
+        next, MediaNavigateOutcome.BOUNCED, null, back,
+    )
+}
+
+/** One owed ObjectMediaNavigate POST: the face and the accepted URL. */
+data class MediaNavigateRequest(
+    val key: MediaFaceKey,
+    /** The accepted candidate URL, verbatim (user content — never logged). */
+    val url: String,
+)
+
+/**
+ * The POST bookkeeping, mirroring steps
+ * 404/405: one POST in flight per face for
+ * a given URL (a repeat navigation to the
+ * same URL while its POST is out is a
+ * duplicate, suppressed), a failed POST
+ * retries only after [RETRY_MS] (the next
+ * navigation to that URL re-asks; nothing
+ * here re-fires on its own — navigation is
+ * user-driven, not snapshot-driven, so
+ * there is no per-snapshot bound to apply).
+ * A navigation to a different URL while one
+ * is in flight supersedes it: the newer
+ * POST goes out and the stale completion
+ * clears nothing. Per-region: the connect
+ * clears it with the circuit.
+ */
+class MediaNavigateTracker {
+    private val inFlight = HashMap<MediaFaceKey, String>()
+    private val retryAfterMs = HashMap<MediaFaceKey, Pair<String, Long>>()
+
+    /** POSTs currently out. */
+    val inFlightCount: Int get() = inFlight.size
+
+    /**
+     * Whether [request] may POST at [nowMs],
+     * marking it in flight when it may. The
+     * same face + URL already in flight, or
+     * inside its failure-retry window, is
+     * suppressed; anything else starts (and
+     * supersedes a different in-flight URL
+     * for the face).
+     */
+    fun tryStart(request: MediaNavigateRequest, nowMs: Long): Boolean {
+        if (inFlight[request.key] == request.url) return false
+        val retry = retryAfterMs[request.key]
+        if (retry != null && retry.first == request.url &&
+            nowMs < retry.second
+        ) {
+            return false
+        }
+        inFlight[request.key] = request.url
+        return true
+    }
+
+    /** A POST landed; clears in-flight only if it is still the standing one. */
+    fun markLanded(request: MediaNavigateRequest) {
+        if (inFlight[request.key] == request.url) {
+            inFlight.remove(request.key)
+        }
+        val retry = retryAfterMs[request.key]
+        if (retry != null && retry.first == request.url) {
+            retryAfterMs.remove(request.key)
+        }
+    }
+
+    /** A POST failed: the same face + URL may re-POST after [RETRY_MS]. */
+    fun markFailed(request: MediaNavigateRequest, nowMs: Long) {
+        if (inFlight[request.key] == request.url) {
+            inFlight.remove(request.key)
+        }
+        retryAfterMs[request.key] = request.url to nowMs + RETRY_MS
+    }
+
+    /** Forget everything (disconnect / re-enter: the media was the old region's). */
+    fun clear() {
+        inFlight.clear()
+        retryAfterMs.clear()
+    }
+
+    companion object {
+        /** A failed POST's retry delay (steps 404/405 use the same 30 s). */
+        const val RETRY_MS = 30_000L
+    }
+}
+
+object MediaNavigatePost {
+    /**
+     * POST one accepted navigation to the
+     * region's ObjectMediaNavigate capability
+     * URL — the vendored
+     * [ObjectMediaPlayback.navigatePayload]
+     * shape, LLSD, the [ObjectMediaFetch]
+     * idiom (false on any failure, never
+     * throwing except on cancellation). The
+     * reply body is not read: its shape is
+     * not pinned, and the sim's answer to a
+     * navigation arrives as a new media
+     * version + entry, which step 404's fetch
+     * already lands.
+     */
+    suspend fun post(
+        http: Http,
+        url: String,
+        request: MediaNavigateRequest,
+    ): Boolean {
+        if (url.isBlank()) return false
+        return try {
+            val body = Llsd.toXml(
+                ObjectMediaPlayback.navigatePayload(
+                    request.key.objectId,
+                    request.key.faceIndex,
+                    request.url,
+                ),
+            )
+            val r = http.post(
+                url,
+                body.toByteArray(Charsets.UTF_8),
+                "application/llsd+xml",
+                mapOf("Accept" to "application/llsd+xml"),
+                30_000,
+            )
+            r.ok
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+    }
+}

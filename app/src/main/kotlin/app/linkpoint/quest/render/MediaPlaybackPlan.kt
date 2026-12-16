@@ -93,6 +93,26 @@ data class MediaFrameUpload(
 data class MediaFaceKey(val objectId: UUID, val faceIndex: Int)
 
 /**
+ * A navigation this viewer itself made (M6
+ * step 406): the impl stands on [url] while
+ * the standing entry still reads [entryUrl]
+ * (the sim's echo — a new media version,
+ * re-fetched by step 404 — has not landed
+ * yet). The plan treats that entry as
+ * `updateFromSelf` so it does not navigate
+ * the impl straight back to the entry's old
+ * URL; once the entry moves (to [url], the
+ * echo, or anywhere else, someone else's
+ * navigation) the protection ends.
+ */
+data class MediaSelfNavigation(
+    /** The URL this viewer navigated the impl to. */
+    val url: String,
+    /** The entry's effective URL when the navigation was made. */
+    val entryUrl: String,
+)
+
+/**
  * The registry after one plan step: the impls
  * that stand, the faces whose impl is PLAYING
  * (object local id to face index — the only
@@ -130,6 +150,7 @@ fun planMediaImpls(
     previous: Map<MediaFaceKey, MediaImplState>,
     parcelMediaAutoPlayEnabled: Boolean,
     tentativeAutoPlay: Boolean,
+    selfNavigated: Map<MediaFaceKey, MediaSelfNavigation> = emptyMap(),
 ): MediaPlaybackPlan {
     val impls = LinkedHashMap<MediaFaceKey, MediaImplState>()
     val playing = HashSet<Pair<Long, Int>>()
@@ -170,9 +191,22 @@ fun planMediaImpls(
             )
             val wasLoaded = standing != null &&
                 (standing.currentUrl.isNotEmpty() || standing.hasSource)
+            // Step 406: an entry that still reads
+            // as it did when this viewer navigated
+            // the impl elsewhere is our own
+            // navigation awaiting the sim's echo,
+            // not a new instruction — syncing it
+            // as an update would navigate straight
+            // back. The trunk's updateFromSelf
+            // branch is exactly this case.
+            val self = selfNavigated[key]
+            val updateFromSelf = standing != null && self != null &&
+                self.url == standing.currentUrl &&
+                ObjectMediaPlayback.effectiveUrl(entry) == self.entryUrl &&
+                ObjectMediaPlayback.effectiveUrl(entry) != standing.currentUrl
             val synced = ObjectMediaPlayback.onEntryArrived(
                 base, entry, wasLoaded,
-                updateFromSelf = false,
+                updateFromSelf = updateFromSelf,
                 parcelMediaAutoPlayEnabled = parcelMediaAutoPlayEnabled,
                 tentativeAutoPlay = tentativeAutoPlay,
             ) ?: continue

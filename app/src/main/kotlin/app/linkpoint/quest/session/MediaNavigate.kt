@@ -485,3 +485,71 @@ fun mediaPageNavigationStatusLine(
     MediaNavigateOutcome.FAILED -> "FACE $faceIndex NAV FAILED"
     null -> "FACE $faceIndex MEDIA GONE"
 }
+
+
+/**
+ * Why a media page's download was
+ * refused (M6 step 420 —
+ * docs/M6-MEDIA-DOWNLOAD.md). This
+ * shell has no download surface: no
+ * file is written to the headset, no
+ * external app is opened, and the
+ * download URL is never POSTed to
+ * the sim as the media's current
+ * URL. The standing page and impl
+ * stay exactly as they were; the
+ * refusal is reported, never silent
+ * (before this step the WebView had
+ * no download listener at all, so a
+ * parcel page's download click — the
+ * one path step 418 lets load —
+ * vanished without a word).
+ */
+enum class MediaDownloadRefusal {
+    /** A real download candidate (http/https/blob/data): refused, downloads are unsupported here. */
+    UNSUPPORTED,
+
+    /** Blank or another scheme (file:/intent:/javascript:/…): blocked whole, like step 418's navigation block. */
+    INVALID,
+}
+
+/** Classify one download candidate the platform offered. */
+fun mediaDownloadRefusal(
+    candidateUrl: String?,
+): MediaDownloadRefusal {
+    val candidate = candidateUrl?.trim().orEmpty()
+    if (candidate.isEmpty()) {
+        return MediaDownloadRefusal.INVALID
+    }
+    return when (
+        candidate.substringBefore(':').lowercase()
+    ) {
+        "http", "https", "blob", "data" ->
+            MediaDownloadRefusal.UNSUPPORTED
+        else -> MediaDownloadRefusal.INVALID
+    }
+}
+
+/**
+ * The status line for one refused
+ * download. The candidate URL, file
+ * name and MIME type are user
+ * content and never ride the line.
+ * Parcel media has no face/panel, so
+ * it names itself.
+ */
+fun mediaDownloadStatusLine(
+    faceIndex: Int,
+    objectMedia: Boolean,
+    refusal: MediaDownloadRefusal,
+): String {
+    val word = when (refusal) {
+        MediaDownloadRefusal.UNSUPPORTED -> "REFUSED"
+        MediaDownloadRefusal.INVALID -> "BLOCKED"
+    }
+    return if (objectMedia) {
+        "FACE $faceIndex DOWNLOAD $word"
+    } else {
+        "PARCEL DOWNLOAD $word"
+    }
+}

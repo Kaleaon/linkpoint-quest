@@ -183,6 +183,8 @@ import app.linkpoint.quest.session.MediaControlOutcome
 import app.linkpoint.quest.session.MediaControlsStyle
 import app.linkpoint.quest.session.mediaControlStatusLine
 import app.linkpoint.quest.session.MediaNavigateOutcome
+import app.linkpoint.quest.session.mediaDownloadRefusal
+import app.linkpoint.quest.session.mediaDownloadStatusLine
 import app.linkpoint.quest.session.mediaPageNavigationStatusLine
 import app.linkpoint.quest.session.mediaVolumeStatusLine
 import app.linkpoint.quest.session.mediaVolumeStepped
@@ -8594,6 +8596,9 @@ class QuestVrActivity : Activity() {
                     key.objectId, key.faceIndex,
                     url, positionMs, durationMs,
                 )
+            },
+            onDownload = { key, objectMedia, candidate ->
+                onMediaDownload(key, objectMedia, candidate)
             },
         )
         mediaDecoderSource = created
@@ -38319,6 +38324,41 @@ profileBlockText(entry, notesPeer),
                 )
             mediaControlsStatusError =
                 outcome != MediaNavigateOutcome.ACCEPTED
+        }
+    }
+
+    /**
+     * A media page offered a download
+     * (M6 step 420 — docs/M6-MEDIA-
+     * DOWNLOAD.md): refused whole. No
+     * file is written, no external app
+     * opens, the sim is never told, and
+     * the standing page/impl do not
+     * move — the wearer is told on the
+     * controls panel when it shows this
+     * object, else on the touch status
+     * line (parcel media's only line).
+     * The candidate URL never rides
+     * either line. Fires on the main
+     * thread (the source's download
+     * listener).
+     */
+    private fun onMediaDownload(
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        candidateUrl: String?,
+    ) {
+        val line = mediaDownloadStatusLine(
+            key.faceIndex, objectMedia,
+            mediaDownloadRefusal(candidateUrl),
+        )
+        if (objectMedia && mediaControlsOpen &&
+            inspectObjectId == key.objectId
+        ) {
+            mediaControlsStatus = line
+            mediaControlsStatusError = true
+        } else {
+            touchStatus = line
         }
     }
 

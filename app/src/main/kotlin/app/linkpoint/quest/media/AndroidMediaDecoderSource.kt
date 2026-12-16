@@ -25,6 +25,7 @@ import app.linkpoint.quest.session.MEDIA_FIELD_PROBE_JS
 import app.linkpoint.quest.session.MediaClickDelivery
 import app.linkpoint.quest.session.MediaPageNavigation
 import app.linkpoint.quest.session.PARCEL_MEDIA_KEY
+import app.linkpoint.quest.session.mediaDownloadRefusal
 import app.linkpoint.quest.session.mediaPageNavigation
 import app.linkpoint.quest.session.MediaKeyAction
 import app.linkpoint.quest.session.MediaKeyDelivery
@@ -176,6 +177,24 @@ class AndroidMediaDecoderSource(
         positionMs: Int,
         durationMs: Int,
     ) -> Unit = { _, _, _, _ -> },
+    /**
+     * The page offered a download (M6
+     * step 420 — docs/M6-MEDIA-DOWNLOAD.md):
+     * the face, whether it is object
+     * media (false only for the parcel
+     * key), and the candidate URL for
+     * `mediaDownloadRefusal` to classify.
+     * Nothing is downloaded here — no
+     * file, no external app, no sim
+     * POST; the activity only reports
+     * the refusal. The standing page
+     * keeps standing.
+     */
+    private val onDownload: (
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        candidateUrl: String?,
+    ) -> Unit = { _, _, _ -> },
 ) : MediaDecoderSource {
 
     private val handler = Handler(Looper.getMainLooper())
@@ -504,6 +523,31 @@ class AndroidMediaDecoderSource(
         webView.settings.mediaPlaybackRequiresUserGesture = false
         webView.settings.loadWithOverviewMode = true
         webView.settings.useWideViewPort = true
+        // M6 step 420: a download the page
+        // offers (attachment disposition,
+        // unrenderable type, blob/data)
+        // is refused and reported, never
+        // silently dropped and never
+        // written to the headset. A stale
+        // decoder reports nothing. The
+        // user agent / disposition / MIME
+        // type / length the platform
+        // offers are user content and are
+        // not read, shown or logged.
+        webView.setDownloadListener { url, _, _, _, _ ->
+            if (!current(decoder)) return@setDownloadListener
+            // Classify here so a candidate
+            // this shell would block whole
+            // is still only a report: the
+            // listener itself downloads
+            // nothing either way.
+            mediaDownloadRefusal(url)
+            onDownload(
+                decoder.key,
+                decoder.key != PARCEL_MEDIA_KEY,
+                url,
+            )
+        }
         webView.webViewClient = object : WebViewClient() {
             // M6 step 418: a main-frame
             // navigation to a different

@@ -1,0 +1,226 @@
+package app.linkpoint.quest.render
+
+import app.linkpoint.core.scene.FaceAppearance
+import app.linkpoint.core.scene.ObjectMedia
+import app.linkpoint.core.scene.ObjectMediaPlayback
+import app.linkpoint.core.scene.ObjectMediaPlayback.MediaImplState
+import app.linkpoint.core.scene.ObjectMediaPlayback.MediaPlaybackState
+import app.linkpoint.core.scene.SimObject
+import java.util.UUID
+
+/**
+ * M6 step 404 — the object-media (MoaP)
+ * playback plan (docs/M6-MEDIA-PLAYBACK.md).
+ *
+ * The vendored trunk state machine
+ * ([ObjectMediaPlayback]) had no caller: media
+ * entries never arrived (the fetch is
+ * `ObjectMediaFetch`, this step's other half)
+ * and no impl registry existed to hold one
+ * impl per (object, face). This plan is that
+ * registry's pure step: given the snapshot
+ * objects (their fetched `mediaEntries` +
+ * viewer-local `mediaTextureIds`) and the
+ * previous impls, it answers the impls that
+ * stand now, following the trunk rules whole:
+ *
+ * - a face gaining media gets a fresh impl
+ *   ([ObjectMediaPlayback.newImpl]); an entry
+ *   arriving on a standing impl syncs through
+ *   [ObjectMediaPlayback.onEntryArrived]
+ *   (navigate only when auto-playable on a new
+ *   impl or the URL changed on a loaded one);
+ * - an entry with no URL at all unloads the
+ *   impl (it leaves the registry);
+ * - an entry whose width/height exceed the
+ *   viewer's 2048 ceiling is REJECTED, never
+ *   clamped ([ObjectMediaPlayback
+ *   .isValidEntrySize]): a standing impl keeps
+ *   its previous entry, a new face gets no
+ *   impl;
+ * - auto-play is the three-way AND
+ *   ([ObjectMediaPlayback.isAutoPlayable]):
+ *   the entry's auto_play AND the parcel
+ *   auto-play setting AND the tentative
+ *   auto-play flag. This shell has no settings
+ *   rows for the two flags yet, so the session
+ *   carries the trunk's settings.xml defaults
+ *   (both on) as named values a later settings
+ *   chunk can flip — the gate itself is whole;
+ * - the plugin is resolved from the URL scheme
+ *   ([ObjectMediaPlayback.resolvePlugin]):
+ *   data:/file:/about: are web, libvlc: is
+ *   video, http/https stay UNKNOWN until the
+ *   decoder's HEAD probe — never guessed.
+ *
+ * The face-switch rule is the trunk's
+ * (`switchTexture`): a face shows its media
+ * texture only once the impl is PLAYING —
+ * which only a first decoded frame makes it
+ * ([ObjectMediaPlayback.onFrameArrived],
+ * driven by `ViewerSession.submitMediaFrame`)
+ * — and shows its own diffuse/material texture
+ * until then. [MediaPlaybackPlan.playingFaces]
+ * is that set, keyed by object local id +
+ * face index for the sync signature and the
+ * scene resolver. Nothing here decodes: the
+ * WebView/MediaPlayer frame source is the
+ * next chunk, and until it lands no impl
+ * reaches PLAYING and every media face keeps
+ * its diffuse texture — resolved and ready,
+ * never faked as playing.
+ *
+ * UNVERIFIED-ON-DEVICE until a real Quest runs it.
+ */
+
+/**
+ * One decoded media frame on its way to the
+ * GPU registry: the viewer-local media texture
+ * id it uploads into, the frame, the impl's
+ * background colour (the first-frame clear),
+ * and whether the texture must be recreated
+ * cleared first (plugin change / first frame —
+ * the trunk's `needsNewTexture`).
+ */
+data class MediaFrameUpload(
+    val mediaTextureId: UUID,
+    val frame: ObjectMediaPlayback.MediaFrame,
+    val backgroundColorArgb: Int,
+    val clearFirst: Boolean,
+)
+
+/** One media impl's key: the object (full id) and the face index. */
+data class MediaFaceKey(val objectId: UUID, val faceIndex: Int)
+
+/**
+ * The registry after one plan step: the impls
+ * that stand, the faces whose impl is PLAYING
+ * (object local id to face index — the only
+ * faces the scene may switch to the media
+ * texture), and the counts diagnostics read.
+ */
+data class MediaPlaybackPlan(
+    val impls: Map<MediaFaceKey, MediaImplState>,
+    val playingFaces: Set<Pair<Long, Int>>,
+    /** Impls whose entry was refused this step (oversize entry, no standing impl). */
+    val refusedEntries: Int,
+) {
+    /** Impls waiting on the decoder (auto-playable, navigated, no frame yet). */
+    val loadingCount: Int
+        get() = impls.values.count { it.state == MediaPlaybackState.LOADING }
+
+    /** Impls actually playing (a frame has arrived). */
+    val playingCount: Int
+        get() = impls.values.count { it.state == MediaPlaybackState.PLAYING }
+}
+
+/**
+ * Step the impl registry over [objects].
+ * Impls for objects/faces no longer carrying
+ * media leave the registry (the object left
+ * the region, or its entry unloaded). An impl
+ * is only ever created for a face with both
+ * an entry and a real viewer-local media
+ * texture id — an entry without an id has
+ * nowhere to put frames, and an id without
+ * an entry is not media.
+ */
+fun planMediaImpls(
+    objects: List<SimObject>,
+    previous: Map<MediaFaceKey, MediaImplState>,
+    parcelMediaAutoPlayEnabled: Boolean,
+    tentativeAutoPlay: Boolean,
+): MediaPlaybackPlan {
+    val impls = LinkedHashMap<MediaFaceKey, MediaImplState>()
+    val playing = HashSet<Pair<Long, Int>>()
+    var refused = 0
+    for (o in objects) {
+        val objectId = o.fullId ?: continue
+        if (objectId == ObjectMedia.NULL_ID) continue
+        for ((faceIndex, entry) in o.mediaEntries.withIndex()) {
+            if (entry == null) continue
+            val mediaId = o.mediaTextureIds.getOrNull(faceIndex) ?: continue
+            if (mediaId == FaceAppearance.NULL_ID ||
+                mediaId == FaceAppearance.BLANK_ID
+            ) {
+                continue
+            }
+            val key = MediaFaceKey(objectId, faceIndex)
+            val standing = previous[key]
+                ?.takeIf { it.mediaTextureId == mediaId }
+            if (!ObjectMediaPlayback.isValidEntrySize(
+                    entry.widthPx, entry.heightPx,
+                )
+            ) {
+                // Rejected, never clamped: the
+                // standing impl keeps its previous
+                // entry; a new face gets nothing.
+                if (standing != null) {
+                    impls[key] = standing
+                    if (standing.state == MediaPlaybackState.PLAYING) {
+                        playing += o.localId to faceIndex
+                    }
+                } else {
+                    refused++
+                }
+                continue
+            }
+            val base = standing ?: ObjectMediaPlayback.newImpl(
+                objectId, faceIndex, mediaId, entry,
+            )
+            val wasLoaded = standing != null &&
+                (standing.currentUrl.isNotEmpty() || standing.hasSource)
+            val synced = ObjectMediaPlayback.onEntryArrived(
+                base, entry, wasLoaded,
+                updateFromSelf = false,
+                parcelMediaAutoPlayEnabled = parcelMediaAutoPlayEnabled,
+                tentativeAutoPlay = tentativeAutoPlay,
+            ) ?: continue
+            // The plugin follows the URL the impl
+            // is on; http/https stay UNKNOWN for
+            // the decoder's HEAD probe.
+            val plugin = if (synced.currentUrl.isNotEmpty()) {
+                ObjectMediaPlayback.resolvePlugin(synced.currentUrl, null)
+            } else {
+                synced.plugin
+            }
+            val impl = if (plugin != synced.plugin &&
+                plugin != ObjectMediaPlayback.MediaPlugin.UNKNOWN
+            ) {
+                synced.copy(plugin = plugin)
+            } else {
+                synced
+            }
+            impls[key] = impl
+            if (impl.state == MediaPlaybackState.PLAYING) {
+                playing += o.localId to faceIndex
+            }
+        }
+    }
+    return MediaPlaybackPlan(impls, playing, refused)
+}
+
+/**
+ * The media fold of one object's draw
+ * signature: the playing faces' indices and
+ * media texture ids. A face starting or
+ * stopping playback, or its media id changing
+ * under it, rebuilds the drawn object; media
+ * that is merely resolved (not playing) folds
+ * to nothing, because the face still draws
+ * its diffuse texture exactly as before.
+ */
+fun mediaFaceSignature(
+    obj: SimObject,
+    playingFaces: Set<Pair<Long, Int>>,
+): Int {
+    var h = 0
+    for ((localId, faceIndex) in playingFaces.sortedWith(
+        compareBy({ it.first }, { it.second }),
+    )) {
+        if (localId != obj.localId) continue
+        h = h * 31 + faceIndex
+        h = h * 31 + (obj.mediaTextureIds.getOrNull(faceIndex)?.hashCode() ?: 0)
+    }
+    return h
+}

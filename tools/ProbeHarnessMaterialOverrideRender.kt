@@ -126,7 +126,10 @@ internal fun materialOverrideRenderChecks() {
             0 to MaterialOverride(textures = listOf(overrideTexture)),
         )
         val obj = prim(mediaTextureIds = listOf(mediaTexture))
-        val resolved = resolvedFaceAppearance(obj, 0, overrides)
+        // Step 404: media wins only while PLAYING.
+        val resolved = resolvedFaceAppearance(
+            obj, 0, overrides, mediaPlaying = true,
+        )
         resolved.appearance!!.textureId == mediaTexture
     }
     check("BLEND alpha mode blends at full alpha") {

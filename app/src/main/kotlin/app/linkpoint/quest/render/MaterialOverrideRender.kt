@@ -132,10 +132,29 @@ fun resolvedFaceAppearance(
     obj: SimObject,
     faceIndex: Int,
     overrides: Map<Int, MaterialOverride>?,
+    mediaPlaying: Boolean = false,
     baseMaterial: (UUID) -> GltfMaterial? = { null },
 ): ResolvedFace {
     val raw = faceAppearance(obj, faceIndex)
         ?: return ResolvedFace(null, blend = false)
+    // M6 step 404: the trunk's switchTexture
+    // rule — the face samples its media texture
+    // only while the impl is PLAYING (a first
+    // frame has arrived); resolved but unplayed
+    // media leaves the diffuse/material texture
+    // standing, on the legacy path too (media
+    // on a plain prim is the common MoaP shape,
+    // and it previously resolved only through a
+    // GLTF material).
+    val mediaTexture = if (mediaPlaying) {
+        obj.mediaTextureIds.getOrNull(faceIndex)
+            ?.takeIf {
+                it != FaceAppearance.NULL_ID &&
+                    it != FaceAppearance.BLANK_ID
+            }
+    } else {
+        null
+    }
     val override = overrides?.get(faceIndex)
     val baseId = obj.materialIds.getOrNull(faceIndex)
         ?.takeIf { it != FaceAppearance.NULL_ID }
@@ -147,11 +166,19 @@ fun resolvedFaceAppearance(
         // The raw colour rides so the lit plan can
         // light it through LEGACY_PRIM_PBR (step
         // 402); pbr stays null, which is the
-        // legacy marker the plan reads.
+        // legacy marker the plan reads. A playing
+        // media face samples the media texture
+        // and never switches on its alpha (the
+        // media GpuTexture's hasAlpha is hardcoded
+        // true — step 391's rule).
         return ResolvedFace(
-            raw,
+            if (mediaTexture != null) {
+                raw.copy(textureId = mediaTexture)
+            } else {
+                raw
+            },
             blend = raw.color[3] < 0.99f,
-            textureAlphaBlends = true,
+            textureAlphaBlends = mediaTexture == null,
             rawColor = raw.color.copyOf(),
         )
     }
@@ -163,8 +190,6 @@ fun resolvedFaceAppearance(
         (raw.color[i] * pbr.baseColor.getOrElse(i) { 1f }).coerceIn(0f, 1f)
     }
     val faceTexture = raw.textureId.takeIf { raw.hasTexture }
-    val mediaTexture = obj.mediaTextureIds.getOrNull(faceIndex)
-        ?.takeIf { it != FaceAppearance.NULL_ID }
     val textureId = effectiveBaseColorTexture(pbr, faceTexture, mediaTexture)
         ?: FaceAppearance.NULL_ID
     return ResolvedFace(

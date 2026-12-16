@@ -282,4 +282,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     pbrSlotFeedChecks(seed)
     legacyLitChecks(seed)
     reflectionsCubemapChecks(seed)
+    mediaPlaybackChecks(seed)
 }

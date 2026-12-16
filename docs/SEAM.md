@@ -1353,6 +1353,31 @@ channels are not resolved in this shell
 (`uLegacySpecularMode` stays 0).
 See docs/M6-PBR-LIT.md.
 
+## Object media playback resolution (M6 step 404)
+
+No new vendor and no trunk file changed: the
+object-media model (`ObjectMedia.kt` +
+`ObjectMediaPlayback.kt`, blob pins asserted in
+the harness since the world-sync step) was
+already vendored whole, and the seed fetch
+already asked for the `ObjectMedia` +
+`ObjectMediaNavigate` capabilities. What neither
+side had was a caller — at trunk main `b985a099`
+`SceneStore.applyObjectMedia` has no caller
+outside the store and its tests (code search,
+Dec 16, 2026), and this shell dropped the
+announced `x-mv:` version the same way. Step
+404 adds the shell caller (capability fetch +
+impl registry + playing-only face switch +
+`submitMediaFrame` seam; docs/
+M6-MEDIA-PLAYBACK.md) following the vendored
+model's contract field-for-field, so this shell
+is ahead of the trunk here rather than diverged
+from it. The decoder (WebView/MediaPlayer frame
+source) is the recorded next chunk on both
+sides; until it lands no impl reaches PLAYING
+and media faces keep their diffuse textures.
+
 ## Re-sync
 
 Re-fetch the blobs from the trunk head, replace the vendored

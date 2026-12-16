@@ -211,8 +211,9 @@ internal fun pbrLitChecks(seed: File) {
         val override = MaterialOverride(
             textures = listOf(baseId),
         )
+        // Step 404: media provenance only while PLAYING.
         val withMedia = resolvedFaceAppearance(
-            obj, 0, mapOf(0 to override),
+            obj, 0, mapOf(0 to override), mediaPlaying = true,
         )
         val noMedia = resolvedFaceAppearance(
             obj.copy(mediaTextureIds = emptyList()),

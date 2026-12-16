@@ -252,6 +252,26 @@ data class WorldSnapshot(
      * Pending/failed assets stay out of the map.
      */
     val baseMaterials: Map<UUID, GltfMaterial> = emptyMap(),
+    /**
+     * The media faces whose impl is PLAYING
+     * (M6 step 404), object local id to face
+     * index: the only faces the scene switches
+     * to their media texture — resolved but
+     * unplayed media keeps its diffuse texture
+     * (the trunk's `switchTexture` rule). The
+     * sync signature folds these in
+     * ([mediaFaceSignature]), so playback
+     * starting or stopping rebuilds the object.
+     */
+    val mediaPlayingFaces: Set<Pair<Long, Int>> = emptySet(),
+    /**
+     * Decoded media frames queued since the
+     * last snapshot (M6 step 404), drained by
+     * the session for the scene to upload
+     * through `GpuTextures.updateMediaFrame`.
+     * Empty until a decoder submits frames.
+     */
+    val mediaFrames: List<MediaFrameUpload> = emptyList(),
 )
 
 /** What the world sync reports, mirroring the trunk's `WorldStats`. */
@@ -283,6 +303,8 @@ data class SyncCreate(
     val overrides: Map<Int, MaterialOverride> = emptyMap(),
     /** The object's arrived base materials by asset id (M6 step 389); empty when none arrived. */
     val baseMaterials: Map<UUID, GltfMaterial> = emptyMap(),
+    /** The object's PLAYING media face indices (M6 step 404); empty when none play. */
+    val mediaPlayingFaceIndices: Set<Int> = emptySet(),
 )
 
 /** One object whose transform changed without a rebuild. */
@@ -498,7 +520,10 @@ class WorldSync {
 
         for ((o, _) in candidates) {
             if (drawnCount >= MAX_DRAWN_OBJECTS) break
-            val sig = signature(o, snapshot.overrides[o.localId], snapshot.baseMaterials)
+            val sig = signature(
+                o, snapshot.overrides[o.localId], snapshot.baseMaterials,
+                snapshot.mediaPlayingFaces,
+            )
             var d = drawn[o.localId]
             if (d != null && d.signature != sig) {
                 // Rebuild: the old entity is destroyed by the
@@ -519,6 +544,9 @@ class WorldSync {
                     o, mesh, transform, sig,
                     snapshot.overrides[o.localId] ?: emptyMap(),
                     snapshot.baseMaterials.filterKeys { it in o.materialIds },
+                    snapshot.mediaPlayingFaces
+                        .filter { it.first == o.localId }
+                        .map { it.second }.toSet(),
                 )
                 drawn[o.localId] = DrawnState(sig, transform)
                 created++
@@ -575,6 +603,7 @@ class WorldSync {
         o: SimObject,
         overrides: Map<Int, MaterialOverride>? = null,
         baseMaterials: Map<UUID, GltfMaterial> = emptyMap(),
+        mediaPlayingFaces: Set<Pair<Long, Int>> = emptySet(),
     ): Int {
         if (o.isAvatar) return 0x41564154
         var h = o.params.hashCode()
@@ -588,6 +617,11 @@ class WorldSync {
         }
         h = h * 31 + o.materialIds.hashCode()
         h = h * 31 + resolvedMaterialSignature(o.materialIds, overrides, baseMaterials)
+        // M6 step 404: a media face starting or
+        // stopping playback rebuilds the object,
+        // so the face switches texture the frame
+        // the impl state moves.
+        h = h * 31 + mediaFaceSignature(o, mediaPlayingFaces)
         return h
     }
 

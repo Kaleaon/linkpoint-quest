@@ -5,12 +5,20 @@ import app.linkpoint.core.net.Incoming
 import app.linkpoint.core.net.Received
 import app.linkpoint.core.scene.GltfMaterial
 import app.linkpoint.core.scene.MaterialOverride
+import app.linkpoint.core.scene.MediaEntry
+import app.linkpoint.core.scene.ObjectMediaPlayback
+import app.linkpoint.core.scene.ObjectMediaPlayback.MediaFrame
+import app.linkpoint.core.scene.ObjectMediaPlayback.MediaImplState
 import app.linkpoint.core.scene.SceneStore
 import app.linkpoint.core.scene.SimObject
+import app.linkpoint.quest.render.MediaFaceKey
+import app.linkpoint.quest.render.MediaFrameUpload
+import app.linkpoint.quest.render.MediaPlaybackPlan
 import app.linkpoint.quest.render.WorldEnvironment
 import app.linkpoint.quest.render.WorldSnapshot
 import app.linkpoint.quest.render.WorldSnapshotProvider
 import app.linkpoint.quest.render.arrivedBaseMaterials
+import app.linkpoint.quest.render.planMediaImpls
 import java.util.UUID
 
 /** Lifecycle of the grid session behind the world feed. */
@@ -246,6 +254,120 @@ class ViewerSession(
     }
 
     /**
+     * The object-media impl registry (M6 step
+     * 404 — docs/M6-MEDIA-PLAYBACK.md): one
+     * [MediaImplState] per (object, face) with
+     * fetched media, stepped by [snapshot]
+     * through [planMediaImpls]. Per-region like
+     * the terrain: [clearWorld] and [disconnect]
+     * drop it, so the old region's media never
+     * plays into the new one.
+     */
+    var mediaImpls: Map<MediaFaceKey, MediaImplState> = emptyMap()
+        private set
+
+    /** The last media plan [snapshot] stepped; null before the first. */
+    var lastMediaPlan: MediaPlaybackPlan? = null
+        private set
+
+    /**
+     * The two auto-play settings of the trunk's
+     * three-way AND (`ParcelMediaAutoPlayEnable`
+     * + `MediaTentativeAutoPlay`, settings.xml
+     * defaults both on). This shell has no
+     * settings rows for them yet; they stand at
+     * the trunk defaults as named values a
+     * settings chunk can flip. The entry's own
+     * auto_play still gates every impl.
+     */
+    var parcelMediaAutoPlayEnabled: Boolean = true
+    var tentativeMediaAutoPlay: Boolean = true
+
+    /**
+     * The ObjectMedia fetch hook (M6 step 404):
+     * asked with the snapshot objects on every
+     * [snapshot], it starts fetches for due
+     * media versions (the tracker's discipline
+     * makes the every-frame ask cheap).
+     * RegionConnect wires it when the caps land
+     * and clears it with the circuit; null (no
+     * caps yet, or the harness) means media
+     * entries never arrive and faces keep their
+     * diffuse textures, as before.
+     */
+    var objectMediaFetch: ((List<SimObject>) -> Unit)? = null
+
+    /** Decoded media frames waiting for the scene's GPU upload. */
+    private val mediaFrameQueue = ArrayDeque<MediaFrameUpload>()
+
+    /** Media frames dropped because the queue was full (decoder outrunning the scene). */
+    var mediaFramesDropped: Int = 0
+        private set
+
+    /**
+     * Land one ObjectMedia capability answer
+     * (M6 step 404): the store rebuilds the
+     * object's per-face media texture ids
+     * (stable across re-fetches) and entries,
+     * and bumps its version so the next
+     * snapshot plans the impls. Ignored after
+     * [disconnect].
+     */
+    fun applyObjectMedia(
+        objectId: UUID,
+        entries: List<MediaEntry?>,
+        versionString: String,
+    ) {
+        if (state != ViewerSessionState.CONNECTED) return
+        store.applyObjectMedia(objectId, entries, versionString)
+    }
+
+    /**
+     * Submit one decoded media frame (M6 step
+     * 404 — the seam the trunk's
+     * `ViewerSession.submitMediaFrame` names):
+     * the decoder chunk (WebView / MediaPlayer)
+     * calls this per frame; the first frame
+     * moves the impl LOADING → PLAYING
+     * ([ObjectMediaPlayback.onFrameArrived]),
+     * which is what switches the face to its
+     * media texture on the next snapshot, and
+     * the frame queues for the scene's
+     * `GpuTextures.updateMediaFrame` upload.
+     * Returns false — queuing nothing — when
+     * disconnected, when no impl stands for the
+     * face, or when the frame is invalid. The
+     * queue is bounded: a decoder outrunning
+     * the scene drops its oldest frames (counted
+     * in [mediaFramesDropped]) rather than
+     * growing without bound.
+     */
+    fun submitMediaFrame(
+        objectId: UUID,
+        faceIndex: Int,
+        frame: MediaFrame,
+    ): Boolean {
+        if (state != ViewerSessionState.CONNECTED) return false
+        if (!frame.isValid) return false
+        val key = MediaFaceKey(objectId, faceIndex)
+        val impl = mediaImpls[key] ?: return false
+        val clearFirst = impl.needsNewTexture
+        mediaImpls = mediaImpls + (key to ObjectMediaPlayback
+            .onTextureCreated(ObjectMediaPlayback.onFrameArrived(impl)))
+        if (mediaFrameQueue.size >= MAX_QUEUED_MEDIA_FRAMES) {
+            mediaFrameQueue.removeFirst()
+            mediaFramesDropped++
+        }
+        mediaFrameQueue.addLast(
+            MediaFrameUpload(
+                impl.mediaTextureId, frame,
+                impl.backgroundColorArgb, clearFirst,
+            ),
+        )
+        return true
+    }
+
+    /**
      * Feed one raw simulator message into the store. Returns the
      * local ids the viewer should request in full (the store's
      * answer — motion for an unknown object, cached ids never
@@ -304,7 +426,25 @@ class ViewerSession(
                 environmentClockSeconds(), environmentClockNanos(),
             )
         }
-        return WorldSnapshot(objects, environment, store.version, overrides, baseMaterials)
+        // M6 step 404: ask the fetch hook for due
+        // ObjectMedia versions (cheap every frame —
+        // the tracker folds fetched/in-flight/retry),
+        // step the impl registry over the fetched
+        // entries, and drain the decoded-frame queue
+        // for the scene's GPU upload.
+        objectMediaFetch?.invoke(objects)
+        val mediaPlan = planMediaImpls(
+            objects, mediaImpls,
+            parcelMediaAutoPlayEnabled, tentativeMediaAutoPlay,
+        )
+        mediaImpls = mediaPlan.impls
+        lastMediaPlan = mediaPlan
+        val mediaFrames = mediaFrameQueue.toList()
+        mediaFrameQueue.clear()
+        return WorldSnapshot(
+            objects, environment, store.version, overrides, baseMaterials,
+            mediaPlan.playingFaces, mediaFrames,
+        )
     }
 
     /**
@@ -344,6 +484,12 @@ class ViewerSession(
         terrainInfo = null
         terrainGridX = 0
         terrainGridY = 0
+        // The media impls were the old region's
+        // objects (M6 step 404): drop them and
+        // any queued frames with the world.
+        mediaImpls = emptyMap()
+        lastMediaPlan = null
+        mediaFrameQueue.clear()
     }
 
     /**
@@ -356,6 +502,7 @@ class ViewerSession(
         if (state == ViewerSessionState.DISCONNECTED) return
         state = ViewerSessionState.DISCONNECTED
         baseMaterialFetch = null
+        objectMediaFetch = null
         store.clear()
         environment = null
         environmentResampler = null
@@ -365,5 +512,13 @@ class ViewerSession(
         terrainInfo = null
         terrainGridX = 0
         terrainGridY = 0
+        mediaImpls = emptyMap()
+        lastMediaPlan = null
+        mediaFrameQueue.clear()
+    }
+
+    companion object {
+        /** Decoded media frames queued for the scene before the oldest drops. */
+        const val MAX_QUEUED_MEDIA_FRAMES = 64
     }
 }

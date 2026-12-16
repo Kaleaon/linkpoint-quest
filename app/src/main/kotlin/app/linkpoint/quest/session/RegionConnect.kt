@@ -34,6 +34,7 @@ import app.linkpoint.core.model.TaskInventoryItem
 import app.linkpoint.core.scene.MaterialFetcher
 import app.linkpoint.core.scene.MeshFetcher
 import app.linkpoint.core.scene.ObjectDecoder
+import app.linkpoint.core.scene.SimObject
 import app.linkpoint.core.tracking.PoseCalibration
 import app.linkpoint.quest.login.LoginRegionFacts
 import app.linkpoint.quest.xr.allowPublishOf
@@ -1705,6 +1706,84 @@ class RegionConnect(
         private set
 
     /**
+     * The object-media capability URL:
+     * `ObjectMedia` when the region offers it,
+     * else null (media entries then never
+     * arrive and faces keep their diffuse
+     * textures). It IS in the trunk's
+     * [Caps.WANTED] list, so the seed fetch
+     * already asks for it (M6 step 404 —
+     * docs/M6-MEDIA-PLAYBACK.md).
+     */
+    val objectMediaCapability: String? get() = capabilities["ObjectMedia"]
+
+    /**
+     * The ObjectMedia fetch bookkeeping (M6
+     * step 404): fetched / in-flight / retry
+     * versions per object, so the session's
+     * every-snapshot ask only fires genuinely
+     * new media versions. Cleared with the
+     * circuit — the versions were the old
+     * region's.
+     */
+    val objectMediaTracker = ObjectMediaFetchTracker()
+
+    /** ObjectMedia fetches started this circuit. */
+    var objectMediaFetchesStarted: Int = 0
+        private set
+
+    /** ObjectMedia fetches landed and applied this circuit. */
+    var objectMediaFetchesLanded: Int = 0
+        private set
+
+    /** ObjectMedia fetches failed (retry stands) this circuit. */
+    var objectMediaFetchesFailed: Int = 0
+        private set
+
+    /**
+     * Start the due ObjectMedia fetches among
+     * [objects] (M6 step 404): the session
+     * snapshot hook's target, wired when the
+     * caps land. Each due request POSTs on the
+     * connect scope and lands through
+     * [ViewerSession.applyObjectMedia]; a
+     * failure marks the retry, never the
+     * fetched version. No HTTP client, no
+     * capability, or not CONNECTED starts
+     * nothing and marks nothing, so a later
+     * connected snapshot still asks. Media
+     * URLs are never logged here.
+     */
+    fun requestObjectMedia(objects: List<SimObject>) {
+        if (state != RegionConnectState.CONNECTED) return
+        val h = http ?: return
+        val url = objectMediaCapability ?: return
+        val nowMs = System.currentTimeMillis()
+        for (request in objectMediaTracker.due(objects, nowMs)) {
+            objectMediaTracker.markStarted(request)
+            objectMediaFetchesStarted++
+            scope.launch {
+                val result = ObjectMediaFetch.fetch(h, url, request)
+                if (result != null &&
+                    state == RegionConnectState.CONNECTED
+                ) {
+                    objectMediaTracker.markLanded(result)
+                    objectMediaFetchesLanded++
+                    session.applyObjectMedia(
+                        result.objectId, result.entries,
+                        result.versionString,
+                    )
+                } else {
+                    objectMediaTracker.markFailed(
+                        request, System.currentTimeMillis(),
+                    )
+                    objectMediaFetchesFailed++
+                }
+            }
+        }
+    }
+
+    /**
      * The display-names capability URL: `GetDisplayNames`
      * when the region offers it, else null (the lookup then
      * never POSTs and every plate keeps reading "Resident").
@@ -2219,6 +2298,11 @@ class RegionConnect(
         session.baseMaterialFetch = null
         materialFetcher?.clear()
         materialFetcher = null
+        // The ObjectMedia versions were this
+        // region's (M6 step 404): the hook and
+        // the tracker go with the circuit.
+        session.objectMediaFetch = null
+        objectMediaTracker.clear()
         displayNames.clear()
         capabilities = emptyMap()
         // The parcel belongs to this region's circuit too
@@ -2454,6 +2538,13 @@ class RegionConnect(
                 fetcher.request(id)
                 fetcher.peek(id)
             }
+        }
+        // The ObjectMedia fetch (M6 step 404):
+        // the snapshot hook asks every frame and
+        // the tracker folds it to genuinely new
+        // media versions only.
+        session.objectMediaFetch = { objects ->
+            requestObjectMedia(objects)
         }
         // The event queue (M6 step 20 — docs/M6-EVENT-QUEUE.md):
         // the long-poll starts as soon as the caps land, BEFORE

@@ -580,6 +580,18 @@ class SyncedWorldScene(
         private set
 
     /**
+     * Decoded media frames uploaded into the
+     * GPU media registry (M6 step 404); zero
+     * until a decoder submits frames.
+     */
+    var mediaFramesUploaded: Int = 0
+        private set
+
+    /** Media textures resident in the GPU registry right now (M6 step 404). */
+    val mediaTexturesResident: Int
+        get() = gpuTextures?.mediaTextureCount ?: 0
+
+    /**
      * Drawn prim faces on the blend material because
      * their bound texture carries alpha, beyond the
      * appearance's own blend choice (M6 step 391;
@@ -747,6 +759,29 @@ class SyncedWorldScene(
             clearNameplates()
             return
         }
+        // M6 step 404: decoded media frames upload
+        // into the GPU media registry before the
+        // sync, so a face switching to PLAYING this
+        // snapshot already has its first frame
+        // resident to bind; idle media textures
+        // prune on the viewer's 30 s rule. No GPU
+        // registry yet (no texture fetcher) drops
+        // the frames — the next frame recreates
+        // the texture cleared, per updateMediaFrame.
+        if (snapshot.mediaFrames.isNotEmpty()) {
+            ensureGpuTextures()?.let { gpu ->
+                for (upload in snapshot.mediaFrames) {
+                    if (gpu.updateMediaFrame(
+                            upload.mediaTextureId, upload.frame,
+                            upload.backgroundColorArgb, upload.clearFirst,
+                        )
+                    ) {
+                        mediaFramesUploaded++
+                    }
+                }
+            }
+        }
+        gpuTextures?.pruneMediaTextures(System.currentTimeMillis())
         // The rig's triples are doubles; the scene types are floats.
         val head = FloatArray(3) { headPosition[it].toFloat() }
         // The nameplates (M5 social): presence from this frame's
@@ -862,15 +897,25 @@ class SyncedWorldScene(
             // could destroy a texture the avatar faces
             // bound earlier this frame; the rebind
             // pass runs before them next frame).
+            // M6 step 404: only a PLAYING media
+            // face resolves to its media texture;
+            // resolved-but-unplayed media keeps
+            // the diffuse/material texture.
+            val mediaPlaying = f.faceIndex in create.mediaPlayingFaceIndices
             val resolved = resolvedFaceAppearance(
                 obj, f.faceIndex, create.overrides,
+                mediaPlaying = mediaPlaying,
             ) { create.baseMaterials[it] }
             apps += resolved.appearance
             val app = resolved.appearance ?: if (obj.isAvatar) AVATAR_APPEARANCE else WHITE_APPEARANCE
             b.geometry(i, RenderableManager.PrimitiveType.TRIANGLES, f.vb, f.ib, 0, f.indexCount)
             val feed = primTextureFeed(
                 resolved.appearance,
-                obj.mediaTextureIds.getOrNull(f.faceIndex),
+                if (mediaPlaying) {
+                    obj.mediaTextureIds.getOrNull(f.faceIndex)
+                } else {
+                    null
+                },
             )
             // Step 400: a face with a resolved GLTF
             // material takes the trunk lit variant;

@@ -138,6 +138,11 @@ Blacklist only if Joe wants.
 
 ## Landing
 
-Step landed Dec 16, 2026: remote and
-tree recorded in the follow-up commit.
-UNVERIFIED-ON-DEVICE.
+Step landed Dec 16, 2026: remote
+da7da033fb73b6d13859aea4833875bf044c9c7d,
+tree fa27c6e588364f09fb641e9d39cafcd6adc9bc55
+verified local = remote, sync gate OK,
+422 ref-create standing, patch_ref 200,
+head re-read separately. Verify: one run
+exit 0, "M2 verify OK", section 471 all
+PASS, 5607 total. UNVERIFIED-ON-DEVICE.

@@ -106,6 +106,18 @@ takes no focus, no-point forwards
 nothing), source + activity pins. No
 check claims a page received a click.
 
+## Landing
+
+Step landed Dec 16, 2026: remote
+09cb321c14bb450a7cbf9ce7ab764e1d95ba563f, tree
+68bf1e8d1fd4137e6434f53712f77ccb231f1a55 verified
+local = remote, sync gate OK, 422 ref-create
+standing, patch_ref 200, head re-read separately.
+Verify: run 1 section 465 all PASS, killed by a
+service restart during the Android compile; run 2
+exit 0, "M2 verify OK", 5537 total.
+UNVERIFIED-ON-DEVICE.
+
 ## Next
 
 First Quest run (offscreen WebView draw

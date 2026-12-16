@@ -182,6 +182,8 @@ import app.linkpoint.quest.session.MediaControlAction
 import app.linkpoint.quest.session.MediaControlOutcome
 import app.linkpoint.quest.session.MediaControlsStyle
 import app.linkpoint.quest.session.mediaControlStatusLine
+import app.linkpoint.quest.session.MediaNavigateOutcome
+import app.linkpoint.quest.session.mediaPageNavigationStatusLine
 import app.linkpoint.quest.session.mediaVolumeStatusLine
 import app.linkpoint.quest.session.mediaVolumeStepped
 import app.linkpoint.quest.session.MediaFieldKind
@@ -8580,6 +8582,9 @@ class QuestVrActivity : Activity() {
             },
             onFieldFocus = { key, url, probe ->
                 onMediaFieldFocus(key, url, probe)
+            },
+            onPageNavigation = { key, _, candidate ->
+                onMediaPageNavigation(key, candidate)
             },
         )
         mediaDecoderSource = created
@@ -38247,6 +38252,45 @@ profileBlockText(entry, notesPeer),
         panelController?.show()
         touchStatus = "MEDIA KEYBOARD"
         runOnUiThread { renderStatus() }
+    }
+
+    /**
+     * A media page tried to navigate to a
+     * different document (M6 step 418 —
+     * docs/M6-MEDIA-PAGE-NAVIGATE.md): the
+     * decoder source already stopped the
+     * load; the session's navigateMedia
+     * decides (whitelist / perms_interact,
+     * bounce or fail, ObjectMediaNavigate
+     * POST on accept — step 406) and the
+     * snapshot reconcile replaces the
+     * decoder if the impl moved. This is
+     * navigateMedia's first production
+     * caller. Fires on the main thread
+     * (the source's WebViewClient), like
+     * the frame/failure callbacks beside
+     * it. The controls panel, when it is
+     * showing this very object, reports
+     * the decision — NAVIGATING, never a
+     * navigation claimed done.
+     */
+    private fun onMediaPageNavigation(
+        key: MediaFaceKey,
+        candidateUrl: String,
+    ) {
+        val outcome = viewerSession?.navigateMedia(
+            key.objectId, key.faceIndex, candidateUrl,
+        )
+        if (mediaControlsOpen &&
+            inspectObjectId == key.objectId
+        ) {
+            mediaControlsStatus =
+                mediaPageNavigationStatusLine(
+                    key.faceIndex, outcome,
+                )
+            mediaControlsStatusError =
+                outcome != MediaNavigateOutcome.ACCEPTED
+        }
     }
 
     /** Drop the media keyboard's mirror + kind (M6 step 415). */

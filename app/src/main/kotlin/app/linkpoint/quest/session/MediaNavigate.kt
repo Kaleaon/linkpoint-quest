@@ -33,13 +33,15 @@ import kotlinx.coroutines.CancellationException
  * point. This file is that caller: the pure
  * decision, the POST bookkeeping, and the
  * capability POST itself. The decoder chunk
- * (WebView/MediaPlayer frame source) will
- * report user navigations into
- * `ViewerSession.navigateMedia`; until it
- * lands nothing calls it in production and
- * no impl reaches PLAYING from here —
- * navigation only moves an impl to LOADING,
- * exactly as the trunk's `navigateTo` does.
+ * (WebView/MediaPlayer frame source) reports
+ * user navigations into
+ * `ViewerSession.navigateMedia` since M6
+ * step 418 ([mediaPageNavigation] below is
+ * the pure classification its WebView
+ * intercept rides); navigation only moves
+ * an impl to LOADING, exactly as the
+ * trunk's `navigateTo` does — only a
+ * decoded frame makes PLAYING.
  *
  * Unpinned parts, recorded not invented:
  * the whitelist match rule is the trunk's
@@ -304,4 +306,182 @@ object MediaNavigatePost {
             false
         }
     }
+}
+
+/**
+ * M6 step 418 — what one in-page
+ * navigation attempt is owed
+ * (docs/M6-MEDIA-PAGE-NAVIGATE.md).
+ *
+ * Until this step nothing called
+ * `ViewerSession.navigateMedia` in
+ * production: the WebView had no
+ * navigation intercept, so a clicked
+ * link moved the page while the impl
+ * stayed pinned to the old URL — frames
+ * of the new page submitted under the
+ * old URL, the whitelist and
+ * `perms_interact` never consulted, the
+ * sim never told. The platform source
+ * now classifies every main-frame
+ * navigation here, purely, and only
+ * [REPORT_TO_SESSION] reaches
+ * `navigateMedia` (whose step-406
+ * decision — whitelist AND perms, bounce
+ * or fail, POST on accept — is the whole
+ * gate; this function adds no second
+ * verdict on where the page may go).
+ */
+enum class MediaPageNavigation {
+    /**
+     * The page loads it itself, unreported:
+     * a subframe (the main URL does not
+     * move), parcel media (no entry, no
+     * whitelist/perms to gate, no
+     * ObjectMediaNavigate to POST — its
+     * page navigation stays local, steps
+     * 413/414's click path unchanged), or
+     * the standing document itself (an
+     * exact reload or a fragment-only
+     * move — the sim already holds this
+     * URL, so there is nothing to POST,
+     * and letting the WebView reload is
+     * the only honest reload: reporting
+     * it would move the impl to LOADING
+     * over a decoder the reconcile sees
+     * no reason to restart).
+     */
+    LET_PAGE_LOAD,
+
+    /**
+     * A different http/https document:
+     * stop the WebView loading it here
+     * and report it to the session. The
+     * session's decision moves the impl
+     * (accepted: LOADING on the candidate,
+     * plugin re-probed, decoder replaced
+     * by the snapshot reconcile; bounced:
+     * LOADING back on the current/home
+     * URL, the page that never left
+     * still standing; failed: unloaded,
+     * decoder stopped). Redirects report
+     * too — the whitelist must gate where
+     * the page actually lands, not only
+     * where a link pointed — and so does
+     * a script/meta navigation: no focus
+     * gate is added, because the initial
+     * load's own redirect happens before
+     * any click could focus the face, and
+     * a wearer link click already implies
+     * the focused live page steps
+     * 411/414 delivered the touch to.
+     */
+    REPORT_TO_SESSION,
+
+    /**
+     * The WebView must not load it and
+     * the session is not asked: a blank
+     * candidate, a non-http/https scheme
+     * (mailto:/tel:/intent:/file:/
+     * javascript:/data: to a different
+     * document — no external app is
+     * opened and no such URL is POSTed
+     * to the sim as the media's current
+     * URL; the standing document itself
+     * still loads, so a data:/about:
+     * entry page is untouched), or any
+     * different document while the face
+     * stands paused (the page is frozen;
+     * a navigation must not unpause
+     * media the wearer paused — touch
+     * and keys already drop paused,
+     * steps 411/415).
+     */
+    BLOCK,
+}
+
+/**
+ * Classify one navigation of a WEB
+ * decoder standing on [standingUrl]
+ * toward [candidateUrl]. [isMainFrame]
+ * is the platform's own word;
+ * [objectMedia] is false only for the
+ * parcel key; [paused] is the decoder's
+ * standing pause. Fragment-only and
+ * exact-reload candidates compare
+ * equal after the fragment is stripped
+ * and scheme/authority case is folded
+ * (the path stays case-sensitive).
+ */
+fun mediaPageNavigation(
+    standingUrl: String,
+    candidateUrl: String?,
+    isMainFrame: Boolean,
+    objectMedia: Boolean,
+    paused: Boolean,
+): MediaPageNavigation {
+    if (!isMainFrame) return MediaPageNavigation.LET_PAGE_LOAD
+    if (!objectMedia) return MediaPageNavigation.LET_PAGE_LOAD
+    val candidate = candidateUrl?.trim().orEmpty()
+    if (candidate.isEmpty()) return MediaPageNavigation.BLOCK
+    if (mediaDocumentKey(candidate) ==
+        mediaDocumentKey(standingUrl.trim())
+    ) {
+        return MediaPageNavigation.LET_PAGE_LOAD
+    }
+    val scheme = candidate.substringBefore(':').lowercase()
+    if (scheme != "http" && scheme != "https") {
+        return MediaPageNavigation.BLOCK
+    }
+    if (paused) return MediaPageNavigation.BLOCK
+    return MediaPageNavigation.REPORT_TO_SESSION
+}
+
+/**
+ * A URL's document identity for the
+ * reload/anchor test: fragment
+ * stripped, scheme and authority
+ * case-folded, everything else
+ * verbatim.
+ */
+private fun mediaDocumentKey(url: String): String {
+    val noFragment = url.substringBefore('#')
+    val schemeEnd = noFragment.indexOf("://")
+    if (schemeEnd < 0) return noFragment
+    val authorityEnd = noFragment.indexOf('/', schemeEnd + 3)
+    val head = if (authorityEnd < 0) {
+        noFragment
+    } else {
+        noFragment.substring(0, authorityEnd)
+    }
+    val tail = if (authorityEnd < 0) {
+        ""
+    } else {
+        noFragment.substring(authorityEnd)
+    }
+    return head.lowercase() + tail
+}
+
+/**
+ * The media controls panel's status
+ * line for one reported page
+ * navigation (step 418): the session's
+ * decision, never a success it did not
+ * decide — an accepted navigation reads
+ * NAVIGATING (the impl is LOADING;
+ * only a decoded frame of the new page
+ * makes PLAYING), a bounce reads NAV
+ * BLOCKED, a fail NAV FAILED, and a
+ * face gone under the page MEDIA GONE.
+ * The candidate URL is user content
+ * and never rides the line.
+ */
+fun mediaPageNavigationStatusLine(
+    faceIndex: Int,
+    outcome: MediaNavigateOutcome?,
+): String = when (outcome) {
+    MediaNavigateOutcome.ACCEPTED -> "FACE $faceIndex NAVIGATING"
+    MediaNavigateOutcome.BOUNCED -> "FACE $faceIndex NAV BLOCKED"
+    MediaNavigateOutcome.FAILED -> "FACE $faceIndex NAV FAILED"
+    null -> "FACE $faceIndex MEDIA GONE"
 }

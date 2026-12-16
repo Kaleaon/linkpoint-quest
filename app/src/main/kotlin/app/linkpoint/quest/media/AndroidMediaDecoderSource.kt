@@ -23,6 +23,9 @@ import app.linkpoint.core.scene.ObjectMediaPlayback.MediaPlugin
 import app.linkpoint.quest.render.MediaFaceKey
 import app.linkpoint.quest.session.MEDIA_FIELD_PROBE_JS
 import app.linkpoint.quest.session.MediaClickDelivery
+import app.linkpoint.quest.session.MediaPageNavigation
+import app.linkpoint.quest.session.PARCEL_MEDIA_KEY
+import app.linkpoint.quest.session.mediaPageNavigation
 import app.linkpoint.quest.session.MediaKeyAction
 import app.linkpoint.quest.session.MediaKeyDelivery
 import app.linkpoint.quest.session.MediaTouchPhase
@@ -133,6 +136,27 @@ class AndroidMediaDecoderSource(
         key: MediaFaceKey,
         url: String,
         probe: String?,
+    ) -> Unit = { _, _, _ -> },
+    /**
+     * The page tried to navigate its main
+     * frame to a different http/https
+     * document (M6 step 418 —
+     * docs/M6-MEDIA-PAGE-NAVIGATE.md): the
+     * face, the URL its decoder stands
+     * on, and the candidate. The load is
+     * already stopped here; the activity
+     * forwards to `ViewerSession
+     * .navigateMedia`, whose whitelist /
+     * perms decision moves the impl and
+     * the snapshot reconcile replaces
+     * (or keeps) this decoder. Parcel
+     * media never reports — it has no
+     * entry to gate.
+     */
+    private val onPageNavigation: (
+        key: MediaFaceKey,
+        standingUrl: String,
+        candidateUrl: String,
     ) -> Unit = { _, _, _ -> },
 ) : MediaDecoderSource {
 
@@ -463,8 +487,119 @@ class AndroidMediaDecoderSource(
         webView.settings.loadWithOverviewMode = true
         webView.settings.useWideViewPort = true
         webView.webViewClient = object : WebViewClient() {
+            // M6 step 418: a main-frame
+            // navigation to a different
+            // document never loads here
+            // ungated — it reports to the
+            // session (whitelist / perms /
+            // bounce / POST, step 406) and
+            // the reconcile replaces this
+            // decoder if the impl moved.
+            // Subframes, the parcel page, an
+            // exact reload and fragment-only
+            // moves load as before; other
+            // schemes and a paused page's
+            // move are blocked whole. A
+            // stale decoder's page loads
+            // nothing.
+            override fun shouldOverrideUrlLoading(
+                view: WebView?,
+                request: WebResourceRequest?,
+            ): Boolean {
+                if (!current(decoder)) return true
+                return pageNavigationIntercept(
+                    decoder,
+                    request?.url?.toString(),
+                    request?.isForMainFrame == true,
+                )
+            }
+
+            @Deprecated("Deprecated in Java")
+            override fun shouldOverrideUrlLoading(
+                view: WebView?,
+                url: String?,
+            ): Boolean {
+                if (!current(decoder)) return true
+                return pageNavigationIntercept(
+                    decoder, url, isMainFrame = true,
+                )
+            }
+
+            override fun onPageStarted(
+                view: WebView?,
+                url: String?,
+                favicon: Bitmap?,
+            ) {
+                if (!current(decoder)) return
+                // A new load is not the page
+                // that finished: capture stops
+                // until this one finishes, so
+                // no frame of a page the impl
+                // is not on submits under the
+                // standing URL.
+                decoder.pageFinished = false
+                // A navigation the intercept
+                // cannot see (a POST form —
+                // the platform does not offer
+                // it to shouldOverrideUrlLoading
+                // — or a redirect it let
+                // through) still reports here
+                // and stops, the same gate.
+                when (mediaPageNavigation(
+                    decoder.url, url,
+                    isMainFrame = true,
+                    objectMedia =
+                        decoder.key != PARCEL_MEDIA_KEY,
+                    paused = decoder.paused,
+                )) {
+                    MediaPageNavigation.REPORT_TO_SESSION -> {
+                        view?.stopLoading()
+                        onPageNavigation(
+                            decoder.key, decoder.url, url!!,
+                        )
+                    }
+                    MediaPageNavigation.BLOCK -> {
+                        // Only an http/https move
+                        // is stopped here (the
+                        // paused page's escape): a
+                        // blank/about: start is the
+                        // WebView's own initial
+                        // page, and stopping it
+                        // could cancel the load
+                        // this decoder was ordered
+                        // to make. Its finish never
+                        // arms capture (below).
+                        val scheme = url
+                            ?.substringBefore(':')
+                            ?.lowercase()
+                        if (scheme == "http" ||
+                            scheme == "https"
+                        ) {
+                            view?.stopLoading()
+                        }
+                    }
+                    MediaPageNavigation.LET_PAGE_LOAD -> Unit
+                }
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
                 if (!current(decoder)) return
+                // Only the standing document's
+                // finish arms capture: a page
+                // that escaped to a different
+                // document and finished anyway
+                // must not submit its frames
+                // under the standing URL.
+                if (mediaPageNavigation(
+                        decoder.url, url,
+                        isMainFrame = true,
+                        objectMedia =
+                            decoder.key != PARCEL_MEDIA_KEY,
+                        paused = false,
+                    ) != MediaPageNavigation.LET_PAGE_LOAD
+                ) {
+                    return
+                }
                 decoder.pageFinished = true
                 postCapture(decoder)
             }
@@ -498,6 +633,36 @@ class AndroidMediaDecoderSource(
         if (decoder.paused) webView.onPause()
         webView.loadUrl(command.url)
     }
+
+    /**
+     * One intercepted navigation (M6 step
+     * 418): true when the WebView must
+     * not load it — reported to the
+     * session or blocked — false when
+     * the page loads it itself. Main
+     * thread (the WebViewClient's own).
+     */
+    private fun pageNavigationIntercept(
+        decoder: WebStanding,
+        candidateUrl: String?,
+        isMainFrame: Boolean,
+    ): Boolean =
+        when (mediaPageNavigation(
+            decoder.url, candidateUrl,
+            isMainFrame = isMainFrame,
+            objectMedia = decoder.key != PARCEL_MEDIA_KEY,
+            paused = decoder.paused,
+        )) {
+            MediaPageNavigation.LET_PAGE_LOAD -> false
+            MediaPageNavigation.BLOCK -> true
+            MediaPageNavigation.REPORT_TO_SESSION -> {
+                onPageNavigation(
+                    decoder.key, decoder.url,
+                    candidateUrl!!.trim(),
+                )
+                true
+            }
+        }
 
     private fun postCapture(decoder: WebStanding) {
         if (decoder.capturePosted) return

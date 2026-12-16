@@ -108,6 +108,13 @@ Harness section 457
 
 ## Landing
 
-Step landed Dec 16, 2026: remote SHA and tree
-recorded in the docs follow-up commit.
-UNVERIFIED-ON-DEVICE.
+Step landed Dec 16, 2026: remote
+c5b512e40048f33d95e6bc8d26c21d5edc8d33ff, tree
+da1a224dbeae01614cbdc96b9acd050b2a84c064 verified
+local = remote, sync gate OK, 422 ref-create
+standing, patch_ref 200, head re-read separately.
+Verify: run 1 failed in the harness compile on
+the vendored file's unnamed local variables
+(fixed by the compiler flag above, vendor kept
+byte-identical); run 2 exit 0, "M2 verify OK",
+5440 total. UNVERIFIED-ON-DEVICE.

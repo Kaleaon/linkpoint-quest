@@ -158,6 +158,24 @@ class AndroidMediaDecoderSource(
         standingUrl: String,
         candidateUrl: String,
     ) -> Unit = { _, _, _ -> },
+    /**
+     * A VIDEO decoder's reported position
+     * (M6 step 419 — docs/M6-MEDIA-SEEK.md):
+     * the face, its URL, and MediaPlayer's
+     * currentPosition / duration in ms
+     * (duration -1 when unknown). Reported
+     * on delivered frames, on seek-complete
+     * and on pause — the moments the truth
+     * moves or settles. A WEB decoder never
+     * reports: a page has no position this
+     * shell can claim.
+     */
+    private val onPosition: (
+        key: MediaFaceKey,
+        url: String,
+        positionMs: Int,
+        durationMs: Int,
+    ) -> Unit = { _, _, _, _ -> },
 ) : MediaDecoderSource {
 
     private val handler = Handler(Looper.getMainLooper())
@@ -761,6 +779,9 @@ class AndroidMediaDecoderSource(
             fail(decoder)
             true
         }
+        player.setOnSeekCompleteListener {
+            if (current(decoder)) reportPosition(decoder)
+        }
         // Completion without loop keeps the
         // last frame standing; nothing to
         // report — the media ended, it did
@@ -805,6 +826,7 @@ class AndroidMediaDecoderSource(
             ) ?: return
             decoder.lastFrameMs = now
             onFrame(decoder.key, decoder.url, frame)
+            reportPosition(decoder)
             if (decoder.pauseAfterFirstFrame) {
                 decoder.pauseAfterFirstFrame = false
                 runCatching { decoder.player.pause() }
@@ -822,6 +844,10 @@ class AndroidMediaDecoderSource(
                 decoder.pauseAfterFirstFrame = false
                 if (decoder.prepared) {
                     runCatching { decoder.player.pause() }
+                    // The settled position stands
+                    // for the seek buttons while
+                    // no frames move it.
+                    reportPosition(decoder)
                 }
             }
         }
@@ -860,6 +886,23 @@ class AndroidMediaDecoderSource(
         if (decoder !is VideoStanding) return
         val clamped = mediaDecoderVolume(volume) ?: return
         runCatching { decoder.player.setVolume(clamped, clamped) }
+    }
+
+    /**
+     * Report a VIDEO decoder's position
+     * (M6 step 419). A player in a state
+     * that refuses the read reports
+     * nothing — never a guessed zero.
+     */
+    private fun reportPosition(decoder: VideoStanding) {
+        if (!decoder.prepared || !current(decoder)) return
+        val positionMs = runCatching {
+            decoder.player.currentPosition
+        }.getOrNull() ?: return
+        val durationMs = runCatching {
+            decoder.player.duration
+        }.getOrNull() ?: -1
+        onPosition(decoder.key, decoder.url, positionMs, durationMs)
     }
 
     private fun current(decoder: Standing): Boolean =

@@ -186,6 +186,9 @@ import app.linkpoint.quest.session.MediaNavigateOutcome
 import app.linkpoint.quest.session.mediaPageNavigationStatusLine
 import app.linkpoint.quest.session.mediaVolumeStatusLine
 import app.linkpoint.quest.session.mediaVolumeStepped
+import app.linkpoint.quest.session.MEDIA_SEEK_STEP_SECONDS
+import app.linkpoint.quest.session.mediaPositionLabel
+import app.linkpoint.quest.session.mediaSeekStatusLine
 import app.linkpoint.quest.session.MediaFieldKind
 import app.linkpoint.quest.session.mediaFieldKind
 import app.linkpoint.quest.session.mediaKeyActionFor
@@ -8586,6 +8589,12 @@ class QuestVrActivity : Activity() {
             onPageNavigation = { key, _, candidate ->
                 onMediaPageNavigation(key, candidate)
             },
+            onPosition = { key, url, positionMs, durationMs ->
+                viewerSession?.reportMediaPosition(
+                    key.objectId, key.faceIndex,
+                    url, positionMs, durationMs,
+                )
+            },
         )
         mediaDecoderSource = created
         return created
@@ -9460,6 +9469,8 @@ class QuestVrActivity : Activity() {
                             volumePercent =
                                 (row.volume * 100f).toInt(),
                             focused = row.focused,
+                            positionLabel = row.position
+                                ?.let { mediaPositionLabel(it) },
                         )
                     },
                     hover = hover,
@@ -14194,6 +14205,8 @@ profileBlockText(entry, retryPeer),
                     mini = row.style == MediaControlsStyle.MINI,
                     volumePercent = (row.volume * 100f).toInt(),
                     focused = row.focused,
+                    positionLabel = row.position
+                        ?.let { mediaPositionLabel(it) },
                 )
             }
             fun control(face: Int, action: MediaControlAction) {
@@ -14206,6 +14219,16 @@ profileBlockText(entry, retryPeer),
                 )
                 mediaControlsStatusError =
                     outcome != MediaControlOutcome.APPLIED
+            }
+            fun seek(face: Int, deltaSeconds: Float) {
+                val decision = session.seekMediaBy(
+                    id, face, deltaSeconds,
+                )
+                mediaControlsStatus =
+                    mediaSeekStatusLine(face, decision)
+                mediaControlsStatusError =
+                    decision.outcome !=
+                        MediaControlOutcome.APPLIED
             }
             fun volume(face: Int, steps: Int) {
                 val stepped = mediaVolumeStepped(
@@ -14229,6 +14252,12 @@ profileBlockText(entry, retryPeer),
                     control(hit.faceIndex, MediaControlAction.PAUSE)
                 is MediaControlsPanelHit.Stop ->
                     control(hit.faceIndex, MediaControlAction.STOP)
+                is MediaControlsPanelHit.SeekBack -> seek(
+                    hit.faceIndex, -MEDIA_SEEK_STEP_SECONDS,
+                )
+                is MediaControlsPanelHit.SeekForward -> seek(
+                    hit.faceIndex, MEDIA_SEEK_STEP_SECONDS,
+                )
                 is MediaControlsPanelHit.VolumeDown ->
                     volume(hit.faceIndex, -1)
                 is MediaControlsPanelHit.VolumeUp ->

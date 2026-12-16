@@ -472,6 +472,14 @@ class ViewerSession(
     /** Viewer-local per-face media volumes (M6 step 407); absent = default. */
     private val mediaVolumes = HashMap<MediaFaceKey, Float>()
 
+    /**
+     * Decoder-reported per-face positions
+     * (M6 step 419); absent = no decoder has
+     * reported one (every WEB face, always).
+     */
+    private val mediaPositions =
+        HashMap<MediaFaceKey, MediaDecoderPosition>()
+
     /** Control actions applied / refused by perms (M6 step 407). */
     var mediaControlsApplied: Int = 0
         private set
@@ -759,6 +767,9 @@ class ViewerSession(
             key, url, mediaDecoderClockMs(),
         ) ?: return false
         mediaDecoderFailures++
+        // The dead decoder's position stands
+        // for nothing (M6 step 419).
+        mediaPositions.remove(key)
         if (failure.exhausted) {
             mediaDecoderExhausted++
             mediaImpls[key]?.let { impl ->
@@ -894,6 +905,9 @@ class ViewerSession(
         val entryUrl = ObjectMediaPlayback.effectiveUrl(entry)
         when (decision.outcome) {
             MediaNavigateOutcome.ACCEPTED -> {
+                // The old decoder's position dies
+                // with its URL (M6 step 419).
+                mediaPositions.remove(key)
                 mediaSelfNavigated[key] = MediaSelfNavigation(
                     decision.postUrl!!, entryUrl,
                 )
@@ -906,8 +920,10 @@ class ViewerSession(
                     decision.bounceUrl!!, entryUrl,
                 )
             }
-            MediaNavigateOutcome.FAILED ->
+            MediaNavigateOutcome.FAILED -> {
+                mediaPositions.remove(key)
                 mediaSelfNavigated.remove(key)
+            }
         }
         return decision.outcome
     }
@@ -947,6 +963,11 @@ class ViewerSession(
         )
         when (decision.outcome) {
             MediaControlOutcome.APPLIED -> {
+                // A stopped decoder reports no
+                // position (M6 step 419).
+                if (action == MediaControlAction.STOP) {
+                    mediaPositions.remove(key)
+                }
                 // M6 step 409: PLAY is a fresh
                 // attempt for a retired impl.
                 mediaImpls = mediaImpls + (key to
@@ -1270,13 +1291,100 @@ class ViewerSession(
         val obj = store.findByFullId(objectId) ?: return emptyList()
         val impls = HashMap<Int, MediaImplState>()
         val volumes = HashMap<Int, Float>()
+        val positions = HashMap<Int, MediaDecoderPosition>()
         for ((key, impl) in mediaImpls) {
             if (key.objectId == objectId) {
                 impls[key.faceIndex] = impl
                 mediaVolumes[key]?.let { volumes[key.faceIndex] = it }
+                mediaPositions[key]?.let {
+                    positions[key.faceIndex] = it
+                }
             }
         }
-        return mediaFaceControls(obj.mediaEntries, impls, volumes)
+        return mediaFaceControls(
+            obj.mediaEntries, impls, volumes, positions,
+        )
+    }
+
+    /**
+     * One decoder position report (M6 step
+     * 419 — docs/M6-MEDIA-SEEK.md): accepted
+     * only for the standing VIDEO impl on
+     * the reported URL while it plays or
+     * stands paused — a WEB face, a replaced
+     * decoder, a stopped/loading impl and a
+     * disconnected session all refuse, so a
+     * position is never invented or carried
+     * across URLs. Returns whether it stood.
+     */
+    fun reportMediaPosition(
+        objectId: UUID,
+        faceIndex: Int,
+        url: String,
+        positionMs: Int,
+        durationMs: Int,
+    ): Boolean {
+        if (state != ViewerSessionState.CONNECTED) return false
+        val key = MediaFaceKey(objectId, faceIndex)
+        val impl = mediaImpls[key] ?: return false
+        if (impl.currentUrl != url) return false
+        if (impl.plugin !=
+            ObjectMediaPlayback.MediaPlugin.VIDEO
+        ) {
+            return false
+        }
+        if (impl.state !=
+            ObjectMediaPlayback.MediaPlaybackState.PLAYING &&
+            impl.state !=
+            ObjectMediaPlayback.MediaPlaybackState.PAUSED
+        ) {
+            return false
+        }
+        val position = mediaDecoderPosition(
+            url, positionMs, durationMs,
+        ) ?: return false
+        mediaPositions[key] = position
+        return true
+    }
+
+    /** The standing reported position for a face (M6 step 419), if any. */
+    fun mediaPosition(
+        objectId: UUID,
+        faceIndex: Int,
+    ): MediaDecoderPosition? =
+        mediaPositions[MediaFaceKey(objectId, faceIndex)]
+
+    /**
+     * One relative seek (M6 step 419): from
+     * the decoder-reported position only —
+     * no position, no seek, nothing invented
+     * — through [controlMedia]'s SEEK, so
+     * `perms_control` gates it exactly like
+     * PLAY/PAUSE/STOP. The standing position
+     * moves only when the decoder next
+     * reports (a frame, the seek-complete,
+     * or the pause), never on the order.
+     */
+    fun seekMediaBy(
+        objectId: UUID,
+        faceIndex: Int,
+        deltaSeconds: Float,
+    ): MediaSeekDecision {
+        val key = MediaFaceKey(objectId, faceIndex)
+        val impl = mediaImpls[key]
+            ?: return MediaSeekDecision(null, null)
+        val position = mediaPositions[key]
+            ?.takeIf { it.url == impl.currentUrl }
+            ?: return MediaSeekDecision(null, null)
+        val target = mediaSeekTarget(position, deltaSeconds)
+            ?: return MediaSeekDecision(
+                MediaControlOutcome.INVALID_VALUE, null,
+            )
+        val outcome = controlMedia(
+            objectId, faceIndex,
+            MediaControlAction.SEEK, target,
+        )
+        return MediaSeekDecision(outcome, target)
     }
 
     /**
@@ -1653,6 +1761,7 @@ class ViewerSession(
         mediaFrameQueue.clear()
         mediaSelfNavigated.clear()
         mediaVolumes.clear()
+        mediaPositions.clear()
         mediaDecodersPendingOverCap = 0
         mediaDecodersPendingRetry = 0
         // Step 412: the parcel feed was the old
@@ -1698,6 +1807,7 @@ class ViewerSession(
         mediaSelfNavigated.clear()
         mediaNavigatePost = null
         mediaVolumes.clear()
+        mediaPositions.clear()
         mediaControlCommand = null
         mediaTouchDelivery = null
         mediaKeyDelivery = null

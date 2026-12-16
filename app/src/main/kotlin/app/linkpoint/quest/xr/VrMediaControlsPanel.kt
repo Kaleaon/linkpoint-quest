@@ -25,12 +25,14 @@ package app.linkpoint.quest.xr
  *   style step 407 left unpinned; STANDARD
  *   draws all five. The empty STOP slot
  *   hit-tests as nothing.
- * - No SEEK button: no duration or
- *   position stands anywhere in the impl
- *   to seek against, so a seek control
- *   would invent its target. SEEK stays
- *   session-only until a decoder reports
- *   position.
+ * - SEEK -10/+10 (M6 step 419) draws
+ *   only while a decoder-reported
+ *   position stands on the row — a WEB
+ *   face never reports one, so its seek
+ *   slots stay empty and hit-test as
+ *   nothing, exactly like a MINI STOP.
+ *   The row label carries the reported
+ *   position/duration while one stands.
  * - At most [MEDIA_CONTROLS_MAX_ROWS] rows
  *   draw (a prim carries at most eight
  *   faces); a longer list is cut, never
@@ -62,6 +64,12 @@ data class MediaControlsPanelRow(
     val volumePercent: Int,
     /** True while this face holds media focus. */
     val focused: Boolean,
+    /**
+     * The reported "0:42/1:30" (M6 step
+     * 419), null while no position stands
+     * — the seek buttons draw only then.
+     */
+    val positionLabel: String? = null,
 )
 
 /** The view's state: the object name, the face rows, the hover, the status. */
@@ -79,6 +87,8 @@ sealed interface MediaControlsPanelHit {
     data class Play(val faceIndex: Int) : MediaControlsPanelHit
     data class Pause(val faceIndex: Int) : MediaControlsPanelHit
     data class Stop(val faceIndex: Int) : MediaControlsPanelHit
+    data class SeekBack(val faceIndex: Int) : MediaControlsPanelHit
+    data class SeekForward(val faceIndex: Int) : MediaControlsPanelHit
     data class VolumeDown(val faceIndex: Int) : MediaControlsPanelHit
     data class VolumeUp(val faceIndex: Int) : MediaControlsPanelHit
 }
@@ -90,20 +100,26 @@ object MediaControlsPanelLayout {
     private const val ROW_Y: Float = 0.1719f
     private const val ROW_PITCH: Float = 0.0703f
     private const val ROW_HEIGHT: Float = 0.0625f
-    private const val BUTTON_X: Float = 0.3594f
-    private const val BUTTON_WIDTH: Float = 0.1055f
-    private const val BUTTON_GAP: Float = 0.0117f
+    private const val BUTTON_X: Float = 0.3281f
+    private const val BUTTON_WIDTH: Float = 0.0820f
+    private const val BUTTON_GAP: Float = 0.0078f
 
-    /** Button slots left to right: PLAY, PAUSE, STOP, VOL-, VOL+. */
+    /**
+     * Button slots left to right (M6 step
+     * 419 added the seek pair): PLAY,
+     * PAUSE, STOP, -10, +10, VOL-, VOL+.
+     */
     const val SLOT_PLAY: Int = 0
     const val SLOT_PAUSE: Int = 1
     const val SLOT_STOP: Int = 2
-    const val SLOT_VOL_DOWN: Int = 3
-    const val SLOT_VOL_UP: Int = 4
+    const val SLOT_SEEK_BACK: Int = 3
+    const val SLOT_SEEK_FORWARD: Int = 4
+    const val SLOT_VOL_DOWN: Int = 5
+    const val SLOT_VOL_UP: Int = 6
 
     /** The label span of the [row]-th drawn row. */
     fun labelRect(row: Int): PanelRect = PanelRect(
-        0.0469f, ROW_Y + row * ROW_PITCH, 0.3008f, ROW_HEIGHT,
+        0.0469f, ROW_Y + row * ROW_PITCH, 0.2695f, ROW_HEIGHT,
     )
 
     /** The [slot] button rect of the [row]-th drawn row. */
@@ -134,11 +150,21 @@ object MediaControlsPanelLayout {
         for ((index, row) in rows.take(MEDIA_CONTROLS_MAX_ROWS).withIndex()) {
             for (slot in SLOT_PLAY..SLOT_VOL_UP) {
                 if (slot == SLOT_STOP && row.mini) continue
+                if ((slot == SLOT_SEEK_BACK ||
+                        slot == SLOT_SEEK_FORWARD) &&
+                    row.positionLabel == null
+                ) {
+                    continue
+                }
                 if (!buttonRect(index, slot).contains(u, v)) continue
                 return when (slot) {
                     SLOT_PLAY -> MediaControlsPanelHit.Play(row.faceIndex)
                     SLOT_PAUSE -> MediaControlsPanelHit.Pause(row.faceIndex)
                     SLOT_STOP -> MediaControlsPanelHit.Stop(row.faceIndex)
+                    SLOT_SEEK_BACK ->
+                        MediaControlsPanelHit.SeekBack(row.faceIndex)
+                    SLOT_SEEK_FORWARD ->
+                        MediaControlsPanelHit.SeekForward(row.faceIndex)
                     SLOT_VOL_DOWN ->
                         MediaControlsPanelHit.VolumeDown(row.faceIndex)
                     else -> MediaControlsPanelHit.VolumeUp(row.faceIndex)
@@ -212,7 +238,8 @@ fun renderMediaControlsPanelPixels(
             (label.w * width).toInt(), (label.h * height).toInt(),
         )
         val text = "FACE ${row.faceIndex} ${row.stateLabel} " +
-            "${row.volumePercent}%"
+            "${row.volumePercent}%" +
+            (row.positionLabel?.let { " $it" } ?: "")
         val textScale = centredTextScale(text, lw, height, 2)
         drawText(
             pixels, width, height,
@@ -220,9 +247,18 @@ fun renderMediaControlsPanelPixels(
             textScale, lx, ly + (lh - 7 * textScale) / 2,
             if (row.focused) BORDER else VALUE_TEXT,
         )
-        val labels = listOf("PLAY", "PAUSE", "STOP", "VOL-", "VOL+")
+        val labels = listOf(
+            "PLAY", "PAUSE", "STOP", "-10", "+10", "VOL-", "VOL+",
+        )
         for (slot in labels.indices) {
             if (slot == MediaControlsPanelLayout.SLOT_STOP && row.mini) {
+                continue
+            }
+            if ((slot == MediaControlsPanelLayout.SLOT_SEEK_BACK ||
+                    slot ==
+                    MediaControlsPanelLayout.SLOT_SEEK_FORWARD) &&
+                row.positionLabel == null
+            ) {
                 continue
             }
             val rect = MediaControlsPanelLayout.buttonRect(index, slot)

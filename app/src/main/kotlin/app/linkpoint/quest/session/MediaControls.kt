@@ -140,6 +140,116 @@ const val MEDIA_VOLUME_DEFAULT: Float = 1f
 fun clampMediaVolume(volume: Float): Float? =
     if (volume.isNaN()) null else volume.coerceIn(0f, 1f)
 
+/** One decoder-reported playback position (M6 step 419). */
+data class MediaDecoderPosition(
+    /** The URL the decoder stands on; a report for another URL is stale. */
+    val url: String,
+    val positionSeconds: Float,
+    /** Null when the decoder does not know it (a live stream). */
+    val durationSeconds: Float?,
+)
+
+/**
+ * Sanitize one platform position report
+ * (M6 step 419 — docs/M6-MEDIA-SEEK.md):
+ * a blank URL or a negative position
+ * refuses whole; a non-positive duration
+ * is unknown, not zero-length; a position
+ * past a known duration clamps to it.
+ * Only a decoder that reports position
+ * (MediaPlayer VIDEO) ever produces one —
+ * a WEB page has none and none is invented.
+ */
+fun mediaDecoderPosition(
+    url: String,
+    positionMs: Int,
+    durationMs: Int,
+): MediaDecoderPosition? {
+    if (url.isBlank() || positionMs < 0) return null
+    val duration = if (durationMs > 0) durationMs / 1000f else null
+    val position = positionMs / 1000f
+    return MediaDecoderPosition(
+        url,
+        if (duration != null) position.coerceAtMost(duration)
+        else position,
+        duration,
+    )
+}
+
+/** One panel seek step (M6 step 419): ten seconds, this shell's choice. */
+const val MEDIA_SEEK_STEP_SECONDS: Float = 10f
+
+/**
+ * The absolute target one relative seek
+ * lands on (M6 step 419): [position]
+ * moved by [deltaSeconds], clamped to
+ * zero and to a known duration. A
+ * non-finite or zero delta answers null.
+ */
+fun mediaSeekTarget(
+    position: MediaDecoderPosition,
+    deltaSeconds: Float,
+): Float? {
+    if (!deltaSeconds.isFinite() || deltaSeconds == 0f) return null
+    var target = position.positionSeconds + deltaSeconds
+    if (target < 0f) target = 0f
+    position.durationSeconds?.let {
+        if (target > it) target = it
+    }
+    return target
+}
+
+/** "0:42/1:30", or "0:42" with no known duration (M6 step 419). */
+fun mediaPositionLabel(position: MediaDecoderPosition): String {
+    fun clock(seconds: Float): String {
+        val whole = seconds.toInt().coerceAtLeast(0)
+        val mins = whole / 60
+        val secs = whole % 60
+        return "$mins:" + secs.toString().padStart(2, '0')
+    }
+    val at = clock(position.positionSeconds)
+    val total = position.durationSeconds ?: return at
+    return "$at/${clock(total)}"
+}
+
+/** One relative seek's answer (M6 step 419). */
+data class MediaSeekDecision(
+    /** The session outcome, null when no position stands to seek from. */
+    val outcome: MediaControlOutcome?,
+    /** The absolute target ordered, null when nothing was ordered. */
+    val targetSeconds: Float?,
+)
+
+/**
+ * The panel status line for one seek tap
+ * (M6 step 419): APPLIED names the target
+ * ordered, never a landing claimed before
+ * the decoder reports the new position.
+ */
+fun mediaSeekStatusLine(
+    faceIndex: Int,
+    decision: MediaSeekDecision,
+): String = when (decision.outcome) {
+    null -> "FACE $faceIndex NO POSITION"
+    MediaControlOutcome.APPLIED -> {
+        val target = decision.targetSeconds
+        if (target == null) {
+            "FACE $faceIndex SEEKING"
+        } else {
+            "FACE $faceIndex SEEK " + mediaPositionLabel(
+                MediaDecoderPosition("x", target, null),
+            )
+        }
+    }
+    MediaControlOutcome.REFUSED_PERMS ->
+        "FACE $faceIndex NO CONTROL PERM"
+    MediaControlOutcome.NO_URL ->
+        "FACE $faceIndex NO MEDIA URL"
+    MediaControlOutcome.INVALID_VALUE ->
+        "FACE $faceIndex BAD VALUE"
+    MediaControlOutcome.NOOP -> "FACE $faceIndex NO CHANGE"
+}
+
 /**
  * Decide one control [action] on [impl]
  * against the standing [entry]. SEEK reads
@@ -337,6 +447,8 @@ data class MediaFaceControls(
     val volume: Float,
     val focused: Boolean,
     val failed: Boolean,
+    /** The decoder-reported position (M6 step 419), null when none stands. */
+    val position: MediaDecoderPosition? = null,
 )
 
 /**
@@ -352,6 +464,7 @@ fun mediaFaceControls(
     entries: List<MediaEntry?>,
     impls: Map<Int, MediaImplState>,
     volumes: Map<Int, Float>,
+    positions: Map<Int, MediaDecoderPosition> = emptyMap(),
 ): List<MediaFaceControls> =
     entries.mapIndexedNotNull { face, entry ->
         val impl = impls[face] ?: return@mapIndexedNotNull null
@@ -363,6 +476,11 @@ fun mediaFaceControls(
             volume = volumes[face] ?: MEDIA_VOLUME_DEFAULT,
             focused = impl.focused,
             failed = impl.failed,
+            // A position reported for another
+            // URL is a replaced decoder's: it
+            // never rides the new impl's row.
+            position = positions[face]
+                ?.takeIf { it.url == impl.currentUrl },
         )
     }
 
@@ -427,7 +545,7 @@ fun mediaControlStatusLine(
             }
         MediaControlAction.PAUSE -> "FACE $faceIndex PAUSED"
         MediaControlAction.STOP -> "FACE $faceIndex STOPPED"
-        MediaControlAction.SEEK -> "FACE $faceIndex SEEKED"
+        MediaControlAction.SEEK -> "FACE $faceIndex SEEKING"
         MediaControlAction.VOLUME -> "FACE $faceIndex VOLUME SET"
     }
 }

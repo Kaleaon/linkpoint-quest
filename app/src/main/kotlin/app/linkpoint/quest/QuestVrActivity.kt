@@ -176,7 +176,12 @@ import app.linkpoint.quest.session.RegionLookup
 import app.linkpoint.quest.session.kickStatusText
 import app.linkpoint.quest.session.regionChangeStatusText
 import app.linkpoint.quest.session.teleportArrivedStatusText
+import app.linkpoint.quest.render.MediaFaceKey
 import app.linkpoint.quest.session.MediaClickOutcome
+import app.linkpoint.quest.session.MediaFieldKind
+import app.linkpoint.quest.session.mediaFieldKind
+import app.linkpoint.quest.session.mediaKeyActionFor
+import app.linkpoint.quest.session.mediaKeyboardShouldOpen
 import app.linkpoint.quest.session.ParcelMediaClickOutcome
 import app.linkpoint.quest.session.ViewerSession
 import app.linkpoint.quest.session.WornMeshAttachments
@@ -5282,6 +5287,27 @@ class QuestVrActivity : Activity() {
     private var mediaTouchLocalId: Long? = null
 
     /**
+     * The media-page keyboard's mirror
+     * (M6 step 415 — docs/M6-MEDIA-
+     * KEYBOARD.md): what was typed into
+     * the page field since the keyboard
+     * opened, for the value box only —
+     * the page field's own text is never
+     * read, and the mirror clears on
+     * DONE, on a panel toggle, and when
+     * the page dies under typing. The
+     * kind masks a password field's
+     * mirror. [mediaKeyboardOpenedPanel]
+     * remembers the keyboard raised the
+     * panel itself, so DONE hides it
+     * again (the script dialog's rule).
+     */
+    private var mediaKeyboardDraft: String = ""
+    private var mediaKeyboardCursor: Int = 0
+    private var mediaKeyboardKind: MediaFieldKind? = null
+    private var mediaKeyboardOpenedPanel: Boolean = false
+
+    /**
      * The last offer pixels rendered for the panel + the state
      * they were rendered from (M6 step 9) — loop-thread only,
      * the offer half of the chat's cache above.
@@ -8520,6 +8546,9 @@ class QuestVrActivity : Activity() {
                     key.objectId, key.faceIndex, url,
                 )
             },
+            onFieldFocus = { key, url, probe ->
+                onMediaFieldFocus(key, url, probe)
+            },
         )
         mediaDecoderSource = created
         return created
@@ -9015,6 +9044,7 @@ class QuestVrActivity : Activity() {
                 field = keyboardField,
                 value = when (keyboardField) {
                     LoginFormField.CHAT -> chatDraft
+                    LoginFormField.MEDIA_PAGE -> mediaKeyboardDraft
                     LoginFormField.IM -> imDraft
                     LoginFormField.GROUP -> groupDraft
                     LoginFormField.DIALOG -> dialogDraft
@@ -9120,6 +9150,7 @@ class QuestVrActivity : Activity() {
                 },
                 cursor = when (keyboardField) {
                     LoginFormField.CHAT -> chatCursor
+                    LoginFormField.MEDIA_PAGE -> mediaKeyboardCursor
                     LoginFormField.IM -> imCursor
                     LoginFormField.GROUP -> groupCursor
                     LoginFormField.DIALOG -> dialogCursor
@@ -9228,6 +9259,9 @@ class QuestVrActivity : Activity() {
                 hover = hover,
                 status = snapshot.status,
                 statusError = snapshot.statusError,
+                masked = keyboardField ==
+                    LoginFormField.MEDIA_PAGE &&
+                    mediaKeyboardKind?.masked == true,
             )
             val cached = lastKeyboardPixels
             if (cached != null && lastKeyboardState == state) return cached
@@ -23601,6 +23635,21 @@ profileBlockText(entry, notesPeer),
                             payObjectStatusError = entry == null || payPrice == null || refusal != null
                         }
                     }
+                    if (keyboardField == LoginFormField.MEDIA_PAGE) {
+                        // DONE on the media keyboard
+                        // (M6 step 415) closes it and
+                        // sends nothing — no faked
+                        // ENTER submits the form. A
+                        // panel the keyboard raised
+                        // hides again; the mirror
+                        // clears with the opening.
+                        val openedPanel =
+                            mediaKeyboardOpenedPanel
+                        clearMediaKeyboard()
+                        if (openedPanel) {
+                            panelController?.hide()
+                        }
+                    }
                     // DONE closes the keyboard — and our typing
                     // ends with it (M6 step 78): the stop goes
                     // out before the field clears, so the peer
@@ -23618,6 +23667,41 @@ profileBlockText(entry, notesPeer),
                 }
                 is VrKeyboardEdit.Char, VrKeyboardEdit.Backspace,
                 VrKeyboardEdit.CursorLeft, VrKeyboardEdit.CursorRight -> {
+                    if (keyboardField == LoginFormField.MEDIA_PAGE) {
+                        // The media page's field (M6
+                        // step 415): the edit goes to
+                        // the page first, and only a
+                        // key the session forwarded
+                        // lands in the mirror — the
+                        // value box never claims a
+                        // keystroke no page received.
+                        // A page that died, paused, or
+                        // lost focus under typing
+                        // closes the keyboard whole.
+                        val action = mediaKeyActionFor(edit)
+                        val sent = action != null &&
+                            viewerSession?.typeMediaKey(action) == true
+                        if (!sent) {
+                            val openedPanel =
+                                mediaKeyboardOpenedPanel
+                            clearMediaKeyboard()
+                            this.keyboardField = null
+                            keyboard.reset()
+                            if (openedPanel) {
+                                panelController?.hide()
+                            }
+                            touchStatus = "MEDIA PAGE GONE"
+                            runOnUiThread { renderStatus() }
+                            return
+                        }
+                        val result = applyKeyboardEdit(
+                            mediaKeyboardDraft,
+                            mediaKeyboardCursor, edit,
+                        ) ?: return
+                        mediaKeyboardDraft = result.text
+                        mediaKeyboardCursor = result.cursor
+                        return
+                    }
                     if (keyboardField == LoginFormField.CHAT) {
                         // The chat draft is pure loop-thread state
                         // (no EditText behind it): the edit applies
@@ -25170,6 +25254,11 @@ profileBlockText(entry, notesPeer),
                 // the saved-accounts picker, never a
                 // form tap.
                 LoginFormField.SAVED_ACCOUNTS_FILTER -> {}
+                // MEDIA PAGE unreachable here too
+                // (M6 step 415): keyboard opens
+                // from the page's own field
+                // focus, never a form tap.
+                LoginFormField.MEDIA_PAGE -> {}
                 // EVENT SEARCH FILTER unreachable here
                 // too (M6 step 235): keyboard opens
                 // from the event-search view, never a
@@ -37769,6 +37858,10 @@ profileBlockText(entry, notesPeer),
             chatOpen = true
             keyboardField = null
             keyboard.reset()
+            // A media keyboard the chat
+            // replaces drops its mirror too
+            // (M6 step 415).
+            clearMediaKeyboard()
             chatLog = chatLog.markRead()
             // The scrollback page resets with the read mark
             // (M6 step 156): opening the view shows the
@@ -37812,6 +37905,10 @@ profileBlockText(entry, notesPeer),
             clearRadarFilter()
             keyboardField = null
             keyboard.reset()
+            // A media keyboard the radar
+            // replaces drops its mirror too
+            // (M6 step 415).
+            clearMediaKeyboard()
             panelController?.show()
             runOnUiThread { renderStatus() }
         }
@@ -37890,6 +37987,67 @@ profileBlockText(entry, notesPeer),
      * result stands until the next event or a fresh login
      * clears it. A failed send never reads as a grab.
      */
+    /**
+     * A media page reported a text field
+     * in DOM focus after a delivered tap
+     * (M6 step 415 — docs/M6-MEDIA-
+     * KEYBOARD.md): open the VR keyboard
+     * on the MEDIA_PAGE field, the desktop
+     * viewer's rule — the page asks, the
+     * keyboard answers. Only for the very
+     * page standing focused and live, and
+     * never over a panel view already
+     * showing: a chat or radar view the
+     * wearer opened is not hijacked by a
+     * page behind it. The mirror starts
+     * empty — the field's own text is
+     * never read — and a password field
+     * masks it. Fires on the main thread
+     * (the source's probe callback); the
+     * panel flags it touches are the ones
+     * the script-dialog callback already
+     * writes off the loop thread.
+     */
+    private fun onMediaFieldFocus(
+        key: MediaFaceKey,
+        url: String,
+        probe: String?,
+    ) {
+        val kind = mediaFieldKind(probe) ?: return
+        if (keyboardField == LoginFormField.MEDIA_PAGE) {
+            mediaKeyboardKind = kind
+            return
+        }
+        val panelBusy = keyboardField != null ||
+            panelController?.visible == true
+        if (!mediaKeyboardShouldOpen(
+                kind, key, url,
+                viewerSession?.focusedMediaPage(),
+                panelBusy,
+            )
+        ) {
+            return
+        }
+        mediaKeyboardDraft = ""
+        mediaKeyboardCursor = 0
+        mediaKeyboardKind = kind
+        mediaKeyboardOpenedPanel =
+            panelController?.visible != true
+        keyboardField = LoginFormField.MEDIA_PAGE
+        keyboard.reset()
+        panelController?.show()
+        touchStatus = "MEDIA KEYBOARD"
+        runOnUiThread { renderStatus() }
+    }
+
+    /** Drop the media keyboard's mirror + kind (M6 step 415). */
+    private fun clearMediaKeyboard() {
+        mediaKeyboardDraft = ""
+        mediaKeyboardCursor = 0
+        mediaKeyboardKind = null
+        mediaKeyboardOpenedPanel = false
+    }
+
     private fun onObjectDrag(event: ObjectDragEvent) {
         when (event) {
             is ObjectDragEvent.Grabbed -> {
@@ -39767,6 +39925,12 @@ profileBlockText(entry, notesPeer),
                         // same source's live WebView.
                         viewerSession?.mediaTouchDelivery = { delivery ->
                             mediaDecoderSource().deliverTouch(delivery)
+                        }
+                        // Media-page keys (M6 step
+                        // 415) dispatch into the same
+                        // source's live WebView field.
+                        viewerSession?.mediaKeyDelivery = { delivery ->
+                            mediaDecoderSource().deliverKey(delivery)
                         }
                         // The login pair is remembered now (M6 step
                         // 164 — docs/M6-LOGIN-PREFILL.md): the next

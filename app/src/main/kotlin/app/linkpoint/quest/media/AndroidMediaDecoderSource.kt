@@ -10,6 +10,8 @@ import android.media.MediaPlayer
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.view.KeyCharacterMap
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.webkit.WebResourceError
@@ -19,7 +21,10 @@ import android.webkit.WebViewClient
 import app.linkpoint.core.scene.ObjectMediaPlayback.MediaFrame
 import app.linkpoint.core.scene.ObjectMediaPlayback.MediaPlugin
 import app.linkpoint.quest.render.MediaFaceKey
+import app.linkpoint.quest.session.MEDIA_FIELD_PROBE_JS
 import app.linkpoint.quest.session.MediaClickDelivery
+import app.linkpoint.quest.session.MediaKeyAction
+import app.linkpoint.quest.session.MediaKeyDelivery
 import app.linkpoint.quest.session.MediaTouchPhase
 import app.linkpoint.quest.session.MediaDecoderCommand
 import app.linkpoint.quest.session.MediaDecoderSource
@@ -115,6 +120,20 @@ class AndroidMediaDecoderSource(
         key: MediaFaceKey,
         url: String,
     ) -> Unit,
+    /**
+     * A delivered tap lifted on a live
+     * page and the field probe answered
+     * (M6 step 415): the face, its URL,
+     * and the probe's raw answer for
+     * `mediaFieldKind` to parse. The
+     * probe reads the active element's
+     * kind only, never a value.
+     */
+    private val onFieldFocus: (
+        key: MediaFaceKey,
+        url: String,
+        probe: String?,
+    ) -> Unit = { _, _, _ -> },
 ) : MediaDecoderSource {
 
     private val handler = Handler(Looper.getMainLooper())
@@ -250,12 +269,109 @@ class AndroidMediaDecoderSource(
             ) {
                 decoder.touchDownMs = null
             }
+            // A lifted tap may have focused a
+            // text field (M6 step 415): ask the
+            // page what holds DOM focus, kind
+            // only, never a value. UP only — a
+            // CANCEL is a hold taken away, not
+            // a field the wearer chose. The
+            // answer drops whole if the decoder
+            // was replaced meanwhile.
+            if (delivery.phase == MediaTouchPhase.UP &&
+                decoder.pageFinished && !decoder.paused
+            ) {
+                decoder.webView.evaluateJavascript(
+                    MEDIA_FIELD_PROBE_JS,
+                ) { probe ->
+                    if (!released && current(decoder) &&
+                        decoder.url == delivery.url
+                    ) {
+                        onFieldFocus(
+                            decoder.key, decoder.url, probe,
+                        )
+                    }
+                }
+            }
             // The page may have reacted; do not
             // make the face wait out the capture
             // cadence to show it.
             decoder.lastFrameMs = null
             postCapture(decoder)
         }
+    }
+
+    /**
+     * One keyboard action into the live
+     * page field (M6 step 415 —
+     * docs/M6-MEDIA-KEYBOARD.md).
+     * Marshals to the main thread like
+     * every command; the touch DOWN
+     * guards stand — standing WEB
+     * decoder, URL pinned, page finished,
+     * not paused — and anything else
+     * drops whole. Characters ride
+     * KeyCharacterMap's own event
+     * sequence (the IME-less injection
+     * Android defines: real keycodes +
+     * meta, down and up), so the page
+     * sees the same keys a hardware
+     * keyboard sends; a character the map
+     * cannot produce drops, never a
+     * guessed keycode. Backspace and the
+     * caret moves are their keycodes,
+     * down+up. The WebView takes focus
+     * first — offscreen and unattached,
+     * whether Chromium routes keys to
+     * the DOM field is exactly the device
+     * check this step records. Typed text
+     * is never logged; the capture
+     * refreshes at once so the face shows
+     * the keystroke without waiting out
+     * the cadence.
+     */
+    override fun deliverKey(delivery: MediaKeyDelivery) {
+        handler.post {
+            if (released) return@post
+            val decoder = standing[delivery.key]
+                as? WebStanding ?: return@post
+            if (!current(decoder)) return@post
+            if (decoder.url != delivery.url) return@post
+            if (!decoder.pageFinished || decoder.paused) {
+                return@post
+            }
+            val events: Array<KeyEvent> = when (
+                val action = delivery.action
+            ) {
+                is MediaKeyAction.Char ->
+                    KeyCharacterMap.load(
+                        KeyCharacterMap.VIRTUAL_KEYBOARD,
+                    ).getEvents(charArrayOf(action.ch))
+                        ?: return@post
+                MediaKeyAction.Backspace ->
+                    keyPair(KeyEvent.KEYCODE_DEL)
+                MediaKeyAction.CursorLeft ->
+                    keyPair(KeyEvent.KEYCODE_DPAD_LEFT)
+                MediaKeyAction.CursorRight ->
+                    keyPair(KeyEvent.KEYCODE_DPAD_RIGHT)
+            }
+            decoder.webView.isFocusable = true
+            decoder.webView.isFocusableInTouchMode = true
+            decoder.webView.requestFocus()
+            for (event in events) {
+                decoder.webView.dispatchKeyEvent(event)
+            }
+            decoder.lastFrameMs = null
+            postCapture(decoder)
+        }
+    }
+
+    /** One keycode's down+up pair, stamped now. */
+    private fun keyPair(keyCode: Int): Array<KeyEvent> {
+        val now = SystemClock.uptimeMillis()
+        return arrayOf(
+            KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0),
+            KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0),
+        )
     }
 
     override fun release() {

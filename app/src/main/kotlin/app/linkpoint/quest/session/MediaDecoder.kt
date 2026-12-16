@@ -210,6 +210,21 @@ interface MediaDecoderSource {
      */
     fun deliverTouch(delivery: MediaClickDelivery) {}
 
+    /**
+     * Dispatch one keyboard action (M6
+     * step 415) into the face's live page
+     * field: a character, backspace, or
+     * caret move as real KeyEvents. The
+     * touch phases' guards stand — no
+     * live WEB decoder for the face on
+     * the delivery's URL, a page still
+     * loading, or a paused page drops it
+     * whole. The default drops
+     * everything: a source that cannot
+     * take keys must not pretend it did.
+     */
+    fun deliverKey(delivery: MediaKeyDelivery) {}
+
     fun release()
 }
 

@@ -544,6 +544,23 @@ class ViewerSession(
         private set
 
     /**
+     * The media key-delivery hook (M6 step
+     * 415 — docs/M6-MEDIA-KEYBOARD.md): one
+     * VR-keyboard action for the focused
+     * live page is handed here for the
+     * decoder source to dispatch as a real
+     * KeyEvent. Null (the harness, or no
+     * source wired) means typing reaches
+     * no page and [typeMediaKey] answers
+     * false — recorded, not hidden.
+     */
+    var mediaKeyDelivery: ((MediaKeyDelivery) -> Unit)? = null
+
+    /** Key actions handed to [mediaKeyDelivery] (M6 step 415). */
+    var mediaKeysForwarded: Int = 0
+        private set
+
+    /**
      * The parcel media feed (M6 step 412 — docs/
      * M6-PARCEL-VIDEO.md): the activity hands the
      * parcel media + simulator playback + wearer
@@ -1194,6 +1211,45 @@ class ViewerSession(
         return decision.outcome
     }
 
+    /**
+     * The focused live page a key would
+     * land on (M6 step 415): the one impl
+     * standing focused (steps 407/413 keep
+     * one focused surface at a time) while
+     * it is a live WEB page — a focused
+     * VIDEO, loading, paused or failed
+     * face takes no keys, and neither does
+     * an unfocused page, however live.
+     */
+    fun focusedMediaPage(): MediaKeyTarget? {
+        if (state != ViewerSessionState.CONNECTED) return null
+        val (key, impl) = mediaImpls.entries
+            .firstOrNull { it.value.focused } ?: return null
+        if (!mediaPageLive(impl)) return null
+        return MediaKeyTarget(key, impl.currentUrl)
+    }
+
+    /**
+     * Type one keyboard action into the
+     * focused live page (M6 step 415):
+     * forwards through [mediaKeyDelivery]
+     * with the page's URL pinned, counted.
+     * Answers false — forwarding nothing —
+     * when disconnected, no hook stands,
+     * or no focused live page stands, so
+     * the caller never mirrors a keystroke
+     * no page received.
+     */
+    fun typeMediaKey(action: MediaKeyAction): Boolean {
+        val hook = mediaKeyDelivery ?: return false
+        val target = focusedMediaPage() ?: return false
+        mediaKeysForwarded++
+        hook(
+            MediaKeyDelivery(target.key, target.url, action),
+        )
+        return true
+    }
+
     /** The viewer-local volume standing for a media face (M6 step 407). */
     fun mediaVolume(objectId: UUID, faceIndex: Int): Float =
         mediaVolumes[MediaFaceKey(objectId, faceIndex)]
@@ -1620,6 +1676,7 @@ class ViewerSession(
         mediaVolumes.clear()
         mediaControlCommand = null
         mediaTouchDelivery = null
+        mediaKeyDelivery = null
         clearParcelMediaFeed()
         mediaHeadProbe = null
         mediaGroupIdRequest = null

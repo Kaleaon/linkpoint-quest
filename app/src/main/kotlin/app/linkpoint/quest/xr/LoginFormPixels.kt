@@ -1204,6 +1204,21 @@ enum class LoginFormField {
      * the drafts never share state.
      */
     SAVED_ACCOUNTS_FILTER,
+    /**
+     * The focused media page's field (M6
+     * step 415 — docs/M6-MEDIA-KEYBOARD.md):
+     * the VR keyboard opened by the page
+     * itself reporting a text field in DOM
+     * focus after a delivered tap. Same
+     * discipline as CHAT: no form rect,
+     * never opened from a form tap. Its
+     * draft is only a mirror of what was
+     * typed into the page this opening —
+     * the page field's own text is never
+     * read — masked when the field is a
+     * password input.
+     */
+    MEDIA_PAGE,
 }
 
 /** A hover in panel UV (u left → right, v top → bottom), or null when no hand hovers. */
@@ -1437,6 +1452,7 @@ object LoginFormLayout {
         LoginFormField.MUTE_DETAIL_FILTER -> "FILTER"
         LoginFormField.ROLE_PICKER_FILTER -> "FILTER"
         LoginFormField.SAVED_ACCOUNTS_FILTER -> "FILTER"
+        LoginFormField.MEDIA_PAGE -> "MEDIA PAGE"
     }
 
     /**
@@ -1536,6 +1552,7 @@ object LoginFormLayout {
                 it != LoginFormField.MUTE_DETAIL_FILTER &&
                 it != LoginFormField.ROLE_PICKER_FILTER &&
                 it != LoginFormField.SAVED_ACCOUNTS_FILTER &&
+                it != LoginFormField.MEDIA_PAGE &&
                 it != LoginFormField.PAY_AMOUNT &&
                 it != LoginFormField.PAY_MEMO &&
                 it != LoginFormField.GROUP_PAY_AMOUNT &&
@@ -2001,6 +2018,11 @@ object LoginFormLayout {
         // keyboard opens on it from the saved-
         // accounts picker, M6 step 258).
         LoginFormField.SAVED_ACCOUNTS_FILTER -> PanelRect(0f, 0f, 0f, 0f)
+        // MEDIA PAGE has no form rect either —
+        // same discipline as CHAT (the keyboard
+        // opens on it from the page's own
+        // field focus, M6 step 415).
+        LoginFormField.MEDIA_PAGE -> PanelRect(0f, 0f, 0f, 0f)
     }
 
     /**

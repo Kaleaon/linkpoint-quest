@@ -239,6 +239,15 @@ data class VrKeyboardState(
     val hover: LoginFormHover? = null,
     val status: String = "",
     val statusError: Boolean = false,
+    /**
+     * Mask the value like the password
+     * (M6 step 415): a media page's
+     * password field mirrors what was
+     * typed, and the mirror must not
+     * show it. The login password masks
+     * by field as before.
+     */
+    val masked: Boolean = false,
 )
 
 /** The field's current text, from the form snapshot. */
@@ -407,7 +416,7 @@ fun renderKeyboardPixels(
     val shown = state.value.substring(
         windowStart, minOf(state.value.length, windowStart + maxChars),
     )
-    if (state.field == LoginFormField.PASSWORD) {
+    if (state.field == LoginFormField.PASSWORD || state.masked) {
         drawPasswordMask(pixels, width, height, shown.length, valueScale, vx + padding, valueY, VALUE_TEXT)
     } else if (shown.isNotEmpty()) {
         drawText(pixels, width, height, shown.uppercase(), valueScale, vx + padding, valueY, VALUE_TEXT)

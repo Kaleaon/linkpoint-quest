@@ -74,8 +74,14 @@ overrides to drawn faces) is likewise a later chunk.
 
 ## Landing
 
-Step landed Dec 15, 2026: remote SHA and tree
-recorded in the follow-up docs commit, sync gate
-OK, 422 ref-create standing, patch_ref 200, head
-re-read separately. No vendored-trunk change, no
-SEAM entry owed. UNVERIFIED-ON-DEVICE.
+Step landed Dec 15, 2026: remote
+13d681a9724136d4488c7c94538360eba05f959a, tree
+7ba199fa78210199e1e018f8b18e06b3c5fbd625 verified
+local = remote, sync gate OK, 422 ref-create
+standing, patch_ref 200, head re-read separately.
+Verify: run 1 SIGTERM-interrupted during the native
+quad suite (harness + Android compile already green,
+all 16 new checks PASS), run 2 exit 0, "M2 verify
+OK", harness section 440 (16 checks), 5236 total.
+No vendored-trunk change, no SEAM entry owed.
+UNVERIFIED-ON-DEVICE.

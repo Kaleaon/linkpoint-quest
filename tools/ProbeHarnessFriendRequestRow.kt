@@ -271,4 +271,5 @@ internal fun rowFitSectionChecks() {
     primTextureFeedChecks()
     textureAlphaBlendChecks()
     terrainLayerChecks()
+    avatarFaceBlendChecks()
 }

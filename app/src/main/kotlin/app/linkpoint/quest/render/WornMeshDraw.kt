@@ -7,6 +7,7 @@ import app.linkpoint.core.scene.Vec3
 import app.linkpoint.quest.session.AttachmentFace
 import app.linkpoint.viewer.world.Geometry
 import app.linkpoint.viewer.world.GpuFace
+import app.linkpoint.viewer.world.GpuTexture
 import com.google.android.filament.Box
 import com.google.android.filament.Engine
 import com.google.android.filament.EntityManager
@@ -44,7 +45,15 @@ import com.google.android.filament.Texture
  * re-texture or re-bake, and a preview mip is promoted in
  * place — so the instances are caller-owned, destroyed
  * with the entity on rebuild, never the shared cache's
- * (see [WorldMaterials.unsharedFace]).
+ * (see [WorldMaterials.unsharedFace]). Since M6 step 393
+ * the bound texture's alpha presence rides with it
+ * ([GpuTexture.hasAlpha]) and decides the face's blend
+ * at build ([attachmentFaceBlend]): colour alpha or a
+ * texture carrying alpha blends, so sheer and
+ * alpha-layered (Bakes-on-Mesh) faces stop drawing
+ * opaque. The rebuild-on-texture-change rule below is
+ * what makes a build-time decision sufficient — arrival,
+ * promotion and eviction all rebuild the entry.
  *
  * Entries are tracked by local id: an entry that leaves the
  * plan is destroyed, one whose asset id changed is rebuilt,
@@ -63,7 +72,7 @@ import com.google.android.filament.Texture
 class WornMeshDraw(
     private val engine: Engine,
     private val scene: Scene,
-    private val materialFor: (faceIndex: Int, app: FaceAppearance, texture: Texture?) -> MaterialInstance,
+    private val materialFor: (faceIndex: Int, app: FaceAppearance, texture: Texture?, blend: Boolean) -> MaterialInstance,
 ) {
     private val tm get() = engine.transformManager
     private val rm get() = engine.renderableManager
@@ -76,8 +85,10 @@ class WornMeshDraw(
         var bones: FloatArray,
         /** The resolved per-face map the entity was built with (placeholder when empty). */
         val faceMap: Map<Int, AttachmentFace>,
-        /** The uploaded Filament textures per face index the entity was built with. */
-        val textures: Map<Int, Texture>,
+        /** The uploaded textures per face index the entity was built with (alpha presence included). */
+        val textures: Map<Int, GpuTexture>,
+        /** Faces blending on texture alpha beyond their colour choice (step 393). */
+        val textureAlphaBlendFaces: Int,
         /** The material instances the entity was built with — owned here, destroyed on rebuild. */
         val materials: List<MaterialInstance>,
     )
@@ -87,19 +98,23 @@ class WornMeshDraw(
     /** Attachments currently drawn. */
     val drawnCount: Int get() = drawn.size
 
+    /** Drawn attachment faces blending on texture alpha beyond colour (step 393). */
+    val textureAlphaBlendFaces: Int get() = drawn.values.sumOf { it.textureAlphaBlendFaces }
+
     /**
      * Draw [plan] for [pose] (the bridged pose, or null when
      * there is no driven frame — then every attachment hides).
-     * [textures] are the uploaded Filament textures per
+     * [textures] are the uploaded textures per
      * attachment local id, per decoded face index (the scene
      * resolves them from the plan's ids through
-     * `GpuTextures`). Rebuilds only what changed; per-frame
+     * `GpuTextures`, alpha presence included for the
+     * step-393 blend decision). Rebuilds only what changed; per-frame
      * work is the transform + the rigged bone matrices.
      */
     fun update(
         plan: List<DrawnAttachment>,
         pose: AvatarPose?,
-        textures: Map<Long, Map<Int, Texture>> = emptyMap(),
+        textures: Map<Long, Map<Int, GpuTexture>> = emptyMap(),
     ) {
         if (pose == null) {
             clearAll()
@@ -125,7 +140,7 @@ class WornMeshDraw(
         }
     }
 
-    private fun build(d: DrawnAttachment, pose: AvatarPose, textures: Map<Int, Texture>): Drawn? {
+    private fun build(d: DrawnAttachment, pose: AvatarPose, textures: Map<Int, GpuTexture>): Drawn? {
         val decoded = d.entry.decoded ?: return null
         // Hidden faces (the resolver's IMG_INVISIBLE) are not
         // uploaded at all — they have no primitive, so the
@@ -149,13 +164,14 @@ class WornMeshDraw(
         var maxY = -Float.MAX_VALUE
         var maxZ = -Float.MAX_VALUE
         val instances = ArrayList<MaterialInstance>(faces.size)
+        var textureAlphaBlendFaces = 0
         for ((i, f) in faces.withIndex()) {
             b.geometry(i, RenderableManager.PrimitiveType.TRIANGLES, f.vb, f.ib, 0, f.indexCount)
-            val mi = materialFor(
-                f.faceIndex,
-                d.faceTextures[f.faceIndex]?.appearance ?: AVATAR_APPEARANCE,
-                textures[f.faceIndex],
-            )
+            val app = d.faceTextures[f.faceIndex]?.appearance ?: AVATAR_APPEARANCE
+            val bound = textures[f.faceIndex]
+            val blend = attachmentFaceBlend(app.color[3], bound?.hasAlpha)
+            if (blend && app.color[3] >= 0.99f) textureAlphaBlendFaces++
+            val mi = materialFor(f.faceIndex, app, bound?.texture, blend)
             instances += mi
             b.material(i, mi)
             val bx = f.bounds
@@ -178,7 +194,7 @@ class WornMeshDraw(
         b.culling(true).castShadows(false).receiveShadows(false)
         b.build(engine, e)
         scene.addEntity(e)
-        val out = Drawn(e, faces, d.entry.assetId, d.boneCount, FloatArray(0), d.faceTextures, textures, instances)
+        val out = Drawn(e, faces, d.entry.assetId, d.boneCount, FloatArray(0), d.faceTextures, textures, textureAlphaBlendFaces, instances)
         drawn[d.entry.localId] = out
         applyTransform(out, d)
         if (d.rigged) applyBones(out, d, pose)

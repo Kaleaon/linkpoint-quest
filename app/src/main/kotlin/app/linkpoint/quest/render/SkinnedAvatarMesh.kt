@@ -7,6 +7,7 @@ import app.linkpoint.core.scene.Vec3
 import app.linkpoint.core.tracking.BridgedPose
 import app.linkpoint.viewer.world.Geometry
 import app.linkpoint.viewer.world.GpuFace
+import app.linkpoint.viewer.world.GpuTexture
 import com.google.android.filament.Box
 import com.google.android.filament.Engine
 import com.google.android.filament.EntityManager
@@ -48,6 +49,11 @@ import com.google.android.filament.Texture
  * caller-owned, never the shared cache's: see
  * [WorldMaterials.unsharedFace]). Until the baked textures land
  * the faces wear the placeholder skin tone (docs/M3-BAKED-TEXTURES.md).
+ * Since M6 step 393 a bound baked texture carrying alpha
+ * blends its face ([bakedFaceBlend] — an alpha layer bakes
+ * its cut-out into the baked alpha), decided at build; the
+ * rebuild-on-texture-change rule below covers arrival,
+ * promotion, eviction and re-bake.
  * Faces upload lazily on the first posed frame and are destroyed
  * with the entity; a frame with no driven pose hides the mesh
  * (the entity is destroyed, rebuilt when a pose returns).
@@ -59,7 +65,7 @@ import com.google.android.filament.Texture
 class SkinnedAvatarMesh(
     private val engine: Engine,
     private val scene: Scene,
-    private val materialFor: (faceIndex: Int, texture: Texture?) -> MaterialInstance,
+    private val materialFor: (faceIndex: Int, texture: Texture?, blend: Boolean) -> MaterialInstance,
 ) {
     private val tm get() = engine.transformManager
     private val rm get() = engine.renderableManager
@@ -74,8 +80,12 @@ class SkinnedAvatarMesh(
     /** The hidden-face set the current entity was built with (BoM auto-hide — docs/M3-MESH-DRAW.md). */
     private var builtHiddenFaces: Set<Int> = emptySet()
 
-    /** The per-face Filament textures the current entity was built with, by face index. */
-    private var builtFaceTextures: Map<Int, Texture> = emptyMap()
+    /** The per-face uploaded textures the current entity was built with, by face index. */
+    private var builtFaceTextures: Map<Int, GpuTexture> = emptyMap()
+
+    /** Built faces blending on baked texture alpha (step 393); 0 while hidden. */
+    var textureAlphaBlendFaces: Int = 0
+        private set
 
     /** The material instances the current entity was built with — owned here, destroyed on rebuild. */
     private var builtMaterials: List<MaterialInstance> = emptyList()
@@ -106,8 +116,9 @@ class SkinnedAvatarMesh(
      * cheap, and it happens only when an attachment finishes
      * loading or leaves).
      *
-     * [faceTextures] are the Filament textures per face index
-     * (the baked textures, docs/M3-BAKED-TEXTURES.md) — a face
+     * [faceTextures] are the uploaded textures per face index
+     * (the baked textures, docs/M3-BAKED-TEXTURES.md, alpha
+     * presence included for the step-393 blend decision) — a face
      * without one wears the placeholder skin tone. A change
      * in the map (a texture landing, a preview mip promoted
      * in place, a re-bake) rebuilds the entity with the new
@@ -118,7 +129,7 @@ class SkinnedAvatarMesh(
         bridged: BridgedPose?,
         anchor: Vec3,
         hiddenFaceIndices: Set<Int> = emptySet(),
-        faceTextures: Map<Int, Texture> = emptyMap(),
+        faceTextures: Map<Int, GpuTexture> = emptyMap(),
         rotation: Quat = Quat.IDENTITY,
     ) {
         if (bridged == null) {
@@ -142,7 +153,7 @@ class SkinnedAvatarMesh(
         drawn = true
     }
 
-    private fun build(hiddenFaceIndices: Set<Int> = emptySet(), faceTextures: Map<Int, Texture> = emptyMap()) {
+    private fun build(hiddenFaceIndices: Set<Int> = emptySet(), faceTextures: Map<Int, GpuTexture> = emptyMap()) {
         val skin = AvatarBodyMesh.SKIN
         val uploaded = AvatarBodyMesh.FACES.mapIndexedNotNull { i, face ->
             if (i in hiddenFaceIndices) null else Geometry.uploadRigged(engine, face, skin.jointNames.size - 1)
@@ -152,6 +163,7 @@ class SkinnedAvatarMesh(
         // next frame does not rebuild the empty entity again.
         builtHiddenFaces = hiddenFaceIndices
         builtFaceTextures = faceTextures
+        textureAlphaBlendFaces = 0
         if (uploaded.isEmpty()) return
         val e = EntityManager.get().create()
         tm.create(e)
@@ -165,7 +177,10 @@ class SkinnedAvatarMesh(
         val instances = ArrayList<MaterialInstance>(uploaded.size)
         for ((i, f) in uploaded.withIndex()) {
             b.geometry(i, RenderableManager.PrimitiveType.TRIANGLES, f.vb, f.ib, 0, f.indexCount)
-            val mi = materialFor(f.faceIndex, faceTextures[f.faceIndex])
+            val bound = faceTextures[f.faceIndex]
+            val blend = bakedFaceBlend(bound?.hasAlpha)
+            if (blend) textureAlphaBlendFaces++
+            val mi = materialFor(f.faceIndex, bound?.texture, blend)
             instances += mi
             b.material(i, mi)
             val bx = f.bounds
@@ -199,6 +214,7 @@ class SkinnedAvatarMesh(
     private fun clear() {
         for (mi in builtMaterials) engine.destroyMaterialInstance(mi)
         builtMaterials = emptyList()
+        textureAlphaBlendFaces = 0
         val e = entity ?: return
         scene.remove(e)
         for (f in faces) f.destroy(engine)

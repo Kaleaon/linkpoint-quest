@@ -29,6 +29,7 @@ import app.linkpoint.quest.xr.nameplateFace
 import app.linkpoint.quest.xr.presenceFromSnapshot
 import app.linkpoint.quest.xr.renderNameplatePixels
 import app.linkpoint.viewer.world.Geometry
+import app.linkpoint.viewer.world.GpuTexture
 import app.linkpoint.viewer.world.GpuTextures
 import app.linkpoint.viewer.world.GpuFace
 import com.google.android.filament.Texture
@@ -256,8 +257,12 @@ class SyncedWorldScene(
      * docs/M3-BAKED-TEXTURES.md — so the instances are
      * unshared, not the shared cache's).
      */
-    private val avatarMesh = SkinnedAvatarMesh(engine, scene) { faceIndex, texture ->
-        materials.unsharedFace(AVATAR_APPEARANCE, texture, false, lighting)
+    private val avatarMesh = SkinnedAvatarMesh(engine, scene) { _, texture, blend ->
+        // Blend is the mesh's build-time decision
+        // (bakedFaceBlend, step 393): a baked texture
+        // carrying alpha — an alpha layer's cut-out —
+        // blends its face instead of drawing solid.
+        materials.unsharedFace(AVATAR_APPEARANCE, texture, blend, lighting)
     }
 
     /**
@@ -285,12 +290,21 @@ class SyncedWorldScene(
      * preview promotion, re-texture) rebuilds its entry, so no
      * frame renders a face bound to a destroyed texture.
      */
-    private val wornMeshDraw = WornMeshDraw(engine, scene) { _, app, texture ->
-        materials.unsharedFace(app, texture, app.color[3] < 0.99f, lighting)
+    private val wornMeshDraw = WornMeshDraw(engine, scene) { _, app, texture, blend ->
+        // Blend is the draw's build-time decision
+        // (attachmentFaceBlend, step 393): colour alpha
+        // or a bound texture carrying alpha.
+        materials.unsharedFace(app, texture, blend, lighting)
     }
 
     /** Attachments currently drawn by [wornMeshDraw]. */
     val wornMeshDrawn: Int get() = wornMeshDraw.drawnCount
+
+    /** Attachment faces blending on texture alpha beyond colour (step 393). */
+    val attachmentTextureAlphaBlendFaces: Int get() = wornMeshDraw.textureAlphaBlendFaces
+
+    /** Baked body faces blending on baked texture alpha (step 393). */
+    val bakedTextureAlphaBlendFaces: Int get() = avatarMesh.textureAlphaBlendFaces
 
     /**
      * True once the skinned body failed to build: the failure is
@@ -883,9 +897,12 @@ class SyncedWorldScene(
         // 390), so baked/attachment/prim uploads share
         // one per-frame bound.
         val gpu = ensureGpuTextures()
-        val faceTextures = HashMap<Int, Texture>()
+        val faceTextures = HashMap<Int, GpuTexture>()
         baked?.faceIds?.forEachIndexed { faceIndex, id ->
-            if (id != null) gpu?.get(id)?.let { faceTextures[faceIndex] = it.texture }
+            // The whole uploaded texture, not just the
+            // Filament handle: its alpha presence decides
+            // the face's blend at build (step 393).
+            if (id != null) gpu?.get(id)?.let { faceTextures[faceIndex] = it }
         }
         // The attachment-face-texture tick
         // (docs/M3-ATTACHMENT-TEXTURES.md): once per frame, the
@@ -901,12 +918,14 @@ class SyncedWorldScene(
         // skips the face). A null gpu (no GetTexture cap yet)
         // leaves every face on the placeholder, never a failure.
         val attachmentFaces = attachmentFaceTextures?.update(wornMeshState)
-        val attachmentTextures = HashMap<Long, Map<Int, Texture>>()
+        val attachmentTextures = HashMap<Long, Map<Int, GpuTexture>>()
         attachmentFaces?.faces?.forEach { (localId, perFace) ->
-            val up = HashMap<Int, Texture>()
+            val up = HashMap<Int, GpuTexture>()
             for ((faceIndex, face) in perFace) {
                 val id = face.textureId ?: continue
-                gpu?.get(id)?.let { up[faceIndex] = it.texture }
+                // Whole uploaded texture: alpha presence
+                // decides blend at build (step 393).
+                gpu?.get(id)?.let { up[faceIndex] = it }
             }
             if (up.isNotEmpty()) attachmentTextures[localId] = up
         }

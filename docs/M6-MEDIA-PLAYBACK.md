@@ -159,4 +159,15 @@ Harness section 458
 
 ## Landing
 
-Pending — filled by the docs follow-up commit.
+Step landed Dec 16, 2026: remote
+ce1b742afaf3ad56ca62e38c651bd69eb64cc4ed, tree
+f2a32a3e0b2ea8b070ce613bced970645ddc20d6 verified
+local = remote, sync gate OK, 422 ref-create
+standing, patch_ref 200, head re-read separately.
+Verify: run 1 section 458 all PASS with two
+older resolver checks failing on the deliberate
+playing-only semantics (updated to pass
+`mediaPlaying = true`); run 2 one unrelated
+texture-fetcher connect flake (the documented
+load-flake class); run 3 exit 0, "M2 verify OK",
+5452 total. UNVERIFIED-ON-DEVICE.

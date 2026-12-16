@@ -155,3 +155,15 @@ music player, frames through
 (parcel video shares it) — or the next M6
 parity piece. First Quest run still owed.
 Asset Blacklist only if Joe wants.
+
+## Landing
+
+Step landed Dec 16, 2026: remote
+180a67fe97439b691508ceedb4a4445b5e7584b9, tree
+fc3d57c24418fdfec2bcde531f30f4a8f15ca238 verified
+local = remote, sync gate OK, 422 ref-create
+standing, patch_ref 200, head re-read separately.
+Verify: run 1 harness compile failed on three
+line-broken `is` checks in section 463 (fixed),
+run 2 exit 0, "M2 verify OK", 5514 total.
+UNVERIFIED-ON-DEVICE.

@@ -288,4 +288,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaControlsChecks(seed)
     mediaGroupPermsChecks(seed)
     mediaDecoderChecks(seed)
+    mediaDecoderPlatformChecks(seed)
 }

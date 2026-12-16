@@ -62,6 +62,7 @@ import app.linkpoint.quest.login.questDeviceId
 import app.linkpoint.quest.login.saveQuestMfaHash
 import app.linkpoint.quest.audio.AndroidSoundBackend
 import app.linkpoint.quest.audio.ParcelMusicPlayer
+import app.linkpoint.quest.media.AndroidMediaDecoderSource
 import app.linkpoint.quest.login.validateLoginRequest
 import app.linkpoint.quest.render.EyeCopyPipeline
 import app.linkpoint.quest.render.FilamentEngineFactory
@@ -8424,6 +8425,53 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The object-media decoder source (M6 step
+     * 410 — docs/M6-MEDIA-DECODER-PLATFORM.md):
+     * WebView for WEB, MediaPlayer/ImageReader
+     * for VIDEO, behind step 409's
+     * MediaDecoderSource contract. Created
+     * lazily on the UI thread beside the
+     * parcel music player; each login's
+     * session hook forwards its decoder
+     * commands here, frames come back through
+     * that session's submitMediaFrame (only a
+     * real frame makes an impl PLAYING), and
+     * deaths through its
+     * reportMediaDecoderFailure (bounded
+     * retry). The callbacks read the standing
+     * session: an old login's disconnect
+     * delivers its stops to this source
+     * before the new session stands, and the
+     * manager's URL check retires nothing on
+     * a stale death, so a leftover decoder
+     * cannot fail the new session's media.
+     * UNVERIFIED-ON-DEVICE.
+     */
+    private var mediaDecoderSource: AndroidMediaDecoderSource? = null
+
+    private fun mediaDecoderSource(): AndroidMediaDecoderSource {
+        val existing = mediaDecoderSource
+        if (existing != null) return existing
+        val created = AndroidMediaDecoderSource(
+            context = this,
+            onFrame = { key, _, frame ->
+                val session = viewerSession
+                session?.submitMediaFrame(
+                    key.objectId, key.faceIndex, frame,
+                )
+            },
+            onFailure = { key, url ->
+                val session = viewerSession
+                session?.reportMediaDecoderFailure(
+                    key.objectId, key.faceIndex, url,
+                )
+            },
+        )
+        mediaDecoderSource = created
+        return created
+    }
+
+    /**
      * The Filament stereo renderer (M2 renderer step): created on
      * Enter VR after the swapchains, destroyed on Exit VR. Null
      * outside a VR session. The renderer owns its Vulkan engine
@@ -8631,6 +8679,12 @@ class QuestVrActivity : Activity() {
         // outlives the activity.
         parcelMusicPlayer?.release()
         parcelMusicPlayer = null
+        // The media decoders go with it too (M6
+        // step 410): every WebView/MediaPlayer
+        // released, so no decoder outlives the
+        // activity.
+        mediaDecoderSource?.release()
+        mediaDecoderSource = null
         // A graceful logout before the scope dies (M6
         // step 345 — docs/M6-LOGOUT.md): LogoutRequest
         // out, LogoutReply awaited (the trunk's 5 s
@@ -39487,6 +39541,15 @@ profileBlockText(entry, notesPeer),
                         bakedTextures = null
                         attachmentFaceTextures = null
                         viewerSession = ViewerSession(result.avatarName, result.agentId)
+                        // The media decoder platform half
+                        // (M6 step 410): this login's
+                        // decoder commands go to the
+                        // Android source. The old
+                        // session's disconnect already
+                        // delivered its stops there.
+                        viewerSession?.mediaDecoderCommands = { commands ->
+                            mediaDecoderSource().apply(commands)
+                        }
                         // The login pair is remembered now (M6 step
                         // 164 — docs/M6-LOGIN-PREFILL.md): the next
                         // launch opens on this grid + avatar name.

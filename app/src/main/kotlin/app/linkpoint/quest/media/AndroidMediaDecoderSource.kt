@@ -1,0 +1,528 @@
+package app.linkpoint.quest.media
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.ImageFormat
+import android.media.AudioAttributes
+import android.media.ImageReader
+import android.media.MediaPlayer
+import android.os.Handler
+import android.os.Looper
+import android.view.View
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import app.linkpoint.core.scene.ObjectMediaPlayback.MediaFrame
+import app.linkpoint.core.scene.ObjectMediaPlayback.MediaPlugin
+import app.linkpoint.quest.render.MediaFaceKey
+import app.linkpoint.quest.session.MediaDecoderCommand
+import app.linkpoint.quest.session.MediaDecoderSource
+import app.linkpoint.quest.session.MediaYuvPlane
+import app.linkpoint.quest.session.WEB_CAPTURE_INTERVAL_MS
+import app.linkpoint.quest.session.VIDEO_FRAME_INTERVAL_MS
+import app.linkpoint.quest.session.mediaCallbackCurrent
+import app.linkpoint.quest.session.mediaDecoderSize
+import app.linkpoint.quest.session.mediaDecoderVolume
+import app.linkpoint.quest.session.mediaFrameDue
+import app.linkpoint.quest.session.mediaSeekMs
+import app.linkpoint.quest.session.packArgbMediaFrame
+import app.linkpoint.quest.session.packYuv420MediaFrame
+
+/**
+ * M6 step 410 — the Android media decoder
+ * platform half (docs/M6-MEDIA-DECODER-PLATFORM.md).
+ *
+ * Step 409 ordered decoder sessions through
+ * [MediaDecoderSource] and packed frames
+ * purely; this is the source that actually
+ * decodes: a WebView drawn to a Bitmap for
+ * WEB, a MediaPlayer feeding an ImageReader
+ * (YUV_420_888) for VIDEO. Frames pack
+ * through step 409's `MediaFramePack` and
+ * report through [onFrame] (the activity
+ * forwards to `ViewerSession
+ * .submitMediaFrame` — only a real frame
+ * makes an impl PLAYING); decoder deaths
+ * report through [onFailure] with the URL
+ * the decoder was on (the activity forwards
+ * to `reportMediaDecoderFailure`, whose
+ * bounded retry decides what happens next).
+ * Parcel video shares this source when its
+ * caller lands; parcel audio stays the
+ * parcel music player's.
+ *
+ * Threading: [apply] may be called from the
+ * snapshot thread; every command marshals
+ * to the main thread (WebView and
+ * MediaPlayer are main-thread), and every
+ * callback fires there. The activity owns
+ * the lifetime like the parcel music
+ * player's: created lazily, [release] on
+ * destroy.
+ *
+ * Honesty rules, recorded not faked:
+ * - A WEB face submits no frame until the
+ *   page finishes loading — a blank
+ *   pre-load capture must not switch the
+ *   face or claim PLAYING. After that,
+ *   captures ride [WEB_CAPTURE_INTERVAL_MS];
+ *   a page that never finishes submits
+ *   nothing and the impl sits LOADING.
+ * - A VIDEO face submits only frames the
+ *   ImageReader actually delivered, capped
+ *   at [VIDEO_FRAME_INTERVAL_MS]; a stream
+ *   that errors reports failure, a stream
+ *   that ends (no loop) keeps its last
+ *   frame and reports nothing.
+ * - Pause/volume/seek/stop are honoured
+ *   where the platform has the verb:
+ *   MediaPlayer takes all four; a WebView
+ *   pauses (capture stops, `onPause`) and
+ *   stops (destroy), but has no volume or
+ *   seek verb — those commands are dropped
+ *   for WEB, recorded here, not faked.
+ *   Start-paused video still produces its
+ *   first frame (start, then pause on that
+ *   frame) so the face can switch while
+ *   playback waits, step 407's rule.
+ * - Every Start takes a fresh generation;
+ *   late callbacks from a stopped/replaced
+ *   decoder are dropped whole
+ *   (`mediaCallbackCurrent`).
+ * - URLs are user content: never logged
+ *   here (no Log calls at all).
+ *
+ * UNVERIFIED-ON-DEVICE until a real Quest
+ * runs it: offscreen WebView draw,
+ * ImageReader YUV support and capture
+ * timing are exactly what a device run
+ * decides.
+ */
+class AndroidMediaDecoderSource(
+    private val context: Context,
+    private val onFrame: (
+        key: MediaFaceKey,
+        url: String,
+        frame: MediaFrame,
+    ) -> Unit,
+    private val onFailure: (
+        key: MediaFaceKey,
+        url: String,
+    ) -> Unit,
+) : MediaDecoderSource {
+
+    private val handler = Handler(Looper.getMainLooper())
+
+    /** One standing decoder, either kind. Main thread only. */
+    private sealed interface Standing {
+        val key: MediaFaceKey
+        val url: String
+        val generation: Int
+        val textureWidth: Int
+        val textureHeight: Int
+        var paused: Boolean
+        var lastFrameMs: Long?
+    }
+
+    private class WebStanding(
+        override val key: MediaFaceKey,
+        override val url: String,
+        override val generation: Int,
+        override val textureWidth: Int,
+        override val textureHeight: Int,
+        override var paused: Boolean,
+        val webView: WebView,
+        val bitmap: Bitmap,
+        val pixels: IntArray,
+    ) : Standing {
+        override var lastFrameMs: Long? = null
+        var pageFinished: Boolean = false
+        var capturePosted: Boolean = false
+    }
+
+    private class VideoStanding(
+        override val key: MediaFaceKey,
+        override val url: String,
+        override val generation: Int,
+        override val textureWidth: Int,
+        override val textureHeight: Int,
+        override var paused: Boolean,
+        val player: MediaPlayer,
+        val reader: ImageReader,
+    ) : Standing {
+        override var lastFrameMs: Long? = null
+        var prepared: Boolean = false
+        var pendingSeekMs: Int? = null
+        var pauseAfterFirstFrame: Boolean = false
+    }
+
+    private val standing = HashMap<MediaFaceKey, Standing>()
+    private var nextGeneration = 1
+    private var released = false
+
+    override fun apply(commands: List<MediaDecoderCommand>) {
+        if (commands.isEmpty()) return
+        handler.post {
+            if (released) return@post
+            for (command in commands) applyOne(command)
+        }
+    }
+
+    override fun release() {
+        handler.post {
+            if (released) return@post
+            released = true
+            for (decoder in standing.values.toList()) {
+                teardown(decoder)
+            }
+            standing.clear()
+        }
+    }
+
+    private fun applyOne(command: MediaDecoderCommand) {
+        when (command) {
+            is MediaDecoderCommand.Start -> start(command)
+            is MediaDecoderCommand.Stop ->
+                standing.remove(command.key)?.let { teardown(it) }
+            is MediaDecoderCommand.Pause ->
+                standing[command.key]?.let { pause(it) }
+            is MediaDecoderCommand.Resume ->
+                standing[command.key]?.let { resume(it) }
+            is MediaDecoderCommand.Seek ->
+                standing[command.key]?.let { seek(it, command.seconds) }
+            is MediaDecoderCommand.SetVolume ->
+                standing[command.key]?.let {
+                    setVolume(it, command.volume)
+                }
+        }
+    }
+
+    private fun start(command: MediaDecoderCommand.Start) {
+        // A Start for a face already standing
+        // replaces it whole (the manager stops
+        // first, but tolerate either order).
+        standing.remove(command.key)?.let { teardown(it) }
+        val size = mediaDecoderSize(
+            command.textureWidth, command.textureHeight,
+        )
+        if (size == null || command.plugin == MediaPlugin.UNKNOWN) {
+            // Nothing honest to open: report the
+            // death so the bounded retry/retire
+            // decides, never a guessed decoder.
+            onFailure(command.key, command.url)
+            return
+        }
+        val generation = nextGeneration++
+        try {
+            when (command.plugin) {
+                MediaPlugin.WEB -> startWeb(command, generation)
+                MediaPlugin.VIDEO -> startVideo(command, generation)
+                MediaPlugin.UNKNOWN -> Unit
+            }
+        } catch (e: Exception) {
+            standing.remove(command.key)?.let { teardown(it) }
+            onFailure(command.key, command.url)
+        }
+    }
+
+    private fun startWeb(
+        command: MediaDecoderCommand.Start,
+        generation: Int,
+    ) {
+        val webView = WebView(context)
+        val bitmap = Bitmap.createBitmap(
+            command.textureWidth,
+            command.textureHeight,
+            Bitmap.Config.ARGB_8888,
+        )
+        val decoder = WebStanding(
+            key = command.key,
+            url = command.url,
+            generation = generation,
+            textureWidth = command.textureWidth,
+            textureHeight = command.textureHeight,
+            paused = command.startPaused,
+            webView = webView,
+            bitmap = bitmap,
+            pixels = IntArray(
+                command.textureWidth * command.textureHeight,
+            ),
+        )
+        standing[command.key] = decoder
+        webView.settings.javaScriptEnabled = true
+        webView.settings.domStorageEnabled = true
+        webView.settings.mediaPlaybackRequiresUserGesture = false
+        webView.settings.loadWithOverviewMode = true
+        webView.settings.useWideViewPort = true
+        webView.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView?, url: String?) {
+                if (!current(decoder)) return
+                decoder.pageFinished = true
+                postCapture(decoder)
+            }
+
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?,
+            ) {
+                // Only the main frame's failure is
+                // the decoder's death; a subresource
+                // miss is the page's business.
+                if (request?.isForMainFrame != true) return
+                fail(decoder)
+            }
+        }
+        // Offscreen: measured/laid out at the
+        // texture size, never attached. Draw
+        // captures what layout produced.
+        webView.measure(
+            View.MeasureSpec.makeMeasureSpec(
+                command.textureWidth, View.MeasureSpec.EXACTLY,
+            ),
+            View.MeasureSpec.makeMeasureSpec(
+                command.textureHeight, View.MeasureSpec.EXACTLY,
+            ),
+        )
+        webView.layout(
+            0, 0, command.textureWidth, command.textureHeight,
+        )
+        if (decoder.paused) webView.onPause()
+        webView.loadUrl(command.url)
+    }
+
+    private fun postCapture(decoder: WebStanding) {
+        if (decoder.capturePosted) return
+        decoder.capturePosted = true
+        handler.postDelayed(
+            {
+                decoder.capturePosted = false
+                captureWeb(decoder)
+            },
+            WEB_CAPTURE_INTERVAL_MS,
+        )
+    }
+
+    private fun captureWeb(decoder: WebStanding) {
+        if (!current(decoder)) return
+        if (decoder.paused || !decoder.pageFinished) return
+        val now = System.currentTimeMillis()
+        if (mediaFrameDue(
+                decoder.lastFrameMs, now, WEB_CAPTURE_INTERVAL_MS,
+            )
+        ) {
+            decoder.bitmap.eraseColor(0)
+            decoder.webView.draw(Canvas(decoder.bitmap))
+            decoder.bitmap.getPixels(
+                decoder.pixels, 0, decoder.textureWidth,
+                0, 0, decoder.textureWidth, decoder.textureHeight,
+            )
+            val frame = packArgbMediaFrame(
+                decoder.pixels,
+                decoder.textureWidth, decoder.textureHeight,
+                decoder.textureWidth, decoder.textureHeight,
+            )
+            if (frame != null) {
+                decoder.lastFrameMs = now
+                onFrame(decoder.key, decoder.url, frame)
+            }
+        }
+        postCapture(decoder)
+    }
+
+    private fun startVideo(
+        command: MediaDecoderCommand.Start,
+        generation: Int,
+    ) {
+        val reader = ImageReader.newInstance(
+            command.textureWidth,
+            command.textureHeight,
+            ImageFormat.YUV_420_888,
+            2,
+        )
+        val player = MediaPlayer()
+        val decoder = VideoStanding(
+            key = command.key,
+            url = command.url,
+            generation = generation,
+            textureWidth = command.textureWidth,
+            textureHeight = command.textureHeight,
+            paused = command.startPaused,
+            player = player,
+            reader = reader,
+        )
+        standing[command.key] = decoder
+        reader.setOnImageAvailableListener(
+            { available -> onVideoImage(decoder, available) },
+            handler,
+        )
+        player.setAudioAttributes(
+            AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                .build(),
+        )
+        player.setSurface(reader.surface)
+        player.isLooping = command.autoLoop
+        mediaDecoderVolume(command.volume)?.let {
+            player.setVolume(it, it)
+        }
+        decoder.pendingSeekMs = mediaSeekMs(command.seekSeconds)
+            ?.takeIf { it > 0 }
+        player.setOnPreparedListener {
+            if (!current(decoder)) return@setOnPreparedListener
+            decoder.prepared = true
+            decoder.pendingSeekMs?.let { seekMs ->
+                runCatching { player.seekTo(seekMs) }
+            }
+            decoder.pendingSeekMs = null
+            // Start even when start-paused: the
+            // first frame pauses it again, so
+            // the face switches while playback
+            // waits (step 407's rule).
+            decoder.pauseAfterFirstFrame = decoder.paused
+            runCatching { player.start() }
+                .onFailure { fail(decoder) }
+        }
+        player.setOnErrorListener { _, _, _ ->
+            fail(decoder)
+            true
+        }
+        // Completion without loop keeps the
+        // last frame standing; nothing to
+        // report — the media ended, it did
+        // not die.
+        player.setOnCompletionListener { }
+        player.setDataSource(command.url)
+        player.prepareAsync()
+    }
+
+    private fun onVideoImage(
+        decoder: VideoStanding,
+        reader: ImageReader,
+    ) {
+        val image = runCatching { reader.acquireLatestImage() }
+            .getOrNull() ?: return
+        try {
+            if (!current(decoder)) return
+            val now = System.currentTimeMillis()
+            if (!mediaFrameDue(
+                    decoder.lastFrameMs, now,
+                    VIDEO_FRAME_INTERVAL_MS,
+                )
+            ) {
+                return
+            }
+            val planes = image.planes
+            if (planes.size < 3) return
+            fun plane(index: Int): MediaYuvPlane {
+                val buffer = planes[index].buffer
+                val bytes = ByteArray(buffer.remaining())
+                buffer.get(bytes)
+                return MediaYuvPlane(
+                    bytes,
+                    planes[index].rowStride,
+                    planes[index].pixelStride,
+                )
+            }
+            val frame = packYuv420MediaFrame(
+                plane(0), plane(1), plane(2),
+                image.width, image.height,
+                decoder.textureWidth, decoder.textureHeight,
+            ) ?: return
+            decoder.lastFrameMs = now
+            onFrame(decoder.key, decoder.url, frame)
+            if (decoder.pauseAfterFirstFrame) {
+                decoder.pauseAfterFirstFrame = false
+                runCatching { decoder.player.pause() }
+            }
+        } finally {
+            image.close()
+        }
+    }
+
+    private fun pause(decoder: Standing) {
+        decoder.paused = true
+        when (decoder) {
+            is WebStanding -> decoder.webView.onPause()
+            is VideoStanding -> {
+                decoder.pauseAfterFirstFrame = false
+                if (decoder.prepared) {
+                    runCatching { decoder.player.pause() }
+                }
+            }
+        }
+    }
+
+    private fun resume(decoder: Standing) {
+        decoder.paused = false
+        when (decoder) {
+            is WebStanding -> {
+                decoder.webView.onResume()
+                postCapture(decoder)
+            }
+            is VideoStanding -> {
+                decoder.pauseAfterFirstFrame = false
+                if (decoder.prepared) {
+                    runCatching { decoder.player.start() }
+                        .onFailure { fail(decoder) }
+                }
+            }
+        }
+    }
+
+    private fun seek(decoder: Standing, seconds: Float) {
+        // WEB has no seek verb; dropped, not faked.
+        if (decoder !is VideoStanding) return
+        val seekMs = mediaSeekMs(seconds) ?: return
+        if (decoder.prepared) {
+            runCatching { decoder.player.seekTo(seekMs) }
+        } else {
+            decoder.pendingSeekMs = seekMs
+        }
+    }
+
+    private fun setVolume(decoder: Standing, volume: Float) {
+        // WEB has no volume verb; dropped, not faked.
+        if (decoder !is VideoStanding) return
+        val clamped = mediaDecoderVolume(volume) ?: return
+        runCatching { decoder.player.setVolume(clamped, clamped) }
+    }
+
+    private fun current(decoder: Standing): Boolean =
+        !released && mediaCallbackCurrent(
+            standing[decoder.key]?.generation,
+            decoder.generation,
+        )
+
+    /** The decoder died: retire it, then report exactly once. */
+    private fun fail(decoder: Standing) {
+        if (!current(decoder)) return
+        standing.remove(decoder.key)
+        teardown(decoder)
+        onFailure(decoder.key, decoder.url)
+    }
+
+    private fun teardown(decoder: Standing) {
+        when (decoder) {
+            is WebStanding -> {
+                runCatching { decoder.webView.stopLoading() }
+                runCatching { decoder.webView.onPause() }
+                runCatching { decoder.webView.destroy() }
+                runCatching { decoder.bitmap.recycle() }
+            }
+            is VideoStanding -> {
+                runCatching {
+                    decoder.reader.setOnImageAvailableListener(
+                        null, null,
+                    )
+                }
+                runCatching { decoder.player.reset() }
+                runCatching { decoder.player.release() }
+                runCatching { decoder.reader.close() }
+            }
+        }
+    }
+}

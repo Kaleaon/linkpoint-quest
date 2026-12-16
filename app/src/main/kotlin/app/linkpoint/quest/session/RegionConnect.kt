@@ -2962,8 +2962,25 @@ class RegionConnect(
                 // pose from it); the connect itself never answers
                 // an animation on its own, and a missing listener
                 // drops the update without affecting the
-                // connection.
+                // connection. The set also lands in the session
+                // store's per-avatar state (M6 step 385 —
+                // docs/M6-AVATAR-STATE-DISPATCH.md), which no
+                // dispatch fed before; a zero-UUID message
+                // touches neither.
+                applyAvatarAnimationMessage(session.store, m)
                 onAvatarAnimation?.invoke(m)
+            }
+            is Incoming.AvatarAppearance -> {
+                // An avatar's authoritative appearance (M6
+                // step 385 — docs/M6-AVATAR-STATE-DISPATCH.md):
+                // decoded in the trunk and readable from the
+                // store by the baked-texture / attachment-face
+                // readers, but undispatched until now, so the
+                // baked entry, visual params and hover height
+                // were dropped on arrival. It lands in the
+                // session store whole; nothing is sent back,
+                // and a zero-UUID message touches nothing.
+                applyAvatarAppearanceMessage(session.store, m)
             }
             is Incoming.AvatarSitResponse -> {
                 // The object-sit handshake (M6 step 351 —

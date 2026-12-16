@@ -47,11 +47,10 @@ import java.util.UUID
  * [WorldMaterials]), so metallic/roughness/emissive/
  * normal slots and the MASK alpha-cutoff discard
  * have no shader to land in — MASK reads as opaque
- * unless the multiplied alpha itself blends; and
- * world prim faces still build untextured, so the
- * resolved texture id is carried on the appearance
- * for the texture feed, while the colour multiply
- * and the blend choice affect drawing now. The TE
+ * unless the multiplied alpha itself blends. Since
+ * M6 step 390 the resolved texture id feeds the
+ * drawn face (docs/M6-PRIM-TEXTURE-FEED.md), beside
+ * the colour multiply and the blend choice. The TE
  * repeat/offset/rotation/glow/fullbright stand —
  * the material's UV transform rides with the PBR
  * shader chunk, where its conventions can be

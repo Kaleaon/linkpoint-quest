@@ -268,4 +268,5 @@ internal fun rowFitSectionChecks() {
     viewerTimeChecks()
     materialOverrideRenderChecks()
     materialFetchChecks()
+    primTextureFeedChecks()
 }

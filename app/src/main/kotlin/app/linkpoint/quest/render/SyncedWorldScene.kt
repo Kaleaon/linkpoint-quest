@@ -307,12 +307,37 @@ class SyncedWorldScene(
     var wornMeshState: WornMeshState = WornMeshState.EMPTY
         private set
 
+    /**
+     * One drawn prim face's texture binding (M6 step
+     * 390, docs/M6-PRIM-TEXTURE-FEED.md): the feed the
+     * resolved appearance asks for, the caller-owned
+     * material instance (unshared — the shared cache
+     * keys on the texture's native object, and a face
+     * whose texture lands, promotes, or evicts must
+     * rebind without dragging every face that shared
+     * its untextured instance along), and the texture
+     * bound now (null = white fallback). Faces with
+     * no feed keep the shared instance and carry no
+     * binding. The instance dies with the drawn
+     * object in [destroyDrawn].
+     */
+    private class PrimFaceBinding(
+        val feed: PrimTextureFeed,
+        val material: MaterialInstance,
+        var bound: Texture?,
+    )
+
     private class FilamentDrawn(
         val entity: Int,
         val faces: List<GpuFace>,
         val apps: List<FaceAppearance?>,
         var transform: FloatArray,
+        val primFaces: List<PrimFaceBinding> = emptyList(),
     )
+
+    /** Drawn prim faces sampling a real texture right now (M6 step 390). */
+    var primTexturesBound: Int = 0
+        private set
 
     private val drawn = HashMap<Long, FilamentDrawn>()
     private val tm get() = engine.transformManager
@@ -417,6 +442,15 @@ class SyncedWorldScene(
 
     override fun update(dtSeconds: Float, nowNanos: Long, headPosition: DoubleArray) {
         if (destroyed) return
+        // The prim texture feed (M6 step 390) runs
+        // first: its fetches/uploads can evict or
+        // promote textures the baked/attachment faces
+        // also sample, and updateAvatar below rebuilds
+        // those faces on the fresh references the same
+        // frame — no frame renders a face bound to a
+        // destroyed texture. It also opens the upload
+        // budget's frame (beginFrame, once per update).
+        rebindPrimTextures()
         // The proxy does not need a region snapshot — the wearer's
         // own pose draws whenever a driven frame exists, even
         // before login, so it updates ahead of the object sync.
@@ -450,6 +484,14 @@ class SyncedWorldScene(
             lighting.waterHeight = env.waterHeight
             skybox.setColor(lighting.sky[0], lighting.sky[1], lighting.sky[2], 1f)
             materials.relight(lighting)
+            // The prim faces' caller-owned instances
+            // (M6 step 390) are not in the shared cache
+            // relight walks — re-apply the light to
+            // them here, or textured prims would keep
+            // the old environment forever.
+            for (d in drawn.values) {
+                for (binding in d.primFaces) materials.applyLight(binding.material, lighting)
+            }
         }
         for (localId in plan.destroys) destroyDrawn(localId)
         for (create in plan.creates) buildDrawn(create)
@@ -482,22 +524,47 @@ class SyncedWorldScene(
         var maxY = -Float.MAX_VALUE
         var maxZ = -Float.MAX_VALUE
         val apps = ArrayList<FaceAppearance?>()
+        val primFaces = ArrayList<PrimFaceBinding>()
         for ((i, f) in faces.withIndex()) {
             // M6 steps 388+389: the face resolves
             // through its cached GLTF material
             // override and its arrived base material
             // asset (override → base → sDefault; the
             // colour multiply and blend choice land
-            // now, the resolved texture id rides the
-            // appearance for the texture feed — faces
-            // still build untextured).
+            // there). M6 step 390: the resolved
+            // texture id now feeds the face — a
+            // resident texture binds at build, a
+            // pending one binds on the rebind pass
+            // when it lands (peekResident here, never
+            // get: an upload/eviction inside buildDrawn
+            // could destroy a texture the avatar faces
+            // bound earlier this frame; the rebind
+            // pass runs before them next frame).
             val resolved = resolvedFaceAppearance(
                 obj, f.faceIndex, create.overrides,
             ) { create.baseMaterials[it] }
             apps += resolved.appearance
             val app = resolved.appearance ?: if (obj.isAvatar) AVATAR_APPEARANCE else WHITE_APPEARANCE
             b.geometry(i, RenderableManager.PrimitiveType.TRIANGLES, f.vb, f.ib, 0, f.indexCount)
-            b.material(i, materials.face(app, null, resolved.blend, lighting))
+            val feed = primTextureFeed(
+                resolved.appearance,
+                obj.mediaTextureIds.getOrNull(f.faceIndex),
+            )
+            when (feed) {
+                is PrimTextureFeed.None ->
+                    b.material(i, materials.face(app, null, resolved.blend, lighting))
+                is PrimTextureFeed.Asset, is PrimTextureFeed.Media -> {
+                    val id = when (feed) {
+                        is PrimTextureFeed.Asset -> feed.textureId
+                        is PrimTextureFeed.Media -> feed.textureId
+                        is PrimTextureFeed.None -> error("unreachable")
+                    }
+                    val texture = gpuTextures?.peekResident(id)?.texture
+                    val material = materials.unsharedFace(app, texture, resolved.blend, lighting)
+                    primFaces += PrimFaceBinding(feed, material, texture)
+                    b.material(i, material)
+                }
+            }
             val bx = f.bounds
             val ctr = bx.center
             val h = bx.halfExtent
@@ -518,7 +585,82 @@ class SyncedWorldScene(
         b.build(engine, entity)
         scene.addEntity(entity)
         tm.setTransform(tm.getInstance(entity), create.transform)
-        drawn[obj.localId] = FilamentDrawn(entity, faces, apps, create.transform)
+        drawn[obj.localId] = FilamentDrawn(entity, faces, apps, create.transform, primFaces)
+    }
+
+    /**
+     * The texture upload, created lazily on the first
+     * non-null fetcher (no GetTexture cap yet leaves
+     * every face untextured, never a failure). The
+     * destroy callback (M6 step 390) rebinds prim
+     * faces bound to a texture about to be destroyed
+     * — preview promotion hands the replacement,
+     * eviction hands null and the face falls back to
+     * white until the rebind pass re-fetches it — so
+     * no material instance ever samples a destroyed
+     * texture. The baked/attachment faces rebuild on
+     * fresh references in [updateAvatar] each frame,
+     * after this frame's prim pass.
+     */
+    private fun ensureGpuTextures(): GpuTextures? {
+        gpuTextures?.let { return it }
+        val fetcher = textureFetcher?.invoke() ?: return null
+        return GpuTextures(engine, fetcher).also { created ->
+            created.onBeforeDestroyTexture = { _, old, replacement ->
+                for (d in drawn.values) {
+                    for (binding in d.primFaces) {
+                        if (binding.bound === old) bindPrimTexture(binding, replacement)
+                    }
+                }
+            }
+            gpuTextures = created
+        }
+    }
+
+    /** Bind [texture] (or the white fallback) on one prim face's instance. */
+    private fun bindPrimTexture(binding: PrimFaceBinding, texture: Texture?) {
+        binding.material.setParameter("uUseTexture", if (texture != null) 1f else 0f)
+        binding.material.setParameter("uTexture", texture ?: materials.white, materials.sampler)
+        binding.bound = texture
+    }
+
+    /**
+     * The prim texture feed's per-frame pass (M6 step
+     * 390, docs/M6-PRIM-TEXTURE-FEED.md): every drawn
+     * face with a feed asks for its texture — asset
+     * faces through `GpuTextures.get` (which requests
+     * the download, shows a preview mip while the
+     * full decode runs, and bounds uploads per frame;
+     * asking every frame also marks the texture used,
+     * so the LRU never evicts what is drawn), media
+     * faces resident-only (their ids are viewer-local,
+     * never fetched). A face whose available texture
+     * changed binds it; one whose texture vanished
+     * (evicted under budget pressure) unbinds to
+     * white and re-fetches next frame. Runs at the
+     * head of [update], before the avatar faces, and
+     * opens the upload budget's frame.
+     */
+    private fun rebindPrimTextures() {
+        val gpu = ensureGpuTextures() ?: return
+        gpu.beginFrame()
+        var bound = 0
+        for (d in drawn.values) {
+            for (binding in d.primFaces) {
+                val available = when (val feed = binding.feed) {
+                    is PrimTextureFeed.Asset -> gpu.get(feed.textureId)?.texture
+                    is PrimTextureFeed.Media -> gpu.peekResident(feed.textureId)?.texture
+                    is PrimTextureFeed.None -> null
+                }
+                when (primTextureAction(binding.bound, available)) {
+                    PrimTextureAction.BIND -> bindPrimTexture(binding, available)
+                    PrimTextureAction.UNBIND -> bindPrimTexture(binding, null)
+                    PrimTextureAction.KEEP -> Unit
+                }
+                if (binding.bound != null) bound++
+            }
+        }
+        primTexturesBound = bound
     }
 
     /**
@@ -612,10 +754,12 @@ class SyncedWorldScene(
         // destroyed texture. An invisible baked slot hides
         // its face, merged into the BoM auto-hide set.
         val baked = bakedTextures?.update()
-        val gpu = gpuTextures ?: textureFetcher?.invoke()?.let {
-            GpuTextures(engine, it).also { created -> gpuTextures = created }
-        }
-        gpu?.beginFrame()
+        // Created lazily on the first non-null fetcher;
+        // the upload budget's frame opened in the prim
+        // rebind pass at the head of update (M6 step
+        // 390), so baked/attachment/prim uploads share
+        // one per-frame bound.
+        val gpu = ensureGpuTextures()
         val faceTextures = HashMap<Int, Texture>()
         baked?.faceIds?.forEachIndexed { faceIndex, id ->
             if (id != null) gpu?.get(id)?.let { faceTextures[faceIndex] = it.texture }
@@ -1114,6 +1258,10 @@ class SyncedWorldScene(
         // is no `removeEntity` (the trunk's head `destroyDrawn`
         // calls `d.owner.remove(d.entity)` the same way).
         scene.remove(d.entity)
+        // The prim faces' caller-owned instances (M6
+        // step 390) die with the object; the shared
+        // cache's instances belong to WorldMaterials.
+        for (binding in d.primFaces) engine.destroyMaterialInstance(binding.material)
         for (f in d.faces) f.destroy(engine)
         engine.destroyEntity(d.entity)
         EntityManager.get().destroy(d.entity)
@@ -1129,15 +1277,17 @@ class SyncedWorldScene(
         clearNameplates()
         avatarMesh.destroy()
         wornMeshDraw.destroy()
-        // The body and the draw hold material instances bound
-        // to the uploaded textures: the textures go last.
+        // The body, the draw, and the prim faces (M6
+        // step 390) hold material instances bound to
+        // the uploaded textures: instances first, the
+        // textures last.
+        for (localId in drawn.keys.toList()) destroyDrawn(localId)
         gpuTextures?.destroy()
         gpuTextures = null
         avatarCube?.destroy(engine)
         avatarCube = null
         nameplateFace?.destroy(engine)
         nameplateFace = null
-        for (localId in drawn.keys.toList()) destroyDrawn(localId)
         materials.destroy()
         engine.destroySkybox(skybox)
         engine.destroyScene(scene)

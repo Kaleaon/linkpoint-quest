@@ -47,8 +47,10 @@ class Lighting(
  * `uLightDir` / `uLightColor` / `uAmbientColor` trio from
  * `applyLight`), so a face instance built here is the same
  * instance the trunk's `face()` builds for the same appearance.
- * The full Materials vendor lands with the terrain / water /
- * lit-material steps that need those materials.
+ * The full Materials vendor lands with the water /
+ * lit-material steps that need those materials; the
+ * terrain material alone vendored at M6 step 395
+ * (docs/M6-TERRAIN-RENDER.md) for [TerrainDraw].
  */
 class WorldMaterials(private val engine: Engine, private val context: Context) {
 
@@ -60,6 +62,17 @@ class WorldMaterials(private val engine: Engine, private val context: Context) {
 
     val prim = load("prim")
     val primBlend = load("prim_blend")
+
+    /**
+     * The trunk's terrain material (M6 step 395 —
+     * docs/M6-TERRAIN-RENDER.md), vendored
+     * byte-identical with the prim pair (docs/SEAM.md);
+     * [TerrainDraw] owns its instance and parameter
+     * contract (`uComposition`, `uDetail0..3`,
+     * `uFallback0..3`, `uDetailUse`, `uTileScale`,
+     * `uLightPos` / `uLightColor` / `uAmbientColor`).
+     */
+    val terrain = load("terrain")
 
     /** A 1x1 white texture bound to every sampler that has no real texture, so shaders can always sample. */
     val white: Texture = Texture.Builder().width(1).height(1).levels(1).sampler(Texture.Sampler.SAMPLER_2D)
@@ -126,5 +139,6 @@ class WorldMaterials(private val engine: Engine, private val context: Context) {
         engine.destroyTexture(white)
         engine.destroyMaterial(prim)
         engine.destroyMaterial(primBlend)
+        engine.destroyMaterial(terrain)
     }
 }

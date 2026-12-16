@@ -9,6 +9,7 @@ import app.linkpoint.core.tracking.AvatarPoseBridge
 import app.linkpoint.core.tracking.AvatarTurn
 import app.linkpoint.core.tracking.BridgedPose
 import app.linkpoint.core.tracking.JointId
+import app.linkpoint.quest.session.TerrainHeightfield
 import app.linkpoint.quest.session.AttachmentFaceTextures
 import app.linkpoint.quest.session.BakedTextures
 import app.linkpoint.quest.session.WornMeshAttachments
@@ -63,7 +64,7 @@ import java.util.UUID
  * 0.86), nothing else, and no fake world. The session feed (a
  * `ViewerSession` → scene snapshot provider, docs/M2-SESSION-FEED.md)
  * supplies the provider; until a session exists the provider is
- * null. Terrain, the water plane, the sky dome, textures,
+ * null. The water plane, the sky dome, textures,
  * mesh/sculpt fetching, and the avatar body are follow-ups
  * (docs/M2-WORLD-SYNC.md) — the sync counts them as pending /
  * skipped rather than inventing them. The one exception is the
@@ -75,6 +76,9 @@ import java.util.UUID
  * proxy is the wearer's own pose made visible; it is not the
  * avatar mesh (no mesh asset is fetched yet — the skinned Bento
  * mesh is the follow-up that consumes the same kinematics).
+ * Terrain landed at M6 step 395 (docs/M6-TERRAIN-RENDER.md):
+ * the ground draws from the session heightfield with holes
+ * where patches have not arrived.
  * That follow-up has landed for the system body
  * (docs/M3-AVATAR-MESH.md): the trunk's procedural
  * `AvatarBodyMesh`, GPU-skinned from the same driven pose, now
@@ -236,6 +240,18 @@ class SyncedWorldScene(
      * everything, as before.
      */
     private val derenderedProvider: (() -> Set<UUID>)? = null,
+    /**
+     * The session's decoded terrain heightfield (M6
+     * step 395, docs/M6-TERRAIN-RENDER.md): read once
+     * per frame, the ground rebuilds on its version
+     * (throttled while patches stream). Null (no
+     * session) or an empty heightfield (crossing
+     * clear, disconnect) removes the ground whole.
+     * The RegionHandshake terrain fields are not read
+     * yet, so the composition stays the trunk's
+     * no-info fallback until that chunk lands.
+     */
+    private val terrainProvider: (() -> TerrainHeightfield?)? = null,
 ) : FilamentWorldScene {
 
     private val materials = WorldMaterials(engine, context)
@@ -305,6 +321,19 @@ class SyncedWorldScene(
 
     /** Baked body faces blending on baked texture alpha (step 393). */
     val bakedTextureAlphaBlendFaces: Int get() = avatarMesh.textureAlphaBlendFaces
+
+    /**
+     * The region's ground (M6 step 395): mesh over
+     * the session heightfield, holes where patches
+     * have not arrived, removed whole on clear.
+     */
+    private val terrainDraw = TerrainDraw(engine, scene, materials)
+
+    /** Terrain patches in the drawn mesh; 0 while no ground draws. */
+    val terrainDrawnPatchCount: Int get() = terrainDraw.drawnPatchCount
+
+    /** Whether the drawn ground claimed complete terrain (step 394 rule). */
+    val terrainDrawnComplete: Boolean get() = terrainDraw.drawnCompleteTerrain
 
     /**
      * True once the skinned body failed to build: the failure is
@@ -496,6 +525,21 @@ class SyncedWorldScene(
         // own pose draws whenever a driven frame exists, even
         // before login, so it updates ahead of the object sync.
         updateAvatar(headPosition)
+        // The ground (M6 step 395) updates ahead of
+        // the snapshot check so a crossing clear or
+        // disconnect removes it the same frame the
+        // heightfield empties, snapshot or not. The
+        // handshake terrain fields are unread yet:
+        // info null, grid 0,0 (composition fallback).
+        terrainDraw.setLight(
+            lighting,
+            headPosition[0].toFloat(),
+            headPosition[1].toFloat(),
+            headPosition[2].toFloat(),
+        )
+        terrainDraw.update(
+            terrainProvider?.invoke(), null, 0, 0, nowNanos,
+        )
         val snapshot = provider?.snapshot()
         if (snapshot == null) {
             // No region: no residents, so no plates — and the
@@ -1419,6 +1463,7 @@ class SyncedWorldScene(
         clearNameplates()
         avatarMesh.destroy()
         wornMeshDraw.destroy()
+        terrainDraw.destroy()
         // The body, the draw, and the prim faces (M6
         // step 390) hold material instances bound to
         // the uploaded textures: instances first, the

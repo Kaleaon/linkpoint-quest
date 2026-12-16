@@ -1237,9 +1237,27 @@ local android-seed snapshot (single import commit
 whether upstream has moved these files since is
 unverified; the base-seed commonMain copies differ only
 in multiplatform spellings. The harness asserts both
-blob SHAs (section 448). `TerrainComposition.kt` is not
-vendored yet; it lands with the terrain render chunk.
-See docs/M6-TERRAIN-DECODER.md.
+blob SHAs (section 448). See docs/M6-TERRAIN-DECODER.md.
+
+## Terrain render (M6 step 395)
+
+`app/src/main/kotlin/app/linkpoint/core/terrain/TerrainComposition.kt`
+(blob `558de230de7634d114ee1ace37b54b8670a77be1`) and the
+compiled terrain material
+`app/src/main/assets/materials/terrain.filamat`
+(blob `e72241a8572dceb22ad0078ce8275b0fa04ad0de`) are
+vendored byte-identical from the same android-seed
+snapshot (same provenance caveat as above: upstream
+drift unverified). The harness asserts both blob SHAs
+(section 449). The trunk's `TerrainRenderer`
+(viewer/world/Terrain.kt) is NOT vendored — its
+`Materials`/`GpuTextures` closure is the full
+materials system; the shell's `TerrainDraw` +
+`TerrainMeshPlan` follow its upload/parameter/throttle
+contract over the vendored material, with one honest
+difference (holes where patches have not arrived,
+instead of the trunk's flat-at-zero whole grid).
+See docs/M6-TERRAIN-RENDER.md.
 
 ## Re-sync
 

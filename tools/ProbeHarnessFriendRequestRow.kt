@@ -273,4 +273,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     terrainLayerChecks()
     avatarFaceBlendChecks()
     terrainDecoderChecks(seed)
+    terrainRenderChecks(seed)
 }

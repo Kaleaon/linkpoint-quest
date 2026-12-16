@@ -150,6 +150,11 @@ Harness section 460
 
 ## Landing
 
-Step landed Dec 16, 2026 (details in the
-docs follow-up commit).
+Step landed Dec 16, 2026: remote
+201c963d002db876ee20c6bcb949a1df6abf1134, tree
+7cc7d1e75deb326e4a86613ecf4de8d63b849e11 verified
+local = remote, sync gate OK, 422 ref-create
+standing, patch_ref 200, head re-read separately.
+Verify: run 1 exit 0, "M2 verify OK", 5474 total
+(section 460 all PASS, no flakes).
 UNVERIFIED-ON-DEVICE.

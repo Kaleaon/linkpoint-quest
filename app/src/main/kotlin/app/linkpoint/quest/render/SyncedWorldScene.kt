@@ -1,6 +1,7 @@
 package app.linkpoint.quest.render
 
 import android.content.Context
+import app.linkpoint.core.env.DynamicCubemap
 import app.linkpoint.core.env.DynamicSH
 import app.linkpoint.core.image.TextureFetcher
 import app.linkpoint.core.scene.FaceAppearance
@@ -46,6 +47,9 @@ import com.google.android.filament.Skybox
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * The world scene behind [FilamentWorldScene]: the trunk
@@ -407,6 +411,51 @@ class SyncedWorldScene(
     /** The intensity last applied to [indirectLight]. */
     private var indirectLightIntensity: Float = -1f
 
+    /** The last scene-light plan applied (step 403: an
+     *  arriving cubemap rebuilds the indirect light
+     *  from it without waiting for the next sample). */
+    private var lastSceneLight: SceneLightPlan? = null
+
+    // The reflections cubemap (M6 step 403 —
+    // docs/M6-REFLECTIONS-CUBEMAP.md): generated
+    // off-thread from the resolved sky (the trunk
+    // ReflectionsManager shape), installed on this
+    // thread, attached through Builder.reflections.
+    // Reflections only — the sky dome (step 398)
+    // already draws the sky, so no cubemap skybox.
+    private var reflectionsTexture: Texture? = null
+
+    /** The cubemap the standing indirect light was built with. */
+    private var indirectLightReflections: Texture? = null
+    private var reflectionsFingerprint: Long? = null
+    private var reflectionsRequested: Long? = null
+    private var reflectionsFormatChecked = false
+    private var reflectionsFormatSupported = false
+    private val reflectionsGeneration = AtomicLong(0L)
+    private val reflectionsReady =
+        AtomicReference<ReadyReflections?>(null)
+    private val reflectionsWorker =
+        Executors.newSingleThreadExecutor { r ->
+            Thread(r, "linkpoint-quest-cubemap").apply {
+                isDaemon = true
+            }
+        }
+
+    /** One worker-packed cubemap awaiting install. */
+    private class ReadyReflections(
+        val generation: Long,
+        val plan: ReflectionsPlan,
+        val levelBuffers: Array<ByteBuffer>,
+    )
+
+    /** Cubemap installs since creation (step 403). */
+    var reflectionsRebuilds: Int = 0
+        private set
+
+    /** True while a reflections cubemap is attached. */
+    val reflectionsInstalled: Boolean
+        get() = reflectionsTexture != null
+
     /** Drawn prim faces on a lit PBR material right now (step 400). */
     var pbrLitFaces: Int = 0
         private set
@@ -647,6 +696,10 @@ class SyncedWorldScene(
         pixelAngle: Float?,
     ) {
         if (destroyed) return
+        // A finished reflections cubemap installs
+        // before anything draws this frame (step
+        // 403), so no frame samples a retired one.
+        pollReflections()
         // The prim texture feed (M6 step 390) runs
         // first: its fetches/uploads can evict or
         // promote textures the baked/attachment faces
@@ -758,7 +811,9 @@ class SyncedWorldScene(
                     }
                 }
             }
-            applySceneLight(planSceneLight(env))
+            applySceneLight(
+                planSceneLight(env), planReflections(env),
+            )
         }
         for (localId in plan.destroys) destroyDrawn(localId)
         for (create in plan.creates) buildDrawn(create)
@@ -925,11 +980,16 @@ class SyncedWorldScene(
      * indirect light whole; the sun stands at its
      * last sample, invisible without lit faces.
      */
-    private fun applySceneLight(plan: SceneLightPlan?) {
+    private fun applySceneLight(
+        plan: SceneLightPlan?,
+        reflections: ReflectionsPlan? = null,
+    ) {
         if (plan == null) {
             clearIndirectLight()
             return
         }
+        lastSceneLight = plan
+        requestReflections(reflections)
         val lm = engine.lightManager
         val sun = lm.getInstance(sunEntity)
         if (sun != 0) {
@@ -946,7 +1006,8 @@ class SyncedWorldScene(
         val fingerprint = DynamicSH.fingerprint(plan.shIrradiance, 0f)
         val existing = indirectLight
         if (existing != null &&
-            fingerprint == indirectLightFingerprint
+            fingerprint == indirectLightFingerprint &&
+            reflectionsTexture === indirectLightReflections
         ) {
             if (kotlin.math.abs(
                     plan.iblIntensity - indirectLightIntensity,
@@ -957,10 +1018,15 @@ class SyncedWorldScene(
             }
             return
         }
-        val built = IndirectLight.Builder()
+        val builder = IndirectLight.Builder()
             .irradiance(3, plan.shIrradiance)
             .intensity(plan.iblIntensity)
-            .build(engine)
+        // Builder.reflections is build-time only
+        // (no post-hoc attach) — the trunk
+        // IndirectLightManager rule, step 403.
+        reflectionsTexture?.let { builder.reflections(it) }
+        val built = builder.build(engine)
+        indirectLightReflections = reflectionsTexture
         indirectLight = built
         scene.indirectLight = built
         if (existing != null) engine.destroyIndirectLight(existing)
@@ -970,12 +1036,138 @@ class SyncedWorldScene(
 
     /** Remove the indirect light whole (no environment stands). */
     private fun clearIndirectLight() {
-        val existing = indirectLight ?: return
-        scene.indirectLight = null
-        engine.destroyIndirectLight(existing)
-        indirectLight = null
-        indirectLightFingerprint = null
-        indirectLightIntensity = -1f
+        // The cubemap goes with it (step 403): no
+        // environment, no invented sky reflections;
+        // in-flight generation is invalidated.
+        reflectionsGeneration.incrementAndGet()
+        reflectionsReady.set(null)
+        reflectionsRequested = null
+        reflectionsFingerprint = null
+        lastSceneLight = null
+        val existing = indirectLight
+        if (existing != null) {
+            scene.indirectLight = null
+            engine.destroyIndirectLight(existing)
+            indirectLight = null
+            indirectLightFingerprint = null
+            indirectLightIntensity = -1f
+        }
+        indirectLightReflections = null
+        reflectionsTexture?.let { engine.destroyTexture(it) }
+        reflectionsTexture = null
+    }
+
+    /**
+     * Dispatch cubemap generation when the sky
+     * fingerprint moved (step 403, the trunk
+     * ReflectionsManager gate). Never blocks this
+     * thread on [DynamicCubemap.generate]; an
+     * unsupported R11F_G11F_B10F format leaves the
+     * irradiance-only light standing, never faked.
+     */
+    private fun requestReflections(plan: ReflectionsPlan?) {
+        if (plan == null) return
+        if (!reflectionsFormatChecked) {
+            reflectionsFormatSupported =
+                Texture.isTextureFormatSupported(
+                    engine,
+                    Texture.InternalFormat.R11F_G11F_B10F,
+                )
+            reflectionsFormatChecked = true
+        }
+        if (!reflectionsFormatSupported) return
+        if (!reflectionsNeedsGenerate(
+                plan, reflectionsFingerprint,
+                reflectionsRequested,
+            )
+        ) return
+        val generation =
+            reflectionsGeneration.incrementAndGet()
+        reflectionsRequested = plan.fingerprint
+        reflectionsReady.set(null)
+        reflectionsWorker.execute {
+            if (reflectionsGeneration.get() != generation) {
+                return@execute
+            }
+            val cubemap = try {
+                DynamicCubemap.generate(plan.sky, plan.state)
+            } catch (_: Exception) {
+                return@execute
+            }
+            if (reflectionsGeneration.get() != generation) {
+                return@execute
+            }
+            val buffers = Array(plan.levels) { level ->
+                cubemap.levelBuffer(level)
+            }
+            val ready = ReadyReflections(
+                generation, plan, buffers,
+            )
+            if (reflectionsGeneration.get() == generation) {
+                reflectionsReady.set(ready)
+            }
+        }
+    }
+
+    /**
+     * Install a finished cubemap on this thread
+     * (step 403): upload every mip level (one
+     * contiguous 6-face slab per level, the trunk
+     * shape), swap it in, rebuild the indirect
+     * light around it, then retire the old
+     * texture — consumers never sample a
+     * destroyed one. Stale results (superseded
+     * fingerprint, cleared environment) drop.
+     */
+    private fun pollReflections() {
+        val ready = reflectionsReady.getAndSet(null) ?: return
+        if (ready.generation != reflectionsGeneration.get() ||
+            ready.plan.fingerprint != reflectionsRequested
+        ) return
+        val plan = ready.plan
+        val texture = try {
+            Texture.Builder()
+                .width(plan.size).height(plan.size)
+                .levels(plan.levels)
+                .sampler(Texture.Sampler.SAMPLER_CUBEMAP)
+                .format(Texture.InternalFormat.R11F_G11F_B10F)
+                // Usage.DEFAULT whole from the plan:
+                // UPLOADABLE is load-bearing (#758).
+                .usage(plan.usage)
+                .build(engine)
+        } catch (_: Exception) {
+            reflectionsRequested = null
+            return
+        }
+        try {
+            for (level in 0 until plan.levels) {
+                val levelSize = plan.levelSize(level)
+                texture.setImage(
+                    engine, level, 0, 0, 0,
+                    levelSize, levelSize, plan.faceCount,
+                    Texture.PixelBufferDescriptor(
+                        ready.levelBuffers[level],
+                        Texture.Format.RGB,
+                        Texture.Type.UINT_10F_11F_11F_REV,
+                    ),
+                )
+            }
+        } catch (_: Exception) {
+            engine.destroyTexture(texture)
+            reflectionsRequested = null
+            return
+        }
+        val old = reflectionsTexture
+        reflectionsTexture = texture
+        reflectionsFingerprint = plan.fingerprint
+        reflectionsRebuilds++
+        // Rebuild the indirect light around the new
+        // cubemap from the last sample; the old
+        // texture retires only after that rebuild.
+        lastSceneLight?.let { applySceneLight(it) }
+        if (old != null && old !== reflectionsTexture) {
+            engine.destroyTexture(old)
+        }
     }
 
     /**
@@ -1860,6 +2052,7 @@ class SyncedWorldScene(
         nameplateFace?.destroy(engine)
         nameplateFace = null
         materials.destroy()
+        reflectionsWorker.shutdownNow()
         clearIndirectLight()
         scene.remove(sunEntity)
         engine.destroyEntity(sunEntity)

@@ -1328,8 +1328,20 @@ vendored — the shell's `PbrLitPlan` +
 `SyncedWorldScene` sun/indirect-light rig follow
 their variant rule, parameter contract and
 fingerprint discipline, with recorded
-differences: there is no projector, amblit
-additive or reflections cubemap yet. The normal /
+differences: there is no projector or amblit
+additive yet. The reflections cubemap landed
+in M6 step 403 (docs/M6-REFLECTIONS-CUBEMAP.md):
+`core/src/main/kotlin/app/linkpoint/core/env/DynamicCubemap.kt`
+vendored byte-identical from the same trunk
+main `b985a099` (blob
+`4a9e98f843462fd2cdec3886bbee9a78da06218b`,
+harness-asserted, section 457), generated
+off-thread on the trunk fingerprint gate and
+attached through `Builder.reflections` with
+`Usage.DEFAULT` (UPLOADABLE — the #758 lesson);
+reflections only, no cubemap skybox under the
+step 398 sky dome, and no local reflection
+probes yet. The normal /
 metallic-roughness / emissive slot textures
 feed since M6 step 401 (docs/M6-PBR-SLOT-FEED.md)
 through the shell's own `GpuTextures` shape.

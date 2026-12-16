@@ -85,6 +85,11 @@ android {
     kotlin {
         compilerOptions {
             jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+            // The vendored trunk DynamicCubemap (M6 step 403)
+            // uses unnamed local variables (val _ = ...),
+            // still experimental at Kotlin 2.4 — enable it
+            // rather than diverge the byte-identical vendor.
+            freeCompilerArgs.add("-XXLanguage:+UnnamedLocalVariables")
         }
     }
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }

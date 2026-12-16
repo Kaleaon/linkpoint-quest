@@ -281,4 +281,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     pbrLitChecks(seed)
     pbrSlotFeedChecks(seed)
     legacyLitChecks(seed)
+    reflectionsCubemapChecks(seed)
 }

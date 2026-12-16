@@ -3,6 +3,8 @@ package app.linkpoint.quest.render
 import app.linkpoint.core.env.DynamicSH
 import app.linkpoint.core.env.Env
 import app.linkpoint.core.env.EnvSample
+import app.linkpoint.core.env.Sky
+import app.linkpoint.core.env.SkyState
 import app.linkpoint.core.scene.FaceAppearance
 import app.linkpoint.core.scene.GltfMaterial
 import app.linkpoint.core.scene.MaterialOverride
@@ -41,6 +43,22 @@ import java.util.UUID
 data class IblEnvironment(
     val shIrradiance: FloatArray,
     val intensity: Float,
+    /**
+     * The resolved sky + state the SH came from
+     * (M6 step 403 — docs/M6-REFLECTIONS-CUBEMAP.md):
+     * the reflections cubemap's generation input
+     * (the vendored DynamicCubemap renders the
+     * same analytic sky). Deliberately outside
+     * [contentEquals] — the SH + intensity
+     * fingerprint is the change gate, exactly as
+     * the trunk ReflectionsManager gates
+     * regeneration; a sky move too small to move
+     * the quantized fingerprint does not rebuild
+     * the cubemap there either. Null on a
+     * hand-built environment.
+     */
+    val sky: Sky? = null,
+    val state: SkyState? = null,
 ) {
     fun contentEquals(other: IblEnvironment?): Boolean =
         other != null && intensity == other.intensity &&
@@ -186,6 +204,8 @@ data class WorldEnvironment(
                         },
                         sky.reflectionProbeAmbiance,
                     ),
+                    sky = sample.sky,
+                    state = sample.state,
                 ),
             )
         }

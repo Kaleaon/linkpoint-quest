@@ -87,3 +87,13 @@ invent:
 - First run on a Quest (everything here is
   UNVERIFIED-ON-DEVICE).
 
+## Landing
+
+Step landed Dec 16, 2026: remote
+331b858ddc4c3fd8b064a6e4447bfb1600eb0699, tree
+04d6d9fc93a8023ce7c9bac2a50696a0668da8cb verified
+local = remote, sync gate OK, 422 ref-create
+standing, patch_ref 200, head re-read separately.
+Verify: exit 0, "M2 verify OK", harness
+section 452 (12 checks), 5395 total.
+UNVERIFIED-ON-DEVICE.

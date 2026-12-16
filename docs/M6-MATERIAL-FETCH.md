@@ -90,10 +90,13 @@ section 443 (`tools/ProbeHarnessMaterialFetch.kt`),
 ## Landing
 
 Step landed Dec 15, 2026: remote
-PENDING, tree
-PENDING verified
+24ed3b340da34aa1f07a9c94d2fa75d13da7803b, tree
+c50bb1a6cef43893120e20f53d154c1cde3888a0 verified
 local = remote, sync gate OK, 422 ref-create
 standing, patch_ref 200, head re-read separately.
-Verify: PENDING.
+Verify: run 1 exit 0, "M2 verify OK", harness
+section 443 (12 checks, all PASS), 5281 total;
+Android compile and native host suites green in
+the same run.
 No vendored-trunk change, no SEAM entry owed.
 UNVERIFIED-ON-DEVICE.

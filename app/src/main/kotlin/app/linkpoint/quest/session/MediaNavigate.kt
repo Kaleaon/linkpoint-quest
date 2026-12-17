@@ -950,6 +950,75 @@ fun mediaPermissionStatusLine(
 }
 
 /**
+ * What a page's file-chooser ask gets
+ * (M6 step 427 — docs/M6-MEDIA-FILE-
+ * CHOOSER.md). No file-chooser handling
+ * stood on the chrome client, so an
+ * `<input type=file>` ask took the
+ * platform default — refused, but
+ * silently: the wearer never learned a
+ * media-prim page had asked them to
+ * hand over a file from the headset.
+ * This shell has no file picker on the
+ * face, and the wearer's files are
+ * never handed to a page standing on a
+ * prim, so the answer stays refusal,
+ * now reported. The accepted types,
+ * the capture hint and any filename
+ * are page content and are never read,
+ * shown or logged. A real picker is
+ * Joe's call, unbuilt.
+ */
+enum class MediaFileChooser {
+    /** No chooser is shown; no file is handed over, the sim is never told. */
+    REFUSED,
+}
+
+/**
+ * Classify one file-chooser ask. No
+ * input opens a picker path: neither
+ * kind of media, and not the paused
+ * state either. The parameters stand
+ * so the rule is stated, and tested,
+ * over exactly the inputs a future
+ * picker surface would have to
+ * re-decide.
+ */
+fun mediaFileChooser(
+    objectMedia: Boolean,
+    paused: Boolean,
+): MediaFileChooser {
+    if (objectMedia || paused) {
+        return MediaFileChooser.REFUSED
+    }
+    return MediaFileChooser.REFUSED
+}
+
+/**
+ * The status line for a refused file
+ * chooser. Neither the page URL nor
+ * any filename or accepted type rides
+ * it — all are user content. Parcel
+ * media names itself, as the download
+ * / new-window / close / dialog /
+ * permission lines do.
+ */
+fun mediaFileChooserStatusLine(
+    faceIndex: Int,
+    objectMedia: Boolean,
+    decision: MediaFileChooser,
+): String {
+    val word = when (decision) {
+        MediaFileChooser.REFUSED -> "REFUSED"
+    }
+    return if (objectMedia) {
+        "FACE $faceIndex FILE CHOOSER $word"
+    } else {
+        "PARCEL FILE CHOOSER $word"
+    }
+}
+
+/**
  * Which way one history move goes (M6
  * step 422 — docs/M6-MEDIA-HISTORY.md).
  */

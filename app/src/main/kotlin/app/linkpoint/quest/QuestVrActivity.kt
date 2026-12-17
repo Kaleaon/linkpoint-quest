@@ -198,6 +198,8 @@ import app.linkpoint.quest.session.mediaJsDialogStatusLine
 import app.linkpoint.quest.session.MediaPermission
 import app.linkpoint.quest.session.MediaPermissionKind
 import app.linkpoint.quest.session.mediaPermissionStatusLine
+import app.linkpoint.quest.session.MediaFileChooser
+import app.linkpoint.quest.session.mediaFileChooserStatusLine
 import app.linkpoint.quest.session.mediaPageNavigationStatusLine
 import app.linkpoint.quest.session.mediaVolumeStatusLine
 import app.linkpoint.quest.session.mediaVolumeStepped
@@ -8624,6 +8626,9 @@ class QuestVrActivity : Activity() {
             },
             onPermissionRequest = { key, objectMedia, kind, decision ->
                 onMediaPermission(key, objectMedia, kind, decision)
+            },
+            onFileChooser = { key, objectMedia, decision ->
+                onMediaFileChooser(key, objectMedia, decision)
             },
             onHistory = { key, url, canGoBack, canGoForward,
                     backUrl, forwardUrl ->
@@ -38574,6 +38579,41 @@ profileBlockText(entry, notesPeer),
     ) {
         val line = mediaPermissionStatusLine(
             key.faceIndex, objectMedia, kind, decision,
+        )
+        if (objectMedia && mediaControlsOpen &&
+            inspectObjectId == key.objectId
+        ) {
+            mediaControlsStatus = line
+            mediaControlsStatusError = true
+        } else {
+            touchStatus = line
+        }
+    }
+
+    /**
+     * The standing media page asked for
+     * a file chooser (M6 step 427 —
+     * docs/M6-MEDIA-FILE-CHOOSER.md):
+     * no chooser was shown and no file
+     * was handed over — the wearer's
+     * files are never given to a
+     * media-prim page — so the refusal
+     * is reported on the controls panel
+     * when it shows this object, else
+     * on the touch status line (parcel
+     * media's only line). This handler
+     * moves nothing and tells the sim
+     * nothing; neither a filename nor
+     * the page URL rides either line.
+     * Fires on the main thread.
+     */
+    private fun onMediaFileChooser(
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaFileChooser,
+    ) {
+        val line = mediaFileChooserStatusLine(
+            key.faceIndex, objectMedia, decision,
         )
         if (objectMedia && mediaControlsOpen &&
             inspectObjectId == key.objectId

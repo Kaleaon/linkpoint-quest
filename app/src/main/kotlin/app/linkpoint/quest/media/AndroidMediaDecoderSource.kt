@@ -7,6 +7,7 @@ import android.graphics.ImageFormat
 import android.media.AudioAttributes
 import android.media.ImageReader
 import android.media.MediaPlayer
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -20,6 +21,7 @@ import android.webkit.GeolocationPermissions
 import android.webkit.JsPromptResult
 import android.webkit.JsResult
 import android.webkit.PermissionRequest
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -43,6 +45,8 @@ import app.linkpoint.quest.session.MediaPermission
 import app.linkpoint.quest.session.MediaPermissionKind
 import app.linkpoint.quest.session.mediaPermission
 import app.linkpoint.quest.session.mediaPermissionKind
+import app.linkpoint.quest.session.MediaFileChooser
+import app.linkpoint.quest.session.mediaFileChooser
 import app.linkpoint.quest.session.MediaProbedNavigation
 import app.linkpoint.quest.session.UrlConnectionMediaHeadProber
 import app.linkpoint.quest.session.mediaLinkProbeOwed
@@ -312,6 +316,28 @@ class AndroidMediaDecoderSource(
         kind: MediaPermissionKind,
         decision: MediaPermission,
     ) -> Unit = { _, _, _, _ -> },
+    /**
+     * The standing page asked for a
+     * file chooser (M6 step 427 —
+     * docs/M6-MEDIA-FILE-CHOOSER.md):
+     * the face, whether it is object
+     * media, and the pure decision for
+     * the status line. No chooser is
+     * ever shown and no file is handed
+     * to a media-prim page — no picker
+     * path exists — the accepted types
+     * and any filename are never read,
+     * shown or logged, and the sim is
+     * never told. Before this step the
+     * platform default refused silently
+     * and the wearer never learned the
+     * page had asked for a file.
+     */
+    private val onFileChooser: (
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaFileChooser,
+    ) -> Unit = { _, _, _ -> },
     /**
      * A WEB decoder's reported history
      * (M6 step 422 — docs/M6-MEDIA-
@@ -1017,6 +1043,34 @@ class AndroidMediaDecoderSource(
                     MediaPermissionKind.GEOLOCATION,
                 )
             }
+
+            // M6 step 427: the standing
+            // page asked for a file
+            // chooser (`<input type=file>`).
+            // There is no picker on the
+            // face and the wearer's files
+            // are never handed to a
+            // media-prim page, so the ask
+            // is refused (false — the
+            // platform cancels the ask,
+            // no file is delivered) and
+            // reported. The callback and
+            // the chooser params (accepted
+            // types, capture hint) are
+            // page content and are not
+            // read. A stale decoder's ask
+            // is still refused but reports
+            // nothing.
+            override fun onShowFileChooser(
+                webView: WebView?,
+                filePathCallback:
+                    ValueCallback<Array<Uri>>?,
+                fileChooserParams:
+                    WebChromeClient.FileChooserParams?,
+            ): Boolean {
+                reportFileChooser(decoder)
+                return false
+            }
         }
         // M6 step 420: a download the page
         // offers (attachment disposition,
@@ -1255,6 +1309,29 @@ class AndroidMediaDecoderSource(
             kind,
             mediaPermission(
                 kind = kind,
+                objectMedia =
+                    decoder.key != PARCEL_MEDIA_KEY,
+                paused = decoder.paused,
+            ),
+        )
+    }
+
+    /**
+     * Report one refused file chooser
+     * (M6 step 427), current decoders
+     * only. The refusal itself is the
+     * chrome client's false return, so
+     * no file is delivered even for a
+     * stale decoder.
+     */
+    private fun reportFileChooser(
+        decoder: WebStanding,
+    ) {
+        if (!current(decoder)) return
+        onFileChooser(
+            decoder.key,
+            decoder.key != PARCEL_MEDIA_KEY,
+            mediaFileChooser(
                 objectMedia =
                     decoder.key != PARCEL_MEDIA_KEY,
                 paused = decoder.paused,

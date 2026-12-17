@@ -244,6 +244,8 @@ import app.linkpoint.quest.session.MediaResourceLoad
 import app.linkpoint.quest.session.mediaResourceLoadStatusLine
 import app.linkpoint.quest.session.MediaUnhandledKey
 import app.linkpoint.quest.session.mediaUnhandledKeyStatusLine
+import app.linkpoint.quest.session.MediaPermissionCanceled
+import app.linkpoint.quest.session.mediaPermissionCanceledStatusLine
 import app.linkpoint.quest.session.mediaPageNavigationStatusLine
 import app.linkpoint.quest.session.mediaVolumeStatusLine
 import app.linkpoint.quest.session.mediaVolumeStepped
@@ -8766,6 +8768,12 @@ class QuestVrActivity : Activity() {
             onUnhandledKey = { key, objectMedia,
                     decision ->
                 onMediaUnhandledKey(
+                    key, objectMedia, decision,
+                )
+            },
+            onPermissionCanceled = { key,
+                    objectMedia, decision ->
+                onMediaPermissionCanceled(
                     key, objectMedia, decision,
                 )
             },
@@ -39485,6 +39493,43 @@ profileBlockText(entry, notesPeer),
     ) {
         val line =
             mediaUnhandledKeyStatusLine(
+                key.faceIndex, objectMedia,
+                decision,
+            )
+        if (objectMedia && mediaControlsOpen &&
+            inspectObjectId == key.objectId
+        ) {
+            mediaControlsStatus = line
+            mediaControlsStatusError = false
+        } else {
+            touchStatus = line
+        }
+    }
+
+    /**
+     * The standing media page's
+     * permission request was canceled
+     * (M6 step 447 —
+     * docs/M6-MEDIA-PERMISSION-
+     * CANCELED.md): reported on the
+     * controls panel when it shows
+     * this object, else on the touch
+     * status line (parcel media's
+     * only line). A canceled request
+     * is information, not an error,
+     * so the panel line is not
+     * error-styled. This handler
+     * moves nothing and tells the
+     * sim nothing. Fires on the main
+     * thread.
+     */
+    private fun onMediaPermissionCanceled(
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaPermissionCanceled,
+    ) {
+        val line =
+            mediaPermissionCanceledStatusLine(
                 key.faceIndex, objectMedia,
                 decision,
             )

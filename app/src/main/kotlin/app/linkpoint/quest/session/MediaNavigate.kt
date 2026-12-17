@@ -2912,6 +2912,119 @@ fun mediaUnhandledKeyStatusLine(
 }
 
 /**
+ * What a media page's canceled
+ * permission request gets (M6 step
+ * 447 — docs/M6-MEDIA-PERMISSION-
+ * CANCELED.md). No
+ * onPermissionRequestCanceled stood
+ * on the standing WebChromeClient,
+ * so the platform's word that a
+ * permission request was canceled
+ * (for example by a navigation)
+ * took the default: silently
+ * dropped, and the wearer had no
+ * word back. Step 426 already
+ * refuses each ask at once and
+ * reports it by coarse kind; this
+ * is the separate platform word
+ * that a request was canceled, and
+ * it changes no refusal. The
+ * platform may fire once per
+ * canceled request, so only the
+ * first one a decoder reports is
+ * shown; repeats stay silent. That
+ * is deliberate, not a throttle:
+ * the line carries no per-request
+ * content — only the request's
+ * presence enters the model, and
+ * its origin and resources are
+ * never read, retained, shown or
+ * logged — so a repeat would
+ * restate the identical
+ * content-free line over whatever
+ * stands there, the same reason
+ * steps 440-443, 445 and 446 report
+ * first-per-decoder. A replaced
+ * decoder is a new page and reports
+ * afresh. The decoder is NOT
+ * stopped either way: a canceled
+ * request is information, not a
+ * refusal, and transport death
+ * stays with onReceivedError.
+ */
+enum class MediaPermissionCanceled {
+    /** First present request; reported. */
+    REPORTED,
+
+    /** Absent, or a repeat; never shown. */
+    IGNORED,
+}
+
+/**
+ * Classify one canceled-permission
+ * event against whether this
+ * decoder has already reported one
+ * ([alreadyReported]) and whether a
+ * request stood there at all
+ * ([requestPresent] — its presence
+ * only; its origin and resources
+ * never enter the model). REPORTED
+ * exactly for the first present
+ * request. Neither kind of media,
+ * and not the paused state either,
+ * changes that; those parameters
+ * stand so the rule is stated, and
+ * tested, over exactly the inputs a
+ * future re-decision would have to
+ * revisit.
+ */
+fun mediaPermissionCanceled(
+    requestPresent: Boolean,
+    alreadyReported: Boolean,
+    objectMedia: Boolean,
+    paused: Boolean,
+): MediaPermissionCanceled {
+    if (!requestPresent || alreadyReported) {
+        return MediaPermissionCanceled.IGNORED
+    }
+    if (objectMedia || paused) {
+        // Stated, changing nothing: the
+        // first-request rule above
+        // decides.
+    }
+    return MediaPermissionCanceled.REPORTED
+}
+
+/**
+ * The status line for a reported
+ * canceled permission request: that
+ * a request was canceled, never
+ * which one or what it asked for;
+ * parcel media names itself, as the
+ * other media lines do. IGNORED has
+ * no line: it is never shown, so it
+ * formats as the empty string
+ * rather than a line that could
+ * mislead.
+ */
+fun mediaPermissionCanceledStatusLine(
+    faceIndex: Int,
+    objectMedia: Boolean,
+    decision: MediaPermissionCanceled,
+): String {
+    return when (decision) {
+        MediaPermissionCanceled.IGNORED -> ""
+        MediaPermissionCanceled.REPORTED -> {
+            if (objectMedia) {
+                "FACE $faceIndex PERMISSION CANCELED"
+            } else {
+                "PARCEL PERMISSION CANCELED"
+            }
+        }
+    }
+}
+
+/**
  * Which way one history move goes (M6
  * step 422 — docs/M6-MEDIA-HISTORY.md).
  */

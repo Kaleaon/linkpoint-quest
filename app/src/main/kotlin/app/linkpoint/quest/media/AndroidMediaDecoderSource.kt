@@ -104,6 +104,8 @@ import app.linkpoint.quest.session.MediaResourceLoad
 import app.linkpoint.quest.session.mediaResourceLoad
 import app.linkpoint.quest.session.MediaUnhandledKey
 import app.linkpoint.quest.session.mediaUnhandledKey
+import app.linkpoint.quest.session.MediaPermissionCanceled
+import app.linkpoint.quest.session.mediaPermissionCanceled
 import app.linkpoint.quest.session.MediaProbedNavigation
 import app.linkpoint.quest.session.UrlConnectionMediaHeadProber
 import app.linkpoint.quest.session.mediaLinkProbeOwed
@@ -891,6 +893,36 @@ class AndroidMediaDecoderSource(
         decision: MediaUnhandledKey,
     ) -> Unit = { _, _, _ -> },
     /**
+     * The standing page's permission
+     * request was canceled (M6 step
+     * 447 — docs/M6-MEDIA-PERMISSION-
+     * CANCELED.md): the face, whether
+     * it is object media, and the
+     * pure decision for the status
+     * line. Only the first present
+     * request a decoder reports is
+     * shown; the platform may fire
+     * per canceled request, and
+     * repeats would restate the
+     * identical content-free line.
+     * Only the request's presence is
+     * read; its origin and resources
+     * are never read, retained, shown
+     * or logged, and the decoder is
+     * not stopped: a canceled request
+     * is information, not a refusal.
+     * Step 426's refusal of each ask
+     * stands unchanged. The sim is
+     * never told. Before this step
+     * the platform default dropped
+     * canceled requests silently.
+     */
+    private val onPermissionCanceled: (
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaPermissionCanceled,
+    ) -> Unit = { _, _, _ -> },
+    /**
      * A WEB decoder's reported history
      * (M6 step 422 — docs/M6-MEDIA-
      * HISTORY.md): the face, its URL,
@@ -1089,6 +1121,21 @@ class AndroidMediaDecoderSource(
          * key it was is never retained.
          */
         var unhandledKeyReported: Boolean = false
+        /**
+         * Whether this decoder has
+         * reported its first canceled
+         * permission request (M6 step
+         * 447). Per-decoder by
+         * construction: a replaced
+         * decoder starts fresh and its
+         * first present request
+         * reports; repeats on this
+         * decoder stay silent. Only
+         * the fact stands — the
+         * request itself is never
+         * retained.
+         */
+        var permissionCanceledReported: Boolean = false
     }
 
     private class VideoStanding(
@@ -1729,6 +1776,28 @@ class AndroidMediaDecoderSource(
                             view: WebView?,
                         ) {
                         }
+
+                        // M6 step 447: the
+                        // transport's page had
+                        // a permission request
+                        // canceled. Ignored
+                        // whole: a canceled
+                        // request is not a
+                        // refusal, so the
+                        // candidate stands,
+                        // and it is not
+                        // reported either —
+                        // the transport is a
+                        // throwaway candidate,
+                        // not the standing
+                        // page, so its request
+                        // would misstate the
+                        // face. The request is
+                        // not read at all.
+                        override fun onPermissionRequestCanceled(
+                            canceled: PermissionRequest?,
+                        ) {
+                        }
                     }
                 transport.webViewClient =
                     object : WebViewClient() {
@@ -2113,6 +2182,60 @@ class AndroidMediaDecoderSource(
                 )
                 request?.deny()
                 reportPermission(decoder, kind)
+            }
+
+            // M6 step 447: this page's
+            // permission request was
+            // canceled. Only the first
+            // present request from a
+            // current decoder reports —
+            // the platform may fire per
+            // canceled request, so
+            // repeats, an absent request,
+            // and a stale decoder's
+            // request report nothing. The
+            // decoder is not stopped
+            // either way: a canceled
+            // request is information, not
+            // a refusal, step 426's
+            // refusal of each ask stands
+            // unchanged, and transport
+            // death stays with
+            // onReceivedError. Only the
+            // request's presence is read;
+            // its origin and resources
+            // are never retained or
+            // shown, and nothing is
+            // answered on it — the
+            // platform has already
+            // canceled it.
+            override fun onPermissionRequestCanceled(
+                canceled: PermissionRequest?,
+            ) {
+                if (!current(decoder)) return
+                val decision =
+                    mediaPermissionCanceled(
+                        requestPresent =
+                            canceled != null,
+                        alreadyReported =
+                            decoder.permissionCanceledReported,
+                        objectMedia =
+                            decoder.key !=
+                                PARCEL_MEDIA_KEY,
+                        paused = decoder.paused,
+                    )
+                if (decision ==
+                    MediaPermissionCanceled.REPORTED
+                ) {
+                    decoder.permissionCanceledReported =
+                        true
+                    onPermissionCanceled(
+                        decoder.key,
+                        decoder.key !=
+                            PARCEL_MEDIA_KEY,
+                        decision,
+                    )
+                }
             }
 
             override fun onGeolocationPermissionsShowPrompt(

@@ -84,3 +84,22 @@ page-content bitmaps, a deliberate
 decision, not a default. HOME/reload,
 Asset Blacklist and downloads remain
 Joe's calls.
+
+## Landing
+
+Step landed Dec 17, 2026: remote
+707c95afbb9a13fe814a3734ea16ea8e6c41d713,
+tree 04f7bca8b268d092c7381272a7392da7b0084999
+verified local = remote, sync gate OK,
+422 ref-create standing, patch_ref 200,
+head re-read separately. Verify: one
+run passed harness all PASS (5852
+total, section 494 included) and the
+Android compile stage, then the native
+stage stopped exit 127 — the NDK r27c
+tree is gone from this VM (disk cleanup;
+no download taken, source-only). This
+step touches no native code, so the
+stages covering it passed; the native
+check is owed once an NDK stands again.
+UNVERIFIED-ON-DEVICE.

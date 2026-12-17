@@ -232,6 +232,8 @@ import app.linkpoint.quest.session.MediaProgress
 import app.linkpoint.quest.session.mediaProgressStatusLine
 import app.linkpoint.quest.session.MediaIcon
 import app.linkpoint.quest.session.mediaIconStatusLine
+import app.linkpoint.quest.session.MediaTouchIconUrl
+import app.linkpoint.quest.session.mediaTouchIconUrlStatusLine
 import app.linkpoint.quest.session.mediaPageNavigationStatusLine
 import app.linkpoint.quest.session.mediaVolumeStatusLine
 import app.linkpoint.quest.session.mediaVolumeStepped
@@ -8716,6 +8718,13 @@ class QuestVrActivity : Activity() {
                     decision ->
                 onMediaIcon(
                     key, objectMedia, width, height,
+                    decision,
+                )
+            },
+            onTouchIconUrl = { key, objectMedia,
+                    precomposed, decision ->
+                onMediaTouchIconUrl(
+                    key, objectMedia, precomposed,
                     decision,
                 )
             },
@@ -39225,6 +39234,43 @@ profileBlockText(entry, notesPeer),
         val line = mediaIconStatusLine(
             key.faceIndex, objectMedia, width,
             height, decision,
+        )
+        if (objectMedia && mediaControlsOpen &&
+            inspectObjectId == key.objectId
+        ) {
+            mediaControlsStatus = line
+            mediaControlsStatusError = false
+        } else {
+            touchStatus = line
+        }
+    }
+
+    /**
+     * The standing media page announced
+     * its first touch-icon URL (M6 step
+     * 441 — docs/M6-MEDIA-TOUCH-ICON.md):
+     * the announcement is reported on
+     * the controls panel when it shows
+     * this object, else on the touch
+     * status line (parcel media's only
+     * line). A touch icon is
+     * information, not an error, so the
+     * panel line is not error-styled.
+     * This handler moves nothing and
+     * tells the sim nothing; only the
+     * precomposed flag rides the line,
+     * never the URL. Fires on the main
+     * thread.
+     */
+    private fun onMediaTouchIconUrl(
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        precomposed: Boolean,
+        decision: MediaTouchIconUrl,
+    ) {
+        val line = mediaTouchIconUrlStatusLine(
+            key.faceIndex, objectMedia, precomposed,
+            decision,
         )
         if (objectMedia && mediaControlsOpen &&
             inspectObjectId == key.objectId

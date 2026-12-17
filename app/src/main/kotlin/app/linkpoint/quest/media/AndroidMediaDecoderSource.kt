@@ -91,6 +91,8 @@ import app.linkpoint.quest.session.mediaProgress
 import app.linkpoint.quest.session.mediaProgressBucket
 import app.linkpoint.quest.session.MediaIcon
 import app.linkpoint.quest.session.mediaIcon
+import app.linkpoint.quest.session.MediaTouchIconUrl
+import app.linkpoint.quest.session.mediaTouchIconUrl
 import app.linkpoint.quest.session.MediaProbedNavigation
 import app.linkpoint.quest.session.UrlConnectionMediaHeadProber
 import app.linkpoint.quest.session.mediaLinkProbeOwed
@@ -723,6 +725,32 @@ class AndroidMediaDecoderSource(
         decision: MediaIcon,
     ) -> Unit = { _, _, _, _, _ -> },
     /**
+     * The standing page announced its
+     * first touch-icon URL (M6 step 441
+     * — docs/M6-MEDIA-TOUCH-ICON.md):
+     * the face, whether it is object
+     * media, whether the platform calls
+     * the icon precomposed, and the pure
+     * decision for the status line.
+     * Only the first announcement per
+     * decoder reports; repeats and blank
+     * URLs are silent. The URL itself is
+     * never retained, shown, logged or
+     * fetched — only its non-blankness
+     * is read. The decoder is not
+     * stopped — a touch icon is
+     * information, not a refusal — and
+     * the sim is never told. Before
+     * this step the platform default
+     * dropped the announcement silently.
+     */
+    private val onTouchIconUrl: (
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        precomposed: Boolean,
+        decision: MediaTouchIconUrl,
+    ) -> Unit = { _, _, _, _ -> },
+    /**
      * A WEB decoder's reported history
      * (M6 step 422 — docs/M6-MEDIA-
      * HISTORY.md): the face, its URL,
@@ -847,6 +875,19 @@ class AndroidMediaDecoderSource(
          * is never retained.
          */
         var iconReported: Boolean = false
+        /**
+         * Whether this decoder has
+         * already reported a touch-icon
+         * announcement (M6 step 441).
+         * Per-decoder by construction: a
+         * replaced decoder starts fresh
+         * and its first announcement
+         * reports; repeats on this
+         * decoder stay silent. Only the
+         * fact stands — the URL is never
+         * retained.
+         */
+        var touchIconReported: Boolean = false
     }
 
     private class VideoStanding(
@@ -1444,6 +1485,28 @@ class AndroidMediaDecoderSource(
                         override fun onReceivedIcon(
                             view: WebView?,
                             icon: Bitmap?,
+                        ) {
+                        }
+
+                        // M6 step 441: the
+                        // transport's page
+                        // announced a touch-icon
+                        // URL. Ignored whole: a
+                        // touch icon is not a
+                        // refusal, so the
+                        // candidate stands, and
+                        // it is not reported
+                        // either — the transport
+                        // is a throwaway
+                        // candidate, not the
+                        // standing page, so its
+                        // announcement would
+                        // misname the face. The
+                        // URL is not read.
+                        override fun onReceivedTouchIconUrl(
+                            view: WebView?,
+                            url: String?,
+                            precomposed: Boolean,
                         ) {
                         }
                     }
@@ -2059,6 +2122,55 @@ class AndroidMediaDecoderSource(
                             PARCEL_MEDIA_KEY,
                         width,
                         height,
+                        decision,
+                    )
+                }
+            }
+
+            // M6 step 441: the standing
+            // page announced a touch-icon
+            // URL. Only the first non-blank
+            // announcement on a current
+            // decoder reports, and only
+            // that it happened plus the
+            // precomposed flag — the URL is
+            // page content with no VR
+            // surface to show on, so it is
+            // never retained, shown, logged
+            // or fetched; only its
+            // non-blankness is read.
+            // Repeats, a blank URL, and a
+            // stale decoder's announcement
+            // report nothing. The decoder
+            // is not stopped either way: a
+            // touch icon is information,
+            // not a refusal, and transport
+            // death stays with
+            // onReceivedError.
+            override fun onReceivedTouchIconUrl(
+                view: WebView?,
+                url: String?,
+                precomposed: Boolean,
+            ) {
+                if (!current(decoder)) return
+                val decision = mediaTouchIconUrl(
+                    hasUrl = !url.isNullOrBlank(),
+                    alreadyReported =
+                        decoder.touchIconReported,
+                    objectMedia =
+                        decoder.key !=
+                            PARCEL_MEDIA_KEY,
+                    paused = decoder.paused,
+                )
+                if (decision ==
+                    MediaTouchIconUrl.REPORTED
+                ) {
+                    decoder.touchIconReported = true
+                    onTouchIconUrl(
+                        decoder.key,
+                        decoder.key !=
+                            PARCEL_MEDIA_KEY,
+                        precomposed,
                         decision,
                     )
                 }

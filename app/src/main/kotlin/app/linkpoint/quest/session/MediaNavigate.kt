@@ -2299,6 +2299,102 @@ fun mediaIconStatusLine(
 }
 
 /**
+ * What a media page's touch-icon URL
+ * announcement gets (M6 step 441 —
+ * docs/M6-MEDIA-TOUCH-ICON.md). No
+ * onReceivedTouchIconUrl stood on the
+ * standing WebChromeClient, so the
+ * announcement took the platform
+ * default: silently dropped. There is
+ * no favicon surface in VR, and the
+ * URL is page content this shell will
+ * not retain, display, log or fetch —
+ * so only that a non-blank URL was
+ * announced, and whether the platform
+ * calls it precomposed, are read, and
+ * only the first announcement a
+ * decoder makes reports; repeats stay
+ * silent. An absent or blank URL is
+ * IGNORED. The decoder is NOT stopped
+ * either way: a touch icon is
+ * information, not a refusal, and
+ * transport death stays with
+ * onReceivedError.
+ */
+enum class MediaTouchIconUrl {
+    /** First announced touch icon; reported. */
+    REPORTED,
+
+    /** Repeat, absent or blank; never shown. */
+    IGNORED,
+}
+
+/**
+ * Classify one announced touch-icon
+ * URL by whether a non-blank URL was
+ * announced ([hasUrl] — the URL text
+ * itself never enters the model)
+ * against whether this decoder has
+ * already reported one
+ * ([alreadyReported]). REPORTED
+ * exactly for the first non-blank
+ * announcement. Neither kind of
+ * media, and not the paused state
+ * either, changes that; those
+ * parameters stand so the rule is
+ * stated, and tested, over exactly
+ * the inputs a future re-decision
+ * would have to revisit.
+ */
+fun mediaTouchIconUrl(
+    hasUrl: Boolean,
+    alreadyReported: Boolean,
+    objectMedia: Boolean,
+    paused: Boolean,
+): MediaTouchIconUrl {
+    if (!hasUrl || alreadyReported) {
+        return MediaTouchIconUrl.IGNORED
+    }
+    if (objectMedia || paused) {
+        // Stated, changing nothing: the
+        // first-announcement rule above
+        // decides.
+    }
+    return MediaTouchIconUrl.REPORTED
+}
+
+/**
+ * The status line for a reported
+ * touch-icon announcement: that one
+ * was announced, and whether it is
+ * precomposed, never the URL itself;
+ * parcel media names itself, as the
+ * other media lines do. IGNORED has
+ * no line: it is never shown, so it
+ * formats as the empty string rather
+ * than a line that could mislead.
+ */
+fun mediaTouchIconUrlStatusLine(
+    faceIndex: Int,
+    objectMedia: Boolean,
+    precomposed: Boolean,
+    decision: MediaTouchIconUrl,
+): String {
+    return when (decision) {
+        MediaTouchIconUrl.IGNORED -> ""
+        MediaTouchIconUrl.REPORTED -> {
+            val suffix =
+                if (precomposed) " PRECOMPOSED" else ""
+            if (objectMedia) {
+                "FACE $faceIndex TOUCH ICON$suffix"
+            } else {
+                "PARCEL TOUCH ICON$suffix"
+            }
+        }
+    }
+}
+
+/**
  * Which way one history move goes (M6
  * step 422 — docs/M6-MEDIA-HISTORY.md).
  */

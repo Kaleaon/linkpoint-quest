@@ -4431,6 +4431,99 @@ fun mediaTimedMetadataStatusLine(
 }
 
 /**
+ * What a VIDEO decoder's media-time
+ * discontinuity gets (M6 step 462 —
+ * docs/M6-MEDIA-TIME-DISCONTINUITY.md).
+ * Steps 448-461 reported the player's
+ * other listeners; survey found this
+ * one still absent: when the platform
+ * told the player its media clock had
+ * jumped, the word went nowhere. The
+ * call carries a timestamp; taken
+ * honestly, it is not read, stored or
+ * shown — clock values on a status
+ * line would be content this shell has
+ * never carried, and acting on the
+ * jump (seeking, resyncing) would be
+ * its own deliberate surface. Only the
+ * fact that the player reported a
+ * discontinuity is reported, once per
+ * decoder; repeats stay silent rather
+ * than restating the identical
+ * content-free line. Nothing is
+ * decided: playback is not paused,
+ * seeked or stopped and stands as it
+ * did. A replaced decoder is a new
+ * player and reports afresh.
+ */
+enum class MediaTimeDiscontinuity {
+    /** First discontinuity; reported. */
+    REPORTED,
+
+    /** Repeat; never shown. */
+    IGNORED,
+}
+
+/**
+ * Classify one discontinuity call
+ * against whether this decoder has
+ * already reported one
+ * ([alreadyReported]). There is no
+ * absent case: the timestamp is always
+ * delivered but is never read, so it
+ * does not enter the model. Neither
+ * kind of media, and not the paused
+ * state either, changes that; those
+ * parameters stand so the rule is
+ * stated, and tested, over exactly the
+ * inputs a future re-decision would
+ * have to revisit.
+ */
+fun mediaTimeDiscontinuity(
+    alreadyReported: Boolean,
+    objectMedia: Boolean,
+    paused: Boolean,
+): MediaTimeDiscontinuity {
+    if (alreadyReported) {
+        return MediaTimeDiscontinuity.IGNORED
+    }
+    if (objectMedia || paused) {
+        // Stated, changing nothing:
+        // the first-report rule
+        // above decides.
+    }
+    return MediaTimeDiscontinuity.REPORTED
+}
+
+/**
+ * The status line for a reported
+ * discontinuity: that the player
+ * reported one, never the timestamp
+ * itself; parcel media names itself,
+ * as the other media lines do.
+ * IGNORED has no line: it is never
+ * shown, so it formats as the empty
+ * string rather than a line that
+ * could mislead.
+ */
+fun mediaTimeDiscontinuityStatusLine(
+    faceIndex: Int,
+    objectMedia: Boolean,
+    decision: MediaTimeDiscontinuity,
+): String {
+    return when (decision) {
+        MediaTimeDiscontinuity.IGNORED -> ""
+        MediaTimeDiscontinuity.REPORTED -> {
+            if (objectMedia) {
+                "FACE $faceIndex TIME DISCONTINUITY"
+            } else {
+                "PARCEL TIME DISCONTINUITY"
+            }
+        }
+    }
+}
+
+/**
  * What a VIDEO decoder's subtitle
  * data gets (M6 step 461 —
  * docs/M6-MEDIA-SUBTITLE-DATA.md).

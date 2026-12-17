@@ -270,6 +270,8 @@ import app.linkpoint.quest.session.MediaVideoSize
 import app.linkpoint.quest.session.mediaVideoSizeStatusLine
 import app.linkpoint.quest.session.MediaTimedText
 import app.linkpoint.quest.session.mediaTimedTextStatusLine
+import app.linkpoint.quest.session.MediaTimeDiscontinuity
+import app.linkpoint.quest.session.mediaTimeDiscontinuityStatusLine
 import app.linkpoint.quest.session.MediaSubtitleData
 import app.linkpoint.quest.session.mediaSubtitleDataStatusLine
 import app.linkpoint.quest.session.MediaTimedMetadata
@@ -8874,6 +8876,12 @@ class QuestVrActivity : Activity() {
             onTimedText = { key, objectMedia,
                     decision ->
                 onMediaTimedText(
+                    key, objectMedia, decision,
+                )
+            },
+            onTimeDiscontinuity = { key, objectMedia,
+                    decision ->
+                onMediaTimeDiscontinuity(
                     key, objectMedia, decision,
                 )
             },
@@ -40080,6 +40088,41 @@ profileBlockText(entry, notesPeer),
     ) {
         val line =
             mediaTimedTextStatusLine(
+                key.faceIndex, objectMedia,
+                decision,
+            )
+        if (objectMedia && mediaControlsOpen &&
+            inspectObjectId == key.objectId
+        ) {
+            mediaControlsStatus = line
+            mediaControlsStatusError = false
+        } else {
+            touchStatus = line
+        }
+    }
+
+    /**
+     * A VIDEO decoder's player reported
+     * a media-time discontinuity (M6
+     * step 462 — docs/M6-MEDIA-TIME-
+     * DISCONTINUITY.md): reported on
+     * the controls panel when it shows
+     * this object, else on the touch
+     * status line (parcel media's only
+     * line). A clock jump is
+     * information, not an error, so
+     * the panel line is not
+     * error-styled. This handler moves
+     * nothing and tells the sim
+     * nothing.
+     */
+    private fun onMediaTimeDiscontinuity(
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaTimeDiscontinuity,
+    ) {
+        val line =
+            mediaTimeDiscontinuityStatusLine(
                 key.faceIndex, objectMedia,
                 decision,
             )

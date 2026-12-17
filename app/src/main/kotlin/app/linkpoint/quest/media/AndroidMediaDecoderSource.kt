@@ -133,6 +133,8 @@ import app.linkpoint.quest.session.MediaVideoSize
 import app.linkpoint.quest.session.mediaVideoSize
 import app.linkpoint.quest.session.MediaTimedText
 import app.linkpoint.quest.session.mediaTimedText
+import app.linkpoint.quest.session.MediaTimeDiscontinuity
+import app.linkpoint.quest.session.mediaTimeDiscontinuity
 import app.linkpoint.quest.session.MediaSubtitleData
 import app.linkpoint.quest.session.mediaSubtitleData
 import app.linkpoint.quest.session.MediaTimedMetadata
@@ -1331,6 +1333,32 @@ class AndroidMediaDecoderSource(
     ) -> Unit = { _, _, _ -> },
     /**
      * A VIDEO decoder's player reported
+     * a media-time discontinuity (M6
+     * step 462 — docs/M6-MEDIA-TIME-
+     * DISCONTINUITY.md): the face,
+     * whether it is object media, and
+     * the pure decision for the status
+     * line. Only the first call a
+     * decoder reports is shown; repeats
+     * would restate the identical
+     * content-free line. The timestamp
+     * the call carries is never read,
+     * so nothing is retained, shown or
+     * logged, and the decoder is not
+     * stopped: a clock jump is
+     * information, not a refusal, and
+     * playback stands as it did. The
+     * sim is never told. Before this
+     * step no such listener stood and
+     * the word went nowhere.
+     */
+    private val onTimeDiscontinuity: (
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaTimeDiscontinuity,
+    ) -> Unit = { _, _, _ -> },
+    /**
+     * A VIDEO decoder's player reported
      * subtitle data (M6 step 461 —
      * docs/M6-MEDIA-SUBTITLE-DATA.md):
      * the face, whether it is object
@@ -1805,6 +1833,21 @@ class AndroidMediaDecoderSource(
          * metadata the call carries
          * is never retained.
          */
+        /**
+         * Whether this decoder has
+         * reported its first media-time
+         * discontinuity (M6 step 462).
+         * Per-decoder by construction:
+         * a replaced decoder starts
+         * fresh and its first call
+         * reports; repeats on this
+         * decoder stay silent. Only
+         * the fact stands — the
+         * timestamp the call carries
+         * is never retained.
+         */
+        var timeDiscontinuityReported: Boolean = false
+
         /**
          * Whether this decoder has
          * reported its first subtitle
@@ -5177,6 +5220,42 @@ class AndroidMediaDecoderSource(
                     decoder.timedTextReported =
                         true
                     onTimedText(
+                        decoder.key,
+                        decoder.key !=
+                            PARCEL_MEDIA_KEY,
+                        decision,
+                    )
+                }
+            }
+        }
+        // M6 step 462: this player
+        // reported a media-time
+        // discontinuity. Only the
+        // first call from this
+        // decoder reports — repeats
+        // report nothing. Nothing
+        // is decided here: the
+        // timestamp the call carries
+        // is not read, and the
+        // decoder stands as before.
+        // A stale decoder reports
+        // nothing.
+        player.setOnMediaTimeDiscontinuityListener { _, _ ->
+            if (current(decoder)) {
+                val decision = mediaTimeDiscontinuity(
+                    alreadyReported =
+                        decoder.timeDiscontinuityReported,
+                    objectMedia =
+                        decoder.key !=
+                            PARCEL_MEDIA_KEY,
+                    paused = decoder.paused,
+                )
+                if (decision ==
+                    MediaTimeDiscontinuity.REPORTED
+                ) {
+                    decoder.timeDiscontinuityReported =
+                        true
+                    onTimeDiscontinuity(
                         decoder.key,
                         decoder.key !=
                             PARCEL_MEDIA_KEY,

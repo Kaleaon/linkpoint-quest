@@ -100,6 +100,8 @@ import app.linkpoint.quest.session.mediaPageCommitVisible
 import app.linkpoint.quest.session.MediaScaleChange
 import app.linkpoint.quest.session.mediaScaleChange
 import app.linkpoint.quest.session.mediaScalePercent
+import app.linkpoint.quest.session.MediaResourceLoad
+import app.linkpoint.quest.session.mediaResourceLoad
 import app.linkpoint.quest.session.MediaProbedNavigation
 import app.linkpoint.quest.session.UrlConnectionMediaHeadProber
 import app.linkpoint.quest.session.mediaLinkProbeOwed
@@ -832,6 +834,34 @@ class AndroidMediaDecoderSource(
         decision: MediaScaleChange,
     ) -> Unit = { _, _, _, _ -> },
     /**
+     * The standing page announced a
+     * resource load (M6 step 445 —
+     * docs/M6-MEDIA-RESOURCE-LOAD.md):
+     * the face, whether it is object
+     * media, and the pure decision for
+     * the status line. Only the first
+     * non-blank announcement a decoder
+     * makes reports; the platform fires
+     * per subresource, and repeats
+     * would flood the status line with
+     * identical content-free lines.
+     * Only the announcement's
+     * non-blankness is read; the
+     * address text is never retained,
+     * shown, logged or fetched, and
+     * the decoder is not stopped:
+     * loading a resource is
+     * information, not a refusal. The
+     * sim is never told. Before this
+     * step the platform default dropped
+     * resource announcements silently.
+     */
+    private val onResourceLoad: (
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaResourceLoad,
+    ) -> Unit = { _, _, _ -> },
+    /**
      * A WEB decoder's reported history
      * (M6 step 422 — docs/M6-MEDIA-
      * HISTORY.md): the face, its URL,
@@ -1003,6 +1033,20 @@ class AndroidMediaDecoderSource(
          * on this decoder stay silent.
          */
         var lastScalePercent: Int? = null
+        /**
+         * Whether this decoder has
+         * reported its first resource-
+         * load announcement (M6 step
+         * 445). Per-decoder by
+         * construction: a replaced
+         * decoder starts fresh and its
+         * first non-blank announcement
+         * reports; repeats on this
+         * decoder stay silent. Only the
+         * fact stands — no address is
+         * retained.
+         */
+        var resourceLoadReported: Boolean = false
     }
 
     private class VideoStanding(
@@ -1861,6 +1905,28 @@ class AndroidMediaDecoderSource(
                             view: WebView?,
                             oldScale: Float,
                             newScale: Float,
+                        ) {
+                        }
+
+                        // M6 step 445: the
+                        // transport's page
+                        // announced a resource
+                        // load. Ignored whole:
+                        // loading a resource is
+                        // not a refusal, so the
+                        // candidate stands, and
+                        // it is not reported
+                        // either — the transport
+                        // is a throwaway
+                        // candidate, not the
+                        // standing page, so its
+                        // resources would
+                        // misstate the face.
+                        // The address is not
+                        // read at all.
+                        override fun onLoadResource(
+                            view: WebView?,
+                            resource: String?,
                         ) {
                         }
                     }
@@ -2958,6 +3024,55 @@ class AndroidMediaDecoderSource(
                         decoder.key !=
                             PARCEL_MEDIA_KEY,
                         newScale,
+                        decision,
+                    )
+                }
+            }
+
+            // M6 step 445: this page
+            // announced a resource load.
+            // Only the first non-blank
+            // announcement from a current
+            // decoder reports — the
+            // platform fires per
+            // subresource, so repeats, a
+            // blank announcement, and a
+            // stale decoder's announcement
+            // report nothing. The decoder
+            // is not stopped either way:
+            // loading a resource is
+            // information, not a refusal,
+            // and transport death stays
+            // with onReceivedError. Only
+            // the announcement's
+            // non-blankness is read; the
+            // address text is never
+            // retained, shown, logged or
+            // fetched.
+            override fun onLoadResource(
+                view: WebView?,
+                resource: String?,
+            ) {
+                if (!current(decoder)) return
+                val decision = mediaResourceLoad(
+                    resourcePresent =
+                        resource?.isNotBlank() == true,
+                    alreadyReported =
+                        decoder.resourceLoadReported,
+                    objectMedia =
+                        decoder.key !=
+                            PARCEL_MEDIA_KEY,
+                    paused = decoder.paused,
+                )
+                if (decision ==
+                    MediaResourceLoad.REPORTED
+                ) {
+                    decoder.resourceLoadReported =
+                        true
+                    onResourceLoad(
+                        decoder.key,
+                        decoder.key !=
+                            PARCEL_MEDIA_KEY,
                         decision,
                     )
                 }

@@ -240,6 +240,8 @@ import app.linkpoint.quest.session.MediaPageCommitVisible
 import app.linkpoint.quest.session.mediaPageCommitVisibleStatusLine
 import app.linkpoint.quest.session.MediaScaleChange
 import app.linkpoint.quest.session.mediaScaleChangeStatusLine
+import app.linkpoint.quest.session.MediaResourceLoad
+import app.linkpoint.quest.session.mediaResourceLoadStatusLine
 import app.linkpoint.quest.session.mediaPageNavigationStatusLine
 import app.linkpoint.quest.session.mediaVolumeStatusLine
 import app.linkpoint.quest.session.mediaVolumeStepped
@@ -8751,6 +8753,12 @@ class QuestVrActivity : Activity() {
                 onMediaScaleChange(
                     key, objectMedia, newScale,
                     decision,
+                )
+            },
+            onResourceLoad = { key, objectMedia,
+                    decision ->
+                onMediaResourceLoad(
+                    key, objectMedia, decision,
                 )
             },
             onHistory = { key, url, canGoBack, canGoForward,
@@ -39401,6 +39409,41 @@ profileBlockText(entry, notesPeer),
             mediaScaleChangeStatusLine(
                 key.faceIndex, objectMedia,
                 newScale, decision,
+            )
+        if (objectMedia && mediaControlsOpen &&
+            inspectObjectId == key.objectId
+        ) {
+            mediaControlsStatus = line
+            mediaControlsStatusError = false
+        } else {
+            touchStatus = line
+        }
+    }
+
+    /**
+     * The standing media page announced
+     * a resource load (M6 step 445 —
+     * docs/M6-MEDIA-RESOURCE-LOAD.md):
+     * reported on the controls panel
+     * when it shows this object, else
+     * on the touch status line (parcel
+     * media's only line). Loading a
+     * resource is information, not an
+     * error, so the panel line is not
+     * error-styled. This handler moves
+     * nothing and tells the sim
+     * nothing. Fires on the main
+     * thread.
+     */
+    private fun onMediaResourceLoad(
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaResourceLoad,
+    ) {
+        val line =
+            mediaResourceLoadStatusLine(
+                key.faceIndex, objectMedia,
+                decision,
             )
         if (objectMedia && mediaControlsOpen &&
             inspectObjectId == key.objectId

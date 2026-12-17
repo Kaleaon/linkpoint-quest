@@ -2706,6 +2706,110 @@ fun mediaScaleChangeStatusLine(
 }
 
 /**
+ * What a media page's resource-load
+ * announcement gets (M6 step 445 —
+ * docs/M6-MEDIA-RESOURCE-LOAD.md). No
+ * onLoadResource stood on the standing
+ * WebViewClient, so the platform's
+ * word that a page is loading a
+ * subresource took the default:
+ * silently dropped, and the wearer
+ * had progress and finish but no word
+ * that the page had begun pulling its
+ * pieces in. The platform fires once
+ * per subresource, so only the first
+ * non-blank announcement a decoder
+ * makes reports; repeats stay silent.
+ * That is deliberate, not a throttle:
+ * the line carries no per-resource
+ * content — only the announcement's
+ * non-blankness enters the model, and
+ * the address text is never retained,
+ * shown, logged or fetched — so a
+ * repeat would flood the status line
+ * with identical content-free lines
+ * over whatever stands there, the
+ * same reason steps 440-443 report
+ * first-per-decoder. A replaced
+ * decoder is a new page and reports
+ * afresh. The decoder is NOT stopped
+ * either way: loading a resource is
+ * information, not a refusal, and
+ * transport death stays with
+ * onReceivedError.
+ */
+enum class MediaResourceLoad {
+    /** First non-blank announcement; reported. */
+    REPORTED,
+
+    /** Blank, or a repeat; never shown. */
+    IGNORED,
+}
+
+/**
+ * Classify one resource-load
+ * announcement against whether this
+ * decoder has already reported one
+ * ([alreadyReported]) and whether the
+ * announcement named anything at all
+ * ([resourcePresent] — the address's
+ * non-blankness only; its text never
+ * enters the model). REPORTED exactly
+ * for the first non-blank
+ * announcement. Neither kind of
+ * media, and not the paused state
+ * either, changes that; those
+ * parameters stand so the rule is
+ * stated, and tested, over exactly
+ * the inputs a future re-decision
+ * would have to revisit.
+ */
+fun mediaResourceLoad(
+    resourcePresent: Boolean,
+    alreadyReported: Boolean,
+    objectMedia: Boolean,
+    paused: Boolean,
+): MediaResourceLoad {
+    if (!resourcePresent || alreadyReported) {
+        return MediaResourceLoad.IGNORED
+    }
+    if (objectMedia || paused) {
+        // Stated, changing nothing: the
+        // first-announcement rule above
+        // decides.
+    }
+    return MediaResourceLoad.REPORTED
+}
+
+/**
+ * The status line for a reported
+ * resource-load announcement: that
+ * the page is loading a resource,
+ * never which one; parcel media
+ * names itself, as the other media
+ * lines do. IGNORED has no line: it
+ * is never shown, so it formats as
+ * the empty string rather than a line
+ * that could mislead.
+ */
+fun mediaResourceLoadStatusLine(
+    faceIndex: Int,
+    objectMedia: Boolean,
+    decision: MediaResourceLoad,
+): String {
+    return when (decision) {
+        MediaResourceLoad.IGNORED -> ""
+        MediaResourceLoad.REPORTED -> {
+            if (objectMedia) {
+                "FACE $faceIndex LOADING RESOURCE"
+            } else {
+                "PARCEL LOADING RESOURCE"
+            }
+        }
+    }
+}
+
+/**
  * Which way one history move goes (M6
  * step 422 — docs/M6-MEDIA-HISTORY.md).
  */

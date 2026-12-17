@@ -47,6 +47,8 @@ import app.linkpoint.quest.session.mediaPermission
 import app.linkpoint.quest.session.mediaPermissionKind
 import app.linkpoint.quest.session.MediaFileChooser
 import app.linkpoint.quest.session.mediaFileChooser
+import app.linkpoint.quest.session.MediaBeforeUnload
+import app.linkpoint.quest.session.mediaBeforeUnload
 import app.linkpoint.quest.session.MediaProbedNavigation
 import app.linkpoint.quest.session.UrlConnectionMediaHeadProber
 import app.linkpoint.quest.session.mediaLinkProbeOwed
@@ -337,6 +339,30 @@ class AndroidMediaDecoderSource(
         key: MediaFaceKey,
         objectMedia: Boolean,
         decision: MediaFileChooser,
+    ) -> Unit = { _, _, _ -> },
+    /**
+     * The standing page's beforeunload
+     * guard fired (M6 step 428 —
+     * docs/M6-MEDIA-BEFOREUNLOAD.md):
+     * the face, whether it is object
+     * media, and the pure decision for
+     * the status line. The guard never
+     * holds the wearer — the unload is
+     * confirmed to proceed — no dialog
+     * is shown, the URL and the
+     * handler's message are never read,
+     * shown or logged, and the sim is
+     * never told. Before this step the
+     * platform default showed its own
+     * dialog or suspended the script
+     * behind the offscreen WebView, so
+     * the page could block a navigation
+     * the wearer ordered.
+     */
+    private val onBeforeUnload: (
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaBeforeUnload,
     ) -> Unit = { _, _, _ -> },
     /**
      * A WEB decoder's reported history
@@ -1071,6 +1097,35 @@ class AndroidMediaDecoderSource(
                 reportFileChooser(decoder)
                 return false
             }
+
+            // M6 step 428: the standing
+            // page's beforeunload guard
+            // fired on a navigation or
+            // unload attempt. The media is
+            // the wearer's to navigate, not
+            // the page's to hold, so the
+            // guard is refused: the result
+            // is confirmed (the unload /
+            // navigation proceeds), true
+            // is returned (handled here,
+            // never the platform dialog),
+            // and the attempt is reported.
+            // The URL and message are page
+            // content and are not read. A
+            // stale decoder's guard is
+            // still confirmed — its script
+            // must not stay suspended —
+            // but reports nothing.
+            override fun onJsBeforeUnload(
+                view: WebView?,
+                url: String?,
+                message: String?,
+                result: JsResult?,
+            ): Boolean {
+                result?.confirm()
+                reportBeforeUnload(decoder)
+                return true
+            }
         }
         // M6 step 420: a download the page
         // offers (attachment disposition,
@@ -1332,6 +1387,29 @@ class AndroidMediaDecoderSource(
             decoder.key,
             decoder.key != PARCEL_MEDIA_KEY,
             mediaFileChooser(
+                objectMedia =
+                    decoder.key != PARCEL_MEDIA_KEY,
+                paused = decoder.paused,
+            ),
+        )
+    }
+
+    /**
+     * Report one refused beforeunload
+     * guard (M6 step 428), current
+     * decoders only. The refusal itself
+     * is the chrome client's confirm,
+     * so the unload proceeds even for
+     * a stale decoder.
+     */
+    private fun reportBeforeUnload(
+        decoder: WebStanding,
+    ) {
+        if (!current(decoder)) return
+        onBeforeUnload(
+            decoder.key,
+            decoder.key != PARCEL_MEDIA_KEY,
+            mediaBeforeUnload(
                 objectMedia =
                     decoder.key != PARCEL_MEDIA_KEY,
                 paused = decoder.paused,

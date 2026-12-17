@@ -1019,6 +1019,78 @@ fun mediaFileChooserStatusLine(
 }
 
 /**
+ * What a page's beforeunload guard gets
+ * (M6 step 428 — docs/M6-MEDIA-
+ * BEFOREUNLOAD.md). No beforeunload
+ * handling stood on the chrome client,
+ * so a page that set a beforeunload
+ * handler took the platform default
+ * when a navigation or unload was
+ * attempted: Android's own dialog, or
+ * the script suspended behind the
+ * offscreen WebView — either way the
+ * page could block a navigation the
+ * wearer ordered. The media on a prim
+ * is the wearer's to navigate, not the
+ * page's to hold, so the guard is
+ * refused: the unload is confirmed to
+ * proceed and the attempt is reported.
+ * The URL and the handler's message are
+ * page content and are never read,
+ * shown or logged. Showing the dialog
+ * text and letting the wearer choose to
+ * stay is Joe's call, unbuilt.
+ */
+enum class MediaBeforeUnload {
+    /** The guard is refused; the unload proceeds, the sim is never told. */
+    REFUSED,
+}
+
+/**
+ * Classify one beforeunload guard. No
+ * input lets the page hold the wearer:
+ * neither kind of media, and not the
+ * paused state either. The parameters
+ * stand so the rule is stated, and
+ * tested, over exactly the inputs a
+ * future stay/leave surface would have
+ * to re-decide.
+ */
+fun mediaBeforeUnload(
+    objectMedia: Boolean,
+    paused: Boolean,
+): MediaBeforeUnload {
+    if (objectMedia || paused) {
+        return MediaBeforeUnload.REFUSED
+    }
+    return MediaBeforeUnload.REFUSED
+}
+
+/**
+ * The status line for a refused
+ * beforeunload guard. Neither the page
+ * URL nor the handler's message rides
+ * it — both are page content. Parcel
+ * media names itself, as the download
+ * / new-window / close / dialog /
+ * permission / file-chooser lines do.
+ */
+fun mediaBeforeUnloadStatusLine(
+    faceIndex: Int,
+    objectMedia: Boolean,
+    decision: MediaBeforeUnload,
+): String {
+    val word = when (decision) {
+        MediaBeforeUnload.REFUSED -> "REFUSED"
+    }
+    return if (objectMedia) {
+        "FACE $faceIndex BEFOREUNLOAD $word"
+    } else {
+        "PARCEL BEFOREUNLOAD $word"
+    }
+}
+
+/**
  * Which way one history move goes (M6
  * step 422 — docs/M6-MEDIA-HISTORY.md).
  */

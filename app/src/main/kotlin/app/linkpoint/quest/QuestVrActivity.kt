@@ -200,6 +200,8 @@ import app.linkpoint.quest.session.MediaPermissionKind
 import app.linkpoint.quest.session.mediaPermissionStatusLine
 import app.linkpoint.quest.session.MediaFileChooser
 import app.linkpoint.quest.session.mediaFileChooserStatusLine
+import app.linkpoint.quest.session.MediaBeforeUnload
+import app.linkpoint.quest.session.mediaBeforeUnloadStatusLine
 import app.linkpoint.quest.session.mediaPageNavigationStatusLine
 import app.linkpoint.quest.session.mediaVolumeStatusLine
 import app.linkpoint.quest.session.mediaVolumeStepped
@@ -8629,6 +8631,9 @@ class QuestVrActivity : Activity() {
             },
             onFileChooser = { key, objectMedia, decision ->
                 onMediaFileChooser(key, objectMedia, decision)
+            },
+            onBeforeUnload = { key, objectMedia, decision ->
+                onMediaBeforeUnload(key, objectMedia, decision)
             },
             onHistory = { key, url, canGoBack, canGoForward,
                     backUrl, forwardUrl ->
@@ -38613,6 +38618,43 @@ profileBlockText(entry, notesPeer),
         decision: MediaFileChooser,
     ) {
         val line = mediaFileChooserStatusLine(
+            key.faceIndex, objectMedia, decision,
+        )
+        if (objectMedia && mediaControlsOpen &&
+            inspectObjectId == key.objectId
+        ) {
+            mediaControlsStatus = line
+            mediaControlsStatusError = true
+        } else {
+            touchStatus = line
+        }
+    }
+
+    /**
+     * The standing media page's
+     * beforeunload guard fired (M6
+     * step 428 — docs/M6-MEDIA-
+     * BEFOREUNLOAD.md): the guard was
+     * refused and the unload /
+     * navigation proceeded — the page
+     * does not get to hold the wearer
+     * — so the refusal is reported on
+     * the controls panel when it shows
+     * this object, else on the touch
+     * status line (parcel media's only
+     * line). This handler moves
+     * nothing and tells the sim
+     * nothing; neither the page URL
+     * nor the handler's message rides
+     * either line. Fires on the main
+     * thread.
+     */
+    private fun onMediaBeforeUnload(
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaBeforeUnload,
+    ) {
+        val line = mediaBeforeUnloadStatusLine(
             key.faceIndex, objectMedia, decision,
         )
         if (objectMedia && mediaControlsOpen &&

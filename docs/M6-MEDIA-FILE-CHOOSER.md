@@ -111,3 +111,21 @@ geolocation + a page with a file input
 on a real media prim) or the next M6
 parity piece; HOME/reload and Asset
 Blacklist only if Joe wants.
+
+## Landing
+
+Step landed Dec 16, 2026: remote
+1c6f5b02c1f0a3c9dccd9a8dab53178d06bdec8c,
+tree 3752924e93b5a6409724b5f7fda3111176ed5cb6
+verified local = remote, sync gate OK,
+422 ref-create standing, patch_ref 200,
+head re-read separately. Verify: harness
+section 481 all PASS (5709 total) and the
+Android compile stage passed, then the
+native stage stopped exit 127 -- the
+NDK r27c tree is gone from this VM (disk
+cleanup; no download taken, source-only).
+This step touches no native code, so the
+stages covering it passed; the native
+check is owed once an NDK stands again.
+UNVERIFIED-ON-DEVICE.

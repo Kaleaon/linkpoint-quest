@@ -2579,6 +2579,133 @@ fun mediaPageCommitVisibleStatusLine(
 }
 
 /**
+ * What a media page's scale change
+ * gets (M6 step 444 —
+ * docs/M6-MEDIA-SCALE.md). No
+ * onScaleChanged stood on the standing
+ * WebViewClient, so the platform's
+ * word that a page's scale moved
+ * (pinch zoom, a viewport change, the
+ * page rescaling itself) took the
+ * default: silently dropped, and the
+ * wearer had no word on the scale the
+ * face actually stood at. Only the
+ * numeric new scale is read — no
+ * address or page content, and the
+ * old scale is not read either: the
+ * last percent this shell reported is
+ * the honest comparison, not a value
+ * the platform hands back. A change
+ * reports only when its rounded
+ * percent differs from the percent
+ * last reported for the decoder (see
+ * [mediaScalePercent]), so sub-percent
+ * jitter and repeats stay silent while
+ * the first valid scale and every
+ * whole-percent move report. The
+ * decoder is NOT stopped either way:
+ * a scale change is information, not
+ * a refusal, and transport death stays
+ * with onReceivedError.
+ */
+enum class MediaScaleChange {
+    /** A new rounded percent; reported. */
+    REPORTED,
+
+    /** Same percent as last, or invalid; never shown. */
+    IGNORED,
+}
+
+/**
+ * The rounded percent one platform
+ * scale value stands at: 1.0 is 100,
+ * 1.5 is 150. A scale that is not a
+ * positive finite number, one so
+ * small it rounds under one percent,
+ * or one past a hundredfold has no
+ * percent — the platform's contract
+ * is a zoom factor, and anything else
+ * is not a scale this shell will
+ * name.
+ */
+fun mediaScalePercent(newScale: Float): Int? {
+    if (!(newScale > 0f) || newScale > 100f) {
+        return null
+    }
+    val percent = (newScale * 100f + 0.5f).toInt()
+    return if (percent >= 1) percent else null
+}
+
+/**
+ * Classify one scale change against
+ * the percent last reported for the
+ * decoder ([lastReportedPercent], null
+ * when none has reported yet).
+ * REPORTED exactly when the rounded
+ * percent differs from the last — so
+ * the first valid scale and each
+ * whole-percent move report, while
+ * repeats, sub-percent jitter and
+ * invalid values stay silent. Neither
+ * kind of media, and not the paused
+ * state either, changes that; those
+ * parameters stand so the rule is
+ * stated, and tested, over exactly
+ * the inputs a future re-decision
+ * would have to revisit.
+ */
+fun mediaScaleChange(
+    newScale: Float,
+    lastReportedPercent: Int?,
+    objectMedia: Boolean,
+    paused: Boolean,
+): MediaScaleChange {
+    val percent = mediaScalePercent(newScale)
+        ?: return MediaScaleChange.IGNORED
+    if (objectMedia || paused) {
+        // Stated, changing nothing: the
+        // percent rule below decides.
+    }
+    return if (percent != lastReportedPercent) {
+        MediaScaleChange.REPORTED
+    } else {
+        MediaScaleChange.IGNORED
+    }
+}
+
+/**
+ * The status line for a reported scale
+ * change: the rounded percent the
+ * page now stands at; parcel media
+ * names itself, as the other media
+ * lines do. IGNORED has no line: it
+ * is never shown, so it formats as
+ * the empty string rather than a line
+ * that could mislead — and a REPORTED
+ * decision handed an invalid scale
+ * formats empty too.
+ */
+fun mediaScaleChangeStatusLine(
+    faceIndex: Int,
+    objectMedia: Boolean,
+    newScale: Float,
+    decision: MediaScaleChange,
+): String {
+    val percent = mediaScalePercent(newScale)
+    return when (decision) {
+        MediaScaleChange.IGNORED -> ""
+        MediaScaleChange.REPORTED ->
+            if (percent == null) {
+                ""
+            } else if (objectMedia) {
+                "FACE $faceIndex SCALE $percent%"
+            } else {
+                "PARCEL SCALE $percent%"
+            }
+    }
+}
+
+/**
  * Which way one history move goes (M6
  * step 422 — docs/M6-MEDIA-HISTORY.md).
  */

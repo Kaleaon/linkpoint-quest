@@ -97,6 +97,9 @@ import app.linkpoint.quest.session.MediaFocusRequest
 import app.linkpoint.quest.session.mediaFocusRequest
 import app.linkpoint.quest.session.MediaPageCommitVisible
 import app.linkpoint.quest.session.mediaPageCommitVisible
+import app.linkpoint.quest.session.MediaScaleChange
+import app.linkpoint.quest.session.mediaScaleChange
+import app.linkpoint.quest.session.mediaScalePercent
 import app.linkpoint.quest.session.MediaProbedNavigation
 import app.linkpoint.quest.session.UrlConnectionMediaHeadProber
 import app.linkpoint.quest.session.mediaLinkProbeOwed
@@ -802,6 +805,33 @@ class AndroidMediaDecoderSource(
         decision: MediaPageCommitVisible,
     ) -> Unit = { _, _, _ -> },
     /**
+     * The standing page's scale moved
+     * (M6 step 444 —
+     * docs/M6-MEDIA-SCALE.md): the
+     * face, whether it is object media,
+     * the new scale, and the pure
+     * decision for the status line.
+     * Only a rounded percent different
+     * from the one last reported for
+     * the decoder reports; repeats,
+     * sub-percent jitter and invalid
+     * values are silent. Only the
+     * numeric new scale is read; no
+     * address or page content, and the
+     * decoder is not stopped: a scale
+     * change is information, not a
+     * refusal. The sim is never told.
+     * Before this step the platform
+     * default dropped scale changes
+     * silently.
+     */
+    private val onScaleChange: (
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        newScale: Float,
+        decision: MediaScaleChange,
+    ) -> Unit = { _, _, _, _ -> },
+    /**
      * A WEB decoder's reported history
      * (M6 step 422 — docs/M6-MEDIA-
      * HISTORY.md): the face, its URL,
@@ -961,6 +991,18 @@ class AndroidMediaDecoderSource(
          * silent. Only the fact stands.
          */
         var pageVisibleReported: Boolean = false
+        /**
+         * The scale percent last
+         * reported for this decoder
+         * (M6 step 444), null when none
+         * has. Per-decoder by
+         * construction: a replaced
+         * decoder starts fresh and its
+         * first valid scale reports;
+         * repeats and sub-percent jitter
+         * on this decoder stay silent.
+         */
+        var lastScalePercent: Int? = null
     }
 
     private class VideoStanding(
@@ -1799,6 +1841,26 @@ class AndroidMediaDecoderSource(
                         override fun onPageCommitVisible(
                             view: WebView?,
                             url: String?,
+                        ) {
+                        }
+
+                        // M6 step 444: the
+                        // transport's page
+                        // scale moved. Ignored
+                        // whole: a scale change
+                        // is not a refusal, so
+                        // the candidate stands,
+                        // and it is not reported
+                        // either — the transport
+                        // is a throwaway
+                        // candidate, not the
+                        // standing page, so its
+                        // scale would misstate
+                        // the face.
+                        override fun onScaleChanged(
+                            view: WebView?,
+                            oldScale: Float,
+                            newScale: Float,
                         ) {
                         }
                     }
@@ -2845,6 +2907,57 @@ class AndroidMediaDecoderSource(
                         decoder.key,
                         decoder.key !=
                             PARCEL_MEDIA_KEY,
+                        decision,
+                    )
+                }
+            }
+
+            // M6 step 444: this page's
+            // scale moved. Only a rounded
+            // percent different from the
+            // one last reported for a
+            // current decoder reports —
+            // repeats, sub-percent jitter,
+            // an invalid value, and a stale
+            // decoder's change report
+            // nothing. The decoder is not
+            // stopped either way: a scale
+            // change is information, not a
+            // refusal, and transport death
+            // stays with onReceivedError.
+            // Only the numeric new scale
+            // is read; the old scale is
+            // not, because the percent
+            // last reported is the honest
+            // comparison.
+            override fun onScaleChanged(
+                view: WebView?,
+                oldScale: Float,
+                newScale: Float,
+            ) {
+                if (!current(decoder)) return
+                val percent =
+                    mediaScalePercent(newScale)
+                val decision = mediaScaleChange(
+                    newScale = newScale,
+                    lastReportedPercent =
+                        decoder.lastScalePercent,
+                    objectMedia =
+                        decoder.key !=
+                            PARCEL_MEDIA_KEY,
+                    paused = decoder.paused,
+                )
+                if (decision ==
+                    MediaScaleChange.REPORTED &&
+                    percent != null
+                ) {
+                    decoder.lastScalePercent =
+                        percent
+                    onScaleChange(
+                        decoder.key,
+                        decoder.key !=
+                            PARCEL_MEDIA_KEY,
+                        newScale,
                         decision,
                     )
                 }

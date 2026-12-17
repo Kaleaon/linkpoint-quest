@@ -322,4 +322,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaTouchIconChecks(seed)
     mediaFocusRequestChecks(seed)
     mediaPageVisibleChecks(seed)
+    mediaScaleChecks(seed)
 }

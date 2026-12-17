@@ -238,6 +238,8 @@ import app.linkpoint.quest.session.MediaFocusRequest
 import app.linkpoint.quest.session.mediaFocusRequestStatusLine
 import app.linkpoint.quest.session.MediaPageCommitVisible
 import app.linkpoint.quest.session.mediaPageCommitVisibleStatusLine
+import app.linkpoint.quest.session.MediaScaleChange
+import app.linkpoint.quest.session.mediaScaleChangeStatusLine
 import app.linkpoint.quest.session.mediaPageNavigationStatusLine
 import app.linkpoint.quest.session.mediaVolumeStatusLine
 import app.linkpoint.quest.session.mediaVolumeStepped
@@ -8742,6 +8744,13 @@ class QuestVrActivity : Activity() {
                     decision ->
                 onMediaPageVisible(
                     key, objectMedia, decision,
+                )
+            },
+            onScaleChange = { key, objectMedia,
+                    newScale, decision ->
+                onMediaScaleChange(
+                    key, objectMedia, newScale,
+                    decision,
                 )
             },
             onHistory = { key, url, canGoBack, canGoForward,
@@ -39357,6 +39366,41 @@ profileBlockText(entry, notesPeer),
             mediaPageCommitVisibleStatusLine(
                 key.faceIndex, objectMedia,
                 decision,
+            )
+        if (objectMedia && mediaControlsOpen &&
+            inspectObjectId == key.objectId
+        ) {
+            mediaControlsStatus = line
+            mediaControlsStatusError = false
+        } else {
+            touchStatus = line
+        }
+    }
+
+    /**
+     * The standing media page's scale
+     * moved (M6 step 444 —
+     * docs/M6-MEDIA-SCALE.md): reported
+     * on the controls panel when it
+     * shows this object, else on the
+     * touch status line (parcel media's
+     * only line). A scale change is
+     * information, not an error, so the
+     * panel line is not error-styled.
+     * This handler moves nothing and
+     * tells the sim nothing. Fires on
+     * the main thread.
+     */
+    private fun onMediaScaleChange(
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        newScale: Float,
+        decision: MediaScaleChange,
+    ) {
+        val line =
+            mediaScaleChangeStatusLine(
+                key.faceIndex, objectMedia,
+                newScale, decision,
             )
         if (objectMedia && mediaControlsOpen &&
             inspectObjectId == key.objectId

@@ -742,6 +742,94 @@ fun mediaWindowCloseStatusLine(
 }
 
 /**
+ * Which JavaScript dialog a media page
+ * asked for (M6 step 425 — docs/M6-MEDIA-
+ * JS-DIALOG.md). `beforeunload` is not
+ * one of these: it guards a navigation
+ * the wearer ordered, so its answer is a
+ * separate decision, recorded unbuilt.
+ */
+enum class MediaJsDialogKind { ALERT, CONFIRM, PROMPT }
+
+/**
+ * What a page's JavaScript dialog gets
+ * (M6 step 425). No dialog handling
+ * stood on the chrome client, so the
+ * platform default showed its own
+ * Android dialog and suspended the
+ * page's script until it was dismissed
+ * — a dialog on an offscreen WebView
+ * the wearer in VR cannot see or
+ * answer, wedging the page. This shell
+ * has no dialog surface on the face
+ * yet, so the honest answer is a
+ * refusal, reported, with the script
+ * resumed at once: an alert is
+ * acknowledged, a confirm answers no,
+ * a prompt answers nothing. The dialog
+ * text is page content and is never
+ * read, shown or logged. Showing the
+ * text on the panel for a real answer
+ * is a later chunk, unbuilt.
+ */
+enum class MediaJsDialog {
+    /** No dialog is shown; the script resumes with the refusal answer, the sim is never told. */
+    REFUSED,
+}
+
+/**
+ * Classify one JavaScript dialog. No
+ * input opens a dialog path: neither
+ * kind of media, not the paused state,
+ * and not the dialog kind either. The
+ * parameters stand so the rule is
+ * stated, and tested, over exactly the
+ * inputs a future dialog surface would
+ * have to re-decide.
+ */
+fun mediaJsDialog(
+    kind: MediaJsDialogKind,
+    objectMedia: Boolean,
+    paused: Boolean,
+): MediaJsDialog {
+    if (kind == MediaJsDialogKind.ALERT ||
+        objectMedia || paused
+    ) {
+        return MediaJsDialog.REFUSED
+    }
+    return MediaJsDialog.REFUSED
+}
+
+/**
+ * The status line for a refused
+ * JavaScript dialog. Neither the page
+ * URL nor the dialog text rides it —
+ * both are user content. Parcel media
+ * names itself, as the download /
+ * new-window / close lines do.
+ */
+fun mediaJsDialogStatusLine(
+    faceIndex: Int,
+    objectMedia: Boolean,
+    kind: MediaJsDialogKind,
+    decision: MediaJsDialog,
+): String {
+    val word = when (decision) {
+        MediaJsDialog.REFUSED -> "REFUSED"
+    }
+    val name = when (kind) {
+        MediaJsDialogKind.ALERT -> "ALERT"
+        MediaJsDialogKind.CONFIRM -> "CONFIRM"
+        MediaJsDialogKind.PROMPT -> "PROMPT"
+    }
+    return if (objectMedia) {
+        "FACE $faceIndex $name $word"
+    } else {
+        "PARCEL $name $word"
+    }
+}
+
+/**
  * Which way one history move goes (M6
  * step 422 — docs/M6-MEDIA-HISTORY.md).
  */

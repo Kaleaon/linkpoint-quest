@@ -16,6 +16,8 @@ import android.view.MotionEvent
 import android.view.View
 import android.webkit.WebResourceError
 import android.os.Message
+import android.webkit.JsPromptResult
+import android.webkit.JsResult
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -32,6 +34,9 @@ import app.linkpoint.quest.session.MediaHistoryMove
 import app.linkpoint.quest.session.MediaNewWindow
 import app.linkpoint.quest.session.MediaWindowClose
 import app.linkpoint.quest.session.mediaWindowClose
+import app.linkpoint.quest.session.MediaJsDialog
+import app.linkpoint.quest.session.MediaJsDialogKind
+import app.linkpoint.quest.session.mediaJsDialog
 import app.linkpoint.quest.session.MediaProbedNavigation
 import app.linkpoint.quest.session.UrlConnectionMediaHeadProber
 import app.linkpoint.quest.session.mediaLinkProbeOwed
@@ -252,6 +257,31 @@ class AndroidMediaDecoderSource(
         objectMedia: Boolean,
         decision: MediaWindowClose,
     ) -> Unit = { _, _, _ -> },
+    /**
+     * The standing page asked for a
+     * JavaScript dialog (M6 step 425 —
+     * docs/M6-MEDIA-JS-DIALOG.md): the
+     * face, whether it is object media,
+     * which dialog, and the pure
+     * decision for the status line. No
+     * dialog is shown and the script is
+     * resumed at once with the refusal
+     * answer (alert acknowledged,
+     * confirm no, prompt nothing); the
+     * dialog text and page URL are
+     * never read, shown or logged, and
+     * the sim is never told. Before
+     * this step the platform default
+     * showed its own dialog on the
+     * offscreen WebView and suspended
+     * the script behind it.
+     */
+    private val onJsDialog: (
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        kind: MediaJsDialogKind,
+        decision: MediaJsDialog,
+    ) -> Unit = { _, _, _, _ -> },
     /**
      * A WEB decoder's reported history
      * (M6 step 422 — docs/M6-MEDIA-
@@ -862,6 +892,61 @@ class AndroidMediaDecoderSource(
                     ),
                 )
             }
+
+            // M6 step 425: the standing
+            // page asked for a JavaScript
+            // dialog. There is no dialog
+            // surface on the face, so each
+            // is refused and reported and
+            // the script resumes at once —
+            // never the platform dialog on
+            // an offscreen WebView wedging
+            // the page. The message / URL /
+            // default value are page
+            // content and are not read. A
+            // stale decoder's dialog is
+            // still resolved (its script
+            // must not stay suspended) but
+            // reports nothing.
+            override fun onJsAlert(
+                view: WebView?,
+                url: String?,
+                message: String?,
+                result: JsResult?,
+            ): Boolean {
+                result?.confirm()
+                reportJsDialog(
+                    decoder, MediaJsDialogKind.ALERT,
+                )
+                return true
+            }
+
+            override fun onJsConfirm(
+                view: WebView?,
+                url: String?,
+                message: String?,
+                result: JsResult?,
+            ): Boolean {
+                result?.cancel()
+                reportJsDialog(
+                    decoder, MediaJsDialogKind.CONFIRM,
+                )
+                return true
+            }
+
+            override fun onJsPrompt(
+                view: WebView?,
+                url: String?,
+                message: String?,
+                defaultValue: String?,
+                result: JsPromptResult?,
+            ): Boolean {
+                result?.cancel()
+                reportJsDialog(
+                    decoder, MediaJsDialogKind.PROMPT,
+                )
+                return true
+            }
         }
         // M6 step 420: a download the page
         // offers (attachment disposition,
@@ -1051,6 +1136,33 @@ class AndroidMediaDecoderSource(
         )
         if (decoder.paused) webView.onPause()
         webView.loadUrl(command.url)
+    }
+
+    /**
+     * Report one refused JavaScript
+     * dialog (M6 step 425), current
+     * decoders only. The refusal answer
+     * itself is given by the chrome
+     * client's overrides before this
+     * runs, so the script resumes even
+     * for a stale decoder.
+     */
+    private fun reportJsDialog(
+        decoder: WebStanding,
+        kind: MediaJsDialogKind,
+    ) {
+        if (!current(decoder)) return
+        onJsDialog(
+            decoder.key,
+            decoder.key != PARCEL_MEDIA_KEY,
+            kind,
+            mediaJsDialog(
+                kind = kind,
+                objectMedia =
+                    decoder.key != PARCEL_MEDIA_KEY,
+                paused = decoder.paused,
+            ),
+        )
     }
 
     /**

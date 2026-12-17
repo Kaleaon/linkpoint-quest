@@ -192,6 +192,9 @@ import app.linkpoint.quest.session.MediaNewWindow
 import app.linkpoint.quest.session.mediaNewWindowStatusLine
 import app.linkpoint.quest.session.MediaWindowClose
 import app.linkpoint.quest.session.mediaWindowCloseStatusLine
+import app.linkpoint.quest.session.MediaJsDialog
+import app.linkpoint.quest.session.MediaJsDialogKind
+import app.linkpoint.quest.session.mediaJsDialogStatusLine
 import app.linkpoint.quest.session.mediaPageNavigationStatusLine
 import app.linkpoint.quest.session.mediaVolumeStatusLine
 import app.linkpoint.quest.session.mediaVolumeStepped
@@ -8612,6 +8615,9 @@ class QuestVrActivity : Activity() {
             },
             onWindowClose = { key, objectMedia, decision ->
                 onMediaWindowClose(key, objectMedia, decision)
+            },
+            onJsDialog = { key, objectMedia, kind, decision ->
+                onMediaJsDialog(key, objectMedia, kind, decision)
             },
             onHistory = { key, url, canGoBack, canGoForward,
                     backUrl, forwardUrl ->
@@ -38490,6 +38496,42 @@ profileBlockText(entry, notesPeer),
     ) {
         val line = mediaWindowCloseStatusLine(
             key.faceIndex, objectMedia, decision,
+        )
+        if (objectMedia && mediaControlsOpen &&
+            inspectObjectId == key.objectId
+        ) {
+            mediaControlsStatus = line
+            mediaControlsStatusError = true
+        } else {
+            touchStatus = line
+        }
+    }
+
+    /**
+     * The standing media page asked for
+     * a JavaScript dialog (M6 step 425 —
+     * docs/M6-MEDIA-JS-DIALOG.md): no
+     * dialog surface stands on the face,
+     * so the refusal is reported on the
+     * controls panel when it shows this
+     * object, else on the touch status
+     * line (parcel media's only line),
+     * and the script has already resumed
+     * with the refusal answer. This
+     * handler moves nothing and tells
+     * the sim nothing; neither the page
+     * URL nor the dialog text rides
+     * either line. Fires on the main
+     * thread.
+     */
+    private fun onMediaJsDialog(
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        kind: MediaJsDialogKind,
+        decision: MediaJsDialog,
+    ) {
+        val line = mediaJsDialogStatusLine(
+            key.faceIndex, objectMedia, kind, decision,
         )
         if (objectMedia && mediaControlsOpen &&
             inspectObjectId == key.objectId

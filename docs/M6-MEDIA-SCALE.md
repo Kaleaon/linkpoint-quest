@@ -112,3 +112,29 @@ a separate deliberate step.
 default for a later step. HOME/reload,
 Asset Blacklist and downloads remain
 Joe's calls.
+
+## Landing
+
+Step landed Dec 17, 2026: remote
+22f92437cbb56cede544c61208110dc64c7d2c86,
+tree ca80ba11c3500a6724455113acd1f09d6ed40468
+verified local = remote, sync gate OK,
+422 ref-create standing, patch_ref 200,
+head re-read separately. Verify: run 1
+of the fixed verify.sh passed section
+498's 16 checks with a sole unrelated
+failure ("connect failed re-enter
+reports the crossing failure"); the
+re-run was killed by a service restart
+(SIGTERM) during the harness compile;
+the completing run passed the harness
+all PASS (5905 total, section 498
+included) and the Android compile
+stage, then the native stage stopped
+exit 127 — the NDK r27c tree is gone
+from this VM (disk cleanup; no download
+taken, source-only). This step touches
+no native code, so the stages covering
+it passed; the native check is owed
+once an NDK stands again.
+UNVERIFIED-ON-DEVICE.

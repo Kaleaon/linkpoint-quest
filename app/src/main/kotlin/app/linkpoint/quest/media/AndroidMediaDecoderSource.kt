@@ -93,6 +93,8 @@ import app.linkpoint.quest.session.MediaIcon
 import app.linkpoint.quest.session.mediaIcon
 import app.linkpoint.quest.session.MediaTouchIconUrl
 import app.linkpoint.quest.session.mediaTouchIconUrl
+import app.linkpoint.quest.session.MediaFocusRequest
+import app.linkpoint.quest.session.mediaFocusRequest
 import app.linkpoint.quest.session.MediaProbedNavigation
 import app.linkpoint.quest.session.UrlConnectionMediaHeadProber
 import app.linkpoint.quest.session.mediaLinkProbeOwed
@@ -751,6 +753,30 @@ class AndroidMediaDecoderSource(
         decision: MediaTouchIconUrl,
     ) -> Unit = { _, _, _, _ -> },
     /**
+     * The standing page asked for
+     * focus (M6 step 442 —
+     * docs/M6-MEDIA-FOCUS-REQUEST.md):
+     * the face, whether it is object
+     * media, and the pure decision for
+     * the status line. Only the first
+     * request per decoder reports;
+     * repeats are silent. Focus is NOT
+     * granted — the VR face has no
+     * focus surface to hand over, and
+     * granting it is a deliberate
+     * future decision — and the
+     * decoder is not stopped: asking
+     * is information, not a refusal.
+     * The sim is never told. Before
+     * this step the platform default
+     * dropped the request silently.
+     */
+    private val onFocusRequest: (
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaFocusRequest,
+    ) -> Unit = { _, _, _ -> },
+    /**
      * A WEB decoder's reported history
      * (M6 step 422 — docs/M6-MEDIA-
      * HISTORY.md): the face, its URL,
@@ -888,6 +914,17 @@ class AndroidMediaDecoderSource(
          * retained.
          */
         var touchIconReported: Boolean = false
+        /**
+         * Whether this decoder has
+         * already reported a page focus
+         * request (M6 step 442).
+         * Per-decoder by construction: a
+         * replaced decoder starts fresh
+         * and its first request reports;
+         * repeats on this decoder stay
+         * silent. Only the fact stands.
+         */
+        var focusReported: Boolean = false
     }
 
     private class VideoStanding(
@@ -1507,6 +1544,25 @@ class AndroidMediaDecoderSource(
                             view: WebView?,
                             url: String?,
                             precomposed: Boolean,
+                        ) {
+                        }
+
+                        // M6 step 442: the
+                        // transport's page asked
+                        // for focus. Ignored
+                        // whole: asking is not a
+                        // refusal, so the
+                        // candidate stands, and
+                        // it is not reported
+                        // either — the transport
+                        // is a throwaway
+                        // candidate, not the
+                        // standing page, so its
+                        // request would misname
+                        // the face. Focus is not
+                        // granted.
+                        override fun onRequestFocus(
+                            view: WebView?,
                         ) {
                         }
                     }
@@ -2171,6 +2227,49 @@ class AndroidMediaDecoderSource(
                         decoder.key !=
                             PARCEL_MEDIA_KEY,
                         precomposed,
+                        decision,
+                    )
+                }
+            }
+            // M6 step 442: the standing
+            // page asked for focus
+            // (autofocus or a script call).
+            // Only the first request on a
+            // current decoder reports, and
+            // only that it happened: focus
+            // is NOT granted — the VR face
+            // has no focus surface to hand
+            // over, and granting it is a
+            // deliberate future decision,
+            // not a default — so no
+            // requestFocus call stands
+            // here. Repeats and a stale
+            // decoder's request report
+            // nothing. The decoder is not
+            // stopped either way: asking
+            // is information, not a
+            // refusal, and transport death
+            // stays with onReceivedError.
+            override fun onRequestFocus(
+                view: WebView?,
+            ) {
+                if (!current(decoder)) return
+                val decision = mediaFocusRequest(
+                    alreadyReported =
+                        decoder.focusReported,
+                    objectMedia =
+                        decoder.key !=
+                            PARCEL_MEDIA_KEY,
+                    paused = decoder.paused,
+                )
+                if (decision ==
+                    MediaFocusRequest.REPORTED
+                ) {
+                    decoder.focusReported = true
+                    onFocusRequest(
+                        decoder.key,
+                        decoder.key !=
+                            PARCEL_MEDIA_KEY,
                         decision,
                     )
                 }

@@ -2394,6 +2394,92 @@ fun mediaTouchIconUrlStatusLine(
     }
 }
 
+
+/**
+ * What a media page's focus request
+ * gets (M6 step 442 —
+ * docs/M6-MEDIA-FOCUS-REQUEST.md). No
+ * onRequestFocus stood on the standing
+ * WebChromeClient, so a page asking
+ * for focus (autofocus, a script call)
+ * took the platform default: silently
+ * dropped. Focus is NOT granted here:
+ * the VR face has no focus surface to
+ * hand over, and granting it is a
+ * deliberate future decision, not a
+ * default. Only the first request a
+ * decoder makes reports; repeats stay
+ * silent. The decoder is NOT stopped
+ * either way: asking for focus is
+ * information, not a refusal, and
+ * transport death stays with
+ * onReceivedError.
+ */
+enum class MediaFocusRequest {
+    /** First focus request; reported. */
+    REPORTED,
+
+    /** Repeat request; never shown. */
+    IGNORED,
+}
+
+/**
+ * Classify one page focus request
+ * against whether this decoder has
+ * already reported one
+ * ([alreadyReported]). REPORTED
+ * exactly for the first request.
+ * Neither kind of media, and not the
+ * paused state either, changes that;
+ * those parameters stand so the rule
+ * is stated, and tested, over exactly
+ * the inputs a future re-decision
+ * would have to revisit.
+ */
+fun mediaFocusRequest(
+    alreadyReported: Boolean,
+    objectMedia: Boolean,
+    paused: Boolean,
+): MediaFocusRequest {
+    if (alreadyReported) {
+        return MediaFocusRequest.IGNORED
+    }
+    if (objectMedia || paused) {
+        // Stated, changing nothing: the
+        // first-request rule above
+        // decides.
+    }
+    return MediaFocusRequest.REPORTED
+}
+
+/**
+ * The status line for a reported
+ * focus request: that the page asked,
+ * never that focus was granted (it
+ * was not); parcel media names
+ * itself, as the other media lines
+ * do. IGNORED has no line: it is
+ * never shown, so it formats as the
+ * empty string rather than a line
+ * that could mislead.
+ */
+fun mediaFocusRequestStatusLine(
+    faceIndex: Int,
+    objectMedia: Boolean,
+    decision: MediaFocusRequest,
+): String {
+    return when (decision) {
+        MediaFocusRequest.IGNORED -> ""
+        MediaFocusRequest.REPORTED -> {
+            if (objectMedia) {
+                "FACE $faceIndex FOCUS REQUESTED"
+            } else {
+                "PARCEL FOCUS REQUESTED"
+            }
+        }
+    }
+}
+
 /**
  * Which way one history move goes (M6
  * step 422 — docs/M6-MEDIA-HISTORY.md).

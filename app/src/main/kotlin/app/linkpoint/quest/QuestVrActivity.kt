@@ -234,6 +234,8 @@ import app.linkpoint.quest.session.MediaIcon
 import app.linkpoint.quest.session.mediaIconStatusLine
 import app.linkpoint.quest.session.MediaTouchIconUrl
 import app.linkpoint.quest.session.mediaTouchIconUrlStatusLine
+import app.linkpoint.quest.session.MediaFocusRequest
+import app.linkpoint.quest.session.mediaFocusRequestStatusLine
 import app.linkpoint.quest.session.mediaPageNavigationStatusLine
 import app.linkpoint.quest.session.mediaVolumeStatusLine
 import app.linkpoint.quest.session.mediaVolumeStepped
@@ -8726,6 +8728,12 @@ class QuestVrActivity : Activity() {
                 onMediaTouchIconUrl(
                     key, objectMedia, precomposed,
                     decision,
+                )
+            },
+            onFocusRequest = { key, objectMedia,
+                    decision ->
+                onMediaFocusRequest(
+                    key, objectMedia, decision,
                 )
             },
             onHistory = { key, url, canGoBack, canGoForward,
@@ -39271,6 +39279,41 @@ profileBlockText(entry, notesPeer),
         val line = mediaTouchIconUrlStatusLine(
             key.faceIndex, objectMedia, precomposed,
             decision,
+        )
+        if (objectMedia && mediaControlsOpen &&
+            inspectObjectId == key.objectId
+        ) {
+            mediaControlsStatus = line
+            mediaControlsStatusError = false
+        } else {
+            touchStatus = line
+        }
+    }
+
+    /**
+     * The standing media page asked
+     * for focus (M6 step 442 —
+     * docs/M6-MEDIA-FOCUS-REQUEST.md):
+     * the request is reported on the
+     * controls panel when it shows
+     * this object, else on the touch
+     * status line (parcel media's only
+     * line). Asking is information,
+     * not an error, so the panel line
+     * is not error-styled. Focus was
+     * not granted — the line says
+     * requested, never granted. This
+     * handler moves nothing and tells
+     * the sim nothing. Fires on the
+     * main thread.
+     */
+    private fun onMediaFocusRequest(
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaFocusRequest,
+    ) {
+        val line = mediaFocusRequestStatusLine(
+            key.faceIndex, objectMedia, decision,
         )
         if (objectMedia && mediaControlsOpen &&
             inspectObjectId == key.objectId

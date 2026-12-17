@@ -3931,6 +3931,110 @@ fun mediaRenderUnresponsiveStatusLine(
 }
 
 /**
+ * What a VIDEO decoder's player info
+ * or warning gets (M6 step 456 —
+ * docs/M6-MEDIA-PLAYER-INFO.md). The
+ * WebViewClient/WebChromeClient
+ * defaults are closed (steps
+ * 448-455), and the VIDEO decoder's
+ * MediaPlayer stood with prepared,
+ * error, seek-complete and completion
+ * listeners but no info listener, so
+ * when the platform had an info or a
+ * warning about the media or its
+ * playback — buffering, a lagging
+ * video track, metadata — the word
+ * was discarded and the wearer had
+ * no word back. The platform's own
+ * terms are exact: returning false,
+ * or having no info listener at all,
+ * discards the info. This step only
+ * reports and still returns false,
+ * so the info is discarded exactly
+ * as before and nothing is decided
+ * new; the decoder is NOT stopped,
+ * and playback stands as it did.
+ * The platform may repeat the call
+ * for one decoder, so only the
+ * first a decoder reports is shown;
+ * repeats stay silent, the steps
+ * 440-455 reasoning: the line
+ * carries nothing about the info,
+ * and a repeat would restate the
+ * identical content-free line over
+ * whatever stands there. A replaced
+ * decoder is a new player and
+ * reports afresh.
+ */
+enum class MediaPlayerInfo {
+    /** First player info; reported. */
+    REPORTED,
+
+    /** Repeat; never shown. */
+    IGNORED,
+}
+
+/**
+ * Classify one player info call
+ * against whether this decoder has
+ * already reported one
+ * ([alreadyReported]). There is no
+ * absent case: the info and extra
+ * codes are always present but are
+ * never read, so they do not enter
+ * the model. Neither kind of media,
+ * and not the paused state either,
+ * changes that; those parameters
+ * stand so the rule is stated, and
+ * tested, over exactly the inputs a
+ * future re-decision would have to
+ * revisit.
+ */
+fun mediaPlayerInfo(
+    alreadyReported: Boolean,
+    objectMedia: Boolean,
+    paused: Boolean,
+): MediaPlayerInfo {
+    if (alreadyReported) {
+        return MediaPlayerInfo.IGNORED
+    }
+    if (objectMedia || paused) {
+        // Stated, changing nothing:
+        // the first-report rule
+        // above decides.
+    }
+    return MediaPlayerInfo.REPORTED
+}
+
+/**
+ * The status line for a reported
+ * player info: that the player had
+ * word, never anything about the
+ * info itself; parcel media names
+ * itself, as the other media lines
+ * do. IGNORED has no line: it is
+ * never shown, so it formats as
+ * the empty string rather than a
+ * line that could mislead.
+ */
+fun mediaPlayerInfoStatusLine(
+    faceIndex: Int,
+    objectMedia: Boolean,
+    decision: MediaPlayerInfo,
+): String {
+    return when (decision) {
+        MediaPlayerInfo.IGNORED -> ""
+        MediaPlayerInfo.REPORTED -> {
+            if (objectMedia) {
+                "FACE $faceIndex PLAYER INFO"
+            } else {
+                "PARCEL PLAYER INFO"
+            }
+        }
+    }
+}
+
+/**
  * Which way one history move goes (M6
  * step 422 — docs/M6-MEDIA-HISTORY.md).
  */

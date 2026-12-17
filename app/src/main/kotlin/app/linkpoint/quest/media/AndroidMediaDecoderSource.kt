@@ -125,6 +125,8 @@ import app.linkpoint.quest.session.MediaInterceptRequest
 import app.linkpoint.quest.session.mediaInterceptRequest
 import app.linkpoint.quest.session.MediaRenderUnresponsive
 import app.linkpoint.quest.session.mediaRenderUnresponsive
+import app.linkpoint.quest.session.MediaPlayerInfo
+import app.linkpoint.quest.session.mediaPlayerInfo
 import app.linkpoint.quest.session.MediaProbedNavigation
 import app.linkpoint.quest.session.UrlConnectionMediaHeadProber
 import app.linkpoint.quest.session.mediaLinkProbeOwed
@@ -1201,6 +1203,37 @@ class AndroidMediaDecoderSource(
         decision: MediaRenderUnresponsive,
     ) -> Unit = { _, _, _ -> },
     /**
+     * A VIDEO decoder's player had an
+     * info or a warning (M6 step 456 —
+     * docs/M6-MEDIA-PLAYER-INFO.md):
+     * the face, whether it is object
+     * media, and the pure decision
+     * for the status line. Only the
+     * first call a decoder reports is
+     * shown; the platform may repeat
+     * the call for one decoder, and
+     * repeats would restate the
+     * identical content-free line.
+     * The info and extra codes are
+     * never read, so nothing is
+     * retained, shown or logged; the
+     * listener still answers false,
+     * discarding the info exactly as
+     * having no listener did, and
+     * the decoder is not stopped: a
+     * player info is information, not
+     * a refusal, and playback stands
+     * as it did. The sim is never
+     * told. Before this step no info
+     * listener stood and the word was
+     * discarded silently.
+     */
+    private val onPlayerInfo: (
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaPlayerInfo,
+    ) -> Unit = { _, _, _ -> },
+    /**
      * A WEB decoder's reported history
      * (M6 step 422 — docs/M6-MEDIA-
      * HISTORY.md): the face, its URL,
@@ -1549,6 +1582,20 @@ class AndroidMediaDecoderSource(
         var prepared: Boolean = false
         var pendingSeekMs: Int? = null
         var pauseAfterFirstFrame: Boolean = false
+        /**
+         * Whether this decoder has
+         * reported its first player
+         * info (M6 step 456).
+         * Per-decoder by construction:
+         * a replaced decoder starts
+         * fresh and its first call
+         * reports; repeats on this
+         * decoder stay silent. Only
+         * the fact stands — the info
+         * and extra codes are never
+         * retained.
+         */
+        var playerInfoReported: Boolean = false
     }
 
     private val standing = HashMap<MediaFaceKey, Standing>()
@@ -4768,6 +4815,44 @@ class AndroidMediaDecoderSource(
         player.setOnErrorListener { _, _, _ ->
             fail(decoder)
             true
+        }
+        // M6 step 456: this player's
+        // info or warning. Only the
+        // first call from this decoder
+        // reports — repeats report
+        // nothing. Nothing is decided
+        // here: the codes are not
+        // read, the answer stays
+        // false so the info is
+        // discarded exactly as having
+        // no listener discarded it,
+        // and the decoder stands as
+        // before. A stale decoder
+        // reports nothing.
+        player.setOnInfoListener { _, _, _ ->
+            if (current(decoder)) {
+                val decision = mediaPlayerInfo(
+                    alreadyReported =
+                        decoder.playerInfoReported,
+                    objectMedia =
+                        decoder.key !=
+                            PARCEL_MEDIA_KEY,
+                    paused = decoder.paused,
+                )
+                if (decision ==
+                    MediaPlayerInfo.REPORTED
+                ) {
+                    decoder.playerInfoReported =
+                        true
+                    onPlayerInfo(
+                        decoder.key,
+                        decoder.key !=
+                            PARCEL_MEDIA_KEY,
+                        decision,
+                    )
+                }
+            }
+            false
         }
         player.setOnSeekCompleteListener {
             if (current(decoder)) reportPosition(decoder)

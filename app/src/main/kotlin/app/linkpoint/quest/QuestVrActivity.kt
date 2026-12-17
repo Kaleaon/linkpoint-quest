@@ -262,6 +262,8 @@ import app.linkpoint.quest.session.MediaInterceptRequest
 import app.linkpoint.quest.session.mediaInterceptRequestStatusLine
 import app.linkpoint.quest.session.MediaRenderUnresponsive
 import app.linkpoint.quest.session.mediaRenderUnresponsiveStatusLine
+import app.linkpoint.quest.session.MediaPlayerInfo
+import app.linkpoint.quest.session.mediaPlayerInfoStatusLine
 import app.linkpoint.quest.session.mediaPageNavigationStatusLine
 import app.linkpoint.quest.session.mediaVolumeStatusLine
 import app.linkpoint.quest.session.mediaVolumeStepped
@@ -8838,6 +8840,12 @@ class QuestVrActivity : Activity() {
             onRenderUnresponsive = { key, objectMedia,
                     decision ->
                 onMediaRenderUnresponsive(
+                    key, objectMedia, decision,
+                )
+            },
+            onPlayerInfo = { key, objectMedia,
+                    decision ->
+                onMediaPlayerInfo(
                     key, objectMedia, decision,
                 )
             },
@@ -39894,6 +39902,41 @@ profileBlockText(entry, notesPeer),
     ) {
         val line =
             mediaRenderUnresponsiveStatusLine(
+                key.faceIndex, objectMedia,
+                decision,
+            )
+        if (objectMedia && mediaControlsOpen &&
+            inspectObjectId == key.objectId
+        ) {
+            mediaControlsStatus = line
+            mediaControlsStatusError = false
+        } else {
+            touchStatus = line
+        }
+    }
+
+    /**
+     * A VIDEO decoder's player had an
+     * info or a warning (M6 step 456 —
+     * docs/M6-MEDIA-PLAYER-INFO.md):
+     * reported on the controls panel
+     * when it shows this object, else
+     * on the touch status line (parcel
+     * media's only line). A player
+     * info left discarded is
+     * information, not an error, so
+     * the panel line is not
+     * error-styled. This handler moves
+     * nothing and tells the sim
+     * nothing.
+     */
+    private fun onMediaPlayerInfo(
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaPlayerInfo,
+    ) {
+        val line =
+            mediaPlayerInfoStatusLine(
                 key.faceIndex, objectMedia,
                 decision,
             )

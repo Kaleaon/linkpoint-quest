@@ -228,6 +228,8 @@ import app.linkpoint.quest.session.MediaLoginRequest
 import app.linkpoint.quest.session.mediaLoginRequestStatusLine
 import app.linkpoint.quest.session.MediaTitle
 import app.linkpoint.quest.session.mediaTitleStatusLine
+import app.linkpoint.quest.session.MediaProgress
+import app.linkpoint.quest.session.mediaProgressStatusLine
 import app.linkpoint.quest.session.mediaPageNavigationStatusLine
 import app.linkpoint.quest.session.mediaVolumeStatusLine
 import app.linkpoint.quest.session.mediaVolumeStepped
@@ -8700,6 +8702,12 @@ class QuestVrActivity : Activity() {
             onTitle = { key, objectMedia, title, decision ->
                 onMediaTitle(
                     key, objectMedia, title, decision,
+                )
+            },
+            onProgress = { key, objectMedia, bucket,
+                    decision ->
+                onMediaProgress(
+                    key, objectMedia, bucket, decision,
                 )
             },
             onHistory = { key, url, canGoBack, canGoForward,
@@ -39133,6 +39141,43 @@ profileBlockText(entry, notesPeer),
     ) {
         val line = mediaTitleStatusLine(
             key.faceIndex, objectMedia, title,
+            decision,
+        )
+        if (objectMedia && mediaControlsOpen &&
+            inspectObjectId == key.objectId
+        ) {
+            mediaControlsStatus = line
+            mediaControlsStatusError = false
+        } else {
+            touchStatus = line
+        }
+    }
+
+    /**
+     * The standing media page's loading
+     * progress crossed into a new bucket
+     * (M6 step 439 — docs/M6-MEDIA-
+     * PROGRESS.md): the bucket is
+     * reported on the controls panel
+     * when it shows this object, else on
+     * the touch status line (parcel
+     * media's only line). Progress is
+     * information, not an error, so the
+     * panel line is not error-styled.
+     * This handler moves nothing and
+     * tells the sim nothing; only the
+     * numeric bucket rides the line, no
+     * URL or page content. Fires on the
+     * main thread.
+     */
+    private fun onMediaProgress(
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        bucket: Int,
+        decision: MediaProgress,
+    ) {
+        val line = mediaProgressStatusLine(
+            key.faceIndex, objectMedia, bucket,
             decision,
         )
         if (objectMedia && mediaControlsOpen &&

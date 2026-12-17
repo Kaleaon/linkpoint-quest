@@ -2070,6 +2070,140 @@ fun mediaTitleStatusLine(
 }
 
 /**
+ * What a media page's loading progress
+ * gets (M6 step 439 — docs/M6-MEDIA-
+ * PROGRESS.md). No onProgressChanged
+ * stood on the standing
+ * WebChromeClient, so a media page's
+ * loading progress took the platform
+ * default: silently dropped, and the
+ * wearer watching a slow face had no
+ * word on whether it was loading at
+ * all. Progress is now reported, but
+ * bucketed: the platform may fire for
+ * every percent, and a status line
+ * repainted a hundred times per load
+ * would spam out every refusal the
+ * wearer still needs. Only crossing
+ * into a new bucket reports (see
+ * [mediaProgressBucket]); repeats
+ * inside a bucket stay silent, while a
+ * fresh navigation dropping back to a
+ * lower bucket reports again, because
+ * that drop is itself the news. Only
+ * the numeric progress is read — no
+ * URL, title or page content. The
+ * decoder is NOT stopped either way:
+ * progress is information, not a
+ * refusal, and transport death stays
+ * with onReceivedError.
+ */
+enum class MediaProgress {
+    /** A bucket not last reported; reported. */
+    REPORTED,
+
+    /** Same bucket as last, or invalid; never shown. */
+    IGNORED,
+}
+
+/** The loading-progress buckets the status line names. */
+val MEDIA_PROGRESS_BUCKETS =
+    listOf(0, 25, 50, 75, 100)
+
+/**
+ * The bucket one platform progress
+ * value stands in: the highest
+ * threshold at or below it, with 100
+ * reached only at 100 itself. A value
+ * outside 0..100 has no bucket — the
+ * platform's contract is a percent,
+ * and anything else is not progress
+ * this shell will name.
+ */
+fun mediaProgressBucket(progress: Int): Int? {
+    if (progress < 0 || progress > 100) {
+        return null
+    }
+    return MEDIA_PROGRESS_BUCKETS.last {
+        it <= progress
+    }
+}
+
+/**
+ * Classify one loading-progress
+ * report against the bucket last
+ * reported for the decoder
+ * ([lastReportedBucket], null when
+ * none has reported yet). REPORTED
+ * exactly when the progress stands in
+ * a bucket different from the last —
+ * so the first report of a load, each
+ * bucket crossing upward, and a drop
+ * back to a lower bucket on a fresh
+ * navigation all report, while repeats
+ * inside a bucket and invalid values
+ * stay silent. Neither kind of media,
+ * and not the paused state either,
+ * changes that; those parameters
+ * stand so the rule is stated, and
+ * tested, over exactly the inputs a
+ * future re-decision would have to
+ * revisit.
+ */
+fun mediaProgress(
+    progress: Int,
+    lastReportedBucket: Int?,
+    objectMedia: Boolean,
+    paused: Boolean,
+): MediaProgress {
+    val bucket = mediaProgressBucket(progress)
+        ?: return MediaProgress.IGNORED
+    if (objectMedia || paused) {
+        // Stated, changing nothing: the
+        // bucket rule below decides.
+    }
+    return if (bucket != lastReportedBucket) {
+        MediaProgress.REPORTED
+    } else {
+        MediaProgress.IGNORED
+    }
+}
+
+/**
+ * The status line for reported loading
+ * progress: the bucket floor, never a
+ * percent the load has not reached
+ * (30 stands as LOADING 25%, 100 only
+ * at 100); parcel media names itself,
+ * as the other media lines do.
+ * IGNORED has no line: it is never
+ * shown, so it formats as the empty
+ * string rather than a line that
+ * could mislead — and a REPORTED
+ * decision handed an invalid progress
+ * formats empty too.
+ */
+fun mediaProgressStatusLine(
+    faceIndex: Int,
+    objectMedia: Boolean,
+    progress: Int,
+    decision: MediaProgress,
+): String {
+    val bucket = mediaProgressBucket(progress)
+    return when (decision) {
+        MediaProgress.IGNORED -> ""
+        MediaProgress.REPORTED ->
+            if (bucket == null) {
+                ""
+            } else if (objectMedia) {
+                "FACE $faceIndex LOADING $bucket%"
+            } else {
+                "PARCEL LOADING $bucket%"
+            }
+    }
+}
+
+/**
  * Which way one history move goes (M6
  * step 422 — docs/M6-MEDIA-HISTORY.md).
  */

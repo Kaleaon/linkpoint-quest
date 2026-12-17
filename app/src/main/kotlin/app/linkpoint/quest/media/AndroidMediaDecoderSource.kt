@@ -86,6 +86,9 @@ import app.linkpoint.quest.session.mediaLoginRequest
 import app.linkpoint.quest.session.MediaTitle
 import app.linkpoint.quest.session.mediaTitle
 import app.linkpoint.quest.session.mediaTitleText
+import app.linkpoint.quest.session.MediaProgress
+import app.linkpoint.quest.session.mediaProgress
+import app.linkpoint.quest.session.mediaProgressBucket
 import app.linkpoint.quest.session.MediaProbedNavigation
 import app.linkpoint.quest.session.UrlConnectionMediaHeadProber
 import app.linkpoint.quest.session.mediaLinkProbeOwed
@@ -663,6 +666,35 @@ class AndroidMediaDecoderSource(
         decision: MediaTitle,
     ) -> Unit = { _, _, _, _ -> },
     /**
+     * The standing page's loading
+     * progress crossed into a new
+     * bucket (M6 step 439 —
+     * docs/M6-MEDIA-PROGRESS.md): the
+     * face, whether it is object
+     * media, the bucket reached
+     * (0/25/50/75/100), and the pure
+     * decision for the status line.
+     * Only a bucket different from
+     * the one last reported for the
+     * decoder reports; repeats inside
+     * a bucket and invalid values are
+     * silent. The decoder is not
+     * stopped — progress is
+     * information, not a refusal.
+     * Only the numeric progress is
+     * read; no URL, title or page
+     * content, and the sim is never
+     * told. Before this step the
+     * platform default dropped
+     * progress silently.
+     */
+    private val onProgress: (
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        bucket: Int,
+        decision: MediaProgress,
+    ) -> Unit = { _, _, _, _ -> },
+    /**
      * A WEB decoder's reported history
      * (M6 step 422 — docs/M6-MEDIA-
      * HISTORY.md): the face, its URL,
@@ -759,6 +791,22 @@ class AndroidMediaDecoderSource(
          * the newer candidate.
          */
         var linkProbeCandidate: String? = null
+        /**
+         * The loading-progress bucket
+         * last reported for this
+         * decoder (M6 step 439), null
+         * when none has. Per-decoder by
+         * construction: a replaced
+         * decoder (an accepted
+         * navigation, step 418) starts
+         * fresh and its first bucket
+         * reports; an in-place load on
+         * this decoder (parcel,
+         * reload, history) drops back
+         * to a lower bucket, which
+         * reports again on the drop.
+         */
+        var lastProgressBucket: Int? = null
     }
 
     private class VideoStanding(
@@ -1315,6 +1363,27 @@ class AndroidMediaDecoderSource(
                             title: String?,
                         ) {
                         }
+
+                        // M6 step 439: the
+                        // transport's page
+                        // reported loading
+                        // progress. Ignored
+                        // whole: progress is
+                        // not a refusal, so
+                        // the capture stands,
+                        // and it is not
+                        // reported either —
+                        // the transport is a
+                        // throwaway candidate,
+                        // not the standing
+                        // page, so its
+                        // progress would
+                        // misstate the face.
+                        override fun onProgressChanged(
+                            view: WebView?,
+                            newProgress: Int,
+                        ) {
+                        }
                     }
                 transport.webViewClient =
                     object : WebViewClient() {
@@ -1827,6 +1896,57 @@ class AndroidMediaDecoderSource(
                         decoder.key !=
                             PARCEL_MEDIA_KEY,
                         mediaTitleText(title),
+                        decision,
+                    )
+                }
+            }
+
+            // M6 step 439: the standing
+            // page's loading progress
+            // moved. Only a bucket
+            // different from the one last
+            // reported for this decoder
+            // reports — repeats inside a
+            // bucket, an invalid value,
+            // and a stale decoder's
+            // progress report nothing,
+            // while a drop back to a
+            // lower bucket on a fresh
+            // load reports again. The
+            // decoder is not stopped
+            // either way: progress is
+            // information, not a
+            // refusal, and transport
+            // death stays with
+            // onReceivedError. Only the
+            // numeric progress is read.
+            override fun onProgressChanged(
+                view: WebView?,
+                newProgress: Int,
+            ) {
+                if (!current(decoder)) return
+                val bucket =
+                    mediaProgressBucket(newProgress)
+                val decision = mediaProgress(
+                    progress = newProgress,
+                    lastReportedBucket =
+                        decoder.lastProgressBucket,
+                    objectMedia =
+                        decoder.key !=
+                            PARCEL_MEDIA_KEY,
+                    paused = decoder.paused,
+                )
+                if (decision ==
+                    MediaProgress.REPORTED &&
+                    bucket != null
+                ) {
+                    decoder.lastProgressBucket =
+                        bucket
+                    onProgress(
+                        decoder.key,
+                        decoder.key !=
+                            PARCEL_MEDIA_KEY,
+                        bucket,
                         decision,
                     )
                 }

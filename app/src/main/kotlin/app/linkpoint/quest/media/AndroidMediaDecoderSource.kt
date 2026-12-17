@@ -102,6 +102,8 @@ import app.linkpoint.quest.session.mediaScaleChange
 import app.linkpoint.quest.session.mediaScalePercent
 import app.linkpoint.quest.session.MediaResourceLoad
 import app.linkpoint.quest.session.mediaResourceLoad
+import app.linkpoint.quest.session.MediaUnhandledKey
+import app.linkpoint.quest.session.mediaUnhandledKey
 import app.linkpoint.quest.session.MediaProbedNavigation
 import app.linkpoint.quest.session.UrlConnectionMediaHeadProber
 import app.linkpoint.quest.session.mediaLinkProbeOwed
@@ -862,6 +864,33 @@ class AndroidMediaDecoderSource(
         decision: MediaResourceLoad,
     ) -> Unit = { _, _, _ -> },
     /**
+     * The standing page left a key
+     * unhandled (M6 step 446 —
+     * docs/M6-MEDIA-UNHANDLED-KEY.md):
+     * the face, whether it is object
+     * media, and the pure decision for
+     * the status line. Only the first
+     * present event a decoder reports
+     * is shown; the platform may fire
+     * per key press, and repeats would
+     * restate the identical
+     * content-free line. Only the
+     * event's presence is read; which
+     * key it was is never read,
+     * retained, shown or logged, and
+     * the decoder is not stopped: an
+     * unhandled key is information,
+     * not a refusal. The sim is never
+     * told. Before this step the
+     * platform default dropped
+     * unhandled keys silently.
+     */
+    private val onUnhandledKey: (
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaUnhandledKey,
+    ) -> Unit = { _, _, _ -> },
+    /**
      * A WEB decoder's reported history
      * (M6 step 422 — docs/M6-MEDIA-
      * HISTORY.md): the face, its URL,
@@ -1047,6 +1076,19 @@ class AndroidMediaDecoderSource(
          * retained.
          */
         var resourceLoadReported: Boolean = false
+        /**
+         * Whether this decoder has
+         * reported its first unhandled
+         * key (M6 step 446).
+         * Per-decoder by construction:
+         * a replaced decoder starts
+         * fresh and its first present
+         * event reports; repeats on
+         * this decoder stay silent.
+         * Only the fact stands — which
+         * key it was is never retained.
+         */
+        var unhandledKeyReported: Boolean = false
     }
 
     private class VideoStanding(
@@ -1927,6 +1969,28 @@ class AndroidMediaDecoderSource(
                         override fun onLoadResource(
                             view: WebView?,
                             resource: String?,
+                        ) {
+                        }
+
+                        // M6 step 446: the
+                        // transport's page left
+                        // a key unhandled.
+                        // Ignored whole: an
+                        // unhandled key is not
+                        // a refusal, so the
+                        // candidate stands, and
+                        // it is not reported
+                        // either — the
+                        // transport is a
+                        // throwaway candidate,
+                        // not the standing
+                        // page, so its keys
+                        // would misstate the
+                        // face. The event is
+                        // not read at all.
+                        override fun onUnhandledKeyEvent(
+                            view: WebView?,
+                            pressed: KeyEvent?,
                         ) {
                         }
                     }
@@ -3070,6 +3134,51 @@ class AndroidMediaDecoderSource(
                     decoder.resourceLoadReported =
                         true
                     onResourceLoad(
+                        decoder.key,
+                        decoder.key !=
+                            PARCEL_MEDIA_KEY,
+                        decision,
+                    )
+                }
+            }
+
+            // M6 step 446: this page
+            // left a key unhandled. Only
+            // the first present event
+            // from a current decoder
+            // reports — the platform may
+            // fire per key press, so
+            // repeats, an absent event,
+            // and a stale decoder's event
+            // report nothing. The decoder
+            // is not stopped either way:
+            // an unhandled key is
+            // information, not a refusal,
+            // and transport death stays
+            // with onReceivedError. Only
+            // the event's presence is
+            // read; which key it was is
+            // never retained or shown.
+            override fun onUnhandledKeyEvent(
+                view: WebView?,
+                pressed: KeyEvent?,
+            ) {
+                if (!current(decoder)) return
+                val decision = mediaUnhandledKey(
+                    eventPresent = pressed != null,
+                    alreadyReported =
+                        decoder.unhandledKeyReported,
+                    objectMedia =
+                        decoder.key !=
+                            PARCEL_MEDIA_KEY,
+                    paused = decoder.paused,
+                )
+                if (decision ==
+                    MediaUnhandledKey.REPORTED
+                ) {
+                    decoder.unhandledKeyReported =
+                        true
+                    onUnhandledKey(
                         decoder.key,
                         decoder.key !=
                             PARCEL_MEDIA_KEY,

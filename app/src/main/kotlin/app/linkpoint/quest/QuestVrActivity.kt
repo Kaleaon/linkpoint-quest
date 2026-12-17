@@ -242,6 +242,8 @@ import app.linkpoint.quest.session.MediaScaleChange
 import app.linkpoint.quest.session.mediaScaleChangeStatusLine
 import app.linkpoint.quest.session.MediaResourceLoad
 import app.linkpoint.quest.session.mediaResourceLoadStatusLine
+import app.linkpoint.quest.session.MediaUnhandledKey
+import app.linkpoint.quest.session.mediaUnhandledKeyStatusLine
 import app.linkpoint.quest.session.mediaPageNavigationStatusLine
 import app.linkpoint.quest.session.mediaVolumeStatusLine
 import app.linkpoint.quest.session.mediaVolumeStepped
@@ -8758,6 +8760,12 @@ class QuestVrActivity : Activity() {
             onResourceLoad = { key, objectMedia,
                     decision ->
                 onMediaResourceLoad(
+                    key, objectMedia, decision,
+                )
+            },
+            onUnhandledKey = { key, objectMedia,
+                    decision ->
+                onMediaUnhandledKey(
                     key, objectMedia, decision,
                 )
             },
@@ -39442,6 +39450,41 @@ profileBlockText(entry, notesPeer),
     ) {
         val line =
             mediaResourceLoadStatusLine(
+                key.faceIndex, objectMedia,
+                decision,
+            )
+        if (objectMedia && mediaControlsOpen &&
+            inspectObjectId == key.objectId
+        ) {
+            mediaControlsStatus = line
+            mediaControlsStatusError = false
+        } else {
+            touchStatus = line
+        }
+    }
+
+    /**
+     * The standing media page left a
+     * key unhandled (M6 step 446 —
+     * docs/M6-MEDIA-UNHANDLED-KEY.md):
+     * reported on the controls panel
+     * when it shows this object, else
+     * on the touch status line (parcel
+     * media's only line). An unhandled
+     * key is information, not an
+     * error, so the panel line is not
+     * error-styled. This handler moves
+     * nothing and tells the sim
+     * nothing. Fires on the main
+     * thread.
+     */
+    private fun onMediaUnhandledKey(
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaUnhandledKey,
+    ) {
+        val line =
+            mediaUnhandledKeyStatusLine(
                 key.faceIndex, objectMedia,
                 decision,
             )

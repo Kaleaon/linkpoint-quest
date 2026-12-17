@@ -4431,6 +4431,102 @@ fun mediaTimedMetadataStatusLine(
 }
 
 /**
+ * What a VIDEO decoder's DRM info
+ * gets (M6 step 464 —
+ * docs/M6-MEDIA-DRM-INFO.md).
+ * Steps 448-463 reported the player's
+ * other listeners; survey found the
+ * DRM-info listener still absent:
+ * when the platform told the player
+ * the stream carried DRM info, the
+ * word went nowhere. The call carries
+ * the info itself; taken honestly, it
+ * is not read, stored or shown —
+ * which schemes it names is content
+ * this shell has never carried, and
+ * acting on it (preparing DRM, key
+ * requests, provisioning) would be a
+ * behaviour this shell has never
+ * started and its own deliberate
+ * surface. Only the fact that the
+ * player reported DRM info is
+ * reported, once per decoder; repeats
+ * stay silent rather than restating
+ * the identical content-free line.
+ * Nothing is decided: no DRM
+ * preparation is started, playback is
+ * not paused, seeked or stopped and
+ * stands as it did. A replaced
+ * decoder is a new player and reports
+ * afresh.
+ */
+enum class MediaDrmInfo {
+    /** First DRM info; reported. */
+    REPORTED,
+
+    /** Repeat; never shown. */
+    IGNORED,
+}
+
+/**
+ * Classify one DRM-info call against
+ * whether this decoder has already
+ * reported one ([alreadyReported]).
+ * There is no absent case: the info
+ * is always delivered but is never
+ * read, so it does not enter the
+ * model. Neither kind of media, and
+ * not the paused state either,
+ * changes that; those parameters
+ * stand so the rule is stated, and
+ * tested, over exactly the inputs a
+ * future re-decision would have to
+ * revisit.
+ */
+fun mediaDrmInfo(
+    alreadyReported: Boolean,
+    objectMedia: Boolean,
+    paused: Boolean,
+): MediaDrmInfo {
+    if (alreadyReported) {
+        return MediaDrmInfo.IGNORED
+    }
+    if (objectMedia || paused) {
+        // Stated, changing nothing:
+        // the first-report rule
+        // above decides.
+    }
+    return MediaDrmInfo.REPORTED
+}
+
+/**
+ * The status line for reported DRM
+ * info: that the player reported it,
+ * never the info itself; parcel media
+ * names itself, as the other media
+ * lines do. IGNORED has no line: it
+ * is never shown, so it formats as
+ * the empty string rather than a line
+ * that could mislead.
+ */
+fun mediaDrmInfoStatusLine(
+    faceIndex: Int,
+    objectMedia: Boolean,
+    decision: MediaDrmInfo,
+): String {
+    return when (decision) {
+        MediaDrmInfo.IGNORED -> ""
+        MediaDrmInfo.REPORTED -> {
+            if (objectMedia) {
+                "FACE $faceIndex DRM INFO"
+            } else {
+                "PARCEL DRM INFO"
+            }
+        }
+    }
+}
+
+/**
  * What a VIDEO decoder's routing
  * change gets (M6 step 463 —
  * docs/M6-MEDIA-ROUTING-CHANGE.md).

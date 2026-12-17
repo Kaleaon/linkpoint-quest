@@ -270,6 +270,8 @@ import app.linkpoint.quest.session.MediaVideoSize
 import app.linkpoint.quest.session.mediaVideoSizeStatusLine
 import app.linkpoint.quest.session.MediaTimedText
 import app.linkpoint.quest.session.mediaTimedTextStatusLine
+import app.linkpoint.quest.session.MediaDrmInfo
+import app.linkpoint.quest.session.mediaDrmInfoStatusLine
 import app.linkpoint.quest.session.MediaRoutingChange
 import app.linkpoint.quest.session.mediaRoutingChangeStatusLine
 import app.linkpoint.quest.session.MediaTimeDiscontinuity
@@ -8878,6 +8880,12 @@ class QuestVrActivity : Activity() {
             onTimedText = { key, objectMedia,
                     decision ->
                 onMediaTimedText(
+                    key, objectMedia, decision,
+                )
+            },
+            onDrmInfo = { key, objectMedia,
+                    decision ->
+                onMediaDrmInfo(
                     key, objectMedia, decision,
                 )
             },
@@ -40096,6 +40104,39 @@ profileBlockText(entry, notesPeer),
     ) {
         val line =
             mediaTimedTextStatusLine(
+                key.faceIndex, objectMedia,
+                decision,
+            )
+        if (objectMedia && mediaControlsOpen &&
+            inspectObjectId == key.objectId
+        ) {
+            mediaControlsStatus = line
+            mediaControlsStatusError = false
+        } else {
+            touchStatus = line
+        }
+    }
+
+    /**
+     * A VIDEO decoder's player reported
+     * DRM info (M6 step 464 —
+     * docs/M6-MEDIA-DRM-INFO.md):
+     * reported on the controls panel
+     * when it shows this object, else
+     * on the touch status line (parcel
+     * media's only line). DRM info is
+     * information, not an error, so the
+     * panel line is not error-styled.
+     * This handler moves nothing and
+     * tells the sim nothing.
+     */
+    private fun onMediaDrmInfo(
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaDrmInfo,
+    ) {
+        val line =
+            mediaDrmInfoStatusLine(
                 key.faceIndex, objectMedia,
                 decision,
             )

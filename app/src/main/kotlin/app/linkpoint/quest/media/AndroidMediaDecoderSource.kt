@@ -133,6 +133,8 @@ import app.linkpoint.quest.session.MediaVideoSize
 import app.linkpoint.quest.session.mediaVideoSize
 import app.linkpoint.quest.session.MediaTimedText
 import app.linkpoint.quest.session.mediaTimedText
+import app.linkpoint.quest.session.MediaDrmInfo
+import app.linkpoint.quest.session.mediaDrmInfo
 import app.linkpoint.quest.session.MediaRoutingChange
 import app.linkpoint.quest.session.mediaRoutingChange
 import app.linkpoint.quest.session.MediaTimeDiscontinuity
@@ -1335,6 +1337,32 @@ class AndroidMediaDecoderSource(
     ) -> Unit = { _, _, _ -> },
     /**
      * A VIDEO decoder's player reported
+     * DRM info (M6 step 464 —
+     * docs/M6-MEDIA-DRM-INFO.md): the
+     * face, whether it is object media,
+     * and the pure decision for the
+     * status line. Only the first call
+     * a decoder reports is shown;
+     * repeats would restate the
+     * identical content-free line. The
+     * info the call carries is never
+     * read, so nothing is retained,
+     * shown or logged, no DRM
+     * preparation is started, and the
+     * decoder is not stopped: DRM info
+     * is information, not a refusal,
+     * and playback stands as it did.
+     * The sim is never told. Before
+     * this step no such listener stood
+     * and the word went nowhere.
+     */
+    private val onDrmInfo: (
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaDrmInfo,
+    ) -> Unit = { _, _, _ -> },
+    /**
+     * A VIDEO decoder's player reported
      * a routing change (M6 step 463 —
      * docs/M6-MEDIA-ROUTING-CHANGE.md):
      * the face, whether it is object
@@ -1860,6 +1888,20 @@ class AndroidMediaDecoderSource(
          * metadata the call carries
          * is never retained.
          */
+        /**
+         * Whether this decoder has
+         * reported its first DRM info
+         * (M6 step 464). Per-decoder
+         * by construction: a replaced
+         * decoder starts fresh and its
+         * first call reports; repeats
+         * on this decoder stay silent.
+         * Only the fact stands — the
+         * info the call carries is
+         * never retained.
+         */
+        var drmInfoReported: Boolean = false
+
         /**
          * Whether this decoder has
          * reported its first routing
@@ -5298,6 +5340,42 @@ class AndroidMediaDecoderSource(
                     decoder.timeDiscontinuityReported =
                         true
                     onTimeDiscontinuity(
+                        decoder.key,
+                        decoder.key !=
+                            PARCEL_MEDIA_KEY,
+                        decision,
+                    )
+                }
+            }
+        }
+        // M6 step 464: this player
+        // reported DRM info. Only
+        // the first call from this
+        // decoder reports — repeats
+        // report nothing. Nothing
+        // is decided here: the info
+        // the call carries is not
+        // read, no DRM preparation
+        // is started, and the
+        // decoder stands as before.
+        // A stale decoder reports
+        // nothing.
+        player.setOnDrmInfoListener { _, _ ->
+            if (current(decoder)) {
+                val decision = mediaDrmInfo(
+                    alreadyReported =
+                        decoder.drmInfoReported,
+                    objectMedia =
+                        decoder.key !=
+                            PARCEL_MEDIA_KEY,
+                    paused = decoder.paused,
+                )
+                if (decision ==
+                    MediaDrmInfo.REPORTED
+                ) {
+                    decoder.drmInfoReported =
+                        true
+                    onDrmInfo(
                         decoder.key,
                         decoder.key !=
                             PARCEL_MEDIA_KEY,

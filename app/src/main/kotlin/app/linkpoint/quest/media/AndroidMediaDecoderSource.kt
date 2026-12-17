@@ -23,6 +23,7 @@ import android.webkit.JsResult
 import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.net.http.SslError
+import android.webkit.ClientCertRequest
 import android.webkit.HttpAuthHandler
 import android.webkit.SslErrorHandler
 import android.webkit.ValueCallback
@@ -61,6 +62,8 @@ import app.linkpoint.quest.session.mediaSslError
 import app.linkpoint.quest.session.mediaSslErrorKind
 import app.linkpoint.quest.session.MediaHttpAuth
 import app.linkpoint.quest.session.mediaHttpAuth
+import app.linkpoint.quest.session.MediaClientCert
+import app.linkpoint.quest.session.mediaClientCert
 import app.linkpoint.quest.session.MediaProbedNavigation
 import app.linkpoint.quest.session.UrlConnectionMediaHeadProber
 import app.linkpoint.quest.session.mediaLinkProbeOwed
@@ -438,6 +441,26 @@ class AndroidMediaDecoderSource(
         key: MediaFaceKey,
         objectMedia: Boolean,
         decision: MediaHttpAuth,
+    ) -> Unit = { _, _, _ -> },
+    /**
+     * The standing page's server asked
+     * for a client certificate (M6 step
+     * 431 — docs/M6-MEDIA-CLIENT-CERT.md):
+     * the face, whether it is object
+     * media, and the pure decision for
+     * the status line. The request is
+     * always cancelled — no certificate
+     * is ever presented to a media-prim
+     * page — the host, port, key types
+     * and issuers are never read, and
+     * the sim is never told. Before this
+     * step the platform default
+     * cancelled silently.
+     */
+    private val onClientCert: (
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaClientCert,
     ) -> Unit = { _, _, _ -> },
     /**
      * A WEB decoder's reported history
@@ -1054,6 +1077,22 @@ class AndroidMediaDecoderSource(
                             handler?.cancel()
                             capture(null)
                         }
+
+                        // M6 step 431: the
+                        // transport's server
+                        // asked for a client
+                        // certificate —
+                        // cancelled, never
+                        // answered with one,
+                        // and the capture
+                        // closes as a refusal.
+                        override fun onReceivedClientCertRequest(
+                            view: WebView?,
+                            request: ClientCertRequest?,
+                        ) {
+                            request?.cancel()
+                            capture(null)
+                        }
                     }
                 handler.postDelayed(
                     { capture(null) },
@@ -1471,6 +1510,34 @@ class AndroidMediaDecoderSource(
                     decoder.key,
                     decoder.key != PARCEL_MEDIA_KEY,
                     mediaHttpAuth(
+                        objectMedia =
+                            decoder.key !=
+                                PARCEL_MEDIA_KEY,
+                        paused = decoder.paused,
+                    ),
+                )
+            }
+
+            // M6 step 431: the page's server
+            // asked for a client certificate
+            // (mutual TLS). The request is
+            // cancelled, always — no
+            // certificate is ever presented —
+            // and a current decoder reports;
+            // a stale decoder's request is
+            // still cancelled but reports
+            // nothing. The host, port, key
+            // types and issuers are not read.
+            override fun onReceivedClientCertRequest(
+                view: WebView?,
+                request: ClientCertRequest?,
+            ) {
+                request?.cancel()
+                if (!current(decoder)) return
+                onClientCert(
+                    decoder.key,
+                    decoder.key != PARCEL_MEDIA_KEY,
+                    mediaClientCert(
                         objectMedia =
                             decoder.key !=
                                 PARCEL_MEDIA_KEY,

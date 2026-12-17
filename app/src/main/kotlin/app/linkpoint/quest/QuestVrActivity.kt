@@ -209,6 +209,8 @@ import app.linkpoint.quest.session.MediaSslErrorKind
 import app.linkpoint.quest.session.mediaSslErrorStatusLine
 import app.linkpoint.quest.session.MediaHttpAuth
 import app.linkpoint.quest.session.mediaHttpAuthStatusLine
+import app.linkpoint.quest.session.MediaClientCert
+import app.linkpoint.quest.session.mediaClientCertStatusLine
 import app.linkpoint.quest.session.mediaPageNavigationStatusLine
 import app.linkpoint.quest.session.mediaVolumeStatusLine
 import app.linkpoint.quest.session.mediaVolumeStepped
@@ -8650,6 +8652,9 @@ class QuestVrActivity : Activity() {
             },
             onHttpAuth = { key, objectMedia, decision ->
                 onMediaHttpAuth(key, objectMedia, decision)
+            },
+            onClientCert = { key, objectMedia, decision ->
+                onMediaClientCert(key, objectMedia, decision)
             },
             onHistory = { key, url, canGoBack, canGoForward,
                     backUrl, forwardUrl ->
@@ -38771,6 +38776,40 @@ profileBlockText(entry, notesPeer),
         decision: MediaHttpAuth,
     ) {
         val line = mediaHttpAuthStatusLine(
+            key.faceIndex, objectMedia, decision,
+        )
+        if (objectMedia && mediaControlsOpen &&
+            inspectObjectId == key.objectId
+        ) {
+            mediaControlsStatus = line
+            mediaControlsStatusError = true
+        } else {
+            touchStatus = line
+        }
+    }
+
+    /**
+     * The standing media page's server
+     * asked for a client certificate (M6
+     * step 431 — docs/M6-MEDIA-CLIENT-
+     * CERT.md): the request was cancelled
+     * — no certificate is ever presented
+     * to a media-prim page — so the
+     * refusal is reported on the controls
+     * panel when it shows this object,
+     * else on the touch status line
+     * (parcel media's only line). This
+     * handler moves nothing and tells the
+     * sim nothing; neither the host nor
+     * any certificate detail rides either
+     * line. Fires on the main thread.
+     */
+    private fun onMediaClientCert(
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaClientCert,
+    ) {
+        val line = mediaClientCertStatusLine(
             key.faceIndex, objectMedia, decision,
         )
         if (objectMedia && mediaControlsOpen &&

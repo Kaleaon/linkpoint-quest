@@ -1309,6 +1309,74 @@ fun mediaHttpAuthStatusLine(
 }
 
 /**
+ * What a client-certificate request gets
+ * (M6 step 431 — docs/M6-MEDIA-CLIENT-
+ * CERT.md). No onReceivedClientCertRequest
+ * stood on the standing WebViewClient, so
+ * a media page whose server asked for a
+ * client certificate (mutual TLS) took
+ * the platform default: cancelled, but
+ * silently — the wearer saw a dead face
+ * and never learned a certificate was
+ * the reason. The request is still
+ * cancelled, always: no certificate is
+ * ever presented to a media-prim page
+ * (there is no certificate-selection
+ * surface, and inventing one is Joe's
+ * call), and the refusal is reported.
+ * The host, port, key types and issuers
+ * are page content and are never read,
+ * shown or logged.
+ */
+enum class MediaClientCert {
+    /** The request is cancelled; no certificate is presented. */
+    REFUSED,
+}
+
+/**
+ * Classify one client-certificate
+ * request. No input presents a
+ * certificate: neither kind of media,
+ * and not the paused state either. The
+ * parameters stand so the rule is
+ * stated, and tested, over exactly the
+ * inputs a future selection surface
+ * would have to re-decide — that surface
+ * is Joe's call, unbuilt.
+ */
+fun mediaClientCert(
+    objectMedia: Boolean,
+    paused: Boolean,
+): MediaClientCert {
+    if (objectMedia || paused) {
+        return MediaClientCert.REFUSED
+    }
+    return MediaClientCert.REFUSED
+}
+
+/**
+ * The status line for a refused
+ * client-certificate request. Neither
+ * the host nor any certificate detail
+ * rides it; parcel media names itself,
+ * as the other media lines do.
+ */
+fun mediaClientCertStatusLine(
+    faceIndex: Int,
+    objectMedia: Boolean,
+    decision: MediaClientCert,
+): String {
+    val word = when (decision) {
+        MediaClientCert.REFUSED -> "REFUSED"
+    }
+    return if (objectMedia) {
+        "FACE $faceIndex CLIENT CERT $word"
+    } else {
+        "PARCEL CLIENT CERT $word"
+    }
+}
+
+/**
  * Which way one history move goes (M6
  * step 422 — docs/M6-MEDIA-HISTORY.md).
  */

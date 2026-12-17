@@ -309,4 +309,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaBeforeUnloadChecks(seed)
     mediaRendererGoneChecks(seed)
     mediaSslAuthChecks(seed)
+    mediaClientCertChecks(seed)
 }

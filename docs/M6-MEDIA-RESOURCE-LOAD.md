@@ -102,3 +102,32 @@ step, and the address text stays
 unread beyond non-blankness. HOME/
 reload, Asset Blacklist and downloads
 remain Joe's calls.
+
+## Landing
+
+Step landed Dec 17, 2026: remote
+8fdcc213ef991bfc3fd07db72a5565b350aacfb9,
+tree ae38a1029e7578c2347e91052f4b36d81a7c5c1d
+verified local = remote, sync gate OK,
+422 ref-create standing, patch_ref 200,
+head re-read separately. Verify: run 1
+of the fixed verify.sh passed section
+499's 14 checks but failed three others
+— two step-443 source checks whose
+spans now included this step's `url`
+parameter (fixed by naming the
+parameter `resource`, so the page
+address still stands unread) and one
+unrelated flake ("kick mid-handshake
+fails the connect with the reason");
+run 2 passed the harness all PASS
+(5919 total, section 499 included) and
+the Android compile stage, then the
+native stage stopped exit 127 — the
+NDK r27c tree is gone from this VM
+(disk cleanup; no download taken,
+source-only). This step touches no
+native code, so the stages covering
+it passed; the native check is owed
+once an NDK stands again.
+UNVERIFIED-ON-DEVICE.

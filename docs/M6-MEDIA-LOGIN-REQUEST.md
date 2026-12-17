@@ -143,8 +143,19 @@ Joe wants.
 
 ## Landing
 
-Landing placeholder — remote sha, tree
-verification and verify outcome are
-recorded here by the docs follow-up
-commit once the step lands.
+Step landed Dec 17, 2026: remote
+1d10fa1a20188a056c5029116e52134685316da1,
+tree a7683a741e0bf551a9a45a3b1ade48d77dd79bd6
+verified local = remote, sync gate OK,
+422 ref-create standing, patch_ref 200,
+head re-read separately. Verify: one
+run passed harness all PASS (5809
+total, section 491 included) and the
+Android compile stage, then the native
+stage stopped exit 127 -- the NDK r27c
+tree is gone from this VM (disk cleanup;
+no download taken, source-only). This
+step touches no native code, so the
+stages covering it passed; the native
+check is owed once an NDK stands again.
 UNVERIFIED-ON-DEVICE.

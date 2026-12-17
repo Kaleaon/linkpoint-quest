@@ -230,6 +230,8 @@ import app.linkpoint.quest.session.MediaTitle
 import app.linkpoint.quest.session.mediaTitleStatusLine
 import app.linkpoint.quest.session.MediaProgress
 import app.linkpoint.quest.session.mediaProgressStatusLine
+import app.linkpoint.quest.session.MediaIcon
+import app.linkpoint.quest.session.mediaIconStatusLine
 import app.linkpoint.quest.session.mediaPageNavigationStatusLine
 import app.linkpoint.quest.session.mediaVolumeStatusLine
 import app.linkpoint.quest.session.mediaVolumeStepped
@@ -8708,6 +8710,13 @@ class QuestVrActivity : Activity() {
                     decision ->
                 onMediaProgress(
                     key, objectMedia, bucket, decision,
+                )
+            },
+            onIcon = { key, objectMedia, width, height,
+                    decision ->
+                onMediaIcon(
+                    key, objectMedia, width, height,
+                    decision,
                 )
             },
             onHistory = { key, url, canGoBack, canGoForward,
@@ -39179,6 +39188,43 @@ profileBlockText(entry, notesPeer),
         val line = mediaProgressStatusLine(
             key.faceIndex, objectMedia, bucket,
             decision,
+        )
+        if (objectMedia && mediaControlsOpen &&
+            inspectObjectId == key.objectId
+        ) {
+            mediaControlsStatus = line
+            mediaControlsStatusError = false
+        } else {
+            touchStatus = line
+        }
+    }
+
+    /**
+     * The standing media page announced
+     * its first usable icon (M6 step 440
+     * — docs/M6-MEDIA-ICON.md): its
+     * dimensions are reported on the
+     * controls panel when it shows this
+     * object, else on the touch status
+     * line (parcel media's only line).
+     * An icon is information, not an
+     * error, so the panel line is not
+     * error-styled. This handler moves
+     * nothing and tells the sim nothing;
+     * only the dimensions ride the line,
+     * never the bitmap. Fires on the
+     * main thread.
+     */
+    private fun onMediaIcon(
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        width: Int,
+        height: Int,
+        decision: MediaIcon,
+    ) {
+        val line = mediaIconStatusLine(
+            key.faceIndex, objectMedia, width,
+            height, decision,
         )
         if (objectMedia && mediaControlsOpen &&
             inspectObjectId == key.objectId

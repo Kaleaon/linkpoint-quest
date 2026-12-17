@@ -2204,6 +2204,101 @@ fun mediaProgressStatusLine(
 }
 
 /**
+ * What a media page's icon gets (M6
+ * step 440 — docs/M6-MEDIA-ICON.md).
+ * No onReceivedIcon stood on the
+ * standing WebChromeClient, so a media
+ * page's icon took the platform
+ * default: silently dropped. There is
+ * no favicon surface in VR to show it
+ * on, and the bitmap is page content
+ * this shell will not retain, display
+ * or log — so only its dimensions are
+ * read, and only the first icon a
+ * decoder announces reports them;
+ * repeats (a page may re-announce on
+ * every navigation) stay silent. An
+ * absent or degenerate icon (either
+ * dimension not positive) is IGNORED.
+ * The decoder is NOT stopped either
+ * way: an icon is information, not a
+ * refusal, and transport death stays
+ * with onReceivedError.
+ */
+enum class MediaIcon {
+    /** First usable icon; dimensions reported. */
+    REPORTED,
+
+    /** Repeat, absent or degenerate; never shown. */
+    IGNORED,
+}
+
+/**
+ * Classify one announced page icon by
+ * its dimensions against whether this
+ * decoder has already reported one
+ * ([alreadyReported]). REPORTED exactly
+ * for the first icon with both
+ * dimensions positive. Neither kind of
+ * media, and not the paused state
+ * either, changes that; those
+ * parameters stand so the rule is
+ * stated, and tested, over exactly the
+ * inputs a future re-decision would
+ * have to revisit.
+ */
+fun mediaIcon(
+    width: Int,
+    height: Int,
+    alreadyReported: Boolean,
+    objectMedia: Boolean,
+    paused: Boolean,
+): MediaIcon {
+    if (width <= 0 || height <= 0 ||
+        alreadyReported
+    ) {
+        return MediaIcon.IGNORED
+    }
+    if (objectMedia || paused) {
+        // Stated, changing nothing: the
+        // first-icon rule above decides.
+    }
+    return MediaIcon.REPORTED
+}
+
+/**
+ * The status line for a reported page
+ * icon: its dimensions only, never the
+ * bitmap; parcel media names itself,
+ * as the other media lines do. IGNORED
+ * has no line: it is never shown, so
+ * it formats as the empty string
+ * rather than a line that could
+ * mislead — and a REPORTED decision
+ * handed degenerate dimensions
+ * formats empty too.
+ */
+fun mediaIconStatusLine(
+    faceIndex: Int,
+    objectMedia: Boolean,
+    width: Int,
+    height: Int,
+    decision: MediaIcon,
+): String {
+    return when (decision) {
+        MediaIcon.IGNORED -> ""
+        MediaIcon.REPORTED ->
+            if (width <= 0 || height <= 0) {
+                ""
+            } else if (objectMedia) {
+                "FACE $faceIndex ICON ${width}x$height"
+            } else {
+                "PARCEL ICON ${width}x$height"
+            }
+    }
+}
+
+/**
  * Which way one history move goes (M6
  * step 422 — docs/M6-MEDIA-HISTORY.md).
  */

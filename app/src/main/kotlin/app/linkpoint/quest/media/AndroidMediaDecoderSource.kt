@@ -89,6 +89,8 @@ import app.linkpoint.quest.session.mediaTitleText
 import app.linkpoint.quest.session.MediaProgress
 import app.linkpoint.quest.session.mediaProgress
 import app.linkpoint.quest.session.mediaProgressBucket
+import app.linkpoint.quest.session.MediaIcon
+import app.linkpoint.quest.session.mediaIcon
 import app.linkpoint.quest.session.MediaProbedNavigation
 import app.linkpoint.quest.session.UrlConnectionMediaHeadProber
 import app.linkpoint.quest.session.mediaLinkProbeOwed
@@ -695,6 +697,32 @@ class AndroidMediaDecoderSource(
         decision: MediaProgress,
     ) -> Unit = { _, _, _, _ -> },
     /**
+     * The standing page announced its
+     * first usable icon (M6 step 440 —
+     * docs/M6-MEDIA-ICON.md): the face,
+     * whether it is object media, the
+     * icon's dimensions, and the pure
+     * decision for the status line.
+     * Only the first icon per decoder
+     * reports; repeats and degenerate
+     * icons are silent. The bitmap
+     * itself is never retained, shown
+     * or logged — only its width and
+     * height are read. The decoder is
+     * not stopped — an icon is
+     * information, not a refusal — and
+     * the sim is never told. Before
+     * this step the platform default
+     * dropped the icon silently.
+     */
+    private val onIcon: (
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        width: Int,
+        height: Int,
+        decision: MediaIcon,
+    ) -> Unit = { _, _, _, _, _ -> },
+    /**
      * A WEB decoder's reported history
      * (M6 step 422 — docs/M6-MEDIA-
      * HISTORY.md): the face, its URL,
@@ -807,6 +835,18 @@ class AndroidMediaDecoderSource(
          * reports again on the drop.
          */
         var lastProgressBucket: Int? = null
+        /**
+         * Whether this decoder has
+         * already reported a page icon
+         * (M6 step 440). Per-decoder by
+         * construction: a replaced
+         * decoder starts fresh and its
+         * first icon reports; repeats on
+         * this decoder stay silent. Only
+         * the fact stands — the bitmap
+         * is never retained.
+         */
+        var iconReported: Boolean = false
     }
 
     private class VideoStanding(
@@ -1384,6 +1424,28 @@ class AndroidMediaDecoderSource(
                             newProgress: Int,
                         ) {
                         }
+
+                        // M6 step 440: the
+                        // transport's page
+                        // announced an icon.
+                        // Ignored whole: an
+                        // icon is not a
+                        // refusal, so the
+                        // candidate stands,
+                        // and it is not
+                        // reported either —
+                        // the transport is a
+                        // throwaway candidate,
+                        // not the standing
+                        // page, so its icon
+                        // would misname the
+                        // face. The bitmap is
+                        // not read.
+                        override fun onReceivedIcon(
+                            view: WebView?,
+                            icon: Bitmap?,
+                        ) {
+                        }
                     }
                 transport.webViewClient =
                     object : WebViewClient() {
@@ -1947,6 +2009,56 @@ class AndroidMediaDecoderSource(
                         decoder.key !=
                             PARCEL_MEDIA_KEY,
                         bucket,
+                        decision,
+                    )
+                }
+            }
+
+            // M6 step 440: the standing
+            // page announced its icon.
+            // Only the first usable icon
+            // on a current decoder
+            // reports, and only its
+            // dimensions — the bitmap is
+            // page content with no VR
+            // surface to show on, so it
+            // is never retained, shown
+            // or logged. Repeats, a
+            // degenerate icon, and a
+            // stale decoder's icon report
+            // nothing. The decoder is
+            // not stopped either way: an
+            // icon is information, not a
+            // refusal, and transport
+            // death stays with
+            // onReceivedError.
+            override fun onReceivedIcon(
+                view: WebView?,
+                icon: Bitmap?,
+            ) {
+                if (!current(decoder)) return
+                val width = icon?.width ?: 0
+                val height = icon?.height ?: 0
+                val decision = mediaIcon(
+                    width = width,
+                    height = height,
+                    alreadyReported =
+                        decoder.iconReported,
+                    objectMedia =
+                        decoder.key !=
+                            PARCEL_MEDIA_KEY,
+                    paused = decoder.paused,
+                )
+                if (decision ==
+                    MediaIcon.REPORTED
+                ) {
+                    decoder.iconReported = true
+                    onIcon(
+                        decoder.key,
+                        decoder.key !=
+                            PARCEL_MEDIA_KEY,
+                        width,
+                        height,
                         decision,
                     )
                 }

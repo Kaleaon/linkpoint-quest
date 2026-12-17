@@ -129,3 +129,28 @@ and the request stays unread beyond
 its presence. HOME/reload, Asset
 Blacklist and downloads remain Joe's
 calls.
+
+## Landing
+
+Step landed Dec 17, 2026: remote
+936205f90a638fd5ec32f52610b73f601a2cc09a,
+tree adaf78a0a781d274bf1fb026b3424c12144909b9
+verified local = remote, sync gate OK,
+422 ref-create standing, patch_ref 200,
+head re-read separately. Verify: a
+first run of the fixed verify.sh passed
+section 501's 14 checks with a sole
+unrelated failure (connect failed
+re-enter reports the crossing failure,
+the step-444 flake); the second run
+passed the harness all PASS (5947
+total, section 501's 14 checks
+included) and the Android compile
+stage, then the native stage stopped
+exit 127 — the NDK r27c tree is gone
+from this VM (disk cleanup; no
+download taken, source-only). This
+step touches no native code, so the
+stages covering it passed; the
+native check is owed once an NDK
+stands again. UNVERIFIED-ON-DEVICE.

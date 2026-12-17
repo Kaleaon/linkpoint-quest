@@ -140,3 +140,23 @@ device would be a separate deliberate
 decision. HOME/reload, Asset
 Blacklist and downloads remain Joe's
 calls.
+
+## Landing
+
+Step landed Dec 17, 2026: remote
+9e5223c51be6647163082ee600473e692dbc4dfa,
+tree deab17ddc54e9879f6362bc19e382d5ac045d68e
+verified local = remote, sync gate OK,
+standing 422 on ref-create, patch_ref
+200, head re-read separately. Verify:
+the run passed the harness (6154
+total, section 517's 13 checks
+included) and the Android compile
+stage, then the native stage stopped
+exit 127 — the NDK r27c tree is gone
+from this VM (disk cleanup; no
+download taken, source-only). This
+step touches no native code, so the
+stages covering it passed; the native
+check is owed once an NDK stands
+again. UNVERIFIED-ON-DEVICE.

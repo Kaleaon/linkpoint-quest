@@ -25,9 +25,15 @@ import app.linkpoint.core.scene.ObjectMediaPlayback.MediaPlugin
 import app.linkpoint.quest.render.MediaFaceKey
 import app.linkpoint.quest.session.MEDIA_FIELD_PROBE_JS
 import app.linkpoint.quest.session.MediaClickDelivery
+import app.linkpoint.quest.session.MediaDispositionProber
+import app.linkpoint.quest.session.MediaHeadDisposition
 import app.linkpoint.quest.session.MediaHistoryDirection
 import app.linkpoint.quest.session.MediaHistoryMove
 import app.linkpoint.quest.session.MediaNewWindow
+import app.linkpoint.quest.session.MediaProbedNavigation
+import app.linkpoint.quest.session.UrlConnectionMediaHeadProber
+import app.linkpoint.quest.session.mediaLinkProbeOwed
+import app.linkpoint.quest.session.mediaProbedNavigation
 import app.linkpoint.quest.session.mediaDecoderHistory
 import app.linkpoint.quest.session.mediaHistoryMove
 import app.linkpoint.quest.session.MediaPageNavigation
@@ -259,6 +265,25 @@ class AndroidMediaDecoderSource(
         direction: MediaHistoryDirection,
         move: MediaHistoryMove,
     ) -> Unit = { _, _, _, _ -> },
+    /**
+     * The link-candidate disposition
+     * probe (M6 step 423 — docs/M6-
+     * MEDIA-LINK-PROBE.md): before an
+     * object-media link candidate
+     * reports to the session gate, its
+     * target is HEAD-probed; an
+     * attachment refuses through
+     * [onDownload] (step 420's refusal)
+     * and never navigates, anything
+     * else — inline, absent, or the
+     * probe itself failed — reports
+     * exactly as before. Blocking, run
+     * off the main thread here.
+     */
+    private val dispositionProber: MediaDispositionProber =
+        UrlConnectionMediaHeadProber(
+            LINK_PROBE_TIMEOUT_MS,
+        ),
 ) : MediaDecoderSource {
 
     private val handler = Handler(Looper.getMainLooper())
@@ -290,6 +315,16 @@ class AndroidMediaDecoderSource(
         var capturePosted: Boolean = false
         /** Down time of the standing wearer touch (M6 step 414), null when no press stands. */
         var touchDownMs: Long? = null
+        /**
+         * The link candidate whose
+         * disposition probe is out (M6
+         * step 423), null when none. A
+         * newer click supersedes it: the
+         * stale probe's answer is
+         * dropped, never reported over
+         * the newer candidate.
+         */
+        var linkProbeCandidate: String? = null
     }
 
     private class VideoStanding(
@@ -996,9 +1031,8 @@ class AndroidMediaDecoderSource(
             userGesture = true,
         )) {
             MediaNewWindow.REPORT_TO_SESSION ->
-                onPageNavigation(
-                    decoder.key, decoder.url,
-                    candidateUrl!!.trim(),
+                probeThenReport(
+                    decoder, candidateUrl!!.trim(),
                 )
             MediaNewWindow.LOAD_IN_PLACE ->
                 decoder.webView.loadUrl(candidateUrl!!.trim())
@@ -1030,13 +1064,103 @@ class AndroidMediaDecoderSource(
             MediaPageNavigation.LET_PAGE_LOAD -> false
             MediaPageNavigation.BLOCK -> true
             MediaPageNavigation.REPORT_TO_SESSION -> {
-                onPageNavigation(
-                    decoder.key, decoder.url,
-                    candidateUrl!!.trim(),
+                probeThenReport(
+                    decoder, candidateUrl!!.trim(),
                 )
                 true
             }
         }
+
+    /**
+     * One object-media link candidate
+     * on its way to the session gate
+     * (M6 step 423 — docs/M6-MEDIA-
+     * LINK-PROBE.md): the load is
+     * already stopped; before the
+     * candidate reports, its target is
+     * HEAD-probed off the main thread
+     * (bounded, no body). An
+     * attachment refuses through
+     * [onDownload] — step 420's
+     * refusal and status line, the
+     * standing page and impl unmoved,
+     * the sim never told. Inline,
+     * absent, or a failed probe
+     * reports through [onPageNavigation]
+     * exactly as before this step: a
+     * probe failure must not break
+     * normal links. A candidate no
+     * probe is owed (parcel media
+     * never reaches here; the pure
+     * rule is pinned anyway) reports
+     * unprobed. The answer lands only
+     * while this decoder still stands,
+     * this candidate is still the
+     * latest click, and — for a
+     * navigation — the page still
+     * classifies REPORT (a pause
+     * during the probe blocks the
+     * move, step 418's rule; the
+     * refusal still reports). The
+     * candidate URL is never logged.
+     * Main thread entry; the answer
+     * marshals back to it.
+     */
+    private fun probeThenReport(
+        decoder: WebStanding,
+        candidateUrl: String,
+    ) {
+        if (!mediaLinkProbeOwed(
+                objectMedia = true, candidateUrl,
+            )
+        ) {
+            onPageNavigation(
+                decoder.key, decoder.url, candidateUrl,
+            )
+            return
+        }
+        decoder.linkProbeCandidate = candidateUrl
+        Thread {
+            val disposition = runCatching {
+                dispositionProber.headDisposition(candidateUrl)
+            }.getOrDefault(
+                MediaHeadDisposition.PROBE_FAILED,
+            )
+            handler.post {
+                if (!current(decoder)) return@post
+                if (decoder.linkProbeCandidate !=
+                    candidateUrl
+                ) {
+                    return@post
+                }
+                decoder.linkProbeCandidate = null
+                when (mediaProbedNavigation(disposition)) {
+                    MediaProbedNavigation
+                        .REFUSE_AS_DOWNLOAD ->
+                        onDownload(
+                            decoder.key, true, candidateUrl,
+                        )
+                    MediaProbedNavigation
+                        .REPORT_TO_SESSION -> {
+                        if (mediaPageNavigation(
+                                decoder.url, candidateUrl,
+                                isMainFrame = true,
+                                objectMedia = true,
+                                paused = decoder.paused,
+                            ) ==
+                            MediaPageNavigation
+                                .REPORT_TO_SESSION
+                        ) {
+                            onPageNavigation(
+                                decoder.key, decoder.url,
+                                candidateUrl,
+                            )
+                        }
+                    }
+                }
+            }
+        }.apply { isDaemon = true }.start()
+    }
 
     private fun postCapture(decoder: WebStanding) {
         if (decoder.capturePosted) return
@@ -1308,3 +1432,16 @@ class AndroidMediaDecoderSource(
  * that never offers one.
  */
 private const val NEW_WINDOW_CAPTURE_MS = 10_000L
+
+/**
+ * Connect/read bound for one link
+ * disposition probe (M6 step 423).
+ * Shorter than step 405's background
+ * plugin probe: a wearer clicked and
+ * the standing page waits, so the
+ * candidate reports (or refuses)
+ * within this bound or the probe
+ * counts failed and the link reports
+ * unprobed.
+ */
+private const val LINK_PROBE_TIMEOUT_MS = 5_000

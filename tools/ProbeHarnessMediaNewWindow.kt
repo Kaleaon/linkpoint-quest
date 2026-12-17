@@ -153,7 +153,10 @@ internal fun mediaNewWindowChecks(seed: File) {
             "One intercepted navigation",
         )
         route.isNotEmpty() &&
-            route.contains("onPageNavigation(") &&
+            // Step 423: object candidates
+            // probe disposition first, then
+            // report through onPageNavigation.
+            route.contains("probeThenReport(") &&
             route.contains("decoder.webView.loadUrl(") &&
             route.contains("onNewWindow(decoder.key") &&
             !route.contains("navigateMedia")

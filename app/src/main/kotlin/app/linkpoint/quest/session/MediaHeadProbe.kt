@@ -202,47 +202,102 @@ fun interface MediaHeadProber {
 }
 
 /**
+ * The link-candidate disposition probe
+ * (M6 step 423 — docs/M6-MEDIA-LINK-
+ * PROBE.md): HEAD [url], answer what
+ * its Content-Disposition says, as a
+ * [MediaHeadDisposition] — attachment,
+ * inline/absent, or the probe failed
+ * (non-2xx, network error, timeout).
+ * Blocking: the caller runs it off the
+ * main thread and marshals the answer
+ * back. Never throws. A seam so the
+ * harness fakes the network; the
+ * device implementation is
+ * [UrlConnectionMediaHeadProber],
+ * step 405's prober extended — the
+ * same HEAD, redirects and bounds,
+ * one more header read. The header's
+ * parameters (a file name) are never
+ * read beyond the disposition token.
+ */
+fun interface MediaDispositionProber {
+    fun headDisposition(url: String): MediaHeadDisposition
+}
+
+/**
  * [MediaHeadProber] over [HttpURLConnection]:
  * a HEAD request, same-protocol redirects
  * followed by the platform, connect/read
  * timeouts bounded, body never read (HEAD has
- * none). Only a 2xx answer's Content-Type
- * counts — a 405 HEAD-refusal or a redirect
- * the platform would not follow is a failure,
- * not a guess.
+ * none). Only a 2xx answer's headers count —
+ * a 405 HEAD-refusal or a redirect the
+ * platform would not follow (cross-protocol
+ * above all) is a failure, not a guess. The
+ * same HEAD answers the link disposition
+ * probe (M6 step 423): only the disposition
+ * token is read, never its parameters.
  */
 class UrlConnectionMediaHeadProber(
     private val timeoutMs: Int = TIMEOUT_MS,
-) : MediaHeadProber {
+) : MediaHeadProber, MediaDispositionProber {
     override suspend fun headContentType(url: String): String? =
         withContext(Dispatchers.IO) {
-            var conn: HttpURLConnection? = null
-            try {
-                val u = URI(url).toURL()
-                if (u.protocol != "https" && u.protocol != "http") {
-                    return@withContext null
-                }
-                conn = u.openConnection() as HttpURLConnection
-                conn.requestMethod = "HEAD"
-                conn.connectTimeout = timeoutMs
-                conn.readTimeout = timeoutMs
-                conn.instanceFollowRedirects = true
-                // Identify as a viewer probe, not a
-                // browser; some CDNs 403 an absent UA.
-                conn.setRequestProperty("User-Agent", USER_AGENT)
-                conn.setRequestProperty("Accept", "*/*")
-                val status = conn.responseCode
-                if (status !in 200..299) return@withContext null
-                conn.getHeaderField("Content-Type")
-                    ?.takeIf { it.isNotBlank() }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                null
-            } finally {
-                conn?.disconnect()
-            }
+            headHeader(url, "Content-Type")
+                ?.takeIf { it.isNotBlank() }
         }
+
+    override fun headDisposition(
+        url: String,
+    ): MediaHeadDisposition {
+        val answer = headAnswer(url, "Content-Disposition")
+            ?: return MediaHeadDisposition.PROBE_FAILED
+        return if (mediaDispositionIsAttachment(answer)) {
+            MediaHeadDisposition.ATTACHMENT
+        } else {
+            MediaHeadDisposition.INLINE_OR_ABSENT
+        }
+    }
+
+    /** One 2xx HEAD header, or null when the probe failed or the header is absent. */
+    private fun headHeader(url: String, header: String): String? =
+        headAnswer(url, header)?.takeIf { it.isNotEmpty() }
+
+    /**
+     * One HEAD's [header] value: the empty
+     * string when a 2xx answer carried no
+     * such header, null when the probe
+     * itself failed (non-http/https,
+     * non-2xx, network error, timeout).
+     * Blocking; body never read.
+     */
+    private fun headAnswer(url: String, header: String): String? {
+        var conn: HttpURLConnection? = null
+        return try {
+            val u = URI(url).toURL()
+            if (u.protocol != "https" && u.protocol != "http") {
+                return null
+            }
+            conn = u.openConnection() as HttpURLConnection
+            conn.requestMethod = "HEAD"
+            conn.connectTimeout = timeoutMs
+            conn.readTimeout = timeoutMs
+            conn.instanceFollowRedirects = true
+            // Identify as a viewer probe, not a
+            // browser; some CDNs 403 an absent UA.
+            conn.setRequestProperty("User-Agent", USER_AGENT)
+            conn.setRequestProperty("Accept", "*/*")
+            val status = conn.responseCode
+            if (status !in 200..299) return null
+            conn.getHeaderField(header) ?: ""
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        } finally {
+            conn?.disconnect()
+        }
+    }
 
     companion object {
         /** Connect/read bound for one probe. */

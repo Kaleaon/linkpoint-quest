@@ -908,3 +908,119 @@ fun mediaHistoryStatusLine(
         "PARCEL $word"
     }
 }
+
+
+/**
+ * What a HEAD probe found on a link
+ * candidate's Content-Disposition
+ * (M6 step 423 — docs/M6-MEDIA-LINK-
+ * PROBE.md). Step 420 refused downloads
+ * the WebView itself offered, but a
+ * plain object-media link to a download
+ * never reached that listener: step
+ * 418's intercept stopped it as a
+ * navigation first, the gate accepted
+ * it, and the impl sat LOADING on a
+ * type the plugin probe could not
+ * resolve. The candidate is now HEAD-
+ * probed (step 405's prober, extended)
+ * before it reports to the session.
+ */
+enum class MediaHeadDisposition {
+    /** The target answers `Content-Disposition: attachment` — a download, not a page. */
+    ATTACHMENT,
+
+    /** Inline, or no disposition header at all: an ordinary document candidate. */
+    INLINE_OR_ABSENT,
+
+    /**
+     * The probe could not answer (HEAD
+     * refused, non-2xx, cross-protocol
+     * redirect the platform will not
+     * follow, network failure, timeout).
+     * Recorded choice: a failed probe
+     * must not break normal links, so
+     * the candidate reports exactly as
+     * it did before this step — the
+     * whitelist/perms gate, the plugin
+     * probe and step 420's listener
+     * remain the backstops.
+     */
+    PROBE_FAILED,
+}
+
+/**
+ * Whether one Content-Disposition
+ * header value names an attachment.
+ * Only the disposition token before
+ * the first `;` counts, case-folded —
+ * parameters (a file name above all)
+ * are user content and are never
+ * read, shown or logged. A blank or
+ * absent header is not an attachment.
+ */
+fun mediaDispositionIsAttachment(
+    headerValue: String?,
+): Boolean =
+    headerValue
+        ?.substringBefore(';')
+        ?.trim()
+        ?.equals("attachment", ignoreCase = true)
+        ?: false
+
+/** What one probed link candidate is owed (M6 step 423). */
+enum class MediaProbedNavigation {
+    /**
+     * Refuse as a download through step
+     * 420's refusal and status line: the
+     * load never proceeds, the standing
+     * page and impl do not move, and
+     * the sim is never told it
+     * navigated (no ObjectMediaNavigate
+     * POST, current URL stands).
+     */
+    REFUSE_AS_DOWNLOAD,
+
+    /** Report to the session gate (step 406) exactly as an unprobed link did. */
+    REPORT_TO_SESSION,
+}
+
+/** Decide one probed candidate from its [MediaHeadDisposition]. */
+fun mediaProbedNavigation(
+    disposition: MediaHeadDisposition,
+): MediaProbedNavigation =
+    when (disposition) {
+        MediaHeadDisposition.ATTACHMENT ->
+            MediaProbedNavigation.REFUSE_AS_DOWNLOAD
+        MediaHeadDisposition.INLINE_OR_ABSENT,
+        MediaHeadDisposition.PROBE_FAILED ->
+            MediaProbedNavigation.REPORT_TO_SESSION
+    }
+
+/**
+ * Whether a link candidate owes a
+ * disposition probe before it may
+ * report (M6 step 423): object media
+ * to an http/https document — the
+ * candidates step 418 reports (a
+ * plain link, and step 421's `_blank`
+ * routed the same way). Parcel media
+ * is not probed: its navigation
+ * loads locally and unreported (step
+ * 418), so an attachment target
+ * reaches the WebView and step 420's
+ * download listener refuses it there;
+ * probing it would only delay every
+ * parcel click to reach the same
+ * refusal. Other schemes never reach
+ * the gate to be probed.
+ */
+fun mediaLinkProbeOwed(
+    objectMedia: Boolean,
+    candidateUrl: String?,
+): Boolean {
+    if (!objectMedia) return false
+    val candidate = candidateUrl?.trim().orEmpty()
+    val scheme = candidate.substringBefore(':').lowercase()
+    return scheme == "http" || scheme == "https"
+}

@@ -301,4 +301,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaDownloadChecks(seed)
     mediaNewWindowChecks(seed)
     mediaHistoryChecks(seed)
+    mediaLinkProbeChecks(seed)
 }

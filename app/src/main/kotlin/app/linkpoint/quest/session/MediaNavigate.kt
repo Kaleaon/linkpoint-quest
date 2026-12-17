@@ -3246,6 +3246,120 @@ fun mediaQuotaExceededStatusLine(
 }
 
 /**
+ * What a media page's request for
+ * a default video poster gets
+ * (M6 step 450 — docs/M6-MEDIA-
+ * VIDEO-POSTER.md). No
+ * getDefaultVideoPoster stood on
+ * the standing WebChromeClient,
+ * so when a page's video had no
+ * poster of its own the platform
+ * asked for a default one and
+ * took the default answer
+ * silently: none supplied, and
+ * the wearer had no word back.
+ * This step keeps that answer
+ * exactly — the override reports
+ * and returns null, supplying no
+ * poster, so what the page shows
+ * does not change — and only
+ * gives the wearer word back.
+ * Supplying a poster would be a
+ * separate deliberate step. The
+ * platform may ask once per
+ * video element, so only the
+ * first ask a decoder makes is
+ * shown; repeats stay silent.
+ * That is deliberate, not a
+ * throttle: the line carries no
+ * per-video content — the getter
+ * takes no argument, so nothing
+ * about the video ever enters
+ * the model — and a repeat would
+ * restate the identical
+ * content-free line over whatever
+ * stands there, the same reason
+ * steps 440-443 and 445-449
+ * report first-per-decoder. A
+ * replaced decoder is a new page
+ * and reports afresh. The
+ * decoder is NOT stopped either
+ * way: a missing poster is
+ * information, not a refusal,
+ * and transport death stays with
+ * onReceivedError.
+ */
+enum class MediaVideoPoster {
+    /** First ask; reported. */
+    REPORTED,
+
+    /** A repeat; never shown. */
+    IGNORED,
+}
+
+/**
+ * Classify one default-poster
+ * ask against whether this
+ * decoder has already reported
+ * one ([alreadyReported]). The
+ * getter takes no argument, so
+ * there is no absent case: every
+ * ask is an ask, and REPORTED
+ * exactly for the first. Neither
+ * kind of media, and not the
+ * paused state either, changes
+ * that; those parameters stand
+ * so the rule is stated, and
+ * tested, over exactly the
+ * inputs a future re-decision
+ * would have to revisit.
+ */
+fun mediaVideoPoster(
+    alreadyReported: Boolean,
+    objectMedia: Boolean,
+    paused: Boolean,
+): MediaVideoPoster {
+    if (alreadyReported) {
+        return MediaVideoPoster.IGNORED
+    }
+    if (objectMedia || paused) {
+        // Stated, changing nothing:
+        // the first-ask rule above
+        // decides.
+    }
+    return MediaVideoPoster.REPORTED
+}
+
+/**
+ * The status line for a reported
+ * default-poster ask: that no
+ * poster stands, never which
+ * video asked; parcel media
+ * names itself, as the other
+ * media lines do. IGNORED has no
+ * line: it is never shown, so
+ * it formats as the empty string
+ * rather than a line that could
+ * mislead.
+ */
+fun mediaVideoPosterStatusLine(
+    faceIndex: Int,
+    objectMedia: Boolean,
+    decision: MediaVideoPoster,
+): String {
+    return when (decision) {
+        MediaVideoPoster.IGNORED -> ""
+        MediaVideoPoster.REPORTED -> {
+            if (objectMedia) {
+                "FACE $faceIndex NO POSTER"
+            } else {
+                "PARCEL NO POSTER"
+            }
+        }
+    }
+}
+
+/**
  * Which way one history move goes (M6
  * step 422 — docs/M6-MEDIA-HISTORY.md).
  */

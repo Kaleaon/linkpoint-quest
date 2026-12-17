@@ -111,6 +111,8 @@ import app.linkpoint.quest.session.MediaKeyOverride
 import app.linkpoint.quest.session.mediaKeyOverride
 import app.linkpoint.quest.session.MediaQuotaExceeded
 import app.linkpoint.quest.session.mediaQuotaExceeded
+import app.linkpoint.quest.session.MediaVideoPoster
+import app.linkpoint.quest.session.mediaVideoPoster
 import app.linkpoint.quest.session.MediaProbedNavigation
 import app.linkpoint.quest.session.UrlConnectionMediaHeadProber
 import app.linkpoint.quest.session.mediaLinkProbeOwed
@@ -989,6 +991,38 @@ class AndroidMediaDecoderSource(
         decision: MediaQuotaExceeded,
     ) -> Unit = { _, _, _ -> },
     /**
+     * The standing page asked for
+     * a default video poster (M6
+     * step 450 — docs/M6-MEDIA-
+     * VIDEO-POSTER.md): the face,
+     * whether it is object media,
+     * and the pure decision for
+     * the status line. Only the
+     * first ask a decoder makes
+     * is shown; the platform may
+     * ask per video element, and
+     * repeats would restate the
+     * identical content-free line.
+     * The getter takes no
+     * argument, so nothing about
+     * the video is read, retained,
+     * shown or logged, no poster
+     * is supplied — null, exactly
+     * the platform default — and
+     * the decoder is not stopped:
+     * a missing poster is
+     * information, not a refusal.
+     * The sim is never told.
+     * Before this step the
+     * platform default answered
+     * silently.
+     */
+    private val onVideoPoster: (
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaVideoPoster,
+    ) -> Unit = { _, _, _ -> },
+    /**
      * A WEB decoder's reported history
      * (M6 step 422 — docs/M6-MEDIA-
      * HISTORY.md): the face, its URL,
@@ -1229,6 +1263,21 @@ class AndroidMediaDecoderSource(
          * retained.
          */
         var quotaExceededReported: Boolean = false
+        /**
+         * Whether this decoder has
+         * reported its first
+         * default-poster ask (M6
+         * step 450). Per-decoder by
+         * construction: a replaced
+         * decoder starts fresh and
+         * its first ask reports;
+         * repeats on this decoder
+         * stay silent. Only the
+         * fact stands — nothing
+         * about any video is ever
+         * retained.
+         */
+        var videoPosterReported: Boolean = false
     }
 
     private class VideoStanding(
@@ -1921,6 +1970,29 @@ class AndroidMediaDecoderSource(
                             updater:
                                 WebStorage.QuotaUpdater?,
                         ) {
+                        }
+
+                        // M6 step 450: the
+                        // transport's page
+                        // asked for a
+                        // default video
+                        // poster. Answered
+                        // with none, and
+                        // not reported
+                        // either: a missing
+                        // poster is not a
+                        // refusal, so the
+                        // candidate stands,
+                        // and the transport
+                        // is a throwaway
+                        // candidate, not
+                        // the standing
+                        // page, so its ask
+                        // would misstate
+                        // the face.
+                        override fun getDefaultVideoPoster(
+                        ): Bitmap? {
+                            return null
                         }
                     }
                 transport.webViewClient =
@@ -2853,6 +2925,64 @@ class AndroidMediaDecoderSource(
                         decision,
                     )
                 }
+            }
+
+            // M6 step 450: this page
+            // asked for a default
+            // video poster. Only the
+            // first ask from a
+            // current decoder
+            // reports — the platform
+            // may ask per video
+            // element, so repeats
+            // and a stale decoder's
+            // ask report nothing.
+            // None is supplied
+            // either way: null,
+            // exactly the platform
+            // default, so what the
+            // page shows does not
+            // change. The decoder is
+            // not stopped either: a
+            // missing poster is
+            // information, not a
+            // refusal, and transport
+            // death stays with
+            // onReceivedError. The
+            // getter takes no
+            // argument, so nothing
+            // about the video is
+            // ever retained or
+            // shown.
+            override fun getDefaultVideoPoster(
+            ): Bitmap? {
+                if (current(decoder)) {
+                    val decision =
+                        mediaVideoPoster(
+                            alreadyReported =
+                                decoder
+                                    .videoPosterReported,
+                            objectMedia =
+                                decoder.key !=
+                                    PARCEL_MEDIA_KEY,
+                            paused =
+                                decoder.paused,
+                        )
+                    if (decision ==
+                        MediaVideoPoster.REPORTED
+                    ) {
+                        decoder
+                            .videoPosterReported =
+                            true
+                        onVideoPoster(
+                            decoder.key,
+                            decoder.key !=
+                                PARCEL_MEDIA_KEY,
+                            decision,
+                        )
+                    }
+                }
+                return null
             }
         }
         // M6 step 420: a download the page

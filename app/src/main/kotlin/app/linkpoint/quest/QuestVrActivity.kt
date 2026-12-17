@@ -268,6 +268,8 @@ import app.linkpoint.quest.session.MediaBuffering
 import app.linkpoint.quest.session.mediaBufferingStatusLine
 import app.linkpoint.quest.session.MediaVideoSize
 import app.linkpoint.quest.session.mediaVideoSizeStatusLine
+import app.linkpoint.quest.session.MediaTimedText
+import app.linkpoint.quest.session.mediaTimedTextStatusLine
 import app.linkpoint.quest.session.mediaPageNavigationStatusLine
 import app.linkpoint.quest.session.mediaVolumeStatusLine
 import app.linkpoint.quest.session.mediaVolumeStepped
@@ -8862,6 +8864,12 @@ class QuestVrActivity : Activity() {
             onVideoSize = { key, objectMedia,
                     decision ->
                 onMediaVideoSize(
+                    key, objectMedia, decision,
+                )
+            },
+            onTimedText = { key, objectMedia,
+                    decision ->
+                onMediaTimedText(
                     key, objectMedia, decision,
                 )
             },
@@ -40021,6 +40029,41 @@ profileBlockText(entry, notesPeer),
     ) {
         val line =
             mediaVideoSizeStatusLine(
+                key.faceIndex, objectMedia,
+                decision,
+            )
+        if (objectMedia && mediaControlsOpen &&
+            inspectObjectId == key.objectId
+        ) {
+            mediaControlsStatus = line
+            mediaControlsStatusError = false
+        } else {
+            touchStatus = line
+        }
+    }
+
+
+    /**
+     * A VIDEO decoder's player reported
+     * timed text (M6 step 459 —
+     * docs/M6-MEDIA-TIMED-TEXT.md):
+     * reported on the controls panel
+     * when it shows this object, else
+     * on the touch status line (parcel
+     * media's only line). Timed text
+     * is information, not an error, so
+     * the panel line is not
+     * error-styled. This handler moves
+     * nothing and tells the sim
+     * nothing.
+     */
+    private fun onMediaTimedText(
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaTimedText,
+    ) {
+        val line =
+            mediaTimedTextStatusLine(
                 key.faceIndex, objectMedia,
                 decision,
             )

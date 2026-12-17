@@ -4230,6 +4230,106 @@ fun mediaVideoSizeStatusLine(
 }
 
 /**
+ * What a VIDEO decoder's timed text
+ * gets (M6 step 459 —
+ * docs/M6-MEDIA-TIMED-TEXT.md). Step
+ * 458 reported the player's video
+ * size and left this listener as a
+ * separate content-bearing decision:
+ * like the dimensions, the call
+ * carries content, the timed text
+ * itself. Taken honestly, the text
+ * itself is not read, stored or
+ * shown — caption text on a status
+ * line would be content this shell
+ * has never carried (steps 448-458
+ * never read codes, percents, URLs,
+ * titles or dimensions), and showing
+ * captions properly would be its own
+ * deliberate surface. Only the fact
+ * that the player reported timed
+ * text is reported, once per
+ * decoder; repeats, which the
+ * platform may send as captions
+ * advance, stay silent rather than
+ * restating the identical
+ * content-free line over whatever
+ * stands there. Nothing is decided:
+ * playback is not paused, seeked
+ * or stopped, no track is selected
+ * or deselected, and stands as
+ * it did. A replaced decoder is a new
+ * player and reports afresh.
+ */
+enum class MediaTimedText {
+    /** First timed text; reported. */
+    REPORTED,
+
+    /** Repeat; never shown. */
+    IGNORED,
+}
+
+/**
+ * Classify one timed-text call
+ * against whether this decoder has
+ * already reported one
+ * ([alreadyReported]). There is no
+ * absent case: the timed text is
+ * always delivered but is never
+ * read, so it does not enter the
+ * model. Neither kind of media, and
+ * not the paused state either,
+ * changes that; those parameters
+ * stand so the rule is stated, and
+ * tested, over exactly the inputs a
+ * future re-decision would have to
+ * revisit.
+ */
+fun mediaTimedText(
+    alreadyReported: Boolean,
+    objectMedia: Boolean,
+    paused: Boolean,
+): MediaTimedText {
+    if (alreadyReported) {
+        return MediaTimedText.IGNORED
+    }
+    if (objectMedia || paused) {
+        // Stated, changing nothing:
+        // the first-report rule
+        // above decides.
+    }
+    return MediaTimedText.REPORTED
+}
+
+/**
+ * The status line for reported
+ * timed text: that the player
+ * reported some, never the text
+ * itself; parcel media names
+ * itself, as the other media lines
+ * do. IGNORED has no line: it is
+ * never shown, so it formats as
+ * the empty string rather than a
+ * line that could mislead.
+ */
+fun mediaTimedTextStatusLine(
+    faceIndex: Int,
+    objectMedia: Boolean,
+    decision: MediaTimedText,
+): String {
+    return when (decision) {
+        MediaTimedText.IGNORED -> ""
+        MediaTimedText.REPORTED -> {
+            if (objectMedia) {
+                "FACE $faceIndex TIMED TEXT"
+            } else {
+                "PARCEL TIMED TEXT"
+            }
+        }
+    }
+}
+
+/**
  * Which way one history move goes (M6
  * step 422 — docs/M6-MEDIA-HISTORY.md).
  */

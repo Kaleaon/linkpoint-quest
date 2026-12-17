@@ -119,6 +119,8 @@ import app.linkpoint.quest.session.MediaVisitedHistory
 import app.linkpoint.quest.session.mediaVisitedHistory
 import app.linkpoint.quest.session.MediaJsTimeout
 import app.linkpoint.quest.session.mediaJsTimeout
+import app.linkpoint.quest.session.MediaInterceptRequest
+import app.linkpoint.quest.session.mediaInterceptRequest
 import app.linkpoint.quest.session.MediaProbedNavigation
 import app.linkpoint.quest.session.UrlConnectionMediaHeadProber
 import app.linkpoint.quest.session.mediaLinkProbeOwed
@@ -1126,6 +1128,42 @@ class AndroidMediaDecoderSource(
         decision: MediaJsTimeout,
     ) -> Unit = { _, _, _ -> },
     /**
+     * The standing page's load was
+     * offered for interception (M6
+     * step 454 — docs/M6-MEDIA-
+     * INTERCEPT-REQUEST.md): the
+     * face, whether it is object
+     * media, and the pure decision
+     * for the status line. Only the
+     * first present request a
+     * decoder reports is shown;
+     * repeats would restate the
+     * identical content-free line
+     * at load cadence. Only the
+     * request's presence is read —
+     * never its address, method or
+     * headers — so nothing is
+     * retained, shown or logged,
+     * the answer returned is null,
+     * exactly the platform default,
+     * so the load proceeds as
+     * before, and the decoder is
+     * not stopped: an offered load
+     * is information, not a
+     * refusal. The platform asks
+     * off the main thread, so the
+     * report is posted back to it.
+     * The sim is never told.
+     * Before this step the
+     * platform default answered
+     * silently.
+     */
+    private val onInterceptRequest: (
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaInterceptRequest,
+    ) -> Unit = { _, _, _ -> },
+    /**
      * A WEB decoder's reported history
      * (M6 step 422 — docs/M6-MEDIA-
      * HISTORY.md): the face, its URL,
@@ -1425,6 +1463,25 @@ class AndroidMediaDecoderSource(
          * retained.
          */
         var jsTimeoutReported: Boolean = false
+        /**
+         * Whether this decoder has
+         * reported its first offered
+         * load (M6 step 454).
+         * Per-decoder by
+         * construction: a replaced
+         * decoder starts fresh and
+         * its first present request
+         * reports; repeats on this
+         * decoder stay silent. Only
+         * the fact stands — nothing
+         * about any request is ever
+         * retained. Claimed under
+         * this decoder's lock: the
+         * platform asks off the main
+         * thread, possibly for many
+         * loads at once.
+         */
+        var interceptRequestReported: Boolean = false
     }
 
     private class VideoStanding(
@@ -2500,6 +2557,33 @@ class AndroidMediaDecoderSource(
                             offered: KeyEvent?,
                         ): Boolean {
                             return false
+                        }
+
+                        // M6 step 454: the
+                        // transport's page
+                        // load came up for
+                        // interception.
+                        // Answered null, and
+                        // not reported
+                        // either: null is
+                        // the platform
+                        // default, so the
+                        // candidate stands
+                        // as before, and
+                        // the transport is
+                        // a throwaway
+                        // candidate, not
+                        // the standing
+                        // page, so its loads
+                        // would misstate the
+                        // face. The request
+                        // is not read at
+                        // all.
+                        override fun shouldInterceptRequest(
+                            view: WebView?,
+                            request: WebResourceRequest?,
+                        ): WebResourceResponse? {
+                            return null
                         }
                     }
                 handler.postDelayed(
@@ -4088,6 +4172,88 @@ class AndroidMediaDecoderSource(
                         decision,
                     )
                 }
+            }
+
+            // M6 step 454: this page's
+            // load was offered for
+            // interception. Only the
+            // first present request
+            // from this decoder reports
+            // — the platform asks for
+            // every load, so repeats
+            // and an absent request
+            // report nothing. The
+            // answer is null either
+            // way: exactly the platform
+            // default, the load
+            // proceeds as before, so
+            // what the page gets does
+            // not change. The decoder
+            // is not stopped either:
+            // an offered load is
+            // information, not a
+            // refusal, and transport
+            // death stays with
+            // onReceivedError. Only the
+            // request's presence is
+            // read; its address, method
+            // and headers are never
+            // retained or shown. The
+            // platform asks off the
+            // main thread, possibly for
+            // many loads at once, so
+            // the first report is
+            // claimed under the
+            // decoder's lock and the
+            // report itself is posted
+            // back to the main thread,
+            // where a decoder replaced
+            // meanwhile reports
+            // nothing.
+            override fun shouldInterceptRequest(
+                view: WebView?,
+                request: WebResourceRequest?,
+            ): WebResourceResponse? {
+                val decision =
+                    synchronized(decoder) {
+                        val claimed =
+                            mediaInterceptRequest(
+                                requestPresent =
+                                    request != null,
+                                alreadyReported =
+                                    decoder
+                                        .interceptRequestReported,
+                                objectMedia =
+                                    decoder.key !=
+                                        PARCEL_MEDIA_KEY,
+                                paused =
+                                    decoder.paused,
+                            )
+                        if (claimed ==
+                            MediaInterceptRequest
+                                .REPORTED
+                        ) {
+                            decoder
+                                .interceptRequestReported =
+                                true
+                        }
+                        claimed
+                    }
+                if (decision ==
+                    MediaInterceptRequest.REPORTED
+                ) {
+                    handler.post {
+                        if (current(decoder)) {
+                            onInterceptRequest(
+                                decoder.key,
+                                decoder.key !=
+                                    PARCEL_MEDIA_KEY,
+                                decision,
+                            )
+                        }
+                    }
+                }
+                return null
             }
 
         }

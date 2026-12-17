@@ -3714,6 +3714,117 @@ fun mediaJsTimeoutStatusLine(
 }
 
 /**
+ * What a media page's load request
+ * gets (M6 step 454 —
+ * docs/M6-MEDIA-INTERCEPT-REQUEST.md).
+ * No shouldInterceptRequest stood on
+ * the standing WebViewClient, so when
+ * the platform offered each load for
+ * interception it took its default
+ * answer silently: null, the load
+ * proceeds exactly as the platform
+ * would have loaded it, and the
+ * wearer had no word back. This step
+ * keeps that answer exactly — the
+ * override reports and returns null,
+ * deciding nothing new, so what the
+ * page loads does not change — and
+ * only gives the wearer word back.
+ * Supplying a response of our own,
+ * which is what interception means,
+ * would be a separate deliberate
+ * decision, none of which this step
+ * takes. The platform asks for every
+ * load a page makes, so only the
+ * first request a decoder reports is
+ * shown; repeats stay silent, the
+ * same reason steps 440-453 report
+ * first-per-decoder: the line carries
+ * nothing about the request — only
+ * its presence is read, never its
+ * URL, method or headers — and a
+ * repeat would restate the identical
+ * content-free line over whatever
+ * stands there, at load cadence. A
+ * replaced decoder is a new page and
+ * reports afresh. The decoder is NOT
+ * stopped either way: a load offered
+ * for interception is information,
+ * not a refusal, and transport death
+ * stays with onReceivedError.
+ */
+enum class MediaInterceptRequest {
+    /** First present request; reported. */
+    REPORTED,
+
+    /** Absent or repeat; never shown. */
+    IGNORED,
+}
+
+/**
+ * Classify one load request against
+ * whether a request is present
+ * ([requestPresent]) and whether
+ * this decoder has already reported
+ * one ([alreadyReported]). An absent
+ * request is IGNORED and does not
+ * spend the first report, mirroring
+ * steps 449 and 452: nobody asked
+ * for an answer, so there is no ask
+ * to report. Neither kind of media,
+ * and not the paused state either,
+ * changes that; those parameters
+ * stand so the rule is stated, and
+ * tested, over exactly the inputs a
+ * future re-decision would have to
+ * revisit.
+ */
+fun mediaInterceptRequest(
+    requestPresent: Boolean,
+    alreadyReported: Boolean,
+    objectMedia: Boolean,
+    paused: Boolean,
+): MediaInterceptRequest {
+    if (!requestPresent || alreadyReported) {
+        return MediaInterceptRequest.IGNORED
+    }
+    if (objectMedia || paused) {
+        // Stated, changing nothing:
+        // the first-report rule
+        // above decides.
+    }
+    return MediaInterceptRequest.REPORTED
+}
+
+/**
+ * The status line for a reported
+ * load request: that it was not
+ * intercepted, never anything about
+ * the request itself; parcel media
+ * names itself, as the other media
+ * lines do. IGNORED has no line: it
+ * is never shown, so it formats as
+ * the empty string rather than a
+ * line that could mislead.
+ */
+fun mediaInterceptRequestStatusLine(
+    faceIndex: Int,
+    objectMedia: Boolean,
+    decision: MediaInterceptRequest,
+): String {
+    return when (decision) {
+        MediaInterceptRequest.IGNORED -> ""
+        MediaInterceptRequest.REPORTED -> {
+            if (objectMedia) {
+                "FACE $faceIndex LOAD NOT INTERCEPTED"
+            } else {
+                "PARCEL LOAD NOT INTERCEPTED"
+            }
+        }
+    }
+}
+
+/**
  * Which way one history move goes (M6
  * step 422 — docs/M6-MEDIA-HISTORY.md).
  */

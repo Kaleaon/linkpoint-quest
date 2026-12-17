@@ -130,3 +130,28 @@ reading the data to show subtitles
 would be a separate deliberate
 decision. HOME/reload, Asset Blacklist
 and downloads remain Joe's calls.
+
+## Landing
+
+Step landed Dec 17, 2026: remote
+7e3f07d8a46593afb40c5644ab277e2c4b7d51a0,
+tree 85749f2be9855fa4b878e63b964a3b2bdf983f9c
+verified local = remote, sync gate OK,
+standing 422 on ref-create, patch_ref
+200, head re-read separately. Verify:
+the first run failed four "carries no
+media content" checks (buffering /
+video-size / timed-text / subtitle-data)
+on the "subtitle" contains "title"
+false positive above; after that fix,
+the re-run passed the harness (6128
+total, section 515's 13 checks
+included) and the Android compile
+stage, then the native stage stopped
+exit 127 — the NDK r27c tree is gone
+from this VM (disk cleanup; no
+download taken, source-only). This
+step touches no native code, so the
+stages covering it passed; the native
+check is owed once an NDK stands
+again. UNVERIFIED-ON-DEVICE.

@@ -830,6 +830,126 @@ fun mediaJsDialogStatusLine(
 }
 
 /**
+ * What a media page asked permission
+ * for (M6 step 426 — docs/M6-MEDIA-
+ * PERMISSION.md), coarse only: the
+ * kind may ride the status line, the
+ * origin and the exact resource list
+ * never do. GEOLOCATION arrives on its
+ * own platform prompt, the rest as
+ * permission-request resources.
+ */
+enum class MediaPermissionKind {
+    CAMERA, MICROPHONE, GEOLOCATION,
+    PROTECTED_MEDIA, MIDI, OTHER,
+}
+
+/**
+ * Classify a permission request's
+ * resources to one coarse kind. A
+ * request may name several; the most
+ * sensitive named wins, so the report
+ * never understates what was asked.
+ * Resource names are the platform's
+ * documented strings, matched here as
+ * plain text so this model stays pure.
+ */
+fun mediaPermissionKind(
+    resources: List<String>,
+): MediaPermissionKind = when {
+    resources.any { it.endsWith("VIDEO_CAPTURE") } ->
+        MediaPermissionKind.CAMERA
+    resources.any { it.endsWith("AUDIO_CAPTURE") } ->
+        MediaPermissionKind.MICROPHONE
+    resources.any {
+        it.endsWith("PROTECTED_MEDIA_ID")
+    } -> MediaPermissionKind.PROTECTED_MEDIA
+    resources.any { it.endsWith("MIDI_SYSEX") } ->
+        MediaPermissionKind.MIDI
+    else -> MediaPermissionKind.OTHER
+}
+
+/**
+ * What a page's permission request
+ * gets (M6 step 426). No permission
+ * handling stood on the chrome client,
+ * so requests took the platform
+ * default — denied, but silently: the
+ * wearer never learned a media-prim
+ * page had asked for their camera,
+ * microphone or location. The wearer's
+ * sensors are never handed to a page
+ * standing on a prim, and no grant
+ * path exists in this shell; granting
+ * anything is Joe's call, unbuilt. So
+ * the answer stays refusal, now
+ * reported. The origin is never read
+ * for display or logging.
+ */
+enum class MediaPermission {
+    /** Denied at once; nothing is granted, the sim is never told. */
+    REFUSED,
+}
+
+/**
+ * Classify one permission request. No
+ * input opens a grant path: neither
+ * kind of media, not the paused state,
+ * and not what was asked for either.
+ * The parameters stand so the rule is
+ * stated, and tested, over exactly the
+ * inputs a future grant surface would
+ * have to re-decide.
+ */
+fun mediaPermission(
+    kind: MediaPermissionKind,
+    objectMedia: Boolean,
+    paused: Boolean,
+): MediaPermission {
+    if (kind == MediaPermissionKind.CAMERA ||
+        objectMedia || paused
+    ) {
+        return MediaPermission.REFUSED
+    }
+    return MediaPermission.REFUSED
+}
+
+/**
+ * The status line for a refused
+ * permission request. Only the coarse
+ * kind rides it — never the origin,
+ * the page URL, or the exact resource
+ * list. Parcel media names itself, as
+ * the download / new-window / close /
+ * dialog lines do.
+ */
+fun mediaPermissionStatusLine(
+    faceIndex: Int,
+    objectMedia: Boolean,
+    kind: MediaPermissionKind,
+    decision: MediaPermission,
+): String {
+    val word = when (decision) {
+        MediaPermission.REFUSED -> "REFUSED"
+    }
+    val name = when (kind) {
+        MediaPermissionKind.CAMERA -> "CAMERA"
+        MediaPermissionKind.MICROPHONE -> "MIC"
+        MediaPermissionKind.GEOLOCATION ->
+            "GEOLOCATION"
+        MediaPermissionKind.PROTECTED_MEDIA ->
+            "PROTECTED MEDIA"
+        MediaPermissionKind.MIDI -> "MIDI"
+        MediaPermissionKind.OTHER -> "PERMISSION"
+    }
+    return if (objectMedia) {
+        "FACE $faceIndex $name $word"
+    } else {
+        "PARCEL $name $word"
+    }
+}
+
+/**
  * Which way one history move goes (M6
  * step 422 — docs/M6-MEDIA-HISTORY.md).
  */

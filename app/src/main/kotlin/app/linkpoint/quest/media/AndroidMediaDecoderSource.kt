@@ -16,8 +16,10 @@ import android.view.MotionEvent
 import android.view.View
 import android.webkit.WebResourceError
 import android.os.Message
+import android.webkit.GeolocationPermissions
 import android.webkit.JsPromptResult
 import android.webkit.JsResult
+import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -37,6 +39,10 @@ import app.linkpoint.quest.session.mediaWindowClose
 import app.linkpoint.quest.session.MediaJsDialog
 import app.linkpoint.quest.session.MediaJsDialogKind
 import app.linkpoint.quest.session.mediaJsDialog
+import app.linkpoint.quest.session.MediaPermission
+import app.linkpoint.quest.session.MediaPermissionKind
+import app.linkpoint.quest.session.mediaPermission
+import app.linkpoint.quest.session.mediaPermissionKind
 import app.linkpoint.quest.session.MediaProbedNavigation
 import app.linkpoint.quest.session.UrlConnectionMediaHeadProber
 import app.linkpoint.quest.session.mediaLinkProbeOwed
@@ -281,6 +287,30 @@ class AndroidMediaDecoderSource(
         objectMedia: Boolean,
         kind: MediaJsDialogKind,
         decision: MediaJsDialog,
+    ) -> Unit = { _, _, _, _ -> },
+    /**
+     * The standing page asked for a
+     * permission (M6 step 426 —
+     * docs/M6-MEDIA-PERMISSION.md): the
+     * face, whether it is object media,
+     * the coarse kind asked for, and
+     * the pure decision for the status
+     * line. Nothing is ever granted —
+     * the wearer's camera, microphone
+     * and location are not handed to a
+     * media-prim page, and no grant
+     * path exists — the origin is never
+     * read for display or logging, and
+     * the sim is never told. Before
+     * this step the platform default
+     * denied silently and the wearer
+     * never learned the page had asked.
+     */
+    private val onPermissionRequest: (
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        kind: MediaPermissionKind,
+        decision: MediaPermission,
     ) -> Unit = { _, _, _, _ -> },
     /**
      * A WEB decoder's reported history
@@ -947,6 +977,46 @@ class AndroidMediaDecoderSource(
                 )
                 return true
             }
+
+            // M6 step 426: the standing
+            // page asked for a permission
+            // (camera / microphone /
+            // protected media / MIDI) or
+            // the wearer's location. The
+            // wearer's sensors are never
+            // handed to a media-prim page
+            // and no grant path exists, so
+            // each ask is refused at once
+            // and reported by coarse kind
+            // only — the origin is never
+            // read for display or logging
+            // (the geolocation callback
+            // gets it back only because
+            // the platform API requires
+            // the same string). A stale
+            // decoder's ask is still
+            // refused but reports nothing.
+            override fun onPermissionRequest(
+                request: PermissionRequest?,
+            ) {
+                val kind = mediaPermissionKind(
+                    request?.resources?.toList()
+                        ?: emptyList(),
+                )
+                request?.deny()
+                reportPermission(decoder, kind)
+            }
+
+            override fun onGeolocationPermissionsShowPrompt(
+                origin: String?,
+                callback: GeolocationPermissions.Callback?,
+            ) {
+                callback?.invoke(origin, false, false)
+                reportPermission(
+                    decoder,
+                    MediaPermissionKind.GEOLOCATION,
+                )
+            }
         }
         // M6 step 420: a download the page
         // offers (attachment disposition,
@@ -1157,6 +1227,33 @@ class AndroidMediaDecoderSource(
             decoder.key != PARCEL_MEDIA_KEY,
             kind,
             mediaJsDialog(
+                kind = kind,
+                objectMedia =
+                    decoder.key != PARCEL_MEDIA_KEY,
+                paused = decoder.paused,
+            ),
+        )
+    }
+
+    /**
+     * Report one refused permission
+     * request (M6 step 426), current
+     * decoders only. The refusal itself
+     * is given by the chrome client's
+     * overrides before this runs, so
+     * nothing is granted even for a
+     * stale decoder.
+     */
+    private fun reportPermission(
+        decoder: WebStanding,
+        kind: MediaPermissionKind,
+    ) {
+        if (!current(decoder)) return
+        onPermissionRequest(
+            decoder.key,
+            decoder.key != PARCEL_MEDIA_KEY,
+            kind,
+            mediaPermission(
                 kind = kind,
                 objectMedia =
                     decoder.key != PARCEL_MEDIA_KEY,

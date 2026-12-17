@@ -195,6 +195,9 @@ import app.linkpoint.quest.session.mediaWindowCloseStatusLine
 import app.linkpoint.quest.session.MediaJsDialog
 import app.linkpoint.quest.session.MediaJsDialogKind
 import app.linkpoint.quest.session.mediaJsDialogStatusLine
+import app.linkpoint.quest.session.MediaPermission
+import app.linkpoint.quest.session.MediaPermissionKind
+import app.linkpoint.quest.session.mediaPermissionStatusLine
 import app.linkpoint.quest.session.mediaPageNavigationStatusLine
 import app.linkpoint.quest.session.mediaVolumeStatusLine
 import app.linkpoint.quest.session.mediaVolumeStepped
@@ -8618,6 +8621,9 @@ class QuestVrActivity : Activity() {
             },
             onJsDialog = { key, objectMedia, kind, decision ->
                 onMediaJsDialog(key, objectMedia, kind, decision)
+            },
+            onPermissionRequest = { key, objectMedia, kind, decision ->
+                onMediaPermission(key, objectMedia, kind, decision)
             },
             onHistory = { key, url, canGoBack, canGoForward,
                     backUrl, forwardUrl ->
@@ -38531,6 +38537,42 @@ profileBlockText(entry, notesPeer),
         decision: MediaJsDialog,
     ) {
         val line = mediaJsDialogStatusLine(
+            key.faceIndex, objectMedia, kind, decision,
+        )
+        if (objectMedia && mediaControlsOpen &&
+            inspectObjectId == key.objectId
+        ) {
+            mediaControlsStatus = line
+            mediaControlsStatusError = true
+        } else {
+            touchStatus = line
+        }
+    }
+
+    /**
+     * The standing media page asked for
+     * a permission (M6 step 426 —
+     * docs/M6-MEDIA-PERMISSION.md):
+     * nothing was granted — the wearer's
+     * camera, microphone and location
+     * are never handed to a media-prim
+     * page — so the refusal is reported
+     * on the controls panel when it
+     * shows this object, else on the
+     * touch status line (parcel media's
+     * only line). This handler moves
+     * nothing and tells the sim nothing;
+     * only the coarse kind rides either
+     * line, never the origin. Fires on
+     * the main thread.
+     */
+    private fun onMediaPermission(
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        kind: MediaPermissionKind,
+        decision: MediaPermission,
+    ) {
+        val line = mediaPermissionStatusLine(
             key.faceIndex, objectMedia, kind, decision,
         )
         if (objectMedia && mediaControlsOpen &&

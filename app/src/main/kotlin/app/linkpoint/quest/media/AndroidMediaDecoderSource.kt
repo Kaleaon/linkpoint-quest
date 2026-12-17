@@ -30,6 +30,8 @@ import app.linkpoint.quest.session.MediaHeadDisposition
 import app.linkpoint.quest.session.MediaHistoryDirection
 import app.linkpoint.quest.session.MediaHistoryMove
 import app.linkpoint.quest.session.MediaNewWindow
+import app.linkpoint.quest.session.MediaWindowClose
+import app.linkpoint.quest.session.mediaWindowClose
 import app.linkpoint.quest.session.MediaProbedNavigation
 import app.linkpoint.quest.session.UrlConnectionMediaHeadProber
 import app.linkpoint.quest.session.mediaLinkProbeOwed
@@ -227,6 +229,28 @@ class AndroidMediaDecoderSource(
         key: MediaFaceKey,
         objectMedia: Boolean,
         decision: MediaNewWindow,
+    ) -> Unit = { _, _, _ -> },
+    /**
+     * The standing page called
+     * `window.close()` (M6 step 424 —
+     * docs/M6-MEDIA-WINDOW-CLOSE.md):
+     * the face, whether it is object
+     * media, and the pure decision for
+     * the status line. The page is the
+     * wearer's media surface, not the
+     * page's to close, so nothing is
+     * destroyed, stopped or navigated
+     * here and the sim is never told;
+     * the activity only reports the
+     * refusal. Before this step the
+     * chrome client had no close
+     * handling and the call vanished
+     * silently.
+     */
+    private val onWindowClose: (
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaWindowClose,
     ) -> Unit = { _, _, _ -> },
     /**
      * A WEB decoder's reported history
@@ -811,6 +835,32 @@ class AndroidMediaDecoderSource(
                 transportObj.webView = transport
                 resultMsg.sendToTarget()
                 return true
+            }
+
+            // M6 step 424: the standing
+            // page asked to close itself.
+            // It is the wearer's media
+            // surface, not the page's to
+            // close, so the refusal is
+            // reported and nothing moves:
+            // no destroy, no stop, no
+            // navigation, sim never told.
+            // A stale decoder's page
+            // reports nothing.
+            override fun onCloseWindow(
+                window: WebView?,
+            ) {
+                if (!current(decoder)) return
+                onWindowClose(
+                    decoder.key,
+                    decoder.key != PARCEL_MEDIA_KEY,
+                    mediaWindowClose(
+                        objectMedia =
+                            decoder.key !=
+                                PARCEL_MEDIA_KEY,
+                        paused = decoder.paused,
+                    ),
+                )
             }
         }
         // M6 step 420: a download the page

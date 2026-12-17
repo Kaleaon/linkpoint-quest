@@ -671,6 +671,77 @@ fun mediaNewWindowStatusLine(
 
 
 /**
+ * What a page's `window.close()` gets
+ * (M6 step 424 — docs/M6-MEDIA-WINDOW-
+ * CLOSE.md). Step 421 recorded it doing
+ * nothing silently: no chrome-client
+ * close handling stood, so a page that
+ * tried to close itself vanished into
+ * the platform default and the wearer
+ * was told nothing. The standing page
+ * is the wearer's media surface, not
+ * the page's to close — object and
+ * parcel alike, paused or playing — so
+ * the only honest answer this shell
+ * gives is a refusal, reported. A
+ * second-window surface whose close
+ * could be honoured does not exist
+ * (step 421) and whether one should
+ * is Joe's call, unbuilt.
+ */
+enum class MediaWindowClose {
+    /** The standing page stays standing; the refusal is reported, the sim is never told. */
+    REFUSED,
+}
+
+/**
+ * Classify one `window.close()`. No
+ * input opens a close path: neither
+ * kind of media, and not the paused
+ * state either — a frozen page is
+ * still the wearer's surface. The
+ * parameters stand so the rule is
+ * stated, and tested, over exactly
+ * the inputs a future close surface
+ * would have to re-decide.
+ */
+fun mediaWindowClose(
+    objectMedia: Boolean,
+    paused: Boolean,
+): MediaWindowClose {
+    // Both inputs are read by the rule
+    // above: neither grants a close.
+    if (objectMedia || paused) {
+        return MediaWindowClose.REFUSED
+    }
+    return MediaWindowClose.REFUSED
+}
+
+/**
+ * The status line for a refused
+ * `window.close()`. No URL rides it —
+ * the platform hands over none, and
+ * the standing page's URL is user
+ * content that never rides a line.
+ * Parcel media names itself, as the
+ * download / new-window lines do.
+ */
+fun mediaWindowCloseStatusLine(
+    faceIndex: Int,
+    objectMedia: Boolean,
+    decision: MediaWindowClose,
+): String {
+    val word = when (decision) {
+        MediaWindowClose.REFUSED -> "REFUSED"
+    }
+    return if (objectMedia) {
+        "FACE $faceIndex CLOSE $word"
+    } else {
+        "PARCEL CLOSE $word"
+    }
+}
+
+/**
  * Which way one history move goes (M6
  * step 422 — docs/M6-MEDIA-HISTORY.md).
  */

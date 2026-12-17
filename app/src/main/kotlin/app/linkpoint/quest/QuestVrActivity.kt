@@ -190,6 +190,8 @@ import app.linkpoint.quest.session.mediaDownloadRefusal
 import app.linkpoint.quest.session.mediaDownloadStatusLine
 import app.linkpoint.quest.session.MediaNewWindow
 import app.linkpoint.quest.session.mediaNewWindowStatusLine
+import app.linkpoint.quest.session.MediaWindowClose
+import app.linkpoint.quest.session.mediaWindowCloseStatusLine
 import app.linkpoint.quest.session.mediaPageNavigationStatusLine
 import app.linkpoint.quest.session.mediaVolumeStatusLine
 import app.linkpoint.quest.session.mediaVolumeStepped
@@ -8607,6 +8609,9 @@ class QuestVrActivity : Activity() {
             },
             onNewWindow = { key, objectMedia, decision ->
                 onMediaNewWindow(key, objectMedia, decision)
+            },
+            onWindowClose = { key, objectMedia, decision ->
+                onMediaWindowClose(key, objectMedia, decision)
             },
             onHistory = { key, url, canGoBack, canGoForward,
                     backUrl, forwardUrl ->
@@ -38451,6 +38456,39 @@ profileBlockText(entry, notesPeer),
         decision: MediaNewWindow,
     ) {
         val line = mediaNewWindowStatusLine(
+            key.faceIndex, objectMedia, decision,
+        )
+        if (objectMedia && mediaControlsOpen &&
+            inspectObjectId == key.objectId
+        ) {
+            mediaControlsStatus = line
+            mediaControlsStatusError = true
+        } else {
+            touchStatus = line
+        }
+    }
+
+    /**
+     * The standing media page called
+     * `window.close()` (M6 step 424 —
+     * docs/M6-MEDIA-WINDOW-CLOSE.md):
+     * the face is the wearer's media
+     * surface, not the page's to close,
+     * so the refusal is reported on the
+     * controls panel when it shows this
+     * object, else on the touch status
+     * line (parcel media's only line).
+     * This handler moves nothing and
+     * tells the sim nothing; no URL
+     * rides either line. Fires on the
+     * main thread.
+     */
+    private fun onMediaWindowClose(
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaWindowClose,
+    ) {
+        val line = mediaWindowCloseStatusLine(
             key.faceIndex, objectMedia, decision,
         )
         if (objectMedia && mediaControlsOpen &&

@@ -24,6 +24,7 @@ import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.net.http.SslError
 import android.webkit.ClientCertRequest
+import android.webkit.SafeBrowsingResponse
 import android.webkit.HttpAuthHandler
 import android.webkit.SslErrorHandler
 import android.webkit.ValueCallback
@@ -64,6 +65,12 @@ import app.linkpoint.quest.session.MediaHttpAuth
 import app.linkpoint.quest.session.mediaHttpAuth
 import app.linkpoint.quest.session.MediaClientCert
 import app.linkpoint.quest.session.mediaClientCert
+import app.linkpoint.quest.session.MediaFormResubmission
+import app.linkpoint.quest.session.mediaFormResubmission
+import app.linkpoint.quest.session.MediaSafeBrowsing
+import app.linkpoint.quest.session.MediaSafeBrowsingKind
+import app.linkpoint.quest.session.mediaSafeBrowsing
+import app.linkpoint.quest.session.mediaSafeBrowsingKind
 import app.linkpoint.quest.session.MediaProbedNavigation
 import app.linkpoint.quest.session.UrlConnectionMediaHeadProber
 import app.linkpoint.quest.session.mediaLinkProbeOwed
@@ -462,6 +469,43 @@ class AndroidMediaDecoderSource(
         objectMedia: Boolean,
         decision: MediaClientCert,
     ) -> Unit = { _, _, _ -> },
+    /**
+     * A history move landed on a POST
+     * result (M6 step 432 — docs/M6-
+     * MEDIA-FORM-SAFEBROWSING.md): the
+     * face, whether it is object media,
+     * and the pure decision for the
+     * status line. dontResend is always
+     * sent — form data is never replayed
+     * — the URL and form data are never
+     * read, and the sim is never told.
+     * Before this step the platform
+     * default refused silently.
+     */
+    private val onFormResubmission: (
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaFormResubmission,
+    ) -> Unit = { _, _, _ -> },
+    /**
+     * Safe Browsing flagged the standing
+     * page (M6 step 432): the face,
+     * whether it is object media, the
+     * coarse threat kind, and the pure
+     * decision. backToSafety is always
+     * sent — never proceed, never the
+     * platform interstitial — the URL is
+     * never read, and the sim is never
+     * told. Before this step the
+     * platform default showed its
+     * interstitial on the offscreen face.
+     */
+    private val onSafeBrowsing: (
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        kind: MediaSafeBrowsingKind,
+        decision: MediaSafeBrowsing,
+    ) -> Unit = { _, _, _, _ -> },
     /**
      * A WEB decoder's reported history
      * (M6 step 422 — docs/M6-MEDIA-
@@ -1093,6 +1137,34 @@ class AndroidMediaDecoderSource(
                             request?.cancel()
                             capture(null)
                         }
+
+                        // M6 step 432: the
+                        // transport hit a form
+                        // resubmission or a Safe
+                        // Browsing flag —
+                        // refused (dontResend /
+                        // backToSafety, never
+                        // resend or proceed),
+                        // and the capture
+                        // closes as a refusal.
+                        override fun onFormResubmission(
+                            view: WebView?,
+                            dontResend: Message?,
+                            resend: Message?,
+                        ) {
+                            dontResend?.sendToTarget()
+                            capture(null)
+                        }
+
+                        override fun onSafeBrowsingHit(
+                            view: WebView?,
+                            request: WebResourceRequest?,
+                            threatType: Int,
+                            callback: SafeBrowsingResponse?,
+                        ) {
+                            callback?.backToSafety(true)
+                            capture(null)
+                        }
                     }
                 handler.postDelayed(
                     { capture(null) },
@@ -1542,6 +1614,68 @@ class AndroidMediaDecoderSource(
                             decoder.key !=
                                 PARCEL_MEDIA_KEY,
                         paused = decoder.paused,
+                    ),
+                )
+            }
+
+            // M6 step 432: a history move
+            // landed on a POST result. The
+            // form data is never resent —
+            // dontResend, always — and a
+            // current decoder reports; a
+            // stale decoder's ask is still
+            // refused but reports nothing.
+            // The URL and form data are
+            // not read.
+            override fun onFormResubmission(
+                view: WebView?,
+                dontResend: Message?,
+                resend: Message?,
+            ) {
+                dontResend?.sendToTarget()
+                if (!current(decoder)) return
+                onFormResubmission(
+                    decoder.key,
+                    decoder.key != PARCEL_MEDIA_KEY,
+                    mediaFormResubmission(
+                        objectMedia =
+                            decoder.key !=
+                                PARCEL_MEDIA_KEY,
+                        paused = decoder.paused,
+                    ),
+                )
+            }
+
+            // M6 step 432: Safe Browsing
+            // flagged the page. Refused,
+            // always — backToSafety, never
+            // proceed and never the
+            // platform interstitial — and
+            // a current decoder reports
+            // the coarse kind; a stale
+            // decoder's hit is still
+            // refused but reports nothing.
+            // The URL is not read.
+            override fun onSafeBrowsingHit(
+                view: WebView?,
+                request: WebResourceRequest?,
+                threatType: Int,
+                callback: SafeBrowsingResponse?,
+            ) {
+                callback?.backToSafety(true)
+                if (!current(decoder)) return
+                val kind =
+                    mediaSafeBrowsingKind(threatType)
+                onSafeBrowsing(
+                    decoder.key,
+                    decoder.key != PARCEL_MEDIA_KEY,
+                    kind,
+                    mediaSafeBrowsing(
+                        objectMedia =
+                            decoder.key !=
+                                PARCEL_MEDIA_KEY,
+                        paused = decoder.paused,
+                        kind = kind,
                     ),
                 )
             }

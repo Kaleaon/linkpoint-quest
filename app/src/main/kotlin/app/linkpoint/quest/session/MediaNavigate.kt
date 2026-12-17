@@ -1377,6 +1377,173 @@ fun mediaClientCertStatusLine(
 }
 
 /**
+ * What a form-resubmission ask gets
+ * (M6 step 432 — docs/M6-MEDIA-FORM-
+ * SAFEBROWSING.md). No onFormResubmission
+ * stood on the standing WebViewClient,
+ * so going back/forward to a POST result
+ * took the platform default: the
+ * dontResend message, silently — the
+ * wearer saw a page that did not reload
+ * and never learned resubmitting the
+ * form data was the reason. The data is
+ * still never resent, always: a media
+ * page's POST body is page content the
+ * viewer will not replay on a history
+ * move (a resend-confirmation surface
+ * is Joe's call, unbuilt), and the
+ * refusal is reported. The URL and the
+ * form data are never read, shown or
+ * logged.
+ */
+enum class MediaFormResubmission {
+    /** dontResend is sent; nothing is replayed. */
+    REFUSED,
+}
+
+/**
+ * Classify one form-resubmission ask.
+ * No input resends: neither kind of
+ * media, and not the paused state
+ * either. The parameters stand so the
+ * rule is stated, and tested, over
+ * exactly the inputs a future
+ * confirmation surface would have to
+ * re-decide — that surface is Joe's
+ * call, unbuilt.
+ */
+fun mediaFormResubmission(
+    objectMedia: Boolean,
+    paused: Boolean,
+): MediaFormResubmission {
+    if (objectMedia || paused) {
+        return MediaFormResubmission.REFUSED
+    }
+    return MediaFormResubmission.REFUSED
+}
+
+/**
+ * The status line for a refused form
+ * resubmission. Neither the URL nor
+ * any form data rides it; parcel media
+ * names itself, as the other media
+ * lines do.
+ */
+fun mediaFormResubmissionStatusLine(
+    faceIndex: Int,
+    objectMedia: Boolean,
+    decision: MediaFormResubmission,
+): String {
+    val word = when (decision) {
+        MediaFormResubmission.REFUSED -> "REFUSED"
+    }
+    return if (objectMedia) {
+        "FACE $faceIndex FORM RESUBMIT $word"
+    } else {
+        "PARCEL FORM RESUBMIT $word"
+    }
+}
+
+/**
+ * The Safe Browsing threat kinds, from
+ * the platform's threat code (M6 step
+ * 432). Codes verified against the SDK
+ * android.jar WebViewClient constants:
+ * SAFE_BROWSING_THREAT_UNKNOWN 0,
+ * MALWARE 1, PHISHING 2,
+ * UNWANTED_SOFTWARE 3, BILLING 4; any
+ * other code reads UNKNOWN. The kind
+ * is coarse platform classification,
+ * safe to show; the URL that tripped
+ * it never rides the line.
+ */
+enum class MediaSafeBrowsingKind {
+    UNKNOWN, MALWARE, PHISHING,
+    UNWANTED_SOFTWARE, BILLING,
+}
+
+fun mediaSafeBrowsingKind(
+    threatType: Int,
+): MediaSafeBrowsingKind = when (threatType) {
+    1 -> MediaSafeBrowsingKind.MALWARE
+    2 -> MediaSafeBrowsingKind.PHISHING
+    3 -> MediaSafeBrowsingKind.UNWANTED_SOFTWARE
+    4 -> MediaSafeBrowsingKind.BILLING
+    else -> MediaSafeBrowsingKind.UNKNOWN
+}
+
+/**
+ * What a Safe Browsing hit gets (M6
+ * step 432). No onSafeBrowsingHit stood
+ * on the standing WebViewClient, so a
+ * flagged page took the platform
+ * default interstitial — a full-page
+ * browser surface on an offscreen media
+ * face, with a proceed path the wearer
+ * cannot meaningfully judge in-world.
+ * The hit is refused instead, always:
+ * backToSafety, never proceed and never
+ * the interstitial (a proceed surface
+ * is Joe's call, unbuilt), and the
+ * refusal is reported with the coarse
+ * threat kind. The URL is never read,
+ * shown or logged.
+ */
+enum class MediaSafeBrowsing {
+    /** backToSafety; the flagged page never loads. */
+    REFUSED,
+}
+
+/**
+ * Classify one Safe Browsing hit. No
+ * input proceeds: no threat kind,
+ * neither kind of media, and not the
+ * paused state either.
+ */
+fun mediaSafeBrowsing(
+    objectMedia: Boolean,
+    paused: Boolean,
+    kind: MediaSafeBrowsingKind,
+): MediaSafeBrowsing {
+    if (objectMedia || paused ||
+        kind == MediaSafeBrowsingKind.UNKNOWN
+    ) {
+        return MediaSafeBrowsing.REFUSED
+    }
+    return MediaSafeBrowsing.REFUSED
+}
+
+/**
+ * The status line for a refused Safe
+ * Browsing hit. The coarse kind rides
+ * it; the URL never does. Parcel media
+ * names itself, as the other lines do.
+ */
+fun mediaSafeBrowsingStatusLine(
+    faceIndex: Int,
+    objectMedia: Boolean,
+    kind: MediaSafeBrowsingKind,
+    decision: MediaSafeBrowsing,
+): String {
+    val kindWord = when (kind) {
+        MediaSafeBrowsingKind.UNKNOWN -> "UNKNOWN"
+        MediaSafeBrowsingKind.MALWARE -> "MALWARE"
+        MediaSafeBrowsingKind.PHISHING -> "PHISHING"
+        MediaSafeBrowsingKind.UNWANTED_SOFTWARE ->
+            "UNWANTED SOFTWARE"
+        MediaSafeBrowsingKind.BILLING -> "BILLING"
+    }
+    val word = when (decision) {
+        MediaSafeBrowsing.REFUSED -> "REFUSED"
+    }
+    return if (objectMedia) {
+        "FACE $faceIndex SAFE BROWSING $kindWord $word"
+    } else {
+        "PARCEL SAFE BROWSING $kindWord $word"
+    }
+}
+
+/**
  * Which way one history move goes (M6
  * step 422 — docs/M6-MEDIA-HISTORY.md).
  */

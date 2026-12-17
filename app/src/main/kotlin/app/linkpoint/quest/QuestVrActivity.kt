@@ -211,6 +211,11 @@ import app.linkpoint.quest.session.MediaHttpAuth
 import app.linkpoint.quest.session.mediaHttpAuthStatusLine
 import app.linkpoint.quest.session.MediaClientCert
 import app.linkpoint.quest.session.mediaClientCertStatusLine
+import app.linkpoint.quest.session.MediaFormResubmission
+import app.linkpoint.quest.session.mediaFormResubmissionStatusLine
+import app.linkpoint.quest.session.MediaSafeBrowsing
+import app.linkpoint.quest.session.MediaSafeBrowsingKind
+import app.linkpoint.quest.session.mediaSafeBrowsingStatusLine
 import app.linkpoint.quest.session.mediaPageNavigationStatusLine
 import app.linkpoint.quest.session.mediaVolumeStatusLine
 import app.linkpoint.quest.session.mediaVolumeStepped
@@ -8655,6 +8660,12 @@ class QuestVrActivity : Activity() {
             },
             onClientCert = { key, objectMedia, decision ->
                 onMediaClientCert(key, objectMedia, decision)
+            },
+            onFormResubmission = { key, objectMedia, decision ->
+                onMediaFormResubmission(key, objectMedia, decision)
+            },
+            onSafeBrowsing = { key, objectMedia, kind, decision ->
+                onMediaSafeBrowsing(key, objectMedia, kind, decision)
             },
             onHistory = { key, url, canGoBack, canGoForward,
                     backUrl, forwardUrl ->
@@ -38811,6 +38822,72 @@ profileBlockText(entry, notesPeer),
     ) {
         val line = mediaClientCertStatusLine(
             key.faceIndex, objectMedia, decision,
+        )
+        if (objectMedia && mediaControlsOpen &&
+            inspectObjectId == key.objectId
+        ) {
+            mediaControlsStatus = line
+            mediaControlsStatusError = true
+        } else {
+            touchStatus = line
+        }
+    }
+
+    /**
+     * A history move on the standing
+     * media page landed on a POST result
+     * (M6 step 432 — docs/M6-MEDIA-FORM-
+     * SAFEBROWSING.md): the form data was
+     * not resent, so the refusal is
+     * reported on the controls panel when
+     * it shows this object, else on the
+     * touch status line (parcel media's
+     * only line). This handler moves
+     * nothing and tells the sim nothing;
+     * neither the URL nor any form data
+     * rides either line. Fires on the
+     * main thread.
+     */
+    private fun onMediaFormResubmission(
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaFormResubmission,
+    ) {
+        val line = mediaFormResubmissionStatusLine(
+            key.faceIndex, objectMedia, decision,
+        )
+        if (objectMedia && mediaControlsOpen &&
+            inspectObjectId == key.objectId
+        ) {
+            mediaControlsStatus = line
+            mediaControlsStatusError = true
+        } else {
+            touchStatus = line
+        }
+    }
+
+    /**
+     * Safe Browsing flagged the standing
+     * media page (M6 step 432): the hit
+     * was refused back to safety — the
+     * flagged page never loads — so the
+     * refusal, with its coarse threat
+     * kind, is reported on the controls
+     * panel when it shows this object,
+     * else on the touch status line.
+     * This handler moves nothing and
+     * tells the sim nothing; the URL
+     * never rides either line. Fires on
+     * the main thread.
+     */
+    private fun onMediaSafeBrowsing(
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        kind: MediaSafeBrowsingKind,
+        decision: MediaSafeBrowsing,
+    ) {
+        val line = mediaSafeBrowsingStatusLine(
+            key.faceIndex, objectMedia, kind, decision,
         )
         if (objectMedia && mediaControlsOpen &&
             inspectObjectId == key.objectId

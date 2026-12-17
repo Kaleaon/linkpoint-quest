@@ -128,3 +128,23 @@ deliberate step, and the payload stays
 unread beyond the updater's presence.
 HOME/reload, Asset Blacklist and
 downloads remain Joe's calls.
+
+## Landing
+
+Step landed Dec 17, 2026: remote
+c0e22dc585f48787bf8085d726af6ff9f4ff9ed1,
+tree 10fecd05674eac3f47dcf13c90667fc695dc9b48
+verified local = remote, sync gate OK,
+422 ref-create standing, patch_ref 200,
+head re-read separately. Verify: one
+run of the fixed verify.sh passed the
+harness all PASS (5976 total, section
+503's 14 checks included) and the
+Android compile stage, then the native
+stage stopped exit 127 — the NDK r27c
+tree is gone from this VM (disk cleanup;
+no download taken, source-only). This
+step touches no native code, so the
+stages covering it passed; the native
+check is owed once an NDK stands again.
+UNVERIFIED-ON-DEVICE.

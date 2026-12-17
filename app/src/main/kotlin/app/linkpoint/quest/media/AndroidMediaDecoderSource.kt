@@ -129,6 +129,8 @@ import app.linkpoint.quest.session.MediaPlayerInfo
 import app.linkpoint.quest.session.mediaPlayerInfo
 import app.linkpoint.quest.session.MediaBuffering
 import app.linkpoint.quest.session.mediaBuffering
+import app.linkpoint.quest.session.MediaVideoSize
+import app.linkpoint.quest.session.mediaVideoSize
 import app.linkpoint.quest.session.MediaProbedNavigation
 import app.linkpoint.quest.session.UrlConnectionMediaHeadProber
 import app.linkpoint.quest.session.mediaLinkProbeOwed
@@ -1265,6 +1267,35 @@ class AndroidMediaDecoderSource(
         decision: MediaBuffering,
     ) -> Unit = { _, _, _ -> },
     /**
+     * A VIDEO decoder's player reported
+     * a video size (M6 step 458 —
+     * docs/M6-MEDIA-VIDEO-SIZE.md):
+     * the face, whether it is object
+     * media, and the pure decision
+     * for the status line. Only the
+     * first size a decoder reports
+     * is shown; the platform may
+     * repeat the call as the size
+     * settles or changes, and repeats
+     * would restate the identical
+     * content-free line. The
+     * dimensions the call carries are
+     * never read, so nothing is
+     * retained, shown or logged, and
+     * the decoder is not stopped:
+     * a video size is information,
+     * not a refusal, and playback
+     * stands as it did. The sim is
+     * never told. Before this step no
+     * such listener stood and the
+     * word went nowhere.
+     */
+    private val onVideoSize: (
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaVideoSize,
+    ) -> Unit = { _, _, _ -> },
+    /**
      * A WEB decoder's reported history
      * (M6 step 422 — docs/M6-MEDIA-
      * HISTORY.md): the face, its URL,
@@ -1641,6 +1672,20 @@ class AndroidMediaDecoderSource(
          * retained.
          */
         var bufferingReported: Boolean = false
+        /**
+         * Whether this decoder has
+         * reported its first video
+         * size (M6 step 458).
+         * Per-decoder by construction:
+         * a replaced decoder starts
+         * fresh and its first call
+         * reports; repeats on this
+         * decoder stay silent. Only
+         * the fact stands — the
+         * dimensions the call carries
+         * are never retained.
+         */
+        var videoSizeReported: Boolean = false
     }
 
     private val standing = HashMap<MediaFaceKey, Standing>()
@@ -4928,6 +4973,40 @@ class AndroidMediaDecoderSource(
                     decoder.bufferingReported =
                         true
                     onBuffering(
+                        decoder.key,
+                        decoder.key !=
+                            PARCEL_MEDIA_KEY,
+                        decision,
+                    )
+                }
+            }
+        }
+        // M6 step 458: this player
+        // reported a video size. Only
+        // the first call from this
+        // decoder reports — repeats
+        // report nothing. Nothing is
+        // decided here: the dimensions
+        // the call carries are not
+        // read, and the decoder stands
+        // as before. A stale decoder
+        // reports nothing.
+        player.setOnVideoSizeChangedListener { _, _, _ ->
+            if (current(decoder)) {
+                val decision = mediaVideoSize(
+                    alreadyReported =
+                        decoder.videoSizeReported,
+                    objectMedia =
+                        decoder.key !=
+                            PARCEL_MEDIA_KEY,
+                    paused = decoder.paused,
+                )
+                if (decision ==
+                    MediaVideoSize.REPORTED
+                ) {
+                    decoder.videoSizeReported =
+                        true
+                    onVideoSize(
                         decoder.key,
                         decoder.key !=
                             PARCEL_MEDIA_KEY,

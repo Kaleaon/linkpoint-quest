@@ -4131,6 +4131,105 @@ fun mediaBufferingStatusLine(
 }
 
 /**
+ * What a VIDEO decoder's video-size
+ * change gets (M6 step 458 —
+ * docs/M6-MEDIA-VIDEO-SIZE.md). Steps
+ * 456/457 reported the player's info
+ * calls and buffering updates and left
+ * this listener as a separate
+ * content-bearing decision: like the
+ * buffered percent, the call carries
+ * measurements, the video width and
+ * height. Taken honestly, the
+ * measurements themselves are not
+ * read, stored or shown — dimensions
+ * on a status line would be content
+ * this shell has never carried (steps
+ * 448-457 never read codes, percents,
+ * URLs or titles), and the face
+ * already shows the picture at its
+ * own size. Only the fact that the
+ * player reported a video size is
+ * reported, once per decoder; repeats,
+ * which the platform may send as the
+ * size settles or changes, stay silent
+ * rather than restating the identical
+ * content-free line over whatever
+ * stands there. Nothing is decided:
+ * playback is not paused, seeked,
+ * resized or stopped, and stands as
+ * it did. A replaced decoder is a new
+ * player and reports afresh.
+ */
+enum class MediaVideoSize {
+    /** First video size; reported. */
+    REPORTED,
+
+    /** Repeat; never shown. */
+    IGNORED,
+}
+
+/**
+ * Classify one video-size change
+ * against whether this decoder has
+ * already reported one
+ * ([alreadyReported]). There is no
+ * absent case: the width and height
+ * are always present but are never
+ * read, so they do not enter the
+ * model. Neither kind of media, and
+ * not the paused state either,
+ * changes that; those parameters
+ * stand so the rule is stated, and
+ * tested, over exactly the inputs a
+ * future re-decision would have to
+ * revisit.
+ */
+fun mediaVideoSize(
+    alreadyReported: Boolean,
+    objectMedia: Boolean,
+    paused: Boolean,
+): MediaVideoSize {
+    if (alreadyReported) {
+        return MediaVideoSize.IGNORED
+    }
+    if (objectMedia || paused) {
+        // Stated, changing nothing:
+        // the first-report rule
+        // above decides.
+    }
+    return MediaVideoSize.REPORTED
+}
+
+/**
+ * The status line for a reported
+ * video size: that the player
+ * reported one, never the dimensions
+ * themselves; parcel media names
+ * itself, as the other media lines
+ * do. IGNORED has no line: it is
+ * never shown, so it formats as
+ * the empty string rather than a
+ * line that could mislead.
+ */
+fun mediaVideoSizeStatusLine(
+    faceIndex: Int,
+    objectMedia: Boolean,
+    decision: MediaVideoSize,
+): String {
+    return when (decision) {
+        MediaVideoSize.IGNORED -> ""
+        MediaVideoSize.REPORTED -> {
+            if (objectMedia) {
+                "FACE $faceIndex VIDEO SIZE"
+            } else {
+                "PARCEL VIDEO SIZE"
+            }
+        }
+    }
+}
+
+/**
  * Which way one history move goes (M6
  * step 422 — docs/M6-MEDIA-HISTORY.md).
  */

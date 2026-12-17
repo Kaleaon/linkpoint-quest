@@ -2481,6 +2481,104 @@ fun mediaFocusRequestStatusLine(
 }
 
 /**
+ * What a media page's first visible
+ * commit gets (M6 step 443 —
+ * docs/M6-MEDIA-PAGE-VISIBLE.md). No
+ * onPageCommitVisible stood on the
+ * standing WebViewClient, so the
+ * platform's word that a navigation's
+ * content first became visible took
+ * the default: silently dropped, and
+ * the wearer had progress and finish
+ * but never the moment anything was
+ * actually on the face. Only the
+ * first commit a decoder makes
+ * reports; repeats stay silent. That
+ * is deliberate, not a throttle: the
+ * platform fires once per navigation,
+ * but the line carries no
+ * per-navigation content — the page
+ * address argument is never read,
+ * retained or logged — so a repeat
+ * would restate the identical line
+ * over whatever stands there, the
+ * same reason steps 440-442 report
+ * first-per-decoder while the title
+ * (step 438, content-bearing)
+ * reports every retitle. A replaced
+ * decoder is a new page and reports
+ * afresh. The decoder is NOT stopped
+ * either way: becoming visible is
+ * information, not a refusal, and
+ * transport death stays with
+ * onReceivedError.
+ */
+enum class MediaPageCommitVisible {
+    /** First visible commit; reported. */
+    REPORTED,
+
+    /** Repeat commit; never shown. */
+    IGNORED,
+}
+
+/**
+ * Classify one first-visible commit
+ * against whether this decoder has
+ * already reported one
+ * ([alreadyReported]). REPORTED
+ * exactly for the first commit.
+ * Neither kind of media, and not the
+ * paused state either, changes that;
+ * those parameters stand so the rule
+ * is stated, and tested, over exactly
+ * the inputs a future re-decision
+ * would have to revisit.
+ */
+fun mediaPageCommitVisible(
+    alreadyReported: Boolean,
+    objectMedia: Boolean,
+    paused: Boolean,
+): MediaPageCommitVisible {
+    if (alreadyReported) {
+        return MediaPageCommitVisible.IGNORED
+    }
+    if (objectMedia || paused) {
+        // Stated, changing nothing: the
+        // first-commit rule above
+        // decides.
+    }
+    return MediaPageCommitVisible.REPORTED
+}
+
+/**
+ * The status line for a reported
+ * first-visible commit: that the page
+ * is on the face, nothing about where
+ * it came from; parcel media names
+ * itself, as the other media lines
+ * do. IGNORED has no line: it is
+ * never shown, so it formats as the
+ * empty string rather than a line
+ * that could mislead.
+ */
+fun mediaPageCommitVisibleStatusLine(
+    faceIndex: Int,
+    objectMedia: Boolean,
+    decision: MediaPageCommitVisible,
+): String {
+    return when (decision) {
+        MediaPageCommitVisible.IGNORED -> ""
+        MediaPageCommitVisible.REPORTED -> {
+            if (objectMedia) {
+                "FACE $faceIndex PAGE VISIBLE"
+            } else {
+                "PARCEL PAGE VISIBLE"
+            }
+        }
+    }
+}
+
+/**
  * Which way one history move goes (M6
  * step 422 — docs/M6-MEDIA-HISTORY.md).
  */

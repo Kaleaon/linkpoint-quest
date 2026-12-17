@@ -95,6 +95,8 @@ import app.linkpoint.quest.session.MediaTouchIconUrl
 import app.linkpoint.quest.session.mediaTouchIconUrl
 import app.linkpoint.quest.session.MediaFocusRequest
 import app.linkpoint.quest.session.mediaFocusRequest
+import app.linkpoint.quest.session.MediaPageCommitVisible
+import app.linkpoint.quest.session.mediaPageCommitVisible
 import app.linkpoint.quest.session.MediaProbedNavigation
 import app.linkpoint.quest.session.UrlConnectionMediaHeadProber
 import app.linkpoint.quest.session.mediaLinkProbeOwed
@@ -777,6 +779,29 @@ class AndroidMediaDecoderSource(
         decision: MediaFocusRequest,
     ) -> Unit = { _, _, _ -> },
     /**
+     * The standing page's content first
+     * became visible (M6 step 443 —
+     * docs/M6-MEDIA-PAGE-VISIBLE.md):
+     * the face, whether it is object
+     * media, and the pure decision for
+     * the status line. Only the first
+     * visible commit per decoder
+     * reports; repeats are silent. The
+     * page address the platform hands
+     * over is never read, retained or
+     * logged, and the decoder is not
+     * stopped: becoming visible is
+     * information, not a refusal. The
+     * sim is never told. Before this
+     * step the platform default dropped
+     * the moment silently.
+     */
+    private val onPageVisible: (
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaPageCommitVisible,
+    ) -> Unit = { _, _, _ -> },
+    /**
      * A WEB decoder's reported history
      * (M6 step 422 — docs/M6-MEDIA-
      * HISTORY.md): the face, its URL,
@@ -925,6 +950,17 @@ class AndroidMediaDecoderSource(
          * silent. Only the fact stands.
          */
         var focusReported: Boolean = false
+        /**
+         * Whether this decoder has
+         * already reported a first
+         * visible commit (M6 step 443).
+         * Per-decoder by construction: a
+         * replaced decoder starts fresh
+         * and its first commit reports;
+         * repeats on this decoder stay
+         * silent. Only the fact stands.
+         */
+        var pageVisibleReported: Boolean = false
     }
 
     private class VideoStanding(
@@ -1743,6 +1779,27 @@ class AndroidMediaDecoderSource(
                             args: String?,
                         ) {
                             capture(null)
+                        }
+
+                        // M6 step 443: the
+                        // transport's content
+                        // first became visible.
+                        // Ignored whole:
+                        // becoming visible is
+                        // not a refusal, so the
+                        // candidate stands, and
+                        // it is not reported
+                        // either — the transport
+                        // is a throwaway
+                        // candidate, not the
+                        // standing page, so its
+                        // commit would misname
+                        // the face. The address
+                        // argument is not read.
+                        override fun onPageCommitVisible(
+                            view: WebView?,
+                            url: String?,
+                        ) {
                         }
                     }
                 handler.postDelayed(
@@ -2747,6 +2804,50 @@ class AndroidMediaDecoderSource(
                     runCatching { view?.destroy() }
                 }
                 return true
+            }
+
+            // M6 step 443: this navigation's
+            // content first became visible
+            // on the face. Only the first
+            // commit on a current decoder
+            // reports, and only that it
+            // happened: the address argument
+            // is never read, retained or
+            // logged, so the line can name
+            // the face and nothing about
+            // where the page came from.
+            // Repeats and a stale decoder's
+            // commit report nothing. The
+            // decoder is not stopped either
+            // way: becoming visible is
+            // information, not a refusal,
+            // and transport death stays
+            // with onReceivedError.
+            override fun onPageCommitVisible(
+                view: WebView?,
+                url: String?,
+            ) {
+                if (!current(decoder)) return
+                val decision =
+                    mediaPageCommitVisible(
+                        alreadyReported =
+                            decoder.pageVisibleReported,
+                        objectMedia =
+                            decoder.key !=
+                                PARCEL_MEDIA_KEY,
+                        paused = decoder.paused,
+                    )
+                if (decision ==
+                    MediaPageCommitVisible.REPORTED
+                ) {
+                    decoder.pageVisibleReported = true
+                    onPageVisible(
+                        decoder.key,
+                        decoder.key !=
+                            PARCEL_MEDIA_KEY,
+                        decision,
+                    )
+                }
             }
         }
         // Offscreen: measured/laid out at the

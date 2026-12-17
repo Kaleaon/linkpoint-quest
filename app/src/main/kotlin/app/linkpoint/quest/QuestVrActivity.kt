@@ -236,6 +236,8 @@ import app.linkpoint.quest.session.MediaTouchIconUrl
 import app.linkpoint.quest.session.mediaTouchIconUrlStatusLine
 import app.linkpoint.quest.session.MediaFocusRequest
 import app.linkpoint.quest.session.mediaFocusRequestStatusLine
+import app.linkpoint.quest.session.MediaPageCommitVisible
+import app.linkpoint.quest.session.mediaPageCommitVisibleStatusLine
 import app.linkpoint.quest.session.mediaPageNavigationStatusLine
 import app.linkpoint.quest.session.mediaVolumeStatusLine
 import app.linkpoint.quest.session.mediaVolumeStepped
@@ -8733,6 +8735,12 @@ class QuestVrActivity : Activity() {
             onFocusRequest = { key, objectMedia,
                     decision ->
                 onMediaFocusRequest(
+                    key, objectMedia, decision,
+                )
+            },
+            onPageVisible = { key, objectMedia,
+                    decision ->
+                onMediaPageVisible(
                     key, objectMedia, decision,
                 )
             },
@@ -39315,6 +39323,41 @@ profileBlockText(entry, notesPeer),
         val line = mediaFocusRequestStatusLine(
             key.faceIndex, objectMedia, decision,
         )
+        if (objectMedia && mediaControlsOpen &&
+            inspectObjectId == key.objectId
+        ) {
+            mediaControlsStatus = line
+            mediaControlsStatusError = false
+        } else {
+            touchStatus = line
+        }
+    }
+
+    /**
+     * The standing media page's content
+     * first became visible (M6 step 443
+     * — docs/M6-MEDIA-PAGE-VISIBLE.md):
+     * reported on the controls panel
+     * when it shows this object, else
+     * on the touch status line (parcel
+     * media's only line). Becoming
+     * visible is information, not an
+     * error, so the panel line is not
+     * error-styled. This handler moves
+     * nothing and tells the sim
+     * nothing. Fires on the main
+     * thread.
+     */
+    private fun onMediaPageVisible(
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaPageCommitVisible,
+    ) {
+        val line =
+            mediaPageCommitVisibleStatusLine(
+                key.faceIndex, objectMedia,
+                decision,
+            )
         if (objectMedia && mediaControlsOpen &&
             inspectObjectId == key.objectId
         ) {

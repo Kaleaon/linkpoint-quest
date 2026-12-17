@@ -71,6 +71,8 @@ import app.linkpoint.quest.session.MediaSafeBrowsing
 import app.linkpoint.quest.session.MediaSafeBrowsingKind
 import app.linkpoint.quest.session.mediaSafeBrowsing
 import app.linkpoint.quest.session.mediaSafeBrowsingKind
+import app.linkpoint.quest.session.MediaFullscreen
+import app.linkpoint.quest.session.mediaFullscreen
 import app.linkpoint.quest.session.MediaProbedNavigation
 import app.linkpoint.quest.session.UrlConnectionMediaHeadProber
 import app.linkpoint.quest.session.mediaLinkProbeOwed
@@ -506,6 +508,27 @@ class AndroidMediaDecoderSource(
         kind: MediaSafeBrowsingKind,
         decision: MediaSafeBrowsing,
     ) -> Unit = { _, _, _, _ -> },
+    /**
+     * The standing page asked for HTML5
+     * fullscreen (M6 step 433 — docs/M6-
+     * MEDIA-FULLSCREEN.md): the face,
+     * whether it is object media, and
+     * the pure decision for the status
+     * line. The prim face is the
+     * surface, so the ask is always
+     * refused — onCustomViewHidden is
+     * invoked and the custom view is
+     * never retained or shown — the URL
+     * is never read, and the sim is
+     * never told. Before this step the
+     * platform default answered with no
+     * report.
+     */
+    private val onFullscreen: (
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaFullscreen,
+    ) -> Unit = { _, _, _ -> },
     /**
      * A WEB decoder's reported history
      * (M6 step 422 — docs/M6-MEDIA-
@@ -1053,6 +1076,38 @@ class AndroidMediaDecoderSource(
                     if (!current(decoder)) return
                     routeNewWindow(decoder, candidate)
                 }
+                // M6 step 433: the transport
+                // asked for HTML5 fullscreen
+                // — refused
+                // (onCustomViewHidden, the
+                // custom view never retained
+                // or shown), and the capture
+                // closes as a refusal. A
+                // hide ask is a no-op:
+                // nothing was ever shown.
+                transport.webChromeClient =
+                    object : WebChromeClient() {
+                        override fun onShowCustomView(
+                            view: View?,
+                            callback:
+                                CustomViewCallback?,
+                        ) {
+                            callback?.onCustomViewHidden()
+                            capture(null)
+                        }
+
+                        override fun onShowCustomView(
+                            view: View?,
+                            requestedOrientation: Int,
+                            callback:
+                                CustomViewCallback?,
+                        ) {
+                            onShowCustomView(view, callback)
+                        }
+
+                        override fun onHideCustomView() {
+                        }
+                    }
                 transport.webViewClient =
                     object : WebViewClient() {
                         override fun shouldOverrideUrlLoading(
@@ -1353,6 +1408,65 @@ class AndroidMediaDecoderSource(
                 result?.confirm()
                 reportBeforeUnload(decoder)
                 return true
+            }
+
+            // M6 step 433: the standing
+            // page asked for HTML5
+            // fullscreen
+            // (requestFullscreen / video
+            // fullscreen). The prim face
+            // IS the surface — there is
+            // no window to hand a custom
+            // view to — so the ask is
+            // refused, always:
+            // onCustomViewHidden is
+            // invoked first and the
+            // custom view is never
+            // retained or shown. A
+            // current decoder reports; a
+            // stale decoder's ask is
+            // still refused but reports
+            // nothing. The URL is not
+            // read. The orientation
+            // overload delegates so the
+            // refusal and report happen
+            // exactly once either way
+            // the platform calls in.
+            override fun onShowCustomView(
+                view: View?,
+                callback: CustomViewCallback?,
+            ) {
+                callback?.onCustomViewHidden()
+                if (!current(decoder)) return
+                onFullscreen(
+                    decoder.key,
+                    decoder.key != PARCEL_MEDIA_KEY,
+                    mediaFullscreen(
+                        objectMedia =
+                            decoder.key !=
+                                PARCEL_MEDIA_KEY,
+                        paused = decoder.paused,
+                    ),
+                )
+            }
+
+            override fun onShowCustomView(
+                view: View?,
+                requestedOrientation: Int,
+                callback: CustomViewCallback?,
+            ) {
+                onShowCustomView(view, callback)
+            }
+
+            // M6 step 433: a hide ask
+            // after a refused show.
+            // Nothing was ever shown or
+            // retained, so there is
+            // nothing to remove and no
+            // second report — a no-op,
+            // consistent with the
+            // refusal.
+            override fun onHideCustomView() {
             }
         }
         // M6 step 420: a download the page

@@ -1544,6 +1544,71 @@ fun mediaSafeBrowsingStatusLine(
 }
 
 /**
+ * What an HTML5 fullscreen ask gets
+ * (M6 step 433 — docs/M6-MEDIA-
+ * FULLSCREEN.md). No onShowCustomView
+ * stood on the standing WebChromeClient,
+ * so a page calling requestFullscreen
+ * (or a video going fullscreen) took
+ * the platform default with no report.
+ * The prim face IS the surface — there
+ * is no window to hand a custom view
+ * to — so the ask is refused, always:
+ * the callback's onCustomViewHidden()
+ * is invoked and the custom view is
+ * never retained or shown (a real
+ * fullscreen surface is Joe's call,
+ * unbuilt), and the refusal is
+ * reported. The URL is never read,
+ * shown or logged.
+ */
+enum class MediaFullscreen {
+    /** onCustomViewHidden; nothing is shown. */
+    REFUSED,
+}
+
+/**
+ * Classify one fullscreen ask. No
+ * input shows: neither kind of media,
+ * and not the paused state either.
+ * The parameters stand so the rule is
+ * stated, and tested, over exactly the
+ * inputs a future fullscreen surface
+ * would have to re-decide — that
+ * surface is Joe's call, unbuilt.
+ */
+fun mediaFullscreen(
+    objectMedia: Boolean,
+    paused: Boolean,
+): MediaFullscreen {
+    if (objectMedia || paused) {
+        return MediaFullscreen.REFUSED
+    }
+    return MediaFullscreen.REFUSED
+}
+
+/**
+ * The status line for a refused
+ * fullscreen ask. The URL never rides
+ * it; parcel media names itself, as
+ * the other media lines do.
+ */
+fun mediaFullscreenStatusLine(
+    faceIndex: Int,
+    objectMedia: Boolean,
+    decision: MediaFullscreen,
+): String {
+    val word = when (decision) {
+        MediaFullscreen.REFUSED -> "REFUSED"
+    }
+    return if (objectMedia) {
+        "FACE $faceIndex FULLSCREEN $word"
+    } else {
+        "PARCEL FULLSCREEN $word"
+    }
+}
+
+/**
  * Which way one history move goes (M6
  * step 422 — docs/M6-MEDIA-HISTORY.md).
  */

@@ -216,6 +216,8 @@ import app.linkpoint.quest.session.mediaFormResubmissionStatusLine
 import app.linkpoint.quest.session.MediaSafeBrowsing
 import app.linkpoint.quest.session.MediaSafeBrowsingKind
 import app.linkpoint.quest.session.mediaSafeBrowsingStatusLine
+import app.linkpoint.quest.session.MediaFullscreen
+import app.linkpoint.quest.session.mediaFullscreenStatusLine
 import app.linkpoint.quest.session.mediaPageNavigationStatusLine
 import app.linkpoint.quest.session.mediaVolumeStatusLine
 import app.linkpoint.quest.session.mediaVolumeStepped
@@ -8666,6 +8668,9 @@ class QuestVrActivity : Activity() {
             },
             onSafeBrowsing = { key, objectMedia, kind, decision ->
                 onMediaSafeBrowsing(key, objectMedia, kind, decision)
+            },
+            onFullscreen = { key, objectMedia, decision ->
+                onMediaFullscreen(key, objectMedia, decision)
             },
             onHistory = { key, url, canGoBack, canGoForward,
                     backUrl, forwardUrl ->
@@ -38888,6 +38893,38 @@ profileBlockText(entry, notesPeer),
     ) {
         val line = mediaSafeBrowsingStatusLine(
             key.faceIndex, objectMedia, kind, decision,
+        )
+        if (objectMedia && mediaControlsOpen &&
+            inspectObjectId == key.objectId
+        ) {
+            mediaControlsStatus = line
+            mediaControlsStatusError = true
+        } else {
+            touchStatus = line
+        }
+    }
+
+    /**
+     * The standing media page asked for
+     * HTML5 fullscreen (M6 step 433 —
+     * docs/M6-MEDIA-FULLSCREEN.md): the
+     * prim face is the surface, so the
+     * ask was refused and the refusal is
+     * reported on the controls panel when
+     * it shows this object, else on the
+     * touch status line (parcel media's
+     * only line). This handler moves
+     * nothing and tells the sim nothing;
+     * the URL never rides either line.
+     * Fires on the main thread.
+     */
+    private fun onMediaFullscreen(
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaFullscreen,
+    ) {
+        val line = mediaFullscreenStatusLine(
+            key.faceIndex, objectMedia, decision,
         )
         if (objectMedia && mediaControlsOpen &&
             inspectObjectId == key.objectId

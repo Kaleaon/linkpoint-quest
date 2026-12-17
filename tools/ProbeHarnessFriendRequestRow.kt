@@ -311,4 +311,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaSslAuthChecks(seed)
     mediaClientCertChecks(seed)
     mediaFormSafeBrowsingChecks(seed)
+    mediaFullscreenChecks(seed)
 }

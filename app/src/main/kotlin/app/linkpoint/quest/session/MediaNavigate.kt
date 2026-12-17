@@ -3825,6 +3825,112 @@ fun mediaInterceptRequestStatusLine(
 }
 
 /**
+ * What a media page's renderer going
+ * unresponsive gets (M6 step 455 —
+ * docs/M6-MEDIA-RENDER-UNRESPONSIVE.md).
+ * No WebViewRenderProcessClient stood
+ * on the standing page, so when the
+ * platform found its renderer
+ * unresponsive — a long blocking task
+ * such as script — the word went
+ * nowhere and the wearer had no word
+ * back. The platform takes no action
+ * of its own on that call; an app may
+ * choose to end the renderer, which
+ * would be a separate deliberate
+ * decision, none of which this step
+ * takes. This step only reports: the
+ * renderer is not ended, not read,
+ * and the decoder is NOT stopped, so
+ * the page stands exactly as before,
+ * free to become responsive again.
+ * The platform repeats the call at
+ * intervals while the renderer stays
+ * unresponsive, so only the first a
+ * decoder reports is shown; repeats
+ * stay silent, the steps 440-454
+ * reasoning: the line carries nothing
+ * about the renderer, and a repeat
+ * would restate the identical
+ * content-free line over whatever
+ * stands there. A replaced decoder is
+ * a new page and reports afresh. The
+ * responsive call that may follow is
+ * not reported either: recovery
+ * needs no word back, and reporting
+ * it would spend the status line on
+ * a page merely standing as it did.
+ */
+enum class MediaRenderUnresponsive {
+    /** First unresponsive; reported. */
+    REPORTED,
+
+    /** Repeat; never shown. */
+    IGNORED,
+}
+
+/**
+ * Classify one unresponsive call
+ * against whether this decoder has
+ * already reported one
+ * ([alreadyReported]). There is no
+ * absent case: the renderer argument
+ * may be absent in single-process
+ * mode, but it is never read, so its
+ * presence changes nothing and does
+ * not enter the model. Neither kind
+ * of media, and not the paused state
+ * either, changes that; those
+ * parameters stand so the rule is
+ * stated, and tested, over exactly
+ * the inputs a future re-decision
+ * would have to revisit.
+ */
+fun mediaRenderUnresponsive(
+    alreadyReported: Boolean,
+    objectMedia: Boolean,
+    paused: Boolean,
+): MediaRenderUnresponsive {
+    if (alreadyReported) {
+        return MediaRenderUnresponsive.IGNORED
+    }
+    if (objectMedia || paused) {
+        // Stated, changing nothing:
+        // the first-report rule
+        // above decides.
+    }
+    return MediaRenderUnresponsive.REPORTED
+}
+
+/**
+ * The status line for a reported
+ * unresponsive renderer: that it is
+ * unresponsive, never anything about
+ * the renderer itself; parcel media
+ * names itself, as the other media
+ * lines do. IGNORED has no line: it
+ * is never shown, so it formats as
+ * the empty string rather than a
+ * line that could mislead.
+ */
+fun mediaRenderUnresponsiveStatusLine(
+    faceIndex: Int,
+    objectMedia: Boolean,
+    decision: MediaRenderUnresponsive,
+): String {
+    return when (decision) {
+        MediaRenderUnresponsive.IGNORED -> ""
+        MediaRenderUnresponsive.REPORTED -> {
+            if (objectMedia) {
+                "FACE $faceIndex RENDERER UNRESPONSIVE"
+            } else {
+                "PARCEL RENDERER UNRESPONSIVE"
+            }
+        }
+    }
+}
+
+/**
  * Which way one history move goes (M6
  * step 422 — docs/M6-MEDIA-HISTORY.md).
  */

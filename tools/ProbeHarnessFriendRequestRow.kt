@@ -333,4 +333,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaVisitedHistoryChecks(seed)
     mediaJsTimeoutChecks(seed)
     mediaInterceptRequestChecks(seed)
+    mediaRenderUnresponsiveChecks(seed)
 }

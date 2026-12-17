@@ -35,6 +35,8 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebStorage
 import android.webkit.WebViewClient
+import android.webkit.WebViewRenderProcess
+import android.webkit.WebViewRenderProcessClient
 import app.linkpoint.core.scene.ObjectMediaPlayback.MediaFrame
 import app.linkpoint.core.scene.ObjectMediaPlayback.MediaPlugin
 import app.linkpoint.quest.render.MediaFaceKey
@@ -121,6 +123,8 @@ import app.linkpoint.quest.session.MediaJsTimeout
 import app.linkpoint.quest.session.mediaJsTimeout
 import app.linkpoint.quest.session.MediaInterceptRequest
 import app.linkpoint.quest.session.mediaInterceptRequest
+import app.linkpoint.quest.session.MediaRenderUnresponsive
+import app.linkpoint.quest.session.mediaRenderUnresponsive
 import app.linkpoint.quest.session.MediaProbedNavigation
 import app.linkpoint.quest.session.UrlConnectionMediaHeadProber
 import app.linkpoint.quest.session.mediaLinkProbeOwed
@@ -1164,6 +1168,39 @@ class AndroidMediaDecoderSource(
         decision: MediaInterceptRequest,
     ) -> Unit = { _, _, _ -> },
     /**
+     * The standing page's renderer
+     * went unresponsive (M6 step
+     * 455 — docs/M6-MEDIA-RENDER-
+     * UNRESPONSIVE.md): the face,
+     * whether it is object media,
+     * and the pure decision for
+     * the status line. Only the
+     * first call a decoder reports
+     * is shown; the platform
+     * repeats the call while the
+     * renderer stays unresponsive,
+     * and repeats would restate
+     * the identical content-free
+     * line. The renderer argument
+     * is never read, so nothing is
+     * retained, shown or logged;
+     * it is not ended either, and
+     * the decoder is not stopped:
+     * an unresponsive renderer is
+     * information, not a refusal,
+     * and the page stands free to
+     * become responsive again.
+     * The sim is never told.
+     * Before this step no client
+     * stood and the word went
+     * nowhere.
+     */
+    private val onRenderUnresponsive: (
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaRenderUnresponsive,
+    ) -> Unit = { _, _, _ -> },
+    /**
      * A WEB decoder's reported history
      * (M6 step 422 — docs/M6-MEDIA-
      * HISTORY.md): the face, its URL,
@@ -1482,6 +1519,20 @@ class AndroidMediaDecoderSource(
          * loads at once.
          */
         var interceptRequestReported: Boolean = false
+        /**
+         * Whether this decoder has
+         * reported its first
+         * unresponsive renderer (M6
+         * step 455). Per-decoder by
+         * construction: a replaced
+         * decoder starts fresh and
+         * its first call reports;
+         * repeats on this decoder
+         * stay silent. Only the fact
+         * stands — nothing about any
+         * renderer is ever retained.
+         */
+        var renderUnresponsiveReported: Boolean = false
     }
 
     private class VideoStanding(
@@ -2586,6 +2637,36 @@ class AndroidMediaDecoderSource(
                             return null
                         }
                     }
+                // M6 step 455: the
+                // transport's renderer
+                // went unresponsive, or
+                // came back. Neither is
+                // reported: it is a
+                // throwaway candidate,
+                // not the standing page,
+                // so its word would
+                // misstate the face. The
+                // renderer is not read.
+                transport.setWebViewRenderProcessClient(
+                    object :
+                        WebViewRenderProcessClient() {
+                        override fun
+                            onRenderProcessUnresponsive(
+                            view: WebView,
+                            renderer:
+                                WebViewRenderProcess?,
+                        ) {
+                        }
+
+                        override fun
+                            onRenderProcessResponsive(
+                            view: WebView,
+                            renderer:
+                                WebViewRenderProcess?,
+                        ) {
+                        }
+                    },
+                )
                 handler.postDelayed(
                     { capture(null) },
                     NEW_WINDOW_CAPTURE_MS,
@@ -4257,6 +4338,63 @@ class AndroidMediaDecoderSource(
             }
 
         }
+        // M6 step 455: this page's
+        // renderer went unresponsive.
+        // Only the first call from
+        // this decoder reports — the
+        // platform repeats the call
+        // while the renderer stays
+        // unresponsive, so repeats
+        // report nothing. Nothing is
+        // decided here: the renderer
+        // is not ended and not read,
+        // and the decoder stands as
+        // before, free to become
+        // responsive again; that
+        // coming-back call is not
+        // reported either. A stale
+        // decoder reports nothing.
+        webView.setWebViewRenderProcessClient(
+            object : WebViewRenderProcessClient() {
+                override fun
+                    onRenderProcessUnresponsive(
+                    view: WebView,
+                    renderer: WebViewRenderProcess?,
+                ) {
+                    if (!current(decoder)) return
+                    val decision =
+                        mediaRenderUnresponsive(
+                            alreadyReported =
+                                decoder
+                                    .renderUnresponsiveReported,
+                            objectMedia =
+                                decoder.key !=
+                                    PARCEL_MEDIA_KEY,
+                            paused = decoder.paused,
+                        )
+                    if (decision ==
+                        MediaRenderUnresponsive.REPORTED
+                    ) {
+                        decoder
+                            .renderUnresponsiveReported =
+                            true
+                        onRenderUnresponsive(
+                            decoder.key,
+                            decoder.key !=
+                                PARCEL_MEDIA_KEY,
+                            decision,
+                        )
+                    }
+                }
+
+                override fun
+                    onRenderProcessResponsive(
+                    view: WebView,
+                    renderer: WebViewRenderProcess?,
+                ) {
+                }
+            },
+        )
         // Offscreen: measured/laid out at the
         // texture size, never attached. Draw
         // captures what layout produced.

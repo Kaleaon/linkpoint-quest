@@ -260,6 +260,8 @@ import app.linkpoint.quest.session.MediaJsTimeout
 import app.linkpoint.quest.session.mediaJsTimeoutStatusLine
 import app.linkpoint.quest.session.MediaInterceptRequest
 import app.linkpoint.quest.session.mediaInterceptRequestStatusLine
+import app.linkpoint.quest.session.MediaRenderUnresponsive
+import app.linkpoint.quest.session.mediaRenderUnresponsiveStatusLine
 import app.linkpoint.quest.session.mediaPageNavigationStatusLine
 import app.linkpoint.quest.session.mediaVolumeStatusLine
 import app.linkpoint.quest.session.mediaVolumeStepped
@@ -8830,6 +8832,12 @@ class QuestVrActivity : Activity() {
             onInterceptRequest = { key, objectMedia,
                     decision ->
                 onMediaInterceptRequest(
+                    key, objectMedia, decision,
+                )
+            },
+            onRenderUnresponsive = { key, objectMedia,
+                    decision ->
+                onMediaRenderUnresponsive(
                     key, objectMedia, decision,
                 )
             },
@@ -39849,6 +39857,43 @@ profileBlockText(entry, notesPeer),
     ) {
         val line =
             mediaInterceptRequestStatusLine(
+                key.faceIndex, objectMedia,
+                decision,
+            )
+        if (objectMedia && mediaControlsOpen &&
+            inspectObjectId == key.objectId
+        ) {
+            mediaControlsStatus = line
+            mediaControlsStatusError = false
+        } else {
+            touchStatus = line
+        }
+    }
+
+    /**
+     * The standing media page's
+     * renderer went unresponsive
+     * (M6 step 455 — docs/M6-MEDIA-
+     * RENDER-UNRESPONSIVE.md):
+     * reported on the controls
+     * panel when it shows this
+     * object, else on the touch
+     * status line (parcel media's
+     * only line). An unresponsive
+     * renderer left standing is
+     * information, not an error,
+     * so the panel line is not
+     * error-styled. This handler
+     * moves nothing and tells the
+     * sim nothing.
+     */
+    private fun onMediaRenderUnresponsive(
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaRenderUnresponsive,
+    ) {
+        val line =
+            mediaRenderUnresponsiveStatusLine(
                 key.faceIndex, objectMedia,
                 decision,
             )

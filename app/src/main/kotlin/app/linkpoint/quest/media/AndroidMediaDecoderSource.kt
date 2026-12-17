@@ -21,6 +21,7 @@ import android.webkit.GeolocationPermissions
 import android.webkit.JsPromptResult
 import android.webkit.JsResult
 import android.webkit.PermissionRequest
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -49,6 +50,8 @@ import app.linkpoint.quest.session.MediaFileChooser
 import app.linkpoint.quest.session.mediaFileChooser
 import app.linkpoint.quest.session.MediaBeforeUnload
 import app.linkpoint.quest.session.mediaBeforeUnload
+import app.linkpoint.quest.session.MediaRendererGone
+import app.linkpoint.quest.session.mediaRendererGone
 import app.linkpoint.quest.session.MediaProbedNavigation
 import app.linkpoint.quest.session.UrlConnectionMediaHeadProber
 import app.linkpoint.quest.session.mediaLinkProbeOwed
@@ -363,6 +366,29 @@ class AndroidMediaDecoderSource(
         key: MediaFaceKey,
         objectMedia: Boolean,
         decision: MediaBeforeUnload,
+    ) -> Unit = { _, _, _ -> },
+    /**
+     * The standing page's renderer
+     * process died (M6 step 429 —
+     * docs/M6-MEDIA-RENDERER-GONE.md):
+     * the face, whether it is object
+     * media, and the pure crash/killed
+     * classification for the status
+     * line. Fires before [onFailure]
+     * retires the decoder, so the
+     * wearer hears why the face went
+     * dark; the bounded retry behind
+     * [onFailure] decides what stands
+     * next. Before this step the
+     * platform default killed the
+     * whole app process with the
+     * renderer. The page URL is never
+     * read for the report.
+     */
+    private val onRendererGone: (
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        gone: MediaRendererGone,
     ) -> Unit = { _, _, _ -> },
     /**
      * A WEB decoder's reported history
@@ -937,6 +963,21 @@ class AndroidMediaDecoderSource(
                         ) {
                             capture(url)
                         }
+
+                        // M6 step 429: the
+                        // transport's renderer
+                        // died too — handled
+                        // here (true) so the
+                        // app is not killed
+                        // with it; the capture
+                        // closes as a refusal.
+                        override fun onRenderProcessGone(
+                            view: WebView?,
+                            detail: RenderProcessGoneDetail?,
+                        ): Boolean {
+                            capture(null)
+                            return true
+                        }
                     }
                 handler.postDelayed(
                     { capture(null) },
@@ -1297,6 +1338,41 @@ class AndroidMediaDecoderSource(
                 // miss is the page's business.
                 if (request?.isForMainFrame != true) return
                 fail(decoder)
+            }
+
+            // M6 step 429: the page's
+            // renderer process crashed or
+            // was killed by the system.
+            // Returning true handles it
+            // here — the platform default
+            // (false) kills the whole app
+            // process. A current decoder
+            // reports, then retires
+            // through fail() (teardown
+            // destroys the dead WebView,
+            // onFailure's bounded retry
+            // decides what stands next);
+            // a stale decoder's WebView is
+            // destroyed and reports
+            // nothing. The dead WebView is
+            // never used again either way.
+            override fun onRenderProcessGone(
+                view: WebView?,
+                detail: RenderProcessGoneDetail?,
+            ): Boolean {
+                if (current(decoder)) {
+                    onRendererGone(
+                        decoder.key,
+                        decoder.key != PARCEL_MEDIA_KEY,
+                        mediaRendererGone(
+                            detail?.didCrash() == true,
+                        ),
+                    )
+                    fail(decoder)
+                } else {
+                    runCatching { view?.destroy() }
+                }
+                return true
             }
         }
         // Offscreen: measured/laid out at the

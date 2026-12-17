@@ -202,6 +202,8 @@ import app.linkpoint.quest.session.MediaFileChooser
 import app.linkpoint.quest.session.mediaFileChooserStatusLine
 import app.linkpoint.quest.session.MediaBeforeUnload
 import app.linkpoint.quest.session.mediaBeforeUnloadStatusLine
+import app.linkpoint.quest.session.MediaRendererGone
+import app.linkpoint.quest.session.mediaRendererGoneStatusLine
 import app.linkpoint.quest.session.mediaPageNavigationStatusLine
 import app.linkpoint.quest.session.mediaVolumeStatusLine
 import app.linkpoint.quest.session.mediaVolumeStepped
@@ -8634,6 +8636,9 @@ class QuestVrActivity : Activity() {
             },
             onBeforeUnload = { key, objectMedia, decision ->
                 onMediaBeforeUnload(key, objectMedia, decision)
+            },
+            onRendererGone = { key, objectMedia, gone ->
+                onMediaRendererGone(key, objectMedia, gone)
             },
             onHistory = { key, url, canGoBack, canGoForward,
                     backUrl, forwardUrl ->
@@ -38656,6 +38661,39 @@ profileBlockText(entry, notesPeer),
     ) {
         val line = mediaBeforeUnloadStatusLine(
             key.faceIndex, objectMedia, decision,
+        )
+        if (objectMedia && mediaControlsOpen &&
+            inspectObjectId == key.objectId
+        ) {
+            mediaControlsStatus = line
+            mediaControlsStatusError = true
+        } else {
+            touchStatus = line
+        }
+    }
+
+    /**
+     * The standing page's renderer
+     * process died (M6 step 429 —
+     * docs/M6-MEDIA-RENDERER-GONE.md):
+     * the decoder retires through the
+     * failure path beside this report
+     * (bounded retry decides what
+     * stands next) and the app lives;
+     * the wearer is told on the
+     * controls panel when it shows
+     * this object, else on the touch
+     * status line. The page URL never
+     * rides either line. Fires on the
+     * main thread.
+     */
+    private fun onMediaRendererGone(
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        gone: MediaRendererGone,
+    ) {
+        val line = mediaRendererGoneStatusLine(
+            key.faceIndex, objectMedia, gone,
         )
         if (objectMedia && mediaControlsOpen &&
             inspectObjectId == key.objectId

@@ -1091,6 +1091,59 @@ fun mediaBeforeUnloadStatusLine(
 }
 
 /**
+ * How a media page's renderer process
+ * died (M6 step 429 — docs/M6-MEDIA-
+ * RENDERER-GONE.md). No
+ * onRenderProcessGone stood on the
+ * standing WebViewClient, so a renderer
+ * crash or system kill took the
+ * platform default: the whole app
+ * process is killed with it. One heavy
+ * or hostile media-prim page could
+ * therefore take the viewer down. The
+ * death is now handled here: the dead
+ * WebView is retired through the
+ * decoder-failure path (bounded retry /
+ * retire decides what stands next), the
+ * app lives, and the wearer is told.
+ * The page URL is page content and
+ * never rides the report.
+ */
+enum class MediaRendererGone {
+    /** The renderer crashed (didCrash). */
+    CRASHED,
+    /** The system killed the renderer, e.g. to reclaim memory. */
+    KILLED,
+}
+
+/** Classify one renderer death from the platform's crash word. */
+fun mediaRendererGone(didCrash: Boolean): MediaRendererGone =
+    if (didCrash) MediaRendererGone.CRASHED
+    else MediaRendererGone.KILLED
+
+/**
+ * The status line for a renderer death.
+ * The page URL never rides it; parcel
+ * media names itself, as the other
+ * media lines do.
+ */
+fun mediaRendererGoneStatusLine(
+    faceIndex: Int,
+    objectMedia: Boolean,
+    gone: MediaRendererGone,
+): String {
+    val word = when (gone) {
+        MediaRendererGone.CRASHED -> "CRASHED"
+        MediaRendererGone.KILLED -> "KILLED"
+    }
+    return if (objectMedia) {
+        "FACE $faceIndex RENDERER $word"
+    } else {
+        "PARCEL RENDERER $word"
+    }
+}
+
+/**
  * Which way one history move goes (M6
  * step 422 — docs/M6-MEDIA-HISTORY.md).
  */

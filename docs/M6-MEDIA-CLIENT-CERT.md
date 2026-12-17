@@ -112,3 +112,23 @@ server asks for a client certificate on
 a real media prim) or the next M6 parity
 piece; HOME/reload and Asset Blacklist
 only if Joe wants.
+
+## Landing
+
+Step landed Dec 16, 2026: remote
+bd2390add29e4530b1540033d254ca4ca875fa2b,
+tree 71987b18457bde0ca65019432c76ced9e0be3b84
+verified local = remote, sync gate OK,
+422 ref-create standing, patch_ref 200,
+head re-read separately. Verify: one
+run, harness all PASS (5744 total,
+section 485 included) and the Android
+compile stage passed, then the native
+stage stopped exit 127 -- the NDK r27c
+tree is gone from this VM (disk
+cleanup; no download taken,
+source-only). This step touches no
+native code, so the stages covering it
+passed; the native check is owed once
+an NDK stands again.
+UNVERIFIED-ON-DEVICE.

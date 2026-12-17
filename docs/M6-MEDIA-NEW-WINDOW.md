@@ -142,3 +142,17 @@ parcel page) or the next M6 parity
 piece (back/forward history);
 HOME/reload and Asset Blacklist only
 if Joe wants.
+
+## Landing
+
+Step landed Dec 16, 2026: remote
+1ed31cc3ef6b246586fbb17108820178d6b19dac,
+tree 44b1846e77766a10985df496e7aa22491781661d
+verified local = remote, sync gate OK,
+422 ref-create standing, patch_ref 200,
+head re-read separately. Verify: run 1
+section 475 all PASS + the known
+region-crossing re-enter flake, run 2
+exit 0, "M2 verify OK", section 475
+all PASS, 5648 total.
+UNVERIFIED-ON-DEVICE.

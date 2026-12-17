@@ -3599,6 +3599,121 @@ fun mediaVisitedHistoryStatusLine(
 }
 
 /**
+ * What a media page's script
+ * timeout gets (M6 step 453 —
+ * docs/M6-MEDIA-JS-TIMEOUT.md).
+ * No onJsTimeout stood on the
+ * standing WebChromeClient, so
+ * when a page's script ran past
+ * the platform's limit the
+ * platform took its default
+ * answer silently: false, the
+ * script is interrupted, and
+ * the wearer had no word back.
+ * This step keeps that answer
+ * exactly — the override
+ * reports and returns false,
+ * deciding nothing new, so
+ * what the page does does not
+ * change — and only gives the
+ * wearer word back. Letting a
+ * timed-out script continue
+ * (returning true) would be a
+ * separate deliberate decision,
+ * none of which this step
+ * takes. The platform may ask
+ * more than once, so only the
+ * first timeout a decoder
+ * reports is shown; repeats
+ * stay silent, the same reason
+ * steps 440-443 and 445-452
+ * report first-per-decoder:
+ * the line carries no script
+ * content — the callback takes
+ * no argument at all — and a
+ * repeat would restate the
+ * identical content-free line
+ * over whatever stands there.
+ * A replaced decoder is a new
+ * page and reports afresh. The
+ * decoder is NOT stopped
+ * either way: a script timeout
+ * is information, not a
+ * refusal, and transport death
+ * stays with onReceivedError.
+ */
+enum class MediaJsTimeout {
+    /** First timeout; reported. */
+    REPORTED,
+
+    /** Repeat; never shown. */
+    IGNORED,
+}
+
+/**
+ * Classify one script timeout
+ * against whether this decoder
+ * has already reported one
+ * ([alreadyReported]). The
+ * callback carries no argument,
+ * so there is no absent case:
+ * the first timeout reports,
+ * repeats are IGNORED. Neither
+ * kind of media, and not the
+ * paused state either, changes
+ * that; those parameters stand
+ * so the rule is stated, and
+ * tested, over exactly the
+ * inputs a future re-decision
+ * would have to revisit.
+ */
+fun mediaJsTimeout(
+    alreadyReported: Boolean,
+    objectMedia: Boolean,
+    paused: Boolean,
+): MediaJsTimeout {
+    if (alreadyReported) {
+        return MediaJsTimeout.IGNORED
+    }
+    if (objectMedia || paused) {
+        // Stated, changing nothing:
+        // the first-report rule
+        // above decides.
+    }
+    return MediaJsTimeout.REPORTED
+}
+
+/**
+ * The status line for a
+ * reported script timeout:
+ * that it timed out, never
+ * any of the script; parcel
+ * media names itself, as the
+ * other media lines do.
+ * IGNORED has no line: it is
+ * never shown, so it formats
+ * as the empty string rather
+ * than a line that could
+ * mislead.
+ */
+fun mediaJsTimeoutStatusLine(
+    faceIndex: Int,
+    objectMedia: Boolean,
+    decision: MediaJsTimeout,
+): String {
+    return when (decision) {
+        MediaJsTimeout.IGNORED -> ""
+        MediaJsTimeout.REPORTED -> {
+            if (objectMedia) {
+                "FACE $faceIndex SCRIPT TIMED OUT"
+            } else {
+                "PARCEL SCRIPT TIMED OUT"
+            }
+        }
+    }
+}
+
+/**
  * Which way one history move goes (M6
  * step 422 — docs/M6-MEDIA-HISTORY.md).
  */

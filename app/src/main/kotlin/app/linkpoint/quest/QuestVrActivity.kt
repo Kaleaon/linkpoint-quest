@@ -256,6 +256,8 @@ import app.linkpoint.quest.session.MediaVideoProgress
 import app.linkpoint.quest.session.mediaVideoProgressStatusLine
 import app.linkpoint.quest.session.MediaVisitedHistory
 import app.linkpoint.quest.session.mediaVisitedHistoryStatusLine
+import app.linkpoint.quest.session.MediaJsTimeout
+import app.linkpoint.quest.session.mediaJsTimeoutStatusLine
 import app.linkpoint.quest.session.mediaPageNavigationStatusLine
 import app.linkpoint.quest.session.mediaVolumeStatusLine
 import app.linkpoint.quest.session.mediaVolumeStepped
@@ -8814,6 +8816,12 @@ class QuestVrActivity : Activity() {
             onVisitedHistory = { key, objectMedia,
                     decision ->
                 onMediaVisitedHistory(
+                    key, objectMedia, decision,
+                )
+            },
+            onJsTimeout = { key, objectMedia,
+                    decision ->
+                onMediaJsTimeout(
                     key, objectMedia, decision,
                 )
             },
@@ -39754,6 +39762,44 @@ profileBlockText(entry, notesPeer),
     ) {
         val line =
             mediaVisitedHistoryStatusLine(
+                key.faceIndex, objectMedia,
+                decision,
+            )
+        if (objectMedia && mediaControlsOpen &&
+            inspectObjectId == key.objectId
+        ) {
+            mediaControlsStatus = line
+            mediaControlsStatusError = false
+        } else {
+            touchStatus = line
+        }
+    }
+
+    /**
+     * The standing media page's
+     * script timed out (M6 step
+     * 453 — docs/M6-MEDIA-JS-
+     * TIMEOUT.md): reported on
+     * the controls panel when it
+     * shows this object, else on
+     * the touch status line
+     * (parcel media's only line).
+     * A script timeout answered
+     * with the platform default
+     * is information, not an
+     * error, so the panel line
+     * is not error-styled. This
+     * handler moves nothing and
+     * tells the sim nothing.
+     * Fires on the main thread.
+     */
+    private fun onMediaJsTimeout(
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaJsTimeout,
+    ) {
+        val line =
+            mediaJsTimeoutStatusLine(
                 key.faceIndex, objectMedia,
                 decision,
             )

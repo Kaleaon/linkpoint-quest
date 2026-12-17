@@ -117,6 +117,8 @@ import app.linkpoint.quest.session.MediaVideoProgress
 import app.linkpoint.quest.session.mediaVideoProgress
 import app.linkpoint.quest.session.MediaVisitedHistory
 import app.linkpoint.quest.session.mediaVisitedHistory
+import app.linkpoint.quest.session.MediaJsTimeout
+import app.linkpoint.quest.session.mediaJsTimeout
 import app.linkpoint.quest.session.MediaProbedNavigation
 import app.linkpoint.quest.session.UrlConnectionMediaHeadProber
 import app.linkpoint.quest.session.mediaLinkProbeOwed
@@ -1092,6 +1094,38 @@ class AndroidMediaDecoderSource(
         decision: MediaVisitedHistory,
     ) -> Unit = { _, _, _ -> },
     /**
+     * The standing page's script
+     * timed out (M6 step 453 —
+     * docs/M6-MEDIA-JS-TIMEOUT.md):
+     * the face, whether it is
+     * object media, and the pure
+     * decision for the status
+     * line. Only the first
+     * timeout a decoder reports
+     * is shown; repeats would
+     * restate the identical
+     * content-free line. The
+     * callback takes no argument,
+     * so nothing is read,
+     * retained, shown or logged,
+     * the answer returned is
+     * false — exactly the
+     * platform default, the
+     * script is interrupted as
+     * before — and the decoder is
+     * not stopped: a timeout is
+     * information, not a refusal.
+     * The sim is never told.
+     * Before this step the
+     * platform default answered
+     * silently.
+     */
+    private val onJsTimeout: (
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaJsTimeout,
+    ) -> Unit = { _, _, _ -> },
+    /**
      * A WEB decoder's reported history
      * (M6 step 422 — docs/M6-MEDIA-
      * HISTORY.md): the face, its URL,
@@ -1376,6 +1410,21 @@ class AndroidMediaDecoderSource(
          * URL is ever retained.
          */
         var visitedHistoryReported: Boolean = false
+        /**
+         * Whether this decoder has
+         * reported its first script
+         * timeout (M6 step 453).
+         * Per-decoder by
+         * construction: a replaced
+         * decoder starts fresh and
+         * its first timeout
+         * reports; repeats on this
+         * decoder stay silent. Only
+         * the fact stands — no
+         * script content is ever
+         * retained.
+         */
+        var jsTimeoutReported: Boolean = false
     }
 
     private class VideoStanding(
@@ -2139,6 +2188,28 @@ class AndroidMediaDecoderSource(
                             callback:
                                 ValueCallback<Array<String>>?,
                         ) {
+                        }
+                        // M6 step 453: the
+                        // transport's page
+                        // script timed out.
+                        // Answered false,
+                        // and not reported
+                        // either: false is
+                        // the platform
+                        // default, so the
+                        // candidate stands
+                        // as before, and
+                        // the transport is
+                        // a throwaway
+                        // candidate, not
+                        // the standing
+                        // page, so its
+                        // timeout would
+                        // misstate the
+                        // face. Nothing is
+                        // read at all.
+                        override fun onJsTimeout(): Boolean {
+                            return false
                         }
                     }
                 transport.webViewClient =
@@ -3248,6 +3319,58 @@ class AndroidMediaDecoderSource(
                         )
                     }
                 }
+            }
+
+            // M6 step 453: this page's
+            // script timed out. Only
+            // the first timeout from a
+            // current decoder reports;
+            // repeats and a stale
+            // decoder's timeout report
+            // nothing. The answer is
+            // false either way:
+            // exactly the platform
+            // default, the script is
+            // interrupted as before,
+            // so what the page does
+            // does not change. The
+            // decoder is not stopped
+            // either: a timeout is
+            // information, not a
+            // refusal, and transport
+            // death stays with
+            // onReceivedError. The
+            // callback takes no
+            // argument; nothing is
+            // ever retained or shown.
+            override fun onJsTimeout(): Boolean {
+                if (current(decoder)) {
+                    val decision =
+                        mediaJsTimeout(
+                            alreadyReported =
+                                decoder
+                                    .jsTimeoutReported,
+                            objectMedia =
+                                decoder.key !=
+                                    PARCEL_MEDIA_KEY,
+                            paused =
+                                decoder.paused,
+                        )
+                    if (decision ==
+                        MediaJsTimeout.REPORTED
+                    ) {
+                        decoder
+                            .jsTimeoutReported =
+                            true
+                        onJsTimeout(
+                            decoder.key,
+                            decoder.key !=
+                                PARCEL_MEDIA_KEY,
+                            decision,
+                        )
+                    }
+                }
+                return false
             }
         }
         // M6 step 420: a download the page

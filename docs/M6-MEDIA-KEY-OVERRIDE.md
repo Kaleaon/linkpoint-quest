@@ -124,3 +124,33 @@ be a separate deliberate step, and the
 event stays unread beyond its
 presence. HOME/reload, Asset Blacklist
 and downloads remain Joe's calls.
+
+## Landing
+
+Step landed Dec 17, 2026: remote
+d06a51615450c0b10b956f7586eb4fef2f68ccba,
+tree 66cc4f7324a95ca2c8006b7f2092aac65a0eb358
+verified local = remote, sync gate OK,
+422 ref-create standing, patch_ref 200,
+head re-read separately. Verify: a
+preliminary invocation stopped on a
+quote typo in the edited verify.sh list,
+fixed before the first proper run; that
+run passed section 502's 15 checks with
+two failures — the unrelated GetMesh
+fallback flake and the step-429
+renderer-gone source span catching this
+override's `return false` where it first
+stood. The standing override moved
+ahead of `onRenderProcessGone`, and the
+second run passed the harness all PASS
+(5962 total, section 502's 15 checks
+included) and the Android compile
+stage, then the native stage stopped
+exit 127 — the NDK r27c tree is gone
+from this VM (disk cleanup; no
+download taken, source-only). This
+step touches no native code, so the
+stages covering it passed; the
+native check is owed once an NDK
+stands again. UNVERIFIED-ON-DEVICE.

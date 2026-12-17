@@ -226,6 +226,8 @@ import app.linkpoint.quest.session.MediaConsole
 import app.linkpoint.quest.session.mediaConsoleStatusLine
 import app.linkpoint.quest.session.MediaLoginRequest
 import app.linkpoint.quest.session.mediaLoginRequestStatusLine
+import app.linkpoint.quest.session.MediaTitle
+import app.linkpoint.quest.session.mediaTitleStatusLine
 import app.linkpoint.quest.session.mediaPageNavigationStatusLine
 import app.linkpoint.quest.session.mediaVolumeStatusLine
 import app.linkpoint.quest.session.mediaVolumeStepped
@@ -8694,6 +8696,11 @@ class QuestVrActivity : Activity() {
             },
             onLoginRequest = { key, objectMedia, decision ->
                 onMediaLoginRequest(key, objectMedia, decision)
+            },
+            onTitle = { key, objectMedia, title, decision ->
+                onMediaTitle(
+                    key, objectMedia, title, decision,
+                )
             },
             onHistory = { key, url, canGoBack, canGoForward,
                     backUrl, forwardUrl ->
@@ -39095,6 +39102,44 @@ profileBlockText(entry, notesPeer),
         ) {
             mediaControlsStatus = line
             mediaControlsStatusError = true
+        } else {
+            touchStatus = line
+        }
+    }
+
+    /**
+     * The standing media page announced
+     * its title (M6 step 438 —
+     * docs/M6-MEDIA-TITLE.md): the
+     * sanitised title is reported on
+     * the controls panel when it shows
+     * this object, else on the touch
+     * status line (parcel media's only
+     * line). A title is information,
+     * not an error, so the panel line
+     * is not error-styled. This handler
+     * moves nothing and tells the sim
+     * nothing; the title is page
+     * content shown only on the
+     * wearer's own status line, never
+     * logged and never reported to the
+     * grid. Fires on the main thread.
+     */
+    private fun onMediaTitle(
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        title: String,
+        decision: MediaTitle,
+    ) {
+        val line = mediaTitleStatusLine(
+            key.faceIndex, objectMedia, title,
+            decision,
+        )
+        if (objectMedia && mediaControlsOpen &&
+            inspectObjectId == key.objectId
+        ) {
+            mediaControlsStatus = line
+            mediaControlsStatusError = false
         } else {
             touchStatus = line
         }

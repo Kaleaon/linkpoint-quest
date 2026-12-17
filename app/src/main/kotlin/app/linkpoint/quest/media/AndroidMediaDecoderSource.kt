@@ -83,6 +83,9 @@ import app.linkpoint.quest.session.MediaConsole
 import app.linkpoint.quest.session.mediaConsole
 import app.linkpoint.quest.session.MediaLoginRequest
 import app.linkpoint.quest.session.mediaLoginRequest
+import app.linkpoint.quest.session.MediaTitle
+import app.linkpoint.quest.session.mediaTitle
+import app.linkpoint.quest.session.mediaTitleText
 import app.linkpoint.quest.session.MediaProbedNavigation
 import app.linkpoint.quest.session.UrlConnectionMediaHeadProber
 import app.linkpoint.quest.session.mediaLinkProbeOwed
@@ -633,6 +636,32 @@ class AndroidMediaDecoderSource(
         objectMedia: Boolean,
         decision: MediaLoginRequest,
     ) -> Unit = { _, _, _ -> },
+    /**
+     * The standing page announced its
+     * title (M6 step 438 —
+     * docs/M6-MEDIA-TITLE.md): the
+     * face, whether it is object
+     * media, the sanitised title text,
+     * and the pure decision for the
+     * status line. Only a non-blank
+     * title reports; a blank or absent
+     * one is silent. The decoder is
+     * not stopped — a title is
+     * information, not a refusal. The
+     * title is page content shown only
+     * on the wearer's own status line:
+     * never logged, never reported to
+     * the grid, and the sim is never
+     * told. Before this step the
+     * platform default dropped the
+     * title silently.
+     */
+    private val onTitle: (
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        title: String,
+        decision: MediaTitle,
+    ) -> Unit = { _, _, _, _ -> },
     /**
      * A WEB decoder's reported history
      * (M6 step 422 — docs/M6-MEDIA-
@@ -1261,6 +1290,31 @@ class AndroidMediaDecoderSource(
                             }
                             return true
                         }
+
+                        // M6 step 438: the
+                        // transport's page
+                        // announced a title.
+                        // Ignored whole: a
+                        // title is not a
+                        // refusal, so the
+                        // capture stands (no
+                        // capture(null), unlike
+                        // steps 435-437), and
+                        // it is not reported
+                        // either — the
+                        // transport is a
+                        // throwaway candidate
+                        // capture, not the
+                        // standing page, so
+                        // its title would
+                        // misname the face.
+                        // The title text is
+                        // not read.
+                        override fun onReceivedTitle(
+                            view: WebView?,
+                            title: String?,
+                        ) {
+                        }
                     }
                 transport.webViewClient =
                     object : WebViewClient() {
@@ -1733,6 +1787,49 @@ class AndroidMediaDecoderSource(
                     }
                 }
                 return true
+            }
+
+            // M6 step 438: the standing
+            // page announced its title.
+            // A non-blank title on a
+            // current decoder reports,
+            // sanitised for the status
+            // line; a blank or absent
+            // title, and a stale
+            // decoder's title, report
+            // nothing. The decoder is
+            // not stopped either way — a
+            // title is information, not
+            // a refusal, and transport
+            // death stays with
+            // onReceivedError. The title
+            // is page content for the
+            // wearer's own status line
+            // only: never logged, never
+            // sent to the grid.
+            override fun onReceivedTitle(
+                view: WebView?,
+                title: String?,
+            ) {
+                if (!current(decoder)) return
+                val decision = mediaTitle(
+                    rawTitle = title,
+                    objectMedia =
+                        decoder.key !=
+                            PARCEL_MEDIA_KEY,
+                    paused = decoder.paused,
+                )
+                if (decision ==
+                    MediaTitle.REPORTED
+                ) {
+                    onTitle(
+                        decoder.key,
+                        decoder.key !=
+                            PARCEL_MEDIA_KEY,
+                        mediaTitleText(title),
+                        decision,
+                    )
+                }
             }
         }
         // M6 step 420: a download the page

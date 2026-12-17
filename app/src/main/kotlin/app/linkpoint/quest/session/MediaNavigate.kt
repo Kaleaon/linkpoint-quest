@@ -1932,6 +1932,144 @@ fun mediaLoginRequestStatusLine(
 }
 
 /**
+ * What a media page's title gets (M6
+ * step 438 — docs/M6-MEDIA-TITLE.md).
+ * No onReceivedTitle stood on the
+ * standing WebChromeClient, so the
+ * title a media page announced took
+ * the platform default: silently
+ * dropped, and the wearer was never
+ * told what page the face stands on.
+ * A non-blank title is reported
+ * instead, sanitised for the status
+ * line (see [mediaTitleText]); a
+ * blank or absent title is IGNORED —
+ * it names nothing, and an empty
+ * report would only spam the line.
+ * The title is page content: it is
+ * shown only on the wearer's own
+ * status line, never logged, never
+ * reported to the grid, and retained
+ * nowhere past that line. The
+ * decoder is NOT stopped either way:
+ * a title is information, not a
+ * refusal, and transport death stays
+ * with onReceivedError.
+ */
+enum class MediaTitle {
+    /** Non-blank after sanitising; reported. */
+    REPORTED,
+
+    /** Blank or absent; never shown. */
+    IGNORED,
+}
+
+/** Longest title the status line carries. */
+const val MEDIA_TITLE_MAX_CHARS = 48
+
+/**
+ * The title as the status line may
+ * carry it: control characters and
+ * whitespace runs collapse to single
+ * spaces, the ends trim, and anything
+ * past [MEDIA_TITLE_MAX_CHARS] is cut
+ * with an ellipsis marker inside the
+ * cap, so one page cannot flood the
+ * line or break its shape with
+ * newlines. A blank or absent title
+ * sanitises to the empty string.
+ */
+fun mediaTitleText(rawTitle: String?): String {
+    if (rawTitle == null) return ""
+    val collapsed = StringBuilder()
+    var pendingSpace = false
+    for (ch in rawTitle) {
+        if (ch.isWhitespace() || ch.isISOControl()) {
+            pendingSpace = collapsed.isNotEmpty()
+        } else {
+            if (pendingSpace) {
+                collapsed.append(' ')
+                pendingSpace = false
+            }
+            collapsed.append(ch)
+        }
+    }
+    val text = collapsed.toString()
+    if (text.length <= MEDIA_TITLE_MAX_CHARS) {
+        return text
+    }
+    var cut = text.take(MEDIA_TITLE_MAX_CHARS - 1)
+        .trimEnd()
+    if (cut.isNotEmpty() &&
+        cut.last().isHighSurrogate()
+    ) {
+        cut = cut.dropLast(1).trimEnd()
+    }
+    return cut + "…"
+}
+
+/**
+ * Classify one announced page title.
+ * Only a title that still names
+ * something after sanitising reports;
+ * blank, whitespace-only,
+ * control-only and absent titles are
+ * IGNORED. Neither kind of media,
+ * and not the paused state either,
+ * changes that; those parameters
+ * stand so the rule is stated, and
+ * tested, over exactly the inputs a
+ * future re-decision would have to
+ * revisit.
+ */
+fun mediaTitle(
+    rawTitle: String?,
+    objectMedia: Boolean,
+    paused: Boolean,
+): MediaTitle {
+    if (mediaTitleText(rawTitle).isEmpty()) {
+        return MediaTitle.IGNORED
+    }
+    if (objectMedia || paused) {
+        return MediaTitle.REPORTED
+    }
+    return MediaTitle.REPORTED
+}
+
+/**
+ * The status line for a reported page
+ * title: the sanitised title only,
+ * re-sanitised here so no caller can
+ * put raw page content on the line;
+ * parcel media names itself, as the
+ * other media lines do. IGNORED has
+ * no line: it is never shown, so it
+ * formats as the empty string rather
+ * than a line that could mislead —
+ * and a REPORTED decision handed a
+ * blank title formats empty too.
+ */
+fun mediaTitleStatusLine(
+    faceIndex: Int,
+    objectMedia: Boolean,
+    rawTitle: String?,
+    decision: MediaTitle,
+): String {
+    val text = mediaTitleText(rawTitle)
+    return when (decision) {
+        MediaTitle.IGNORED -> ""
+        MediaTitle.REPORTED ->
+            if (text.isEmpty()) {
+                ""
+            } else if (objectMedia) {
+                "FACE $faceIndex TITLE $text"
+            } else {
+                "PARCEL TITLE $text"
+            }
+    }
+}
+
+/**
  * Which way one history move goes (M6
  * step 422 — docs/M6-MEDIA-HISTORY.md).
  */

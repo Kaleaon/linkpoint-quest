@@ -246,6 +246,8 @@ import app.linkpoint.quest.session.MediaUnhandledKey
 import app.linkpoint.quest.session.mediaUnhandledKeyStatusLine
 import app.linkpoint.quest.session.MediaPermissionCanceled
 import app.linkpoint.quest.session.mediaPermissionCanceledStatusLine
+import app.linkpoint.quest.session.MediaKeyOverride
+import app.linkpoint.quest.session.mediaKeyOverrideStatusLine
 import app.linkpoint.quest.session.mediaPageNavigationStatusLine
 import app.linkpoint.quest.session.mediaVolumeStatusLine
 import app.linkpoint.quest.session.mediaVolumeStepped
@@ -8774,6 +8776,12 @@ class QuestVrActivity : Activity() {
             onPermissionCanceled = { key,
                     objectMedia, decision ->
                 onMediaPermissionCanceled(
+                    key, objectMedia, decision,
+                )
+            },
+            onKeyOverride = { key, objectMedia,
+                    decision ->
+                onMediaKeyOverride(
                     key, objectMedia, decision,
                 )
             },
@@ -39530,6 +39538,42 @@ profileBlockText(entry, notesPeer),
     ) {
         val line =
             mediaPermissionCanceledStatusLine(
+                key.faceIndex, objectMedia,
+                decision,
+            )
+        if (objectMedia && mediaControlsOpen &&
+            inspectObjectId == key.objectId
+        ) {
+            mediaControlsStatus = line
+            mediaControlsStatusError = false
+        } else {
+            touchStatus = line
+        }
+    }
+
+    /**
+     * The platform offered the standing
+     * media page's key to the host first
+     * (M6 step 448 —
+     * docs/M6-MEDIA-KEY-OVERRIDE.md):
+     * reported on the controls panel
+     * when it shows this object, else
+     * on the touch status line (parcel
+     * media's only line). An offered
+     * key is information, not an error,
+     * so the panel line is not
+     * error-styled. This handler moves
+     * nothing and tells the sim
+     * nothing. Fires on the main
+     * thread.
+     */
+    private fun onMediaKeyOverride(
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaKeyOverride,
+    ) {
+        val line =
+            mediaKeyOverrideStatusLine(
                 key.faceIndex, objectMedia,
                 decision,
             )

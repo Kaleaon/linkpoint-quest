@@ -106,6 +106,8 @@ import app.linkpoint.quest.session.MediaUnhandledKey
 import app.linkpoint.quest.session.mediaUnhandledKey
 import app.linkpoint.quest.session.MediaPermissionCanceled
 import app.linkpoint.quest.session.mediaPermissionCanceled
+import app.linkpoint.quest.session.MediaKeyOverride
+import app.linkpoint.quest.session.mediaKeyOverride
 import app.linkpoint.quest.session.MediaProbedNavigation
 import app.linkpoint.quest.session.UrlConnectionMediaHeadProber
 import app.linkpoint.quest.session.mediaLinkProbeOwed
@@ -923,6 +925,36 @@ class AndroidMediaDecoderSource(
         decision: MediaPermissionCanceled,
     ) -> Unit = { _, _, _ -> },
     /**
+     * The platform offered the standing
+     * page's key to the host first (M6
+     * step 448 —
+     * docs/M6-MEDIA-KEY-OVERRIDE.md):
+     * the face, whether it is object
+     * media, and the pure decision for
+     * the status line. Only the first
+     * present event a decoder reports
+     * is shown; the platform may fire
+     * per key press, and repeats would
+     * restate the identical
+     * content-free line. Only the
+     * event's presence is read; which
+     * key it was is never read,
+     * retained, shown or logged, the
+     * answer stays the default false
+     * so the page still gets the key,
+     * and the decoder is not stopped:
+     * an offered key is information,
+     * not a refusal. The sim is never
+     * told. Before this step the
+     * platform default answered
+     * silently.
+     */
+    private val onKeyOverride: (
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaKeyOverride,
+    ) -> Unit = { _, _, _ -> },
+    /**
      * A WEB decoder's reported history
      * (M6 step 422 — docs/M6-MEDIA-
      * HISTORY.md): the face, its URL,
@@ -1136,6 +1168,19 @@ class AndroidMediaDecoderSource(
          * retained.
          */
         var permissionCanceledReported: Boolean = false
+        /**
+         * Whether this decoder has
+         * reported its first offered
+         * key (M6 step 448).
+         * Per-decoder by construction:
+         * a replaced decoder starts
+         * fresh and its first present
+         * event reports; repeats on
+         * this decoder stay silent.
+         * Only the fact stands — which
+         * key it was is never retained.
+         */
+        var keyOverrideReported: Boolean = false
     }
 
     private class VideoStanding(
@@ -2061,6 +2106,32 @@ class AndroidMediaDecoderSource(
                             view: WebView?,
                             pressed: KeyEvent?,
                         ) {
+                        }
+
+                        // M6 step 448: the
+                        // transport's page was
+                        // offered a key first.
+                        // Ignored whole, with
+                        // the default false
+                        // answer so its page
+                        // still gets the key:
+                        // an offered key is
+                        // not a refusal, so
+                        // the candidate stands,
+                        // and it is not
+                        // reported either —
+                        // the transport is a
+                        // throwaway candidate,
+                        // not the standing
+                        // page, so its keys
+                        // would misstate the
+                        // face. The event is
+                        // not read at all.
+                        override fun shouldOverrideKeyEvent(
+                            view: WebView?,
+                            offered: KeyEvent?,
+                        ): Boolean {
+                            return false
                         }
                     }
                 handler.postDelayed(
@@ -3086,6 +3157,60 @@ class AndroidMediaDecoderSource(
                 )
             }
 
+            // M6 step 448: the platform
+            // offered this page's key to
+            // the host first. Only the
+            // first present event from a
+            // current decoder reports —
+            // the platform may fire per
+            // key press, so repeats, an
+            // absent event, and a stale
+            // decoder's event report
+            // nothing. The answer is
+            // always the default false,
+            // stale or not, so the page
+            // still gets the key exactly
+            // as before this step; the
+            // host handles nothing here.
+            // The decoder is not stopped
+            // either way: an offered key
+            // is information, not a
+            // refusal, and transport
+            // death stays with
+            // onReceivedError. Only the
+            // event's presence is read;
+            // which key it was is never
+            // retained or shown.
+            override fun shouldOverrideKeyEvent(
+                view: WebView?,
+                offered: KeyEvent?,
+            ): Boolean {
+                if (current(decoder)) {
+                    val decision = mediaKeyOverride(
+                        eventPresent = offered != null,
+                        alreadyReported =
+                            decoder.keyOverrideReported,
+                        objectMedia =
+                            decoder.key !=
+                                PARCEL_MEDIA_KEY,
+                        paused = decoder.paused,
+                    )
+                    if (decision ==
+                        MediaKeyOverride.REPORTED
+                    ) {
+                        decoder.keyOverrideReported =
+                            true
+                        onKeyOverride(
+                            decoder.key,
+                            decoder.key !=
+                                PARCEL_MEDIA_KEY,
+                            decision,
+                        )
+                    }
+                }
+                return false
+            }
+
             // M6 step 429: the page's
             // renderer process crashed or
             // was killed by the system.
@@ -3309,6 +3434,7 @@ class AndroidMediaDecoderSource(
                     )
                 }
             }
+
         }
         // Offscreen: measured/laid out at the
         // texture size, never attached. Draw

@@ -3025,6 +3025,115 @@ fun mediaPermissionCanceledStatusLine(
 }
 
 /**
+ * What a media page's offered key
+ * gets (M6 step 448 —
+ * docs/M6-MEDIA-KEY-OVERRIDE.md). No
+ * shouldOverrideKeyEvent stood on
+ * the standing WebViewClient, so
+ * the platform's offer of a key to
+ * the host before the page took the
+ * default answer silently: not
+ * handled here, the page gets it.
+ * This step keeps that answer
+ * exactly — the override reports
+ * and returns false, so what the
+ * page receives does not change —
+ * and only gives the wearer word
+ * back. The platform may fire once
+ * per key press, so only the first
+ * present event a decoder reports
+ * is shown; repeats stay silent.
+ * That is deliberate, not a
+ * throttle: the line carries no
+ * per-key content — only the
+ * event's presence enters the
+ * model, and which key it was is
+ * never read, retained, shown or
+ * logged — so a repeat would
+ * restate the identical
+ * content-free line over whatever
+ * stands there, the same reason
+ * steps 440-443 and 445-447 report
+ * first-per-decoder. A replaced
+ * decoder is a new page and reports
+ * afresh. The decoder is NOT
+ * stopped either way: an offered
+ * key is information, not a
+ * refusal, and transport death
+ * stays with onReceivedError.
+ */
+enum class MediaKeyOverride {
+    /** First present event; reported. */
+    REPORTED,
+
+    /** Absent, or a repeat; never shown. */
+    IGNORED,
+}
+
+/**
+ * Classify one offered-key event
+ * against whether this decoder has
+ * already reported one
+ * ([alreadyReported]) and whether
+ * an event stood there at all
+ * ([eventPresent] — its presence
+ * only; which key it was never
+ * enters the model). REPORTED
+ * exactly for the first present
+ * event. Neither kind of media,
+ * and not the paused state either,
+ * changes that; those parameters
+ * stand so the rule is stated, and
+ * tested, over exactly the inputs a
+ * future re-decision would have to
+ * revisit.
+ */
+fun mediaKeyOverride(
+    eventPresent: Boolean,
+    alreadyReported: Boolean,
+    objectMedia: Boolean,
+    paused: Boolean,
+): MediaKeyOverride {
+    if (!eventPresent || alreadyReported) {
+        return MediaKeyOverride.IGNORED
+    }
+    if (objectMedia || paused) {
+        // Stated, changing nothing: the
+        // first-event rule above
+        // decides.
+    }
+    return MediaKeyOverride.REPORTED
+}
+
+/**
+ * The status line for a reported
+ * offered key: that the key went
+ * to the page, never which key it
+ * was; parcel media names itself,
+ * as the other media lines do.
+ * IGNORED has no line: it is never
+ * shown, so it formats as the
+ * empty string rather than a line
+ * that could mislead.
+ */
+fun mediaKeyOverrideStatusLine(
+    faceIndex: Int,
+    objectMedia: Boolean,
+    decision: MediaKeyOverride,
+): String {
+    return when (decision) {
+        MediaKeyOverride.IGNORED -> ""
+        MediaKeyOverride.REPORTED -> {
+            if (objectMedia) {
+                "FACE $faceIndex KEY TO PAGE"
+            } else {
+                "PARCEL KEY TO PAGE"
+            }
+        }
+    }
+}
+
+/**
  * Which way one history move goes (M6
  * step 422 — docs/M6-MEDIA-HISTORY.md).
  */

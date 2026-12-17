@@ -108,6 +108,12 @@ Asset Blacklist only if Joe wants.
 
 ## Landing
 
-Pending at step-commit time;
-the docs follow-up names the remote
-step sha. UNVERIFIED-ON-DEVICE.
+Step landed Dec 16, 2026: remote
+3b11ba62e35f2736e46c3875b0c5198a1323fd55,
+tree b906c5ea43575fe7be7e21927e6d2663c6705b9f
+verified local = remote, sync gate OK,
+422 ref-create standing, patch_ref 200,
+head re-read separately. Verify: one
+run, exit 0, "M2 verify OK", section
+474 all PASS, 5637 total.
+UNVERIFIED-ON-DEVICE.

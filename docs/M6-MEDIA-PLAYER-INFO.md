@@ -118,3 +118,24 @@ lagging track would be a separate
 deliberate decision. HOME/reload,
 Asset Blacklist and downloads remain
 Joe's calls.
+
+## Landing
+
+Step landed Dec 17, 2026: remote
+460047b6ccc9495911910ee862ef212bd7ae83a4,
+tree 0bfc8a5bf4e673df1adada94f5cb0a649a4c44e6
+verified local = remote, sync gate OK,
+standing 422 on ref-create, patch_ref
+200, head re-read separately. Verify: a
+single run of the fixed verify.sh passed
+the harness all PASS (6063 total,
+section 510's 13 checks included) and
+the Android compile stage, then the
+native stage stopped exit 127 — the
+NDK r27c tree is gone from this VM
+(disk cleanup; no download taken,
+source-only). This step touches no
+native code, so the stages covering
+it passed; the native check is owed
+once an NDK stands again.
+UNVERIFIED-ON-DEVICE.

@@ -24,6 +24,7 @@ import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.net.http.SslError
 import android.webkit.ClientCertRequest
+import android.webkit.ConsoleMessage
 import android.webkit.SafeBrowsingResponse
 import android.webkit.HttpAuthHandler
 import android.webkit.SslErrorHandler
@@ -78,6 +79,8 @@ import app.linkpoint.quest.session.MediaRedirectLoop
 import app.linkpoint.quest.session.mediaRedirectLoop
 import app.linkpoint.quest.session.MediaHttpError
 import app.linkpoint.quest.session.mediaHttpError
+import app.linkpoint.quest.session.MediaConsole
+import app.linkpoint.quest.session.mediaConsole
 import app.linkpoint.quest.session.MediaProbedNavigation
 import app.linkpoint.quest.session.UrlConnectionMediaHeadProber
 import app.linkpoint.quest.session.mediaLinkProbeOwed
@@ -578,6 +581,30 @@ class AndroidMediaDecoderSource(
         statusCode: Int,
         decision: MediaHttpError,
     ) -> Unit = { _, _, _, _ -> },
+    /**
+     * The standing page's script logged
+     * a console error (M6 step 436 —
+     * docs/M6-MEDIA-CONSOLE.md): the
+     * face, whether it is object
+     * media, and the pure decision for
+     * the status line. Only the ERROR
+     * level reports; every other level
+     * is chatter and reports nothing.
+     * The decoder is not stopped — a
+     * script error does not end the
+     * page — the message text, source
+     * id and line number are never
+     * read, and the sim is never told.
+     * Before this step the platform
+     * default left console output
+     * unhandled, to its own logging of
+     * page content, with no report.
+     */
+    private val onConsoleError: (
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaConsole,
+    ) -> Unit = { _, _, _ -> },
     /**
      * A WEB decoder's reported history
      * (M6 step 422 — docs/M6-MEDIA-
@@ -1156,6 +1183,56 @@ class AndroidMediaDecoderSource(
 
                         override fun onHideCustomView() {
                         }
+
+                        // M6 step 436: the
+                        // transport's page
+                        // logged to the
+                        // console. Handled
+                        // here (true) at every
+                        // level, so page
+                        // content is never
+                        // left to the
+                        // platform's default
+                        // logging. An ERROR
+                        // closes the capture
+                        // as a refusal — the
+                        // same call step 435
+                        // made for a
+                        // main-frame HTTP
+                        // error, the page
+                        // itself failing —
+                        // while chatter below
+                        // ERROR is ignored
+                        // and the capture
+                        // stands. Only the
+                        // level name is read;
+                        // the message text,
+                        // source id and line
+                        // number are not.
+                        // (Script is left
+                        // disabled on the
+                        // transport, so this
+                        // is expected to be
+                        // rare; if it fires,
+                        // it fires handled.)
+                        override fun onConsoleMessage(
+                            consoleMessage: ConsoleMessage?,
+                        ): Boolean {
+                            if (mediaConsole(
+                                    levelName =
+                                        consoleMessage
+                                            ?.messageLevel()
+                                            ?.name,
+                                    objectMedia =
+                                        decoder.key !=
+                                            PARCEL_MEDIA_KEY,
+                                    paused = decoder.paused,
+                                ) == MediaConsole.REPORTED
+                            ) {
+                                capture(null)
+                            }
+                            return true
+                        }
                     }
                 transport.webViewClient =
                     object : WebViewClient() {
@@ -1557,6 +1634,52 @@ class AndroidMediaDecoderSource(
             // consistent with the
             // refusal.
             override fun onHideCustomView() {
+            }
+
+            // M6 step 436: the standing
+            // page logged to the console.
+            // Handled here (true) at
+            // every level, so page
+            // content is never left to
+            // the platform's default
+            // logging. Only the ERROR
+            // level on a current decoder
+            // reports; chatter below
+            // ERROR, and a stale
+            // decoder's error, report
+            // nothing. The decoder is
+            // not stopped either way — a
+            // script error does not end
+            // the page, and transport
+            // death stays with
+            // onReceivedError. Only the
+            // level name is read; the
+            // message text, source id
+            // and line number are not.
+            override fun onConsoleMessage(
+                consoleMessage: ConsoleMessage?,
+            ): Boolean {
+                if (current(decoder)) {
+                    val decision = mediaConsole(
+                        levelName = consoleMessage
+                            ?.messageLevel()?.name,
+                        objectMedia =
+                            decoder.key !=
+                                PARCEL_MEDIA_KEY,
+                        paused = decoder.paused,
+                    )
+                    if (decision ==
+                        MediaConsole.REPORTED
+                    ) {
+                        onConsoleError(
+                            decoder.key,
+                            decoder.key !=
+                                PARCEL_MEDIA_KEY,
+                            decision,
+                        )
+                    }
+                }
+                return true
             }
         }
         // M6 step 420: a download the page

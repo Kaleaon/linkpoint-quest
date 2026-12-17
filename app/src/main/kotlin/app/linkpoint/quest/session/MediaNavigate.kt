@@ -1762,6 +1762,99 @@ fun mediaHttpErrorStatusLine(
 }
 
 /**
+ * What a JavaScript console message
+ * gets (M6 step 436 — docs/M6-MEDIA-
+ * CONSOLE.md). No onConsoleMessage
+ * stood on the standing
+ * WebChromeClient, so a media page's
+ * console output took the platform
+ * default: unhandled, and left to the
+ * platform's own logging of page
+ * content, with no report when the
+ * page's script had errored. An
+ * ERROR-level message is reported
+ * instead — by level only. The
+ * message text, source id and line
+ * number are page content and are
+ * never read, shown or logged. The
+ * decoder is NOT stopped: a script
+ * error does not end the page, and
+ * transport death stays with
+ * onReceivedError. Every other level
+ * is console chatter and must not
+ * spam the status line.
+ */
+enum class MediaConsole {
+    /** ERROR level; reported. */
+    REPORTED,
+
+    /** Any other or absent level. */
+    IGNORED,
+}
+
+/**
+ * Classify one console message by its
+ * level name alone. The platform
+ * passes the level as an enum
+ * (TIP/LOG/WARNING/ERROR/DEBUG);
+ * the shell hands this model the
+ * enum's name so the model stays
+ * Android-free. Only ERROR reports,
+ * matched case-insensitively so the
+ * rule does not hinge on the
+ * platform's exact casing; every
+ * other level, and no level at all,
+ * is IGNORED. Neither kind of
+ * media, and not the paused state
+ * either, changes that; those
+ * parameters stand so the rule is
+ * stated, and tested, over exactly
+ * the inputs a future re-decision
+ * would have to revisit.
+ */
+fun mediaConsole(
+    levelName: String?,
+    objectMedia: Boolean,
+    paused: Boolean,
+): MediaConsole {
+    if (!levelName.equals("ERROR", ignoreCase = true)) {
+        return MediaConsole.IGNORED
+    }
+    if (objectMedia || paused) {
+        return MediaConsole.REPORTED
+    }
+    return MediaConsole.REPORTED
+}
+
+/**
+ * The status line for a reported
+ * console error: the level word
+ * only — the message text, source
+ * id and line number never ride it;
+ * parcel media names itself, as the
+ * other media lines do. IGNORED has
+ * no line: it is never shown, so it
+ * formats as the empty string
+ * rather than a line that could
+ * mislead.
+ */
+fun mediaConsoleStatusLine(
+    faceIndex: Int,
+    objectMedia: Boolean,
+    decision: MediaConsole,
+): String {
+    return when (decision) {
+        MediaConsole.IGNORED -> ""
+        MediaConsole.REPORTED ->
+            if (objectMedia) {
+                "FACE $faceIndex CONSOLE ERROR"
+            } else {
+                "PARCEL CONSOLE ERROR"
+            }
+    }
+}
+
+/**
  * Which way one history move goes (M6
  * step 422 — docs/M6-MEDIA-HISTORY.md).
  */

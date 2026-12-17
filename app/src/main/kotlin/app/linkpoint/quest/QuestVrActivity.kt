@@ -222,6 +222,8 @@ import app.linkpoint.quest.session.MediaRedirectLoop
 import app.linkpoint.quest.session.mediaRedirectLoopStatusLine
 import app.linkpoint.quest.session.MediaHttpError
 import app.linkpoint.quest.session.mediaHttpErrorStatusLine
+import app.linkpoint.quest.session.MediaConsole
+import app.linkpoint.quest.session.mediaConsoleStatusLine
 import app.linkpoint.quest.session.mediaPageNavigationStatusLine
 import app.linkpoint.quest.session.mediaVolumeStatusLine
 import app.linkpoint.quest.session.mediaVolumeStepped
@@ -8684,6 +8686,9 @@ class QuestVrActivity : Activity() {
                 onMediaHttpError(
                     key, objectMedia, statusCode, decision,
                 )
+            },
+            onConsoleError = { key, objectMedia, decision ->
+                onMediaConsoleError(key, objectMedia, decision)
             },
             onHistory = { key, url, canGoBack, canGoForward,
                     backUrl, forwardUrl ->
@@ -39009,6 +39014,40 @@ profileBlockText(entry, notesPeer),
         val line = mediaHttpErrorStatusLine(
             key.faceIndex, objectMedia,
             statusCode, decision,
+        )
+        if (objectMedia && mediaControlsOpen &&
+            inspectObjectId == key.objectId
+        ) {
+            mediaControlsStatus = line
+            mediaControlsStatusError = true
+        } else {
+            touchStatus = line
+        }
+    }
+
+    /**
+     * The standing media page's script
+     * logged a console error (M6 step
+     * 436 — docs/M6-MEDIA-CONSOLE.md):
+     * the page keeps running as the
+     * platform gives it, and the error
+     * is reported on the controls
+     * panel when it shows this object,
+     * else on the touch status line
+     * (parcel media's only line). This
+     * handler moves nothing and tells
+     * the sim nothing; the message
+     * text, source id and line number
+     * never ride either line. Fires on
+     * the main thread.
+     */
+    private fun onMediaConsoleError(
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaConsole,
+    ) {
+        val line = mediaConsoleStatusLine(
+            key.faceIndex, objectMedia, decision,
         )
         if (objectMedia && mediaControlsOpen &&
             inspectObjectId == key.objectId

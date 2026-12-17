@@ -30,6 +30,7 @@ import android.webkit.SslErrorHandler
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import app.linkpoint.core.scene.ObjectMediaPlayback.MediaFrame
@@ -75,6 +76,8 @@ import app.linkpoint.quest.session.MediaFullscreen
 import app.linkpoint.quest.session.mediaFullscreen
 import app.linkpoint.quest.session.MediaRedirectLoop
 import app.linkpoint.quest.session.mediaRedirectLoop
+import app.linkpoint.quest.session.MediaHttpError
+import app.linkpoint.quest.session.mediaHttpError
 import app.linkpoint.quest.session.MediaProbedNavigation
 import app.linkpoint.quest.session.UrlConnectionMediaHeadProber
 import app.linkpoint.quest.session.mediaLinkProbeOwed
@@ -551,6 +554,30 @@ class AndroidMediaDecoderSource(
         objectMedia: Boolean,
         decision: MediaRedirectLoop,
     ) -> Unit = { _, _, _ -> },
+    /**
+     * The standing page answered with
+     * an HTTP error status (M6 step
+     * 435 — docs/M6-MEDIA-HTTP-
+     * ERROR.md): the face, whether it
+     * is object media, the numeric
+     * status code, and the pure
+     * decision for the status line.
+     * Only a main-frame 4xx/5xx
+     * reports; the decoder is not
+     * stopped — the error body renders
+     * as the platform gives it — the
+     * URL, reason phrase, headers and
+     * body are never read, and the sim
+     * is never told. Before this step
+     * the platform default rendered
+     * with no report.
+     */
+    private val onHttpError: (
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        statusCode: Int,
+        decision: MediaHttpError,
+    ) -> Unit = { _, _, _, _ -> },
     /**
      * A WEB decoder's reported history
      * (M6 step 422 — docs/M6-MEDIA-
@@ -1258,6 +1285,31 @@ class AndroidMediaDecoderSource(
                             cancelMsg?.sendToTarget()
                             capture(null)
                         }
+
+                        // M6 step 435: the
+                        // transport's page
+                        // answered an HTTP
+                        // error status. A
+                        // main-frame error
+                        // closes the capture
+                        // as a refusal, as the
+                        // refusal family does;
+                        // a subresource miss
+                        // is the page's
+                        // business and is
+                        // ignored.
+                        override fun onReceivedHttpError(
+                            view: WebView?,
+                            request: WebResourceRequest?,
+                            errorResponse:
+                                WebResourceResponse?,
+                        ) {
+                            if (request?.isForMainFrame ==
+                                true
+                            ) {
+                                capture(null)
+                            }
+                        }
                     }
                 handler.postDelayed(
                     { capture(null) },
@@ -1859,6 +1911,53 @@ class AndroidMediaDecoderSource(
                                 PARCEL_MEDIA_KEY,
                         paused = decoder.paused,
                     ),
+                )
+            }
+
+            // M6 step 435: the page answered
+            // with an HTTP error status. A
+            // main-frame 4xx/5xx on a
+            // current decoder reports; a
+            // subresource miss, a non-error
+            // code, or a stale decoder
+            // reports nothing. The decoder
+            // is not stopped either way —
+            // the error body renders as
+            // the platform gives it, and
+            // transport death stays with
+            // onReceivedError. Only the
+            // main-frame word and the
+            // numeric status code are
+            // read; the URL, reason
+            // phrase, headers and body
+            // are not.
+            override fun onReceivedHttpError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                errorResponse: WebResourceResponse?,
+            ) {
+                if (!current(decoder)) return
+                val statusCode =
+                    errorResponse?.statusCode ?: 0
+                val decision = mediaHttpError(
+                    statusCode = statusCode,
+                    isMainFrame =
+                        request?.isForMainFrame == true,
+                    objectMedia =
+                        decoder.key !=
+                            PARCEL_MEDIA_KEY,
+                    paused = decoder.paused,
+                )
+                if (decision !=
+                    MediaHttpError.REPORTED
+                ) {
+                    return
+                }
+                onHttpError(
+                    decoder.key,
+                    decoder.key != PARCEL_MEDIA_KEY,
+                    statusCode,
+                    decision,
                 )
             }
 

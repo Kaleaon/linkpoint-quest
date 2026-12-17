@@ -1673,6 +1673,95 @@ fun mediaRedirectLoopStatusLine(
 }
 
 /**
+ * What an HTTP error response gets
+ * (M6 step 435 — docs/M6-MEDIA-HTTP-
+ * ERROR.md). No onReceivedHttpError
+ * stood on the standing WebViewClient,
+ * so a media page answering 404/500
+ * took the platform default: the error
+ * body rendered (or not) with no
+ * report, and the wearer never learned
+ * the server had refused the page. A
+ * main-frame error status is reported
+ * instead; the decoder is NOT stopped
+ * — the error body renders as the
+ * platform gives it, and onReceived-
+ * Error remains transport death. A
+ * subresource miss is the page's
+ * business, the same rule onReceived-
+ * Error already follows. Only the
+ * numeric status code is read; the
+ * URL, reason phrase, headers and
+ * body never are.
+ */
+enum class MediaHttpError {
+    /** Main-frame 4xx/5xx; reported. */
+    REPORTED,
+
+    /** Subresource or non-error code. */
+    IGNORED,
+}
+
+/**
+ * Classify one HTTP error response.
+ * Only a main-frame status in
+ * 400..599 reports: the page may
+ * still render around a subresource
+ * miss, and a non-error code is not
+ * an error however it arrived.
+ * Neither kind of media, and not the
+ * paused state either, changes that;
+ * those parameters stand so the rule
+ * is stated, and tested, over exactly
+ * the inputs a future re-decision
+ * would have to revisit.
+ */
+fun mediaHttpError(
+    statusCode: Int,
+    isMainFrame: Boolean,
+    objectMedia: Boolean,
+    paused: Boolean,
+): MediaHttpError {
+    if (!isMainFrame ||
+        statusCode !in 400..599
+    ) {
+        return MediaHttpError.IGNORED
+    }
+    if (objectMedia || paused) {
+        return MediaHttpError.REPORTED
+    }
+    return MediaHttpError.REPORTED
+}
+
+/**
+ * The status line for a reported HTTP
+ * error: the numeric code only — the
+ * URL, reason phrase, headers and
+ * body never ride it; parcel media
+ * names itself, as the other media
+ * lines do. IGNORED has no line: it
+ * is never shown, so it formats as
+ * the empty string rather than a
+ * line that could mislead.
+ */
+fun mediaHttpErrorStatusLine(
+    faceIndex: Int,
+    objectMedia: Boolean,
+    statusCode: Int,
+    decision: MediaHttpError,
+): String {
+    return when (decision) {
+        MediaHttpError.IGNORED -> ""
+        MediaHttpError.REPORTED ->
+            if (objectMedia) {
+                "FACE $faceIndex HTTP $statusCode"
+            } else {
+                "PARCEL HTTP $statusCode"
+            }
+    }
+}
+
+/**
  * Which way one history move goes (M6
  * step 422 — docs/M6-MEDIA-HISTORY.md).
  */

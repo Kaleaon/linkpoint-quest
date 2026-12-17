@@ -220,6 +220,8 @@ import app.linkpoint.quest.session.MediaFullscreen
 import app.linkpoint.quest.session.mediaFullscreenStatusLine
 import app.linkpoint.quest.session.MediaRedirectLoop
 import app.linkpoint.quest.session.mediaRedirectLoopStatusLine
+import app.linkpoint.quest.session.MediaHttpError
+import app.linkpoint.quest.session.mediaHttpErrorStatusLine
 import app.linkpoint.quest.session.mediaPageNavigationStatusLine
 import app.linkpoint.quest.session.mediaVolumeStatusLine
 import app.linkpoint.quest.session.mediaVolumeStepped
@@ -8676,6 +8678,12 @@ class QuestVrActivity : Activity() {
             },
             onRedirectLoop = { key, objectMedia, decision ->
                 onMediaRedirectLoop(key, objectMedia, decision)
+            },
+            onHttpError = { key, objectMedia, statusCode,
+                    decision ->
+                onMediaHttpError(
+                    key, objectMedia, statusCode, decision,
+                )
             },
             onHistory = { key, url, canGoBack, canGoForward,
                     backUrl, forwardUrl ->
@@ -38964,6 +38972,43 @@ profileBlockText(entry, notesPeer),
     ) {
         val line = mediaRedirectLoopStatusLine(
             key.faceIndex, objectMedia, decision,
+        )
+        if (objectMedia && mediaControlsOpen &&
+            inspectObjectId == key.objectId
+        ) {
+            mediaControlsStatus = line
+            mediaControlsStatusError = true
+        } else {
+            touchStatus = line
+        }
+    }
+
+    /**
+     * The standing media page answered
+     * with an HTTP error status (M6
+     * step 435 — docs/M6-MEDIA-HTTP-
+     * ERROR.md): the error body still
+     * renders as the platform gives
+     * it, and the numeric code is
+     * reported on the controls panel
+     * when it shows this object, else
+     * on the touch status line (parcel
+     * media's only line). This handler
+     * moves nothing and tells the sim
+     * nothing; the URL, reason phrase,
+     * headers and body never ride
+     * either line. Fires on the main
+     * thread.
+     */
+    private fun onMediaHttpError(
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        statusCode: Int,
+        decision: MediaHttpError,
+    ) {
+        val line = mediaHttpErrorStatusLine(
+            key.faceIndex, objectMedia,
+            statusCode, decision,
         )
         if (objectMedia && mediaControlsOpen &&
             inspectObjectId == key.objectId

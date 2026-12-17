@@ -1144,6 +1144,171 @@ fun mediaRendererGoneStatusLine(
 }
 
 /**
+ * Why a media page's TLS handshake was
+ * refused (M6 step 430 — docs/M6-MEDIA-
+ * SSL-AUTH.md). No onReceivedSslError
+ * stood on the standing WebViewClient,
+ * so a bad certificate took the platform
+ * default: cancelled, but silently — the
+ * wearer saw a dead face and never
+ * learned the page's certificate was the
+ * reason. The load is still cancelled,
+ * always: proceeding past a certificate
+ * error is never offered (a media-prim
+ * page does not get to talk the wearer
+ * past TLS), and the coarse kind is
+ * reported. The URL, host and
+ * certificate are page content and never
+ * ride the report.
+ */
+enum class MediaSslErrorKind {
+    /** Certificate not yet valid. */
+    NOT_YET_VALID,
+    /** Certificate expired. */
+    EXPIRED,
+    /** Certificate does not match the host. */
+    HOST_MISMATCH,
+    /** Certificate chain untrusted. */
+    UNTRUSTED,
+    /** Certificate date or form invalid, or unknown. */
+    INVALID,
+}
+
+/**
+ * Classify one platform SSL primary-error
+ * code (android.net.http.SslError:
+ * 0 not-yet-valid, 1 expired, 2 id
+ * mismatch, 3 untrusted, 4 date invalid,
+ * 5 invalid). Anything unrecognised
+ * reads INVALID — refused either way.
+ */
+fun mediaSslErrorKind(primaryError: Int): MediaSslErrorKind =
+    when (primaryError) {
+        0 -> MediaSslErrorKind.NOT_YET_VALID
+        1 -> MediaSslErrorKind.EXPIRED
+        2 -> MediaSslErrorKind.HOST_MISMATCH
+        3 -> MediaSslErrorKind.UNTRUSTED
+        else -> MediaSslErrorKind.INVALID
+    }
+
+/** What a TLS certificate error gets: refused, always. */
+enum class MediaSslError {
+    /** The load is cancelled; proceed is never called. */
+    REFUSED,
+}
+
+/**
+ * Classify one certificate error. No
+ * input lets the page past TLS: neither
+ * kind of media, not the paused state,
+ * not the error kind either. The
+ * parameters stand so the rule is
+ * stated, and tested, over exactly the
+ * inputs a future proceed surface would
+ * have to re-decide — that surface is
+ * Joe's call, unbuilt.
+ */
+fun mediaSslError(
+    kind: MediaSslErrorKind,
+    objectMedia: Boolean,
+    paused: Boolean,
+): MediaSslError {
+    if (kind == MediaSslErrorKind.EXPIRED ||
+        objectMedia || paused
+    ) {
+        return MediaSslError.REFUSED
+    }
+    return MediaSslError.REFUSED
+}
+
+/**
+ * The status line for a refused
+ * certificate error. Neither the page
+ * URL nor the host rides it; parcel
+ * media names itself, as the other
+ * media lines do.
+ */
+fun mediaSslErrorStatusLine(
+    faceIndex: Int,
+    objectMedia: Boolean,
+    kind: MediaSslErrorKind,
+    decision: MediaSslError,
+): String {
+    val kindWord = when (kind) {
+        MediaSslErrorKind.NOT_YET_VALID -> "NOT YET VALID"
+        MediaSslErrorKind.EXPIRED -> "EXPIRED"
+        MediaSslErrorKind.HOST_MISMATCH -> "HOST MISMATCH"
+        MediaSslErrorKind.UNTRUSTED -> "UNTRUSTED"
+        MediaSslErrorKind.INVALID -> "INVALID"
+    }
+    val word = when (decision) {
+        MediaSslError.REFUSED -> "REFUSED"
+    }
+    return if (objectMedia) {
+        "FACE $faceIndex SSL $kindWord $word"
+    } else {
+        "PARCEL SSL $kindWord $word"
+    }
+}
+
+/**
+ * What an HTTP authentication challenge
+ * gets (M6 step 430). No
+ * onReceivedHttpAuthRequest stood, so a
+ * page behind HTTP basic/digest auth
+ * took the platform default: cancelled,
+ * silently. The challenge is still
+ * cancelled, always: no credential is
+ * ever supplied to a media-prim page
+ * (there is no credential surface, and
+ * inventing one is Joe's call), and the
+ * refusal is reported. The host and
+ * realm are page content and are never
+ * read, shown or logged.
+ */
+enum class MediaHttpAuth {
+    /** The challenge is cancelled; no credential is supplied. */
+    REFUSED,
+}
+
+/**
+ * Classify one HTTP auth challenge. No
+ * input supplies a credential: neither
+ * kind of media, and not the paused
+ * state either.
+ */
+fun mediaHttpAuth(
+    objectMedia: Boolean,
+    paused: Boolean,
+): MediaHttpAuth {
+    if (objectMedia || paused) {
+        return MediaHttpAuth.REFUSED
+    }
+    return MediaHttpAuth.REFUSED
+}
+
+/**
+ * The status line for a refused HTTP
+ * auth challenge. Neither the host nor
+ * the realm rides it; parcel media
+ * names itself.
+ */
+fun mediaHttpAuthStatusLine(
+    faceIndex: Int,
+    objectMedia: Boolean,
+    decision: MediaHttpAuth,
+): String {
+    val word = when (decision) {
+        MediaHttpAuth.REFUSED -> "REFUSED"
+    }
+    return if (objectMedia) {
+        "FACE $faceIndex HTTP AUTH $word"
+    } else {
+        "PARCEL HTTP AUTH $word"
+    }
+}
+
+/**
  * Which way one history move goes (M6
  * step 422 — docs/M6-MEDIA-HISTORY.md).
  */

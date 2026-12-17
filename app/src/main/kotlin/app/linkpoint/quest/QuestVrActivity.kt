@@ -204,6 +204,11 @@ import app.linkpoint.quest.session.MediaBeforeUnload
 import app.linkpoint.quest.session.mediaBeforeUnloadStatusLine
 import app.linkpoint.quest.session.MediaRendererGone
 import app.linkpoint.quest.session.mediaRendererGoneStatusLine
+import app.linkpoint.quest.session.MediaSslError
+import app.linkpoint.quest.session.MediaSslErrorKind
+import app.linkpoint.quest.session.mediaSslErrorStatusLine
+import app.linkpoint.quest.session.MediaHttpAuth
+import app.linkpoint.quest.session.mediaHttpAuthStatusLine
 import app.linkpoint.quest.session.mediaPageNavigationStatusLine
 import app.linkpoint.quest.session.mediaVolumeStatusLine
 import app.linkpoint.quest.session.mediaVolumeStepped
@@ -8639,6 +8644,12 @@ class QuestVrActivity : Activity() {
             },
             onRendererGone = { key, objectMedia, gone ->
                 onMediaRendererGone(key, objectMedia, gone)
+            },
+            onSslError = { key, objectMedia, kind, decision ->
+                onMediaSslError(key, objectMedia, kind, decision)
+            },
+            onHttpAuth = { key, objectMedia, decision ->
+                onMediaHttpAuth(key, objectMedia, decision)
             },
             onHistory = { key, url, canGoBack, canGoForward,
                     backUrl, forwardUrl ->
@@ -38694,6 +38705,73 @@ profileBlockText(entry, notesPeer),
     ) {
         val line = mediaRendererGoneStatusLine(
             key.faceIndex, objectMedia, gone,
+        )
+        if (objectMedia && mediaControlsOpen &&
+            inspectObjectId == key.objectId
+        ) {
+            mediaControlsStatus = line
+            mediaControlsStatusError = true
+        } else {
+            touchStatus = line
+        }
+    }
+
+    /**
+     * The standing media page's TLS
+     * certificate failed validation (M6
+     * step 430 — docs/M6-MEDIA-SSL-
+     * AUTH.md): the load was cancelled —
+     * proceed is never called — so the
+     * refusal is reported on the controls
+     * panel when it shows this object,
+     * else on the touch status line
+     * (parcel media's only line). This
+     * handler moves nothing and tells the
+     * sim nothing; neither the page URL
+     * nor the host rides either line.
+     * Fires on the main thread.
+     */
+    private fun onMediaSslError(
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        kind: MediaSslErrorKind,
+        decision: MediaSslError,
+    ) {
+        val line = mediaSslErrorStatusLine(
+            key.faceIndex, objectMedia, kind, decision,
+        )
+        if (objectMedia && mediaControlsOpen &&
+            inspectObjectId == key.objectId
+        ) {
+            mediaControlsStatus = line
+            mediaControlsStatusError = true
+        } else {
+            touchStatus = line
+        }
+    }
+
+    /**
+     * The standing media page answered an
+     * HTTP authentication challenge (M6
+     * step 430): the challenge was
+     * cancelled — no credential is ever
+     * supplied to a media-prim page — so
+     * the refusal is reported on the
+     * controls panel when it shows this
+     * object, else on the touch status
+     * line (parcel media's only line).
+     * This handler moves nothing and
+     * tells the sim nothing; neither the
+     * host nor the realm rides either
+     * line. Fires on the main thread.
+     */
+    private fun onMediaHttpAuth(
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaHttpAuth,
+    ) {
+        val line = mediaHttpAuthStatusLine(
+            key.faceIndex, objectMedia, decision,
         )
         if (objectMedia && mediaControlsOpen &&
             inspectObjectId == key.objectId

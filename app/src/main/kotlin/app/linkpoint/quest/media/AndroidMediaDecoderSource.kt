@@ -22,6 +22,9 @@ import android.webkit.JsPromptResult
 import android.webkit.JsResult
 import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
+import android.net.http.SslError
+import android.webkit.HttpAuthHandler
+import android.webkit.SslErrorHandler
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -52,6 +55,12 @@ import app.linkpoint.quest.session.MediaBeforeUnload
 import app.linkpoint.quest.session.mediaBeforeUnload
 import app.linkpoint.quest.session.MediaRendererGone
 import app.linkpoint.quest.session.mediaRendererGone
+import app.linkpoint.quest.session.MediaSslError
+import app.linkpoint.quest.session.MediaSslErrorKind
+import app.linkpoint.quest.session.mediaSslError
+import app.linkpoint.quest.session.mediaSslErrorKind
+import app.linkpoint.quest.session.MediaHttpAuth
+import app.linkpoint.quest.session.mediaHttpAuth
 import app.linkpoint.quest.session.MediaProbedNavigation
 import app.linkpoint.quest.session.UrlConnectionMediaHeadProber
 import app.linkpoint.quest.session.mediaLinkProbeOwed
@@ -389,6 +398,46 @@ class AndroidMediaDecoderSource(
         key: MediaFaceKey,
         objectMedia: Boolean,
         gone: MediaRendererGone,
+    ) -> Unit = { _, _, _ -> },
+    /**
+     * The standing page's TLS certificate
+     * failed validation (M6 step 430 —
+     * docs/M6-MEDIA-SSL-AUTH.md): the
+     * face, whether it is object media,
+     * the coarse error kind, and the pure
+     * decision for the status line. The
+     * load is always cancelled — proceed
+     * is never called, a media-prim page
+     * does not get to talk the wearer
+     * past TLS — the URL, host and
+     * certificate are never read for
+     * display or logging, and the sim is
+     * never told. Before this step the
+     * platform default cancelled silently.
+     */
+    private val onSslError: (
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        kind: MediaSslErrorKind,
+        decision: MediaSslError,
+    ) -> Unit = { _, _, _, _ -> },
+    /**
+     * The standing page answered an HTTP
+     * authentication challenge (M6 step
+     * 430): the face, whether it is
+     * object media, and the pure decision
+     * for the status line. The challenge
+     * is always cancelled — no credential
+     * is ever supplied to a media-prim
+     * page — the host and realm are never
+     * read, and the sim is never told.
+     * Before this step the platform
+     * default cancelled silently.
+     */
+    private val onHttpAuth: (
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaHttpAuth,
     ) -> Unit = { _, _, _ -> },
     /**
      * A WEB decoder's reported history
@@ -978,6 +1027,33 @@ class AndroidMediaDecoderSource(
                             capture(null)
                             return true
                         }
+
+                        // M6 step 430: the
+                        // transport's load hit
+                        // a bad certificate or
+                        // an auth challenge —
+                        // cancelled, never
+                        // proceeded past, and
+                        // the capture closes
+                        // as a refusal.
+                        override fun onReceivedSslError(
+                            view: WebView?,
+                            handler: SslErrorHandler?,
+                            error: SslError?,
+                        ) {
+                            handler?.cancel()
+                            capture(null)
+                        }
+
+                        override fun onReceivedHttpAuthRequest(
+                            view: WebView?,
+                            handler: HttpAuthHandler?,
+                            host: String?,
+                            realm: String?,
+                        ) {
+                            handler?.cancel()
+                            capture(null)
+                        }
                     }
                 handler.postDelayed(
                     { capture(null) },
@@ -1338,6 +1414,69 @@ class AndroidMediaDecoderSource(
                 // miss is the page's business.
                 if (request?.isForMainFrame != true) return
                 fail(decoder)
+            }
+
+            // M6 step 430: the page's TLS
+            // certificate failed validation.
+            // The load is cancelled, always —
+            // proceed is never called — and
+            // a current decoder reports the
+            // coarse kind; a stale decoder's
+            // load is still cancelled but
+            // reports nothing. The URL, host
+            // and certificate are not read.
+            override fun onReceivedSslError(
+                view: WebView?,
+                handler: SslErrorHandler?,
+                error: SslError?,
+            ) {
+                handler?.cancel()
+                if (!current(decoder)) return
+                val kind = mediaSslErrorKind(
+                    error?.primaryError ?: -1,
+                )
+                onSslError(
+                    decoder.key,
+                    decoder.key != PARCEL_MEDIA_KEY,
+                    kind,
+                    mediaSslError(
+                        kind = kind,
+                        objectMedia =
+                            decoder.key !=
+                                PARCEL_MEDIA_KEY,
+                        paused = decoder.paused,
+                    ),
+                )
+            }
+
+            // M6 step 430: the page answered
+            // an HTTP authentication
+            // challenge. The challenge is
+            // cancelled, always — no
+            // credential is ever supplied —
+            // and a current decoder reports;
+            // a stale decoder's challenge is
+            // still cancelled but reports
+            // nothing. The host and realm
+            // are not read.
+            override fun onReceivedHttpAuthRequest(
+                view: WebView?,
+                handler: HttpAuthHandler?,
+                host: String?,
+                realm: String?,
+            ) {
+                handler?.cancel()
+                if (!current(decoder)) return
+                onHttpAuth(
+                    decoder.key,
+                    decoder.key != PARCEL_MEDIA_KEY,
+                    mediaHttpAuth(
+                        objectMedia =
+                            decoder.key !=
+                                PARCEL_MEDIA_KEY,
+                        paused = decoder.paused,
+                    ),
+                )
             }
 
             // M6 step 429: the page's

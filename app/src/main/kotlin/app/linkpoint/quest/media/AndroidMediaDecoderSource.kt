@@ -15,6 +15,8 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.webkit.WebResourceError
+import android.os.Message
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -23,7 +25,9 @@ import app.linkpoint.core.scene.ObjectMediaPlayback.MediaPlugin
 import app.linkpoint.quest.render.MediaFaceKey
 import app.linkpoint.quest.session.MEDIA_FIELD_PROBE_JS
 import app.linkpoint.quest.session.MediaClickDelivery
+import app.linkpoint.quest.session.MediaNewWindow
 import app.linkpoint.quest.session.MediaPageNavigation
+import app.linkpoint.quest.session.mediaNewWindow
 import app.linkpoint.quest.session.PARCEL_MEDIA_KEY
 import app.linkpoint.quest.session.mediaDownloadRefusal
 import app.linkpoint.quest.session.mediaPageNavigation
@@ -194,6 +198,25 @@ class AndroidMediaDecoderSource(
         key: MediaFaceKey,
         objectMedia: Boolean,
         candidateUrl: String?,
+    ) -> Unit = { _, _, _ -> },
+    /**
+     * A new-window request was refused
+     * or blocked (M6 step 421 —
+     * docs/M6-MEDIA-NEW-WINDOW.md):
+     * the face, whether it is object
+     * media, and the pure decision for
+     * the status line. A candidate that
+     * may load never reaches here: it
+     * reports through [onPageNavigation]
+     * (object) or loads in the standing
+     * WebView (parcel / same document).
+     * No second window is ever created
+     * as a surface.
+     */
+    private val onNewWindow: (
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaNewWindow,
     ) -> Unit = { _, _, _ -> },
 ) : MediaDecoderSource {
 
@@ -523,6 +546,97 @@ class AndroidMediaDecoderSource(
         webView.settings.mediaPlaybackRequiresUserGesture = false
         webView.settings.loadWithOverviewMode = true
         webView.settings.useWideViewPort = true
+        // M6 step 421: `_blank` links and
+        // gesture `window.open(url)` ask
+        // for a new window; there is one
+        // surface per face, so the chrome
+        // client below captures the
+        // candidate and routes it in place
+        // through step 418's gate. Script
+        // popups without a gesture stay
+        // off at the platform switch too.
+        webView.settings.setSupportMultipleWindows(true)
+        webView.settings.javaScriptCanOpenWindowsAutomatically =
+            false
+        webView.webChromeClient = object : WebChromeClient() {
+            override fun onCreateWindow(
+                view: WebView?,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: Message?,
+            ): Boolean {
+                if (!current(decoder)) return false
+                if (!isUserGesture || resultMsg == null) {
+                    onNewWindow(
+                        decoder.key,
+                        decoder.key != PARCEL_MEDIA_KEY,
+                        MediaNewWindow.REFUSED,
+                    )
+                    return false
+                }
+                // The platform does not hand
+                // over the target URL: a
+                // throwaway transport WebView
+                // receives the load, its
+                // client captures the first
+                // candidate and stops it, and
+                // the transport is destroyed.
+                // It never draws, never runs
+                // the page's script (left
+                // disabled), and is not a
+                // second surface. A window
+                // that offers no candidate
+                // (the blank shell) is
+                // refused when the capture
+                // window closes, not leaked.
+                val transport = WebView(context)
+                var captured = false
+                fun capture(candidate: String?) {
+                    if (captured) return
+                    captured = true
+                    transport.stopLoading()
+                    transport.destroy()
+                    if (!current(decoder)) return
+                    routeNewWindow(decoder, candidate)
+                }
+                transport.webViewClient =
+                    object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(
+                            view: WebView?,
+                            request: WebResourceRequest?,
+                        ): Boolean {
+                            capture(request?.url?.toString())
+                            return true
+                        }
+
+                        @Deprecated("Deprecated in Java")
+                        override fun shouldOverrideUrlLoading(
+                            view: WebView?,
+                            url: String?,
+                        ): Boolean {
+                            capture(url)
+                            return true
+                        }
+
+                        override fun onPageStarted(
+                            view: WebView?,
+                            url: String?,
+                            favicon: Bitmap?,
+                        ) {
+                            capture(url)
+                        }
+                    }
+                handler.postDelayed(
+                    { capture(null) },
+                    NEW_WINDOW_CAPTURE_MS,
+                )
+                val transportObj =
+                    resultMsg.obj as WebView.WebViewTransport
+                transportObj.webView = transport
+                resultMsg.sendToTarget()
+                return true
+            }
+        }
         // M6 step 420: a download the page
         // offers (attachment disposition,
         // unrenderable type, blob/data)
@@ -694,6 +808,46 @@ class AndroidMediaDecoderSource(
         )
         if (decoder.paused) webView.onPause()
         webView.loadUrl(command.url)
+    }
+
+    /**
+     * Route one captured new-window
+     * candidate (M6 step 421): object
+     * media reports to the session gate
+     * exactly as a plain link, parcel /
+     * same-document loads in the
+     * standing WebView (its own
+     * intercept then lets it load and
+     * its finish re-arms capture), and
+     * a refusal/block only reports —
+     * the standing page and impl do
+     * not move and the sim is not told
+     * about a window it refused.
+     * Main thread (the chrome client's
+     * own, via the transport capture).
+     */
+    private fun routeNewWindow(
+        decoder: WebStanding,
+        candidateUrl: String?,
+    ) {
+        val objectMedia = decoder.key != PARCEL_MEDIA_KEY
+        when (val decision = mediaNewWindow(
+            decoder.url, candidateUrl,
+            objectMedia = objectMedia,
+            paused = decoder.paused,
+            userGesture = true,
+        )) {
+            MediaNewWindow.REPORT_TO_SESSION ->
+                onPageNavigation(
+                    decoder.key, decoder.url,
+                    candidateUrl!!.trim(),
+                )
+            MediaNewWindow.LOAD_IN_PLACE ->
+                decoder.webView.loadUrl(candidateUrl!!.trim())
+            MediaNewWindow.REFUSED,
+            MediaNewWindow.BLOCKED ->
+                onNewWindow(decoder.key, objectMedia, decision)
+        }
     }
 
     /**
@@ -984,3 +1138,15 @@ class AndroidMediaDecoderSource(
         }
     }
 }
+
+/**
+ * How long a new-window transport may
+ * wait for its candidate before the
+ * blank shell is refused and the
+ * transport destroyed (M6 step 421).
+ * A `_blank` / `window.open(url)`
+ * candidate arrives with the load
+ * itself; this only bounds the shell
+ * that never offers one.
+ */
+private const val NEW_WINDOW_CAPTURE_MS = 10_000L

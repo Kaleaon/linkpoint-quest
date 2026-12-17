@@ -185,6 +185,8 @@ import app.linkpoint.quest.session.mediaControlStatusLine
 import app.linkpoint.quest.session.MediaNavigateOutcome
 import app.linkpoint.quest.session.mediaDownloadRefusal
 import app.linkpoint.quest.session.mediaDownloadStatusLine
+import app.linkpoint.quest.session.MediaNewWindow
+import app.linkpoint.quest.session.mediaNewWindowStatusLine
 import app.linkpoint.quest.session.mediaPageNavigationStatusLine
 import app.linkpoint.quest.session.mediaVolumeStatusLine
 import app.linkpoint.quest.session.mediaVolumeStepped
@@ -8599,6 +8601,9 @@ class QuestVrActivity : Activity() {
             },
             onDownload = { key, objectMedia, candidate ->
                 onMediaDownload(key, objectMedia, candidate)
+            },
+            onNewWindow = { key, objectMedia, decision ->
+                onMediaNewWindow(key, objectMedia, decision)
             },
         )
         mediaDecoderSource = created
@@ -38351,6 +38356,44 @@ profileBlockText(entry, notesPeer),
         val line = mediaDownloadStatusLine(
             key.faceIndex, objectMedia,
             mediaDownloadRefusal(candidateUrl),
+        )
+        if (objectMedia && mediaControlsOpen &&
+            inspectObjectId == key.objectId
+        ) {
+            mediaControlsStatus = line
+            mediaControlsStatusError = true
+        } else {
+            touchStatus = line
+        }
+    }
+
+    /**
+     * A media page's new-window request
+     * was refused or blocked (M6 step
+     * 421 — docs/M6-MEDIA-NEW-WINDOW.md):
+     * no second window exists on a face,
+     * so a blank shell, a gestureless
+     * popup, another scheme or a paused
+     * page's move is reported on the
+     * controls panel when it shows this
+     * object, else the touch status line
+     * (parcel media's only line). A
+     * candidate that may load never
+     * reaches here — object media rides
+     * the step 418 navigation gate and
+     * parcel loads in place — so this
+     * handler moves nothing and tells
+     * the sim nothing. The candidate
+     * URL never rides either line.
+     * Fires on the main thread.
+     */
+    private fun onMediaNewWindow(
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaNewWindow,
+    ) {
+        val line = mediaNewWindowStatusLine(
+            key.faceIndex, objectMedia, decision,
         )
         if (objectMedia && mediaControlsOpen &&
             inspectObjectId == key.objectId

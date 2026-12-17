@@ -553,3 +553,118 @@ fun mediaDownloadStatusLine(
         "PARCEL DOWNLOAD $word"
     }
 }
+
+
+/**
+ * What one new-window request is owed
+ * (M6 step 421 — docs/M6-MEDIA-NEW-
+ * WINDOW.md). This shell has exactly
+ * one WebView surface per media face:
+ * there is no second window to open,
+ * so a `_blank` link or a gesture
+ * `window.open(url)` is routed in
+ * place through the same gate a plain
+ * link takes (step 418), and anything
+ * that cannot honestly load in place
+ * is refused or blocked and reported
+ * — never silently dropped (before
+ * this step the WebView had no
+ * multiple-window support and no
+ * chrome client, so `window.open`
+ * vanished and `_blank` behaviour was
+ * whatever the platform default did
+ * ungated by any new-window rule).
+ */
+enum class MediaNewWindow {
+    /** Object media, different http/https document: report to the session gate (step 406), like a plain link. */
+    REPORT_TO_SESSION,
+
+    /** Load in the standing WebView: parcel http/https, or the standing document itself (exact/fragment). */
+    LOAD_IN_PLACE,
+
+    /** No document to load (blank/about:blank shell) or no user gesture (script popup): refused, reported. */
+    REFUSED,
+
+    /** Other scheme, or any move while paused: blocked whole, reported, standing page unmoved. */
+    BLOCKED,
+}
+
+/**
+ * Classify one new-window candidate.
+ * [userGesture] is the platform's own
+ * word: a script popup with no gesture
+ * never replaces the standing page.
+ * A blank/about:blank candidate is
+ * the `window.open()` shell a page
+ * means to write into — unsupported
+ * here, refused rather than faked as
+ * an opened window. Paused blocks
+ * both object and parcel (touch and
+ * keys already drop paused, steps
+ * 411/415). Object media then rides
+ * [mediaPageNavigation] unchanged, so
+ * whitelist/perms gate a `_blank`
+ * target exactly as a plain link.
+ */
+fun mediaNewWindow(
+    standingUrl: String,
+    candidateUrl: String?,
+    objectMedia: Boolean,
+    paused: Boolean,
+    userGesture: Boolean,
+): MediaNewWindow {
+    if (!userGesture) return MediaNewWindow.REFUSED
+    val candidate = candidateUrl?.trim().orEmpty()
+    if (candidate.isEmpty() ||
+        candidate.equals("about:blank", ignoreCase = true)
+    ) {
+        return MediaNewWindow.REFUSED
+    }
+    val scheme = candidate.substringBefore(':').lowercase()
+    if (scheme != "http" && scheme != "https") {
+        return MediaNewWindow.BLOCKED
+    }
+    if (paused) return MediaNewWindow.BLOCKED
+    if (!objectMedia) return MediaNewWindow.LOAD_IN_PLACE
+    return when (mediaPageNavigation(
+        standingUrl, candidate,
+        isMainFrame = true,
+        objectMedia = true,
+        paused = false,
+    )) {
+        MediaPageNavigation.REPORT_TO_SESSION ->
+            MediaNewWindow.REPORT_TO_SESSION
+        MediaPageNavigation.LET_PAGE_LOAD ->
+            MediaNewWindow.LOAD_IN_PLACE
+        MediaPageNavigation.BLOCK ->
+            MediaNewWindow.BLOCKED
+    }
+}
+
+/**
+ * The status line for a refused or
+ * blocked new window. The candidate
+ * URL is user content and never rides
+ * the line; parcel media names itself.
+ * REPORT/LOAD outcomes report through
+ * their existing navigation lines, so
+ * their wording here only states the
+ * one-surface truth: in place.
+ */
+fun mediaNewWindowStatusLine(
+    faceIndex: Int,
+    objectMedia: Boolean,
+    decision: MediaNewWindow,
+): String {
+    val word = when (decision) {
+        MediaNewWindow.REFUSED -> "REFUSED"
+        MediaNewWindow.BLOCKED -> "BLOCKED"
+        MediaNewWindow.REPORT_TO_SESSION,
+        MediaNewWindow.LOAD_IN_PLACE -> "IN PLACE"
+    }
+    return if (objectMedia) {
+        "FACE $faceIndex NEW WINDOW $word"
+    } else {
+        "PARCEL NEW WINDOW $word"
+    }
+}

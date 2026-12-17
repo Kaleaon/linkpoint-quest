@@ -264,6 +264,8 @@ import app.linkpoint.quest.session.MediaRenderUnresponsive
 import app.linkpoint.quest.session.mediaRenderUnresponsiveStatusLine
 import app.linkpoint.quest.session.MediaPlayerInfo
 import app.linkpoint.quest.session.mediaPlayerInfoStatusLine
+import app.linkpoint.quest.session.MediaBuffering
+import app.linkpoint.quest.session.mediaBufferingStatusLine
 import app.linkpoint.quest.session.mediaPageNavigationStatusLine
 import app.linkpoint.quest.session.mediaVolumeStatusLine
 import app.linkpoint.quest.session.mediaVolumeStepped
@@ -8846,6 +8848,12 @@ class QuestVrActivity : Activity() {
             onPlayerInfo = { key, objectMedia,
                     decision ->
                 onMediaPlayerInfo(
+                    key, objectMedia, decision,
+                )
+            },
+            onBuffering = { key, objectMedia,
+                    decision ->
+                onMediaBuffering(
                     key, objectMedia, decision,
                 )
             },
@@ -39937,6 +39945,40 @@ profileBlockText(entry, notesPeer),
     ) {
         val line =
             mediaPlayerInfoStatusLine(
+                key.faceIndex, objectMedia,
+                decision,
+            )
+        if (objectMedia && mediaControlsOpen &&
+            inspectObjectId == key.objectId
+        ) {
+            mediaControlsStatus = line
+            mediaControlsStatusError = false
+        } else {
+            touchStatus = line
+        }
+    }
+
+    /**
+     * A VIDEO decoder's player is
+     * buffering (M6 step 457 —
+     * docs/M6-MEDIA-BUFFERING.md):
+     * reported on the controls panel
+     * when it shows this object, else
+     * on the touch status line (parcel
+     * media's only line). Buffering
+     * is information, not an error, so
+     * the panel line is not
+     * error-styled. This handler moves
+     * nothing and tells the sim
+     * nothing.
+     */
+    private fun onMediaBuffering(
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaBuffering,
+    ) {
+        val line =
+            mediaBufferingStatusLine(
                 key.faceIndex, objectMedia,
                 decision,
             )

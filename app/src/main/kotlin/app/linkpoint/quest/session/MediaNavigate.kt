@@ -4035,6 +4035,102 @@ fun mediaPlayerInfoStatusLine(
 }
 
 /**
+ * What a VIDEO decoder's buffering
+ * update gets (M6 step 457 —
+ * docs/M6-MEDIA-BUFFERING.md). Step
+ * 456 reported the player's info
+ * calls and left this listener as a
+ * separate content-bearing decision:
+ * unlike an info code, the call
+ * carries a measurement, the buffered
+ * percent. Taken honestly, the
+ * measurement itself is not read,
+ * stored or shown — a percent on a
+ * status line would be noise at this
+ * call's cadence and content this
+ * shell has never carried (steps
+ * 448-456 never read codes, URLs or
+ * titles). Only the fact that the
+ * player is buffering is reported,
+ * once per decoder; repeats, which
+ * the platform sends as the percent
+ * climbs, stay silent rather than
+ * restating the identical
+ * content-free line over whatever
+ * stands there. Nothing is decided:
+ * playback is not paused, seeked or
+ * stopped, and stands as it did. A
+ * replaced decoder is a new player
+ * and reports afresh.
+ */
+enum class MediaBuffering {
+    /** First buffering update; reported. */
+    REPORTED,
+
+    /** Repeat; never shown. */
+    IGNORED,
+}
+
+/**
+ * Classify one buffering update
+ * against whether this decoder has
+ * already reported one
+ * ([alreadyReported]). There is no
+ * absent case: the percent is always
+ * present but is never read, so it
+ * does not enter the model. Neither
+ * kind of media, and not the paused
+ * state either, changes that; those
+ * parameters stand so the rule is
+ * stated, and tested, over exactly
+ * the inputs a future re-decision
+ * would have to revisit.
+ */
+fun mediaBuffering(
+    alreadyReported: Boolean,
+    objectMedia: Boolean,
+    paused: Boolean,
+): MediaBuffering {
+    if (alreadyReported) {
+        return MediaBuffering.IGNORED
+    }
+    if (objectMedia || paused) {
+        // Stated, changing nothing:
+        // the first-report rule
+        // above decides.
+    }
+    return MediaBuffering.REPORTED
+}
+
+/**
+ * The status line for a reported
+ * buffering update: that the player
+ * is buffering, never the percent
+ * itself; parcel media names
+ * itself, as the other media lines
+ * do. IGNORED has no line: it is
+ * never shown, so it formats as
+ * the empty string rather than a
+ * line that could mislead.
+ */
+fun mediaBufferingStatusLine(
+    faceIndex: Int,
+    objectMedia: Boolean,
+    decision: MediaBuffering,
+): String {
+    return when (decision) {
+        MediaBuffering.IGNORED -> ""
+        MediaBuffering.REPORTED -> {
+            if (objectMedia) {
+                "FACE $faceIndex BUFFERING"
+            } else {
+                "PARCEL BUFFERING"
+            }
+        }
+    }
+}
+
+/**
  * Which way one history move goes (M6
  * step 422 — docs/M6-MEDIA-HISTORY.md).
  */

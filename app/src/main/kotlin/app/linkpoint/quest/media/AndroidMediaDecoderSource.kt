@@ -127,6 +127,8 @@ import app.linkpoint.quest.session.MediaRenderUnresponsive
 import app.linkpoint.quest.session.mediaRenderUnresponsive
 import app.linkpoint.quest.session.MediaPlayerInfo
 import app.linkpoint.quest.session.mediaPlayerInfo
+import app.linkpoint.quest.session.MediaBuffering
+import app.linkpoint.quest.session.mediaBuffering
 import app.linkpoint.quest.session.MediaProbedNavigation
 import app.linkpoint.quest.session.UrlConnectionMediaHeadProber
 import app.linkpoint.quest.session.mediaLinkProbeOwed
@@ -1234,6 +1236,35 @@ class AndroidMediaDecoderSource(
         decision: MediaPlayerInfo,
     ) -> Unit = { _, _, _ -> },
     /**
+     * A VIDEO decoder's player is
+     * buffering (M6 step 457 —
+     * docs/M6-MEDIA-BUFFERING.md):
+     * the face, whether it is object
+     * media, and the pure decision
+     * for the status line. Only the
+     * first update a decoder reports
+     * is shown; the platform repeats
+     * the call as buffering climbs,
+     * and repeats would restate the
+     * identical content-free line.
+     * The buffered value the call
+     * carries is never read, so
+     * nothing is retained, shown or
+     * logged, and the decoder is not
+     * stopped: buffering is
+     * information, not a refusal,
+     * and playback stands as it did.
+     * The sim is never told. Before
+     * this step no such listener
+     * stood and the word went
+     * nowhere.
+     */
+    private val onBuffering: (
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaBuffering,
+    ) -> Unit = { _, _, _ -> },
+    /**
      * A WEB decoder's reported history
      * (M6 step 422 — docs/M6-MEDIA-
      * HISTORY.md): the face, its URL,
@@ -1596,6 +1627,20 @@ class AndroidMediaDecoderSource(
          * retained.
          */
         var playerInfoReported: Boolean = false
+        /**
+         * Whether this decoder has
+         * reported its first buffering
+         * update (M6 step 457).
+         * Per-decoder by construction:
+         * a replaced decoder starts
+         * fresh and its first call
+         * reports; repeats on this
+         * decoder stay silent. Only
+         * the fact stands — the value
+         * the call carries is never
+         * retained.
+         */
+        var bufferingReported: Boolean = false
     }
 
     private val standing = HashMap<MediaFaceKey, Standing>()
@@ -4856,6 +4901,40 @@ class AndroidMediaDecoderSource(
         }
         player.setOnSeekCompleteListener {
             if (current(decoder)) reportPosition(decoder)
+        }
+        // M6 step 457: this player is
+        // buffering. Only the first
+        // call from this decoder
+        // reports — repeats report
+        // nothing. Nothing is decided
+        // here: the value the call
+        // carries is not read, and
+        // the decoder stands as
+        // before. A stale decoder
+        // reports nothing.
+        player.setOnBufferingUpdateListener { _, _ ->
+            if (current(decoder)) {
+                val decision = mediaBuffering(
+                    alreadyReported =
+                        decoder.bufferingReported,
+                    objectMedia =
+                        decoder.key !=
+                            PARCEL_MEDIA_KEY,
+                    paused = decoder.paused,
+                )
+                if (decision ==
+                    MediaBuffering.REPORTED
+                ) {
+                    decoder.bufferingReported =
+                        true
+                    onBuffering(
+                        decoder.key,
+                        decoder.key !=
+                            PARCEL_MEDIA_KEY,
+                        decision,
+                    )
+                }
+            }
         }
         // Completion without loop keeps the
         // last frame standing; nothing to

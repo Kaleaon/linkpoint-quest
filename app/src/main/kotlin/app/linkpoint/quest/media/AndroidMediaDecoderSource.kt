@@ -33,6 +33,7 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
+import android.webkit.WebStorage
 import android.webkit.WebViewClient
 import app.linkpoint.core.scene.ObjectMediaPlayback.MediaFrame
 import app.linkpoint.core.scene.ObjectMediaPlayback.MediaPlugin
@@ -108,6 +109,8 @@ import app.linkpoint.quest.session.MediaPermissionCanceled
 import app.linkpoint.quest.session.mediaPermissionCanceled
 import app.linkpoint.quest.session.MediaKeyOverride
 import app.linkpoint.quest.session.mediaKeyOverride
+import app.linkpoint.quest.session.MediaQuotaExceeded
+import app.linkpoint.quest.session.mediaQuotaExceeded
 import app.linkpoint.quest.session.MediaProbedNavigation
 import app.linkpoint.quest.session.UrlConnectionMediaHeadProber
 import app.linkpoint.quest.session.mediaLinkProbeOwed
@@ -955,6 +958,37 @@ class AndroidMediaDecoderSource(
         decision: MediaKeyOverride,
     ) -> Unit = { _, _, _ -> },
     /**
+     * The standing page's storage
+     * quota was exceeded (M6 step
+     * 449 — docs/M6-MEDIA-QUOTA-
+     * EXCEEDED.md): the face, whether
+     * it is object media, and the
+     * pure decision for the status
+     * line. Only the first present
+     * updater a decoder reports is
+     * shown; the platform may fire
+     * per exceeded request, and
+     * repeats would restate the
+     * identical content-free line.
+     * Only the updater's presence is
+     * read; the site, database and
+     * sizes are never read, retained,
+     * shown or logged, the updater
+     * is never called so no new
+     * quota is granted, and the
+     * decoder is not stopped: an
+     * exceeded quota is information,
+     * not a refusal. The sim is never
+     * told. Before this step the
+     * platform default answered
+     * silently.
+     */
+    private val onQuotaExceeded: (
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaQuotaExceeded,
+    ) -> Unit = { _, _, _ -> },
+    /**
      * A WEB decoder's reported history
      * (M6 step 422 — docs/M6-MEDIA-
      * HISTORY.md): the face, its URL,
@@ -1181,6 +1215,20 @@ class AndroidMediaDecoderSource(
          * key it was is never retained.
          */
         var keyOverrideReported: Boolean = false
+        /**
+         * Whether this decoder has
+         * reported its first exceeded
+         * quota (M6 step 449).
+         * Per-decoder by construction:
+         * a replaced decoder starts
+         * fresh and its first present
+         * updater reports; repeats on
+         * this decoder stay silent.
+         * Only the fact stands — the
+         * site and sizes are never
+         * retained.
+         */
+        var quotaExceededReported: Boolean = false
     }
 
     private class VideoStanding(
@@ -1841,6 +1889,37 @@ class AndroidMediaDecoderSource(
                         // not read at all.
                         override fun onPermissionRequestCanceled(
                             canceled: PermissionRequest?,
+                        ) {
+                        }
+
+                        // M6 step 449: the
+                        // transport's page
+                        // exceeded its storage
+                        // quota. Ignored
+                        // whole, and nothing
+                        // is granted: an
+                        // exceeded quota is
+                        // not a refusal, so
+                        // the candidate
+                        // stands, and it is
+                        // not reported
+                        // either — the
+                        // transport is a
+                        // throwaway
+                        // candidate, not the
+                        // standing page, so
+                        // its quota would
+                        // misstate the face.
+                        // Nothing offered
+                        // here is read.
+                        override fun onExceededDatabaseQuota(
+                            site: String?,
+                            database: String?,
+                            standing: Long,
+                            wanted: Long,
+                            used: Long,
+                            updater:
+                                WebStorage.QuotaUpdater?,
                         ) {
                         }
                     }
@@ -2710,6 +2789,64 @@ class AndroidMediaDecoderSource(
                 ) {
                     decoder.focusReported = true
                     onFocusRequest(
+                        decoder.key,
+                        decoder.key !=
+                            PARCEL_MEDIA_KEY,
+                        decision,
+                    )
+                }
+            }
+
+            // M6 step 449: this page's
+            // storage quota was
+            // exceeded. Only the first
+            // present updater from a
+            // current decoder reports —
+            // the platform may fire per
+            // exceeded request, so
+            // repeats, an absent
+            // updater, and a stale
+            // decoder's event report
+            // nothing. Nothing is
+            // granted either way: the
+            // updater is never called,
+            // exactly the platform
+            // default, so storage does
+            // not change. The decoder
+            // is not stopped either:
+            // an exceeded quota is
+            // information, not a
+            // refusal, and transport
+            // death stays with
+            // onReceivedError. Only
+            // the updater's presence
+            // is read; the site,
+            // database and sizes are
+            // never retained or shown.
+            override fun onExceededDatabaseQuota(
+                site: String?,
+                database: String?,
+                standing: Long,
+                wanted: Long,
+                used: Long,
+                updater: WebStorage.QuotaUpdater?,
+            ) {
+                if (!current(decoder)) return
+                val decision = mediaQuotaExceeded(
+                    updaterPresent = updater != null,
+                    alreadyReported =
+                        decoder.quotaExceededReported,
+                    objectMedia =
+                        decoder.key !=
+                            PARCEL_MEDIA_KEY,
+                    paused = decoder.paused,
+                )
+                if (decision ==
+                    MediaQuotaExceeded.REPORTED
+                ) {
+                    decoder.quotaExceededReported =
+                        true
+                    onQuotaExceeded(
                         decoder.key,
                         decoder.key !=
                             PARCEL_MEDIA_KEY,

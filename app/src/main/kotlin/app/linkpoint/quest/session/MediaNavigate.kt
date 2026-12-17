@@ -3134,6 +3134,118 @@ fun mediaKeyOverrideStatusLine(
 }
 
 /**
+ * What a media page's exceeded
+ * storage quota gets (M6 step 449 —
+ * docs/M6-MEDIA-QUOTA-EXCEEDED.md).
+ * No onExceededDatabaseQuota stood
+ * on the standing WebChromeClient,
+ * so the platform's word that a
+ * page's database quota was
+ * exceeded took the default
+ * silently: nothing answered, no
+ * new quota granted. This step
+ * keeps that answer exactly — the
+ * override reports and never calls
+ * the quota updater, so storage
+ * does not change — and only gives
+ * the wearer word back. Granting
+ * more storage would be a separate
+ * deliberate step. The platform may
+ * fire once per exceeded request,
+ * so only the first present
+ * updater a decoder reports is
+ * shown; repeats stay silent. That
+ * is deliberate, not a throttle:
+ * the line carries no per-request
+ * content — only the updater's
+ * presence enters the model, and
+ * the site, database and sizes are
+ * never read, retained, shown or
+ * logged — so a repeat would
+ * restate the identical
+ * content-free line over whatever
+ * stands there, the same reason
+ * steps 440-443 and 445-448 report
+ * first-per-decoder. A replaced
+ * decoder is a new page and reports
+ * afresh. The decoder is NOT
+ * stopped either way: an exceeded
+ * quota is information, not a
+ * refusal, and transport death
+ * stays with onReceivedError.
+ */
+enum class MediaQuotaExceeded {
+    /** First present updater; reported. */
+    REPORTED,
+
+    /** Absent, or a repeat; never shown. */
+    IGNORED,
+}
+
+/**
+ * Classify one exceeded-quota event
+ * against whether this decoder has
+ * already reported one
+ * ([alreadyReported]) and whether
+ * an updater stood there at all
+ * ([updaterPresent] — its presence
+ * only; the site, database and
+ * sizes never enter the model).
+ * REPORTED exactly for the first
+ * present updater. Neither kind of
+ * media, and not the paused state
+ * either, changes that; those
+ * parameters stand so the rule is
+ * stated, and tested, over exactly
+ * the inputs a future re-decision
+ * would have to revisit.
+ */
+fun mediaQuotaExceeded(
+    updaterPresent: Boolean,
+    alreadyReported: Boolean,
+    objectMedia: Boolean,
+    paused: Boolean,
+): MediaQuotaExceeded {
+    if (!updaterPresent || alreadyReported) {
+        return MediaQuotaExceeded.IGNORED
+    }
+    if (objectMedia || paused) {
+        // Stated, changing nothing: the
+        // first-event rule above
+        // decides.
+    }
+    return MediaQuotaExceeded.REPORTED
+}
+
+/**
+ * The status line for a reported
+ * exceeded quota: that the quota
+ * was exceeded, never whose or by
+ * how much; parcel media names
+ * itself, as the other media lines
+ * do. IGNORED has no line: it is
+ * never shown, so it formats as
+ * the empty string rather than a
+ * line that could mislead.
+ */
+fun mediaQuotaExceededStatusLine(
+    faceIndex: Int,
+    objectMedia: Boolean,
+    decision: MediaQuotaExceeded,
+): String {
+    return when (decision) {
+        MediaQuotaExceeded.IGNORED -> ""
+        MediaQuotaExceeded.REPORTED -> {
+            if (objectMedia) {
+                "FACE $faceIndex QUOTA EXCEEDED"
+            } else {
+                "PARCEL QUOTA EXCEEDED"
+            }
+        }
+    }
+}
+
+/**
  * Which way one history move goes (M6
  * step 422 — docs/M6-MEDIA-HISTORY.md).
  */

@@ -248,6 +248,8 @@ import app.linkpoint.quest.session.MediaPermissionCanceled
 import app.linkpoint.quest.session.mediaPermissionCanceledStatusLine
 import app.linkpoint.quest.session.MediaKeyOverride
 import app.linkpoint.quest.session.mediaKeyOverrideStatusLine
+import app.linkpoint.quest.session.MediaQuotaExceeded
+import app.linkpoint.quest.session.mediaQuotaExceededStatusLine
 import app.linkpoint.quest.session.mediaPageNavigationStatusLine
 import app.linkpoint.quest.session.mediaVolumeStatusLine
 import app.linkpoint.quest.session.mediaVolumeStepped
@@ -8782,6 +8784,12 @@ class QuestVrActivity : Activity() {
             onKeyOverride = { key, objectMedia,
                     decision ->
                 onMediaKeyOverride(
+                    key, objectMedia, decision,
+                )
+            },
+            onQuotaExceeded = { key, objectMedia,
+                    decision ->
+                onMediaQuotaExceeded(
                     key, objectMedia, decision,
                 )
             },
@@ -39574,6 +39582,42 @@ profileBlockText(entry, notesPeer),
     ) {
         val line =
             mediaKeyOverrideStatusLine(
+                key.faceIndex, objectMedia,
+                decision,
+            )
+        if (objectMedia && mediaControlsOpen &&
+            inspectObjectId == key.objectId
+        ) {
+            mediaControlsStatus = line
+            mediaControlsStatusError = false
+        } else {
+            touchStatus = line
+        }
+    }
+
+    /**
+     * The standing media page's
+     * storage quota was exceeded
+     * (M6 step 449 —
+     * docs/M6-MEDIA-QUOTA-EXCEEDED.md):
+     * reported on the controls panel
+     * when it shows this object, else
+     * on the touch status line (parcel
+     * media's only line). An exceeded
+     * quota is information, not an
+     * error, so the panel line is not
+     * error-styled. This handler moves
+     * nothing and tells the sim
+     * nothing. Fires on the main
+     * thread.
+     */
+    private fun onMediaQuotaExceeded(
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaQuotaExceeded,
+    ) {
+        val line =
+            mediaQuotaExceededStatusLine(
                 key.faceIndex, objectMedia,
                 decision,
             )

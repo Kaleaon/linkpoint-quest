@@ -338,4 +338,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaBufferingChecks(seed)
     mediaVideoSizeChecks(seed)
     mediaTimedTextChecks(seed)
+    mediaTimedMetadataChecks(seed)
 }

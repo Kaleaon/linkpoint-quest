@@ -133,6 +133,8 @@ import app.linkpoint.quest.session.MediaVideoSize
 import app.linkpoint.quest.session.mediaVideoSize
 import app.linkpoint.quest.session.MediaTimedText
 import app.linkpoint.quest.session.mediaTimedText
+import app.linkpoint.quest.session.MediaTimedMetadata
+import app.linkpoint.quest.session.mediaTimedMetadata
 import app.linkpoint.quest.session.MediaProbedNavigation
 import app.linkpoint.quest.session.UrlConnectionMediaHeadProber
 import app.linkpoint.quest.session.mediaLinkProbeOwed
@@ -1326,6 +1328,34 @@ class AndroidMediaDecoderSource(
         decision: MediaTimedText,
     ) -> Unit = { _, _, _ -> },
     /**
+     * A VIDEO decoder's player reported
+     * timed metadata (M6 step 460 —
+     * docs/M6-MEDIA-TIMED-METADATA.md):
+     * the face, whether it is object
+     * media, and the pure decision
+     * for the status line. Only the
+     * first timed metadata a decoder
+     * reports is shown; the platform
+     * may repeat the call as metadata
+     * advances, and repeats would
+     * restate the identical
+     * content-free line. The metadata
+     * the call carries is never read,
+     * so nothing is retained, shown
+     * or logged, and the decoder is
+     * not stopped: timed metadata is
+     * information, not a refusal, and
+     * playback stands as it did. The
+     * sim is never told. Before this
+     * step no such listener stood and
+     * the word went nowhere.
+     */
+    private val onTimedMetadata: (
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaTimedMetadata,
+    ) -> Unit = { _, _, _ -> },
+    /**
      * A WEB decoder's reported history
      * (M6 step 422 — docs/M6-MEDIA-
      * HISTORY.md): the face, its URL,
@@ -1731,6 +1761,21 @@ class AndroidMediaDecoderSource(
          * retained.
          */
         var timedTextReported: Boolean = false
+
+        /**
+         * Whether this decoder has
+         * reported its first timed
+         * metadata (M6 step 460).
+         * Per-decoder by construction:
+         * a replaced decoder starts
+         * fresh and its first call
+         * reports; repeats on this
+         * decoder stay silent. Only
+         * the fact stands — the
+         * metadata the call carries
+         * is never retained.
+         */
+        var timedMetadataReported: Boolean = false
     }
 
     private val standing = HashMap<MediaFaceKey, Standing>()
@@ -5087,6 +5132,41 @@ class AndroidMediaDecoderSource(
                     decoder.timedTextReported =
                         true
                     onTimedText(
+                        decoder.key,
+                        decoder.key !=
+                            PARCEL_MEDIA_KEY,
+                        decision,
+                    )
+                }
+            }
+        }
+        // M6 step 460: this player
+        // reported timed metadata.
+        // Only the first call from
+        // this decoder reports —
+        // repeats report nothing.
+        // Nothing is decided here:
+        // the metadata the call
+        // carries is not read, and
+        // the decoder stands as
+        // before. A stale decoder
+        // reports nothing.
+        player.setOnTimedMetaDataAvailableListener { _, _ ->
+            if (current(decoder)) {
+                val decision = mediaTimedMetadata(
+                    alreadyReported =
+                        decoder.timedMetadataReported,
+                    objectMedia =
+                        decoder.key !=
+                            PARCEL_MEDIA_KEY,
+                    paused = decoder.paused,
+                )
+                if (decision ==
+                    MediaTimedMetadata.REPORTED
+                ) {
+                    decoder.timedMetadataReported =
+                        true
+                    onTimedMetadata(
                         decoder.key,
                         decoder.key !=
                             PARCEL_MEDIA_KEY,

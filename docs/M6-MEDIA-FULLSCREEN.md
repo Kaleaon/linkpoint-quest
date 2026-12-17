@@ -125,3 +125,31 @@ calls `requestFullscreen` on a real
 media prim) or the next M6 parity piece;
 HOME/reload and Asset Blacklist only if
 Joe wants.
+
+## Landing
+
+Step landed Dec 17, 2026: remote
+d157b5647e9b0fb19c699440500713e248a3d91f,
+tree 26cd358ce20448561b2db439e1000e884453546b
+verified local = remote, sync gate OK,
+422 ref-create standing, patch_ref 200,
+head re-read separately. Verify: first
+run caught this step's own harness
+anchor (the transport chrome client
+carries the same override names earlier
+in the standing client body; the checks
+now anchor past onJsBeforeUnload), the
+second run's only failure was one
+unrelated timing flake (connect falls
+back to GetMesh when GetMesh2 is
+absent), and the re-run passed harness
+all PASS (5766 total, section 487
+included) and the Android compile
+stage, then the native stage stopped
+exit 127 -- the NDK r27c tree is gone
+from this VM (disk cleanup; no download
+taken, source-only). This step touches
+no native code, so the stages covering
+it passed; the native check is owed
+once an NDK stands again.
+UNVERIFIED-ON-DEVICE.

@@ -480,6 +480,37 @@ class ViewerSession(
     private val mediaPositions =
         HashMap<MediaFaceKey, MediaDecoderPosition>()
 
+    /**
+     * Decoder-reported per-face histories
+     * (M6 step 422); absent = no WEB
+     * decoder has reported one (every
+     * VIDEO face, always).
+     */
+    private val mediaHistories =
+        HashMap<MediaFaceKey, MediaDecoderHistory>()
+
+    /**
+     * The media history-move hook (M6
+     * step 422): a GO_IN_PLACE history
+     * move is handed here for the live
+     * decoder source to `goBack` /
+     * `goForward` after its own fresh
+     * re-gate. Null (the harness, or no
+     * source wired) means such a move
+     * refuses as HISTORY UNKNOWN —
+     * nothing is claimed to have gone
+     * anywhere.
+     */
+    var mediaHistoryMove:
+        ((MediaFaceKey, String, MediaHistoryDirection) -> Unit)? =
+        null
+
+    /** History moves ordered in place / reported to the gate (M6 step 422). */
+    var mediaHistoryMovesInPlace: Int = 0
+        private set
+    var mediaHistoryMovesReported: Int = 0
+        private set
+
     /** Control actions applied / refused by perms (M6 step 407). */
     var mediaControlsApplied: Int = 0
         private set
@@ -768,8 +799,10 @@ class ViewerSession(
         ) ?: return false
         mediaDecoderFailures++
         // The dead decoder's position stands
-        // for nothing (M6 step 419).
+        // for nothing (M6 step 419), and
+        // neither does its history (step 422).
         mediaPositions.remove(key)
+        mediaHistories.remove(key)
         if (failure.exhausted) {
             mediaDecoderExhausted++
             mediaImpls[key]?.let { impl ->
@@ -906,8 +939,12 @@ class ViewerSession(
         when (decision.outcome) {
             MediaNavigateOutcome.ACCEPTED -> {
                 // The old decoder's position dies
-                // with its URL (M6 step 419).
+                // with its URL (M6 step 419), and
+                // its history with its decoder
+                // (step 422 — the replacement
+                // starts a fresh list).
                 mediaPositions.remove(key)
+                mediaHistories.remove(key)
                 mediaSelfNavigated[key] = MediaSelfNavigation(
                     decision.postUrl!!, entryUrl,
                 )
@@ -922,6 +959,7 @@ class ViewerSession(
             }
             MediaNavigateOutcome.FAILED -> {
                 mediaPositions.remove(key)
+                mediaHistories.remove(key)
                 mediaSelfNavigated.remove(key)
             }
         }
@@ -964,9 +1002,11 @@ class ViewerSession(
         when (decision.outcome) {
             MediaControlOutcome.APPLIED -> {
                 // A stopped decoder reports no
-                // position (M6 step 419).
+                // position (M6 step 419) and
+                // keeps no history (step 422).
                 if (action == MediaControlAction.STOP) {
                     mediaPositions.remove(key)
+                    mediaHistories.remove(key)
                 }
                 // M6 step 409: PLAY is a fresh
                 // attempt for a retired impl.
@@ -1292,6 +1332,7 @@ class ViewerSession(
         val impls = HashMap<Int, MediaImplState>()
         val volumes = HashMap<Int, Float>()
         val positions = HashMap<Int, MediaDecoderPosition>()
+        val histories = HashMap<Int, MediaDecoderHistory>()
         for ((key, impl) in mediaImpls) {
             if (key.objectId == objectId) {
                 impls[key.faceIndex] = impl
@@ -1299,10 +1340,14 @@ class ViewerSession(
                 mediaPositions[key]?.let {
                     positions[key.faceIndex] = it
                 }
+                mediaHistories[key]?.let {
+                    histories[key.faceIndex] = it
+                }
             }
         }
         return mediaFaceControls(
             obj.mediaEntries, impls, volumes, positions,
+            histories,
         )
     }
 
@@ -1385,6 +1430,130 @@ class ViewerSession(
             MediaControlAction.SEEK, target,
         )
         return MediaSeekDecision(outcome, target)
+    }
+
+    /**
+     * One decoder history report (M6 step
+     * 422 — docs/M6-MEDIA-HISTORY.md):
+     * accepted only for the standing WEB
+     * impl on the reported URL while it
+     * plays or stands paused — a VIDEO
+     * face, a replaced decoder, a
+     * stopped/loading impl and a
+     * disconnected session all refuse, so
+     * a history is never invented or
+     * carried across URLs. The parcel
+     * page reports under its synthetic
+     * key too; no panel moves it yet
+     * (recorded in the doc). Returns
+     * whether it stood.
+     */
+    fun reportMediaHistory(
+        objectId: UUID,
+        faceIndex: Int,
+        url: String,
+        canGoBack: Boolean,
+        canGoForward: Boolean,
+        backUrl: String?,
+        forwardUrl: String?,
+    ): Boolean {
+        if (state != ViewerSessionState.CONNECTED) return false
+        val key = MediaFaceKey(objectId, faceIndex)
+        val impl = mediaImpls[key] ?: return false
+        if (impl.currentUrl != url) return false
+        if (impl.plugin !=
+            ObjectMediaPlayback.MediaPlugin.WEB
+        ) {
+            return false
+        }
+        if (impl.state !=
+            ObjectMediaPlayback.MediaPlaybackState.PLAYING &&
+            impl.state !=
+            ObjectMediaPlayback.MediaPlaybackState.PAUSED
+        ) {
+            return false
+        }
+        val history = mediaDecoderHistory(
+            url, canGoBack, canGoForward, backUrl, forwardUrl,
+        ) ?: return false
+        mediaHistories[key] = history
+        return true
+    }
+
+    /** The standing reported history for a face (M6 step 422), if any. */
+    fun mediaHistory(
+        objectId: UUID,
+        faceIndex: Int,
+    ): MediaDecoderHistory? =
+        mediaHistories[MediaFaceKey(objectId, faceIndex)]
+
+    /**
+     * One back/forward history move (M6
+     * step 422): the reported target is
+     * gated by [mediaHistoryMove] BEFORE
+     * the platform is told anything, so
+     * a refused move leaves the page
+     * standing. A different object
+     * document reports through
+     * [navigateMedia] — whitelist /
+     * `perms_interact` / bounce /
+     * ObjectMediaNavigate POST, step
+     * 406's whole gate — and only its
+     * decision moves the impl (accepted
+     * replaces the decoder and its list;
+     * bounced leaves the page and its
+     * history standing). The standing
+     * document goes in place through
+     * [mediaHistoryMove]'s hook, whose
+     * source re-gates on its fresh list.
+     * No history, an unnamed target and
+     * a blocked target move nothing.
+     */
+    fun moveMediaHistory(
+        objectId: UUID,
+        faceIndex: Int,
+        direction: MediaHistoryDirection,
+    ): MediaHistoryDecision {
+        if (state != ViewerSessionState.CONNECTED) {
+            return MediaHistoryDecision(null)
+        }
+        val key = MediaFaceKey(objectId, faceIndex)
+        val impl = mediaImpls[key]
+            ?: return MediaHistoryDecision(null)
+        val obj = store.findByFullId(objectId)
+            ?: return MediaHistoryDecision(null)
+        if (obj.mediaEntries.getOrNull(faceIndex) == null) {
+            return MediaHistoryDecision(null)
+        }
+        val history = mediaHistories[key]
+        val paused = impl.state ==
+            ObjectMediaPlayback.MediaPlaybackState.PAUSED ||
+            impl.previousState ==
+            ObjectMediaPlayback.MediaPlaybackState.PAUSED
+        val move = mediaHistoryMove(
+            impl.currentUrl, history, direction,
+            objectMedia = true, paused = paused,
+        )
+        val target = history?.target(direction)
+        return when (move) {
+            MediaHistoryMove.GO_IN_PLACE -> {
+                val hook = mediaHistoryMove
+                    ?: return MediaHistoryDecision(
+                        MediaHistoryMove.UNKNOWN_TARGET, target,
+                    )
+                mediaHistoryMovesInPlace++
+                hook(key, impl.currentUrl, direction)
+                MediaHistoryDecision(move, target)
+            }
+            MediaHistoryMove.REPORT_TO_SESSION -> {
+                mediaHistoryMovesReported++
+                val outcome = navigateMedia(
+                    objectId, faceIndex, target!!,
+                )
+                MediaHistoryDecision(move, target, outcome)
+            }
+            else -> MediaHistoryDecision(move, target)
+        }
     }
 
     /**
@@ -1762,6 +1931,7 @@ class ViewerSession(
         mediaSelfNavigated.clear()
         mediaVolumes.clear()
         mediaPositions.clear()
+        mediaHistories.clear()
         mediaDecodersPendingOverCap = 0
         mediaDecodersPendingRetry = 0
         // Step 412: the parcel feed was the old
@@ -1808,9 +1978,11 @@ class ViewerSession(
         mediaNavigatePost = null
         mediaVolumes.clear()
         mediaPositions.clear()
+        mediaHistories.clear()
         mediaControlCommand = null
         mediaTouchDelivery = null
         mediaKeyDelivery = null
+        mediaHistoryMove = null
         clearParcelMediaFeed()
         mediaHeadProbe = null
         mediaGroupIdRequest = null

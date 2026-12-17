@@ -25,7 +25,11 @@ import app.linkpoint.core.scene.ObjectMediaPlayback.MediaPlugin
 import app.linkpoint.quest.render.MediaFaceKey
 import app.linkpoint.quest.session.MEDIA_FIELD_PROBE_JS
 import app.linkpoint.quest.session.MediaClickDelivery
+import app.linkpoint.quest.session.MediaHistoryDirection
+import app.linkpoint.quest.session.MediaHistoryMove
 import app.linkpoint.quest.session.MediaNewWindow
+import app.linkpoint.quest.session.mediaDecoderHistory
+import app.linkpoint.quest.session.mediaHistoryMove
 import app.linkpoint.quest.session.MediaPageNavigation
 import app.linkpoint.quest.session.mediaNewWindow
 import app.linkpoint.quest.session.PARCEL_MEDIA_KEY
@@ -218,6 +222,43 @@ class AndroidMediaDecoderSource(
         objectMedia: Boolean,
         decision: MediaNewWindow,
     ) -> Unit = { _, _, _ -> },
+    /**
+     * A WEB decoder's reported history
+     * (M6 step 422 — docs/M6-MEDIA-
+     * HISTORY.md): the face, its URL,
+     * the platform's can-go words and
+     * the neighbouring entries' URLs
+     * from its back-forward list.
+     * Reported when a page finishes and
+     * when the visited history updates
+     * (fragment moves included) — the
+     * moments the list's truth moves.
+     * A VIDEO decoder never reports: it
+     * has no page history to claim.
+     */
+    private val onHistory: (
+        key: MediaFaceKey,
+        url: String,
+        canGoBack: Boolean,
+        canGoForward: Boolean,
+        backUrl: String?,
+        forwardUrl: String?,
+    ) -> Unit = { _, _, _, _, _, _ -> },
+    /**
+     * An ordered in-place history move
+     * refused on the fresh list (M6
+     * step 422): the list moved under
+     * the order, so the page did not
+     * move at all — reported, never
+     * silent, and the fresh history
+     * rides [onHistory] beside it.
+     */
+    private val onHistoryRefused: (
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        direction: MediaHistoryDirection,
+        move: MediaHistoryMove,
+    ) -> Unit = { _, _, _, _ -> },
 ) : MediaDecoderSource {
 
     private val handler = Handler(Looper.getMainLooper())
@@ -457,6 +498,106 @@ class AndroidMediaDecoderSource(
         return arrayOf(
             KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0),
             KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0),
+        )
+    }
+
+    /**
+     * One ordered in-place history move
+     * (M6 step 422). Marshals to the
+     * main thread; the standing WEB
+     * decoder on the pinned URL re-reads
+     * its back-forward list and re-gates
+     * the fresh target through
+     * [mediaHistoryMove] BEFORE
+     * `goBack` / `goForward` is called —
+     * only a fresh GO_IN_PLACE moves
+     * the page. Anything else (no
+     * decoder, URL moved, page
+     * unfinished, list changed under
+     * the order) refuses whole: the
+     * page stands, the refusal reports,
+     * and the fresh history reports
+     * beside it. A different object
+     * document never reaches here — the
+     * session reported it to its gate.
+     */
+    override fun moveHistory(
+        key: MediaFaceKey,
+        url: String,
+        direction: MediaHistoryDirection,
+    ) {
+        handler.post {
+            if (released) return@post
+            val decoder = standing[key] as? WebStanding
+            if (decoder == null || !current(decoder) ||
+                decoder.url != url || !decoder.pageFinished
+            ) {
+                onHistoryRefused(
+                    key, key != PARCEL_MEDIA_KEY, direction,
+                    MediaHistoryMove.NO_HISTORY,
+                )
+                return@post
+            }
+            val history = freshHistory(decoder)
+            val move = mediaHistoryMove(
+                decoder.url, history, direction,
+                objectMedia = key != PARCEL_MEDIA_KEY,
+                paused = decoder.paused,
+            )
+            if (move != MediaHistoryMove.GO_IN_PLACE) {
+                reportHistory(decoder)
+                onHistoryRefused(
+                    key, key != PARCEL_MEDIA_KEY, direction, move,
+                )
+                return@post
+            }
+            when (direction) {
+                MediaHistoryDirection.BACK ->
+                    decoder.webView.goBack()
+                MediaHistoryDirection.FORWARD ->
+                    decoder.webView.goForward()
+            }
+            decoder.lastFrameMs = null
+            postCapture(decoder)
+        }
+    }
+
+    /**
+     * The decoder's back-forward list as
+     * the pure model reads it (M6 step
+     * 422): can-go words from the
+     * platform, neighbour URLs from the
+     * list entries beside the current
+     * index. Main thread only.
+     */
+    private fun freshHistory(
+        decoder: WebStanding,
+    ) = runCatching {
+        val list = decoder.webView.copyBackForwardList()
+        val index = list.currentIndex
+        fun entryUrl(at: Int): String? =
+            if (at in 0 until list.size) {
+                list.getItemAtIndex(at)?.url
+            } else {
+                null
+            }
+        mediaDecoderHistory(
+            decoder.url,
+            decoder.webView.canGoBack(),
+            decoder.webView.canGoForward(),
+            entryUrl(index - 1),
+            entryUrl(index + 1),
+        )
+    }.getOrNull()
+
+    /** Report the standing history, if the list reads (M6 step 422). */
+    private fun reportHistory(decoder: WebStanding) {
+        if (!current(decoder)) return
+        val history = freshHistory(decoder) ?: return
+        onHistory(
+            decoder.key, decoder.url,
+            history.canGoBack, history.canGoForward,
+            history.backUrl, history.forwardUrl,
         )
     }
 
@@ -778,6 +919,23 @@ class AndroidMediaDecoderSource(
                 }
                 decoder.pageFinished = true
                 postCapture(decoder)
+                // The finished page's history
+                // stands now (M6 step 422).
+                reportHistory(decoder)
+            }
+
+            override fun doUpdateVisitedHistory(
+                view: WebView?,
+                url: String?,
+                isReload: Boolean,
+            ) {
+                if (!current(decoder)) return
+                // Fragment moves and in-place
+                // loads move the list without
+                // a page finish (M6 step 422).
+                if (decoder.pageFinished) {
+                    reportHistory(decoder)
+                }
             }
 
             override fun onReceivedError(

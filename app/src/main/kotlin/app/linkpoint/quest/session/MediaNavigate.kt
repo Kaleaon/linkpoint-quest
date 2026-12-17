@@ -668,3 +668,243 @@ fun mediaNewWindowStatusLine(
         "PARCEL NEW WINDOW $word"
     }
 }
+
+
+/**
+ * Which way one history move goes (M6
+ * step 422 — docs/M6-MEDIA-HISTORY.md).
+ */
+enum class MediaHistoryDirection { BACK, FORWARD }
+
+/**
+ * One WEB decoder's platform-reported
+ * back/forward history (M6 step 422):
+ * the URL the decoder stands on, the
+ * platform's own can-go words, and the
+ * neighbouring entries' URLs read from
+ * its back-forward list BEFORE any
+ * move is ordered — `goBack` itself
+ * moves the page, so the gate must
+ * classify the target first or not at
+ * all. A can-go word whose target the
+ * list did not name stands with a null
+ * target and refuses honestly
+ * ([MediaHistoryMove.UNKNOWN_TARGET]);
+ * nothing here is invented — a decoder
+ * replaced on an accepted navigation
+ * (step 418) starts a fresh list, and
+ * its history is that list's alone.
+ * URLs are user content: never logged,
+ * never on a status line.
+ */
+data class MediaDecoderHistory(
+    val url: String,
+    val canGoBack: Boolean,
+    val canGoForward: Boolean,
+    /** The previous entry's URL, null when the list names none. */
+    val backUrl: String?,
+    /** The next entry's URL, null when the list names none. */
+    val forwardUrl: String?,
+) {
+    /** Whether the platform says [direction] can move at all. */
+    fun canGo(direction: MediaHistoryDirection): Boolean =
+        when (direction) {
+            MediaHistoryDirection.BACK -> canGoBack
+            MediaHistoryDirection.FORWARD -> canGoForward
+        }
+
+    /** The entry [direction] would land on, if the list names it. */
+    fun target(direction: MediaHistoryDirection): String? =
+        when (direction) {
+            MediaHistoryDirection.BACK -> backUrl
+            MediaHistoryDirection.FORWARD -> forwardUrl
+        }
+}
+
+/**
+ * Sanitize one platform history report
+ * (M6 step 422): a blank standing URL
+ * refuses whole; blank targets read as
+ * unnamed, never as empty documents.
+ */
+fun mediaDecoderHistory(
+    url: String,
+    canGoBack: Boolean,
+    canGoForward: Boolean,
+    backUrl: String?,
+    forwardUrl: String?,
+): MediaDecoderHistory? {
+    val standing = url.trim()
+    if (standing.isEmpty()) return null
+    return MediaDecoderHistory(
+        standing, canGoBack, canGoForward,
+        backUrl?.trim()?.ifEmpty { null },
+        forwardUrl?.trim()?.ifEmpty { null },
+    )
+}
+
+/** What one history move is owed (M6 step 422). */
+enum class MediaHistoryMove {
+    /**
+     * The platform may `goBack` /
+     * `goForward` itself: the standing
+     * document (exact/fragment — the sim
+     * already holds the URL), or parcel
+     * media to an http/https document
+     * (no entry to gate, no POST — its
+     * navigation stays local, step 418's
+     * reading).
+     */
+    GO_IN_PLACE,
+
+    /**
+     * Object media to a different
+     * http/https document: the page must
+     * NOT move here — the target reports
+     * to the session gate (whitelist /
+     * `perms_interact` / bounce /
+     * ObjectMediaNavigate POST, step
+     * 406) exactly as a clicked link,
+     * and only its decision moves the
+     * impl. An accepted move replaces
+     * the decoder (step 418), so the
+     * rest of the list — the forward
+     * stack above all — does not
+     * survive it; recorded, not faked
+     * as preserved.
+     */
+    REPORT_TO_SESSION,
+
+    /** The platform reports no entry that way (or no history stands). */
+    NO_HISTORY,
+
+    /** The platform says it can go, but its list names no target to gate. */
+    UNKNOWN_TARGET,
+
+    /**
+     * Blocked whole, page unmoved: a
+     * non-http/https target document, or
+     * a different document while paused
+     * (the frozen page must not move —
+     * steps 418/421's rule; a fragment
+     * move of the standing document
+     * still goes, as step 418 lets it
+     * load).
+     */
+    BLOCKED,
+}
+
+/** One history move's answer: the move owed and its target. */
+data class MediaHistoryDecision(
+    /** Null when no face stands to move (MEDIA GONE). */
+    val move: MediaHistoryMove?,
+    /** The gated target URL, null when none was named. */
+    val targetUrl: String? = null,
+    /** The session outcome, set only for [MediaHistoryMove.REPORT_TO_SESSION]. */
+    val outcome: MediaNavigateOutcome? = null,
+)
+
+/**
+ * Classify one history [direction] move
+ * of a WEB decoder standing on
+ * [standingUrl] against its reported
+ * [history] — before the platform is
+ * told anything, so a refused move
+ * leaves the page exactly where it
+ * stands. Object media rides
+ * [mediaPageNavigation] unchanged;
+ * parcel media loads http/https in
+ * place and blocks the rest, the
+ * new-window rule (step 421).
+ */
+fun mediaHistoryMove(
+    standingUrl: String,
+    history: MediaDecoderHistory?,
+    direction: MediaHistoryDirection,
+    objectMedia: Boolean,
+    paused: Boolean,
+): MediaHistoryMove {
+    if (history == null || history.url != standingUrl.trim()) {
+        return MediaHistoryMove.NO_HISTORY
+    }
+    if (!history.canGo(direction)) {
+        return MediaHistoryMove.NO_HISTORY
+    }
+    val target = history.target(direction)
+        ?: return MediaHistoryMove.UNKNOWN_TARGET
+    if (objectMedia) {
+        return when (mediaPageNavigation(
+            standingUrl, target,
+            isMainFrame = true,
+            objectMedia = true,
+            paused = paused,
+        )) {
+            MediaPageNavigation.LET_PAGE_LOAD ->
+                MediaHistoryMove.GO_IN_PLACE
+            MediaPageNavigation.REPORT_TO_SESSION ->
+                MediaHistoryMove.REPORT_TO_SESSION
+            MediaPageNavigation.BLOCK ->
+                MediaHistoryMove.BLOCKED
+        }
+    }
+    // Parcel: the standing document goes
+    // even paused (fragment), a different
+    // http/https document goes unpaused,
+    // anything else blocks — step 421's
+    // in-place rule.
+    if (mediaPageNavigation(
+            standingUrl, target,
+            isMainFrame = true,
+            objectMedia = true,
+            paused = false,
+        ) == MediaPageNavigation.LET_PAGE_LOAD
+    ) {
+        return MediaHistoryMove.GO_IN_PLACE
+    }
+    val scheme = target.substringBefore(':').lowercase()
+    if (scheme != "http" && scheme != "https") {
+        return MediaHistoryMove.BLOCKED
+    }
+    if (paused) return MediaHistoryMove.BLOCKED
+    return MediaHistoryMove.GO_IN_PLACE
+}
+
+/**
+ * The status line for one history move
+ * (M6 step 422): GOING BACK / GOING
+ * FWD names the move ordered, never a
+ * landing claimed before the page
+ * reports it; NO HISTORY, HISTORY
+ * UNKNOWN and HISTORY BLOCKED refuse
+ * honestly; a reported move reads
+ * through [mediaPageNavigationStatusLine]
+ * (NAVIGATING / NAV BLOCKED / NAV
+ * FAILED) instead. The target URL
+ * never rides the line; parcel media
+ * names itself.
+ */
+fun mediaHistoryStatusLine(
+    faceIndex: Int,
+    objectMedia: Boolean,
+    direction: MediaHistoryDirection,
+    move: MediaHistoryMove?,
+): String {
+    val word = when (move) {
+        MediaHistoryMove.GO_IN_PLACE ->
+            if (direction == MediaHistoryDirection.BACK) {
+                "GOING BACK"
+            } else {
+                "GOING FWD"
+            }
+        MediaHistoryMove.REPORT_TO_SESSION -> "NAVIGATING"
+        MediaHistoryMove.NO_HISTORY -> "NO HISTORY"
+        MediaHistoryMove.UNKNOWN_TARGET -> "HISTORY UNKNOWN"
+        MediaHistoryMove.BLOCKED -> "HISTORY BLOCKED"
+        null -> "MEDIA GONE"
+    }
+    return if (objectMedia) {
+        "FACE $faceIndex $word"
+    } else {
+        "PARCEL $word"
+    }
+}

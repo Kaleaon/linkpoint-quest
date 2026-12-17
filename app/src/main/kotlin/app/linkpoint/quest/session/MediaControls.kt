@@ -449,6 +449,14 @@ data class MediaFaceControls(
     val failed: Boolean,
     /** The decoder-reported position (M6 step 419), null when none stands. */
     val position: MediaDecoderPosition? = null,
+    /**
+     * The decoder-reported history (M6
+     * step 422), null when none stands
+     * (every VIDEO face, always) — the
+     * BACK/FWD buttons draw only from
+     * its can-go words.
+     */
+    val history: MediaDecoderHistory? = null,
 )
 
 /**
@@ -465,6 +473,7 @@ fun mediaFaceControls(
     impls: Map<Int, MediaImplState>,
     volumes: Map<Int, Float>,
     positions: Map<Int, MediaDecoderPosition> = emptyMap(),
+    histories: Map<Int, MediaDecoderHistory> = emptyMap(),
 ): List<MediaFaceControls> =
     entries.mapIndexedNotNull { face, entry ->
         val impl = impls[face] ?: return@mapIndexedNotNull null
@@ -480,6 +489,11 @@ fun mediaFaceControls(
             // URL is a replaced decoder's: it
             // never rides the new impl's row.
             position = positions[face]
+                ?.takeIf { it.url == impl.currentUrl },
+            // A history reported for another
+            // URL is a replaced decoder's: it
+            // never rides the new impl's row.
+            history = histories[face]
                 ?.takeIf { it.url == impl.currentUrl },
         )
     }

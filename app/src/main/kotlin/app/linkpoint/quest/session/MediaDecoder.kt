@@ -225,6 +225,31 @@ interface MediaDecoderSource {
      */
     fun deliverKey(delivery: MediaKeyDelivery) {}
 
+    /**
+     * Move the face's live page one
+     * history step (M6 step 422) — only
+     * ever ordered for a move the pure
+     * gate already classified
+     * GO_IN_PLACE (the standing document,
+     * or parcel http/https); a different
+     * object document reports to the
+     * session instead and never reaches
+     * here. The source re-reads its
+     * back-forward list and re-gates
+     * before calling `goBack` /
+     * `goForward`, so a list that moved
+     * under the order refuses whole
+     * rather than moving ungated. The
+     * default drops everything: a source
+     * with no page must not pretend it
+     * went anywhere.
+     */
+    fun moveHistory(
+        key: MediaFaceKey,
+        url: String,
+        direction: MediaHistoryDirection,
+    ) {}
+
     fun release()
 }
 

@@ -33,6 +33,17 @@ package app.linkpoint.quest.xr
  *   nothing, exactly like a MINI STOP.
  *   The row label carries the reported
  *   position/duration while one stands.
+ * - BACK/FWD (M6 step 422) ride those
+ *   same two slots on a WEB row — a
+ *   page reports history, never a
+ *   position, so the slots never
+ *   contend — drawn only while the
+ *   decoder's reported history says
+ *   that way can actually go; no
+ *   history, no button, and the empty
+ *   slot hit-tests as nothing. MINI
+ *   rows draw them too, as they draw
+ *   seek (step 419).
  * - At most [MEDIA_CONTROLS_MAX_ROWS] rows
  *   draw (a prim carries at most eight
  *   faces); a longer list is cut, never
@@ -70,6 +81,10 @@ data class MediaControlsPanelRow(
      * — the seek buttons draw only then.
      */
     val positionLabel: String? = null,
+    /** The reported history can go back (M6 step 422); BACK draws only then. */
+    val canGoBack: Boolean = false,
+    /** The reported history can go forward (M6 step 422); FWD draws only then. */
+    val canGoForward: Boolean = false,
 )
 
 /** The view's state: the object name, the face rows, the hover, the status. */
@@ -89,6 +104,8 @@ sealed interface MediaControlsPanelHit {
     data class Stop(val faceIndex: Int) : MediaControlsPanelHit
     data class SeekBack(val faceIndex: Int) : MediaControlsPanelHit
     data class SeekForward(val faceIndex: Int) : MediaControlsPanelHit
+    data class HistoryBack(val faceIndex: Int) : MediaControlsPanelHit
+    data class HistoryForward(val faceIndex: Int) : MediaControlsPanelHit
     data class VolumeDown(val faceIndex: Int) : MediaControlsPanelHit
     data class VolumeUp(val faceIndex: Int) : MediaControlsPanelHit
 }
@@ -150,9 +167,13 @@ object MediaControlsPanelLayout {
         for ((index, row) in rows.take(MEDIA_CONTROLS_MAX_ROWS).withIndex()) {
             for (slot in SLOT_PLAY..SLOT_VOL_UP) {
                 if (slot == SLOT_STOP && row.mini) continue
-                if ((slot == SLOT_SEEK_BACK ||
-                        slot == SLOT_SEEK_FORWARD) &&
-                    row.positionLabel == null
+                if (slot == SLOT_SEEK_BACK &&
+                    row.positionLabel == null && !row.canGoBack
+                ) {
+                    continue
+                }
+                if (slot == SLOT_SEEK_FORWARD &&
+                    row.positionLabel == null && !row.canGoForward
                 ) {
                     continue
                 }
@@ -162,9 +183,19 @@ object MediaControlsPanelLayout {
                     SLOT_PAUSE -> MediaControlsPanelHit.Pause(row.faceIndex)
                     SLOT_STOP -> MediaControlsPanelHit.Stop(row.faceIndex)
                     SLOT_SEEK_BACK ->
-                        MediaControlsPanelHit.SeekBack(row.faceIndex)
+                        if (row.positionLabel != null) {
+                            MediaControlsPanelHit.SeekBack(row.faceIndex)
+                        } else {
+                            MediaControlsPanelHit.HistoryBack(row.faceIndex)
+                        }
                     SLOT_SEEK_FORWARD ->
-                        MediaControlsPanelHit.SeekForward(row.faceIndex)
+                        if (row.positionLabel != null) {
+                            MediaControlsPanelHit.SeekForward(row.faceIndex)
+                        } else {
+                            MediaControlsPanelHit.HistoryForward(
+                                row.faceIndex,
+                            )
+                        }
                     SLOT_VOL_DOWN ->
                         MediaControlsPanelHit.VolumeDown(row.faceIndex)
                     else -> MediaControlsPanelHit.VolumeUp(row.faceIndex)
@@ -248,16 +279,23 @@ fun renderMediaControlsPanelPixels(
             if (row.focused) BORDER else VALUE_TEXT,
         )
         val labels = listOf(
-            "PLAY", "PAUSE", "STOP", "-10", "+10", "VOL-", "VOL+",
+            "PLAY", "PAUSE", "STOP",
+            if (row.positionLabel != null) "-10" else "BACK",
+            if (row.positionLabel != null) "+10" else "FWD",
+            "VOL-", "VOL+",
         )
         for (slot in labels.indices) {
             if (slot == MediaControlsPanelLayout.SLOT_STOP && row.mini) {
                 continue
             }
-            if ((slot == MediaControlsPanelLayout.SLOT_SEEK_BACK ||
-                    slot ==
-                    MediaControlsPanelLayout.SLOT_SEEK_FORWARD) &&
-                row.positionLabel == null
+            if (slot == MediaControlsPanelLayout.SLOT_SEEK_BACK &&
+                row.positionLabel == null && !row.canGoBack
+            ) {
+                continue
+            }
+            if (slot ==
+                MediaControlsPanelLayout.SLOT_SEEK_FORWARD &&
+                row.positionLabel == null && !row.canGoForward
             ) {
                 continue
             }

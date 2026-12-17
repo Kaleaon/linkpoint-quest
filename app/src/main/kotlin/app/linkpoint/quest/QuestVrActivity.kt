@@ -183,6 +183,9 @@ import app.linkpoint.quest.session.MediaControlOutcome
 import app.linkpoint.quest.session.MediaControlsStyle
 import app.linkpoint.quest.session.mediaControlStatusLine
 import app.linkpoint.quest.session.MediaNavigateOutcome
+import app.linkpoint.quest.session.MediaHistoryDirection
+import app.linkpoint.quest.session.MediaHistoryMove
+import app.linkpoint.quest.session.mediaHistoryStatusLine
 import app.linkpoint.quest.session.mediaDownloadRefusal
 import app.linkpoint.quest.session.mediaDownloadStatusLine
 import app.linkpoint.quest.session.MediaNewWindow
@@ -8605,6 +8608,19 @@ class QuestVrActivity : Activity() {
             onNewWindow = { key, objectMedia, decision ->
                 onMediaNewWindow(key, objectMedia, decision)
             },
+            onHistory = { key, url, canGoBack, canGoForward,
+                    backUrl, forwardUrl ->
+                viewerSession?.reportMediaHistory(
+                    key.objectId, key.faceIndex, url,
+                    canGoBack, canGoForward, backUrl, forwardUrl,
+                )
+            },
+            onHistoryRefused = { key, objectMedia, direction,
+                    move ->
+                onMediaHistoryRefused(
+                    key, objectMedia, direction, move,
+                )
+            },
         )
         mediaDecoderSource = created
         return created
@@ -9481,6 +9497,10 @@ class QuestVrActivity : Activity() {
                             focused = row.focused,
                             positionLabel = row.position
                                 ?.let { mediaPositionLabel(it) },
+                            canGoBack =
+                                row.history?.canGoBack == true,
+                            canGoForward =
+                                row.history?.canGoForward == true,
                         )
                     },
                     hover = hover,
@@ -14217,6 +14237,10 @@ profileBlockText(entry, retryPeer),
                     focused = row.focused,
                     positionLabel = row.position
                         ?.let { mediaPositionLabel(it) },
+                    canGoBack =
+                        row.history?.canGoBack == true,
+                    canGoForward =
+                        row.history?.canGoForward == true,
                 )
             }
             fun control(face: Int, action: MediaControlAction) {
@@ -14239,6 +14263,34 @@ profileBlockText(entry, retryPeer),
                 mediaControlsStatusError =
                     decision.outcome !=
                         MediaControlOutcome.APPLIED
+            }
+            fun history(
+                face: Int,
+                direction: MediaHistoryDirection,
+            ) {
+                val decision = session.moveMediaHistory(
+                    id, face, direction,
+                )
+                if (decision.move ==
+                    MediaHistoryMove.REPORT_TO_SESSION
+                ) {
+                    mediaControlsStatus =
+                        mediaPageNavigationStatusLine(
+                            face, decision.outcome,
+                        )
+                    mediaControlsStatusError =
+                        decision.outcome !=
+                            MediaNavigateOutcome.ACCEPTED
+                } else {
+                    mediaControlsStatus =
+                        mediaHistoryStatusLine(
+                            face, objectMedia = true,
+                            direction, decision.move,
+                        )
+                    mediaControlsStatusError =
+                        decision.move !=
+                            MediaHistoryMove.GO_IN_PLACE
+                }
             }
             fun volume(face: Int, steps: Int) {
                 val stepped = mediaVolumeStepped(
@@ -14267,6 +14319,12 @@ profileBlockText(entry, retryPeer),
                 )
                 is MediaControlsPanelHit.SeekForward -> seek(
                     hit.faceIndex, MEDIA_SEEK_STEP_SECONDS,
+                )
+                is MediaControlsPanelHit.HistoryBack -> history(
+                    hit.faceIndex, MediaHistoryDirection.BACK,
+                )
+                is MediaControlsPanelHit.HistoryForward -> history(
+                    hit.faceIndex, MediaHistoryDirection.FORWARD,
                 )
                 is MediaControlsPanelHit.VolumeDown ->
                     volume(hit.faceIndex, -1)
@@ -38405,6 +38463,40 @@ profileBlockText(entry, notesPeer),
         }
     }
 
+    /**
+     * An ordered in-place history move
+     * refused on the decoder's fresh
+     * list (M6 step 422 — docs/M6-MEDIA-
+     * HISTORY.md): the page did not
+     * move, and the wearer is told on
+     * the controls panel when it shows
+     * this object, else on the touch
+     * status line. The fresh history
+     * already reported beside it, so
+     * the BACK/FWD buttons now read the
+     * list as it stands. The target URL
+     * never rides either line. Fires on
+     * the main thread.
+     */
+    private fun onMediaHistoryRefused(
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        direction: MediaHistoryDirection,
+        move: MediaHistoryMove,
+    ) {
+        val line = mediaHistoryStatusLine(
+            key.faceIndex, objectMedia, direction, move,
+        )
+        if (objectMedia && mediaControlsOpen &&
+            inspectObjectId == key.objectId
+        ) {
+            mediaControlsStatus = line
+            mediaControlsStatusError = true
+        } else {
+            touchStatus = line
+        }
+    }
+
     /** Drop the media keyboard's mirror + kind (M6 step 415). */
     private fun clearMediaKeyboard() {
         mediaKeyboardDraft = ""
@@ -40297,6 +40389,17 @@ profileBlockText(entry, notesPeer),
                         viewerSession?.mediaKeyDelivery = { delivery ->
                             mediaDecoderSource().deliverKey(delivery)
                         }
+                        // In-place history moves (M6
+                        // step 422) go to the same
+                        // source's live WebView,
+                        // re-gated there on its
+                        // fresh back-forward list.
+                        viewerSession?.mediaHistoryMove =
+                            { key, url, direction ->
+                                mediaDecoderSource().moveHistory(
+                                    key, url, direction,
+                                )
+                            }
                         // The login pair is remembered now (M6 step
                         // 164 — docs/M6-LOGIN-PREFILL.md): the next
                         // launch opens on this grid + avatar name.

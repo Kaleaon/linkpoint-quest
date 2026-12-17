@@ -122,3 +122,26 @@ page behind HTTP auth on a real media
 prim) or the next M6 parity piece;
 HOME/reload and Asset Blacklist only
 if Joe wants.
+
+## Landing
+
+Step landed Dec 16, 2026: remote
+f10478efcca5500fe6d5a5c5e2967d36a2f35440,
+tree fdd9f7407dca4546b0f4ffc7410f8fb294a8c686
+verified local = remote, sync gate OK,
+422 ref-create standing, patch_ref 200,
+head re-read separately. Verify: first
+run section 484 all PASS with one
+unrelated timing failure (connect
+failed re-enter, 200 ms handshake
+budget on a loaded VM); second run
+harness all PASS (5736 total) and the
+Android compile stage passed, then the
+native stage stopped exit 127 -- the
+NDK r27c tree is gone from this VM
+(disk cleanup; no download taken,
+source-only). This step touches no
+native code, so the stages covering it
+passed; the native check is owed once
+an NDK stands again.
+UNVERIFIED-ON-DEVICE.

@@ -1855,6 +1855,83 @@ fun mediaConsoleStatusLine(
 }
 
 /**
+ * What an automatic login request
+ * gets (M6 step 437 — docs/M6-MEDIA-
+ * LOGIN-REQUEST.md). No
+ * onReceivedLoginRequest stood on
+ * the standing WebViewClient, so a
+ * media page asking the platform to
+ * log it in automatically took the
+ * platform default, which may try
+ * an auto-login through the device
+ * account store when an account is
+ * named — a credential act on a
+ * media-prim page's say-so, with no
+ * report. The request is refused,
+ * always: no auto-login is ever
+ * attempted and no credential is
+ * ever supplied (there is no login
+ * surface on the face, and
+ * inventing one is Joe's call), and
+ * the refusal is reported. The
+ * realm, account and args are page
+ * / server content and are never
+ * read, shown or logged. The
+ * decoder is NOT stopped: the page
+ * continues unauthenticated, as it
+ * stands, and transport death
+ * stays with onReceivedError.
+ */
+enum class MediaLoginRequest {
+    /** No auto-login is attempted; no credential is supplied. */
+    REFUSED,
+}
+
+/**
+ * Classify one automatic login
+ * request. No input logs in:
+ * neither kind of media, and not
+ * the paused state either. The
+ * parameters stand so the rule is
+ * stated, and tested, over exactly
+ * the inputs a future login surface
+ * would have to re-decide — that
+ * surface is Joe's call, unbuilt.
+ */
+fun mediaLoginRequest(
+    objectMedia: Boolean,
+    paused: Boolean,
+): MediaLoginRequest {
+    if (objectMedia || paused) {
+        return MediaLoginRequest.REFUSED
+    }
+    return MediaLoginRequest.REFUSED
+}
+
+/**
+ * The status line for a refused
+ * automatic login request. Neither
+ * the realm nor the account nor
+ * the args ride it; parcel media
+ * names itself, as the other media
+ * lines do.
+ */
+fun mediaLoginRequestStatusLine(
+    faceIndex: Int,
+    objectMedia: Boolean,
+    decision: MediaLoginRequest,
+): String {
+    val word = when (decision) {
+        MediaLoginRequest.REFUSED -> "REFUSED"
+    }
+    return if (objectMedia) {
+        "FACE $faceIndex LOGIN $word"
+    } else {
+        "PARCEL LOGIN $word"
+    }
+}
+
+/**
  * Which way one history move goes (M6
  * step 422 — docs/M6-MEDIA-HISTORY.md).
  */

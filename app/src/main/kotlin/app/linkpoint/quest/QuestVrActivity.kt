@@ -224,6 +224,8 @@ import app.linkpoint.quest.session.MediaHttpError
 import app.linkpoint.quest.session.mediaHttpErrorStatusLine
 import app.linkpoint.quest.session.MediaConsole
 import app.linkpoint.quest.session.mediaConsoleStatusLine
+import app.linkpoint.quest.session.MediaLoginRequest
+import app.linkpoint.quest.session.mediaLoginRequestStatusLine
 import app.linkpoint.quest.session.mediaPageNavigationStatusLine
 import app.linkpoint.quest.session.mediaVolumeStatusLine
 import app.linkpoint.quest.session.mediaVolumeStepped
@@ -8689,6 +8691,9 @@ class QuestVrActivity : Activity() {
             },
             onConsoleError = { key, objectMedia, decision ->
                 onMediaConsoleError(key, objectMedia, decision)
+            },
+            onLoginRequest = { key, objectMedia, decision ->
+                onMediaLoginRequest(key, objectMedia, decision)
             },
             onHistory = { key, url, canGoBack, canGoForward,
                     backUrl, forwardUrl ->
@@ -39047,6 +39052,42 @@ profileBlockText(entry, notesPeer),
         decision: MediaConsole,
     ) {
         val line = mediaConsoleStatusLine(
+            key.faceIndex, objectMedia, decision,
+        )
+        if (objectMedia && mediaControlsOpen &&
+            inspectObjectId == key.objectId
+        ) {
+            mediaControlsStatus = line
+            mediaControlsStatusError = true
+        } else {
+            touchStatus = line
+        }
+    }
+
+    /**
+     * The standing media page asked
+     * for an automatic login (M6
+     * step 437 — docs/M6-MEDIA-
+     * LOGIN-REQUEST.md): no login
+     * was attempted, the page keeps
+     * running unauthenticated, and
+     * the refusal is reported on the
+     * controls panel when it shows
+     * this object, else on the touch
+     * status line (parcel media's
+     * only line). This handler moves
+     * nothing and tells the sim
+     * nothing; the realm, account
+     * and args never ride either
+     * line. Fires on the main
+     * thread.
+     */
+    private fun onMediaLoginRequest(
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaLoginRequest,
+    ) {
+        val line = mediaLoginRequestStatusLine(
             key.faceIndex, objectMedia, decision,
         )
         if (objectMedia && mediaControlsOpen &&

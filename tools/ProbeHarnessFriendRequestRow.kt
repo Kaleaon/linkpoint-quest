@@ -315,4 +315,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaRedirectLoopChecks(seed)
     mediaHttpErrorChecks(seed)
     mediaConsoleChecks(seed)
+    mediaLoginRequestChecks(seed)
 }

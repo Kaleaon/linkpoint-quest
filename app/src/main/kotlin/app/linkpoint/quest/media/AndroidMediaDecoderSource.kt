@@ -81,6 +81,8 @@ import app.linkpoint.quest.session.MediaHttpError
 import app.linkpoint.quest.session.mediaHttpError
 import app.linkpoint.quest.session.MediaConsole
 import app.linkpoint.quest.session.mediaConsole
+import app.linkpoint.quest.session.MediaLoginRequest
+import app.linkpoint.quest.session.mediaLoginRequest
 import app.linkpoint.quest.session.MediaProbedNavigation
 import app.linkpoint.quest.session.UrlConnectionMediaHeadProber
 import app.linkpoint.quest.session.mediaLinkProbeOwed
@@ -604,6 +606,32 @@ class AndroidMediaDecoderSource(
         key: MediaFaceKey,
         objectMedia: Boolean,
         decision: MediaConsole,
+    ) -> Unit = { _, _, _ -> },
+    /**
+     * The standing page asked the
+     * platform to log it in
+     * automatically (M6 step 437 —
+     * docs/M6-MEDIA-LOGIN-REQUEST.md):
+     * the face, whether it is object
+     * media, and the pure decision
+     * for the status line. The
+     * request is always refused — no
+     * auto-login is attempted and no
+     * credential is supplied — the
+     * decoder is not stopped (the
+     * page continues
+     * unauthenticated), the realm,
+     * account and args are never
+     * read, and the sim is never
+     * told. Before this step the
+     * platform default could try an
+     * auto-login through the device
+     * account store, with no report.
+     */
+    private val onLoginRequest: (
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaLoginRequest,
     ) -> Unit = { _, _, _ -> },
     /**
      * A WEB decoder's reported history
@@ -1387,6 +1415,31 @@ class AndroidMediaDecoderSource(
                                 capture(null)
                             }
                         }
+
+                        // M6 step 437: the
+                        // transport's page
+                        // asked for an
+                        // automatic login.
+                        // Refused — no
+                        // auto-login is
+                        // attempted and no
+                        // credential is
+                        // supplied — and the
+                        // capture closes as a
+                        // refusal, the same
+                        // call step 435 made
+                        // for a main-frame
+                        // HTTP error. The
+                        // realm, account and
+                        // args are not read.
+                        override fun onReceivedLoginRequest(
+                            view: WebView?,
+                            realm: String?,
+                            account: String?,
+                            args: String?,
+                        ) {
+                            capture(null)
+                        }
                     }
                 handler.postDelayed(
                     { capture(null) },
@@ -2081,6 +2134,43 @@ class AndroidMediaDecoderSource(
                     decoder.key != PARCEL_MEDIA_KEY,
                     statusCode,
                     decision,
+                )
+            }
+
+            // M6 step 437: the page asked
+            // the platform to log it in
+            // automatically. Refused,
+            // always — no auto-login is
+            // attempted and no credential
+            // is supplied, where the
+            // platform default could try
+            // the device account store —
+            // and a current decoder
+            // reports; a stale decoder's
+            // request reports nothing.
+            // The decoder is not stopped
+            // either way: the page
+            // continues unauthenticated,
+            // and transport death stays
+            // with onReceivedError. The
+            // realm, account and args are
+            // not read.
+            override fun onReceivedLoginRequest(
+                view: WebView?,
+                realm: String?,
+                account: String?,
+                args: String?,
+            ) {
+                if (!current(decoder)) return
+                onLoginRequest(
+                    decoder.key,
+                    decoder.key != PARCEL_MEDIA_KEY,
+                    mediaLoginRequest(
+                        objectMedia =
+                            decoder.key !=
+                                PARCEL_MEDIA_KEY,
+                        paused = decoder.paused,
+                    ),
                 )
             }
 

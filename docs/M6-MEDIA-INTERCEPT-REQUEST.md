@@ -124,3 +124,30 @@ supplying a response would be a separate
 deliberate decision. HOME/reload, Asset
 Blacklist and downloads remain Joe's
 calls.
+
+## Landing
+
+Step landed Dec 17, 2026: remote
+b96ee27520939ccee361a1d3662ec6b98a243720,
+tree 35f87db70d57baaddf17334b1e1f9948fcf132f3
+verified local = remote, sync gate OK,
+standing 422 on ref-create, patch_ref
+200, head re-read separately. Verify: a
+first run of the fixed verify.sh passed
+section 508's 13 checks but failed one
+earlier transport-span check — step
+448's span now includes this step's
+transport override, whose comment
+carried a word that span forbids;
+reworded. A second identical run passed
+the harness all PASS (6037 total,
+section 508's 13 checks included) and
+the Android compile stage, then the
+native stage stopped exit 127 — the
+NDK r27c tree is gone from this VM
+(disk cleanup; no download taken,
+source-only). This step touches no
+native code, so the stages covering
+it passed; the native check is owed
+once an NDK stands again.
+UNVERIFIED-ON-DEVICE.

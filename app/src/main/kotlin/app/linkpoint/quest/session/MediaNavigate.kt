@@ -3475,6 +3475,130 @@ fun mediaVideoProgressStatusLine(
 }
 
 /**
+ * What a media page's request for
+ * the visited history gets (M6
+ * step 452 — docs/M6-MEDIA-
+ * VISITED-HISTORY.md). No
+ * getVisitedHistory stood on the
+ * standing WebChromeClient, so
+ * when the platform asked which
+ * links count as visited it took
+ * the default answer silently:
+ * the callback was never invoked
+ * with any history, and the
+ * wearer had no word back. This
+ * step keeps that answer exactly
+ * — the override reports and
+ * does not invoke the callback,
+ * supplying no history, so what
+ * the page shows does not change
+ * — and only gives the wearer
+ * word back. Supplying history
+ * would be a separate deliberate
+ * decision: it would mean
+ * reading, retaining or handing
+ * over visited URLs, none of
+ * which this step does. The
+ * platform may ask more than
+ * once, so only the first ask a
+ * decoder makes is shown;
+ * repeats stay silent. That is
+ * deliberate, not a throttle:
+ * the line carries no per-link
+ * content — only the callback's
+ * presence ever enters the model
+ * — and a repeat would restate
+ * the identical content-free
+ * line over whatever stands
+ * there, the same reason steps
+ * 440-443 and 445-451 report
+ * first-per-decoder. A replaced
+ * decoder is a new page and
+ * reports afresh. The decoder is
+ * NOT stopped either way: an
+ * unanswered history ask is
+ * information, not a refusal,
+ * and transport death stays with
+ * onReceivedError.
+ */
+enum class MediaVisitedHistory {
+    /** First ask; reported. */
+    REPORTED,
+
+    /** Absent/repeat; never shown. */
+    IGNORED,
+}
+
+/**
+ * Classify one visited-history
+ * ask against whether a callback
+ * stands to answer
+ * ([callbackPresent]) and
+ * whether this decoder has
+ * already reported one
+ * ([alreadyReported]). An absent
+ * callback is IGNORED and does
+ * not spend the first report,
+ * mirroring step 449's absent
+ * quota updater: with nobody to
+ * answer there is no ask to
+ * report, and a later real ask
+ * still reports. Neither kind of
+ * media, and not the paused
+ * state either, changes that;
+ * those parameters stand so the
+ * rule is stated, and tested,
+ * over exactly the inputs a
+ * future re-decision would have
+ * to revisit.
+ */
+fun mediaVisitedHistory(
+    callbackPresent: Boolean,
+    alreadyReported: Boolean,
+    objectMedia: Boolean,
+    paused: Boolean,
+): MediaVisitedHistory {
+    if (!callbackPresent || alreadyReported) {
+        return MediaVisitedHistory.IGNORED
+    }
+    if (objectMedia || paused) {
+        // Stated, changing nothing:
+        // the first-ask rule above
+        // decides.
+    }
+    return MediaVisitedHistory.REPORTED
+}
+
+/**
+ * The status line for a reported
+ * visited-history ask: that the
+ * history was asked for, never
+ * any of it; parcel media names
+ * itself, as the other media
+ * lines do. IGNORED has no line:
+ * it is never shown, so it
+ * formats as the empty string
+ * rather than a line that could
+ * mislead.
+ */
+fun mediaVisitedHistoryStatusLine(
+    faceIndex: Int,
+    objectMedia: Boolean,
+    decision: MediaVisitedHistory,
+): String {
+    return when (decision) {
+        MediaVisitedHistory.IGNORED -> ""
+        MediaVisitedHistory.REPORTED -> {
+            if (objectMedia) {
+                "FACE $faceIndex HISTORY ASKED"
+            } else {
+                "PARCEL HISTORY ASKED"
+            }
+        }
+    }
+}
+
+/**
  * Which way one history move goes (M6
  * step 422 — docs/M6-MEDIA-HISTORY.md).
  */

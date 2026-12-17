@@ -114,10 +114,15 @@ internal fun mediaQuotaExceededChecks(seed: File) {
             !inner.contains("capture(null)")
     }
     check("only presence read standing") {
+        // Span ends at step 450: step 452's
+        // getVisitedHistory override stands
+        // after this one, and "visited"
+        // itself contains the forbidden
+        // substring below.
         val body = platform.substringAfterLast(
             "override fun onExceededDatabaseQuota(",
         ).substringBefore(
-            "// M6 step 420:",
+            "// M6 step 450:",
         )
         val inner = body.substringAfter(") {")
         inner.contains("updater != null") &&

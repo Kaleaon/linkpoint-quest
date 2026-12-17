@@ -115,6 +115,8 @@ import app.linkpoint.quest.session.MediaVideoPoster
 import app.linkpoint.quest.session.mediaVideoPoster
 import app.linkpoint.quest.session.MediaVideoProgress
 import app.linkpoint.quest.session.mediaVideoProgress
+import app.linkpoint.quest.session.MediaVisitedHistory
+import app.linkpoint.quest.session.mediaVisitedHistory
 import app.linkpoint.quest.session.MediaProbedNavigation
 import app.linkpoint.quest.session.UrlConnectionMediaHeadProber
 import app.linkpoint.quest.session.mediaLinkProbeOwed
@@ -1057,6 +1059,39 @@ class AndroidMediaDecoderSource(
         decision: MediaVideoProgress,
     ) -> Unit = { _, _, _ -> },
     /**
+     * The standing page asked for
+     * the visited history (M6 step
+     * 452 — docs/M6-MEDIA-VISITED-
+     * HISTORY.md): the face,
+     * whether it is object media,
+     * and the pure decision for
+     * the status line. Only the
+     * first ask a decoder makes
+     * is shown; repeats would
+     * restate the identical
+     * content-free line, and an
+     * absent callback is not an
+     * ask at all. Only the
+     * callback's presence is read;
+     * no URL is read, retained,
+     * shown or logged, the
+     * callback is not invoked —
+     * exactly the platform
+     * default, no history supplied
+     * — and the decoder is not
+     * stopped: an unanswered ask
+     * is information, not a
+     * refusal. The sim is never
+     * told. Before this step the
+     * platform default answered
+     * silently.
+     */
+    private val onVisitedHistory: (
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaVisitedHistory,
+    ) -> Unit = { _, _, _ -> },
+    /**
      * A WEB decoder's reported history
      * (M6 step 422 — docs/M6-MEDIA-
      * HISTORY.md): the face, its URL,
@@ -1327,6 +1362,20 @@ class AndroidMediaDecoderSource(
          * retained.
          */
         var videoProgressReported: Boolean = false
+        /**
+         * Whether this decoder has
+         * reported its first
+         * visited-history ask (M6
+         * step 452). Per-decoder by
+         * construction: a replaced
+         * decoder starts fresh and
+         * its first ask reports;
+         * repeats on this decoder
+         * stay silent. Only the
+         * fact stands — no visited
+         * URL is ever retained.
+         */
+        var visitedHistoryReported: Boolean = false
     }
 
     private class VideoStanding(
@@ -2065,6 +2114,31 @@ class AndroidMediaDecoderSource(
                         override fun getVideoLoadingProgressView(
                         ): View? {
                             return null
+                        }
+                        // M6 step 452: the
+                        // transport's page
+                        // asked for the
+                        // visited history.
+                        // Left unanswered,
+                        // and not reported
+                        // either: no history
+                        // is not a refusal,
+                        // so the candidate
+                        // stands, and the
+                        // transport is a
+                        // throwaway
+                        // candidate, not
+                        // the standing
+                        // page, so its ask
+                        // would misstate
+                        // the face. The
+                        // callback is not
+                        // invoked and
+                        // nothing is read.
+                        override fun getVisitedHistory(
+                            callback:
+                                ValueCallback<Array<String>>?,
+                        ) {
                         }
                     }
                 transport.webViewClient =
@@ -3111,6 +3185,69 @@ class AndroidMediaDecoderSource(
                     }
                 }
                 return null
+            }
+
+            // M6 step 452: this page
+            // asked for the visited
+            // history. Only the first
+            // ask from a current
+            // decoder reports, and
+            // only when a callback
+            // stands to answer;
+            // repeats, an absent
+            // callback and a stale
+            // decoder's ask report
+            // nothing, and an absent
+            // callback does not spend
+            // the first report. The
+            // callback is not invoked
+            // either way: exactly the
+            // platform default, no
+            // history supplied, so
+            // what the page shows
+            // does not change. The
+            // decoder is not stopped
+            // either: an unanswered
+            // ask is information, not
+            // a refusal, and
+            // transport death stays
+            // with onReceivedError.
+            // Only the callback's
+            // presence is read; no
+            // URL is ever retained
+            // or shown.
+            override fun getVisitedHistory(
+                callback:
+                    ValueCallback<Array<String>>?,
+            ) {
+                if (current(decoder)) {
+                    val decision =
+                        mediaVisitedHistory(
+                            callbackPresent =
+                                callback != null,
+                            alreadyReported =
+                                decoder
+                                    .visitedHistoryReported,
+                            objectMedia =
+                                decoder.key !=
+                                    PARCEL_MEDIA_KEY,
+                            paused =
+                                decoder.paused,
+                        )
+                    if (decision ==
+                        MediaVisitedHistory.REPORTED
+                    ) {
+                        decoder
+                            .visitedHistoryReported =
+                            true
+                        onVisitedHistory(
+                            decoder.key,
+                            decoder.key !=
+                                PARCEL_MEDIA_KEY,
+                            decision,
+                        )
+                    }
+                }
             }
         }
         // M6 step 420: a download the page

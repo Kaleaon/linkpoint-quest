@@ -330,4 +330,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaQuotaExceededChecks(seed)
     mediaVideoPosterChecks(seed)
     mediaVideoProgressChecks(seed)
+    mediaVisitedHistoryChecks(seed)
 }

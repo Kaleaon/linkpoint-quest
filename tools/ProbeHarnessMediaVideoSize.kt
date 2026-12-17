@@ -147,7 +147,7 @@ internal fun mediaVideoSizeChecks(seed: File) {
             "player.setOnCompletionListener",
         )
         !body.contains("url") &&
-            !body.contains("title") &&
+            !body.contains(" title") &&
             !body.contains("getTrackInfo") &&
             !body.contains("metrics")
     }

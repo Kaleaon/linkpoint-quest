@@ -4431,6 +4431,108 @@ fun mediaTimedMetadataStatusLine(
 }
 
 /**
+ * What a VIDEO decoder's subtitle
+ * data gets (M6 step 461 —
+ * docs/M6-MEDIA-SUBTITLE-DATA.md).
+ * Step 460 reported the player's
+ * timed metadata and left this
+ * listener as the remaining
+ * MediaPlayer surface: like the
+ * metadata, the call carries
+ * content, the subtitle data
+ * itself. Taken honestly, the data
+ * itself is not read, stored or
+ * shown — subtitle bytes on a
+ * status line would be content this
+ * shell has never carried (steps
+ * 448-460 never read codes,
+ * percents, URLs, titles, dimensions,
+ * text or metadata), and showing
+ * subtitles properly would be its
+ * own deliberate surface. Only the
+ * fact that the player reported
+ * subtitle data is reported, once
+ * per decoder; repeats, which the
+ * platform may send as subtitles
+ * advance, stay silent rather than
+ * restating the identical
+ * content-free line over whatever
+ * stands there. Nothing is decided:
+ * playback is not paused, seeked
+ * or stopped, no track is selected
+ * or deselected, and stands as
+ * it did. A replaced decoder is a new
+ * player and reports afresh.
+ */
+enum class MediaSubtitleData {
+    /** First subtitle data; reported. */
+    REPORTED,
+
+    /** Repeat; never shown. */
+    IGNORED,
+}
+
+/**
+ * Classify one subtitle-data call
+ * against whether this decoder has
+ * already reported one
+ * ([alreadyReported]). There is no
+ * absent case: the subtitle data is
+ * always delivered but is never
+ * read, so it does not enter the
+ * model. Neither kind of media, and
+ * not the paused state either,
+ * changes that; those parameters
+ * stand so the rule is stated, and
+ * tested, over exactly the inputs a
+ * future re-decision would have to
+ * revisit.
+ */
+fun mediaSubtitleData(
+    alreadyReported: Boolean,
+    objectMedia: Boolean,
+    paused: Boolean,
+): MediaSubtitleData {
+    if (alreadyReported) {
+        return MediaSubtitleData.IGNORED
+    }
+    if (objectMedia || paused) {
+        // Stated, changing nothing:
+        // the first-report rule
+        // above decides.
+    }
+    return MediaSubtitleData.REPORTED
+}
+
+/**
+ * The status line for reported
+ * subtitle data: that the player
+ * reported some, never the data
+ * itself; parcel media names
+ * itself, as the other media lines
+ * do. IGNORED has no line: it is
+ * never shown, so it formats as
+ * the empty string rather than a
+ * line that could mislead.
+ */
+fun mediaSubtitleDataStatusLine(
+    faceIndex: Int,
+    objectMedia: Boolean,
+    decision: MediaSubtitleData,
+): String {
+    return when (decision) {
+        MediaSubtitleData.IGNORED -> ""
+        MediaSubtitleData.REPORTED -> {
+            if (objectMedia) {
+                "FACE $faceIndex SUBTITLE DATA"
+            } else {
+                "PARCEL SUBTITLE DATA"
+            }
+        }
+    }
+}
+
+/**
  * Which way one history move goes (M6
  * step 422 — docs/M6-MEDIA-HISTORY.md).
  */

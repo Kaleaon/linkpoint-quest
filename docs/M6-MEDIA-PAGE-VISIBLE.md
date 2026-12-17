@@ -110,3 +110,26 @@ would be a separate deliberate step.
 remain open defaults for later steps.
 HOME/reload, Asset Blacklist and
 downloads remain Joe's calls.
+
+## Landing
+
+Step landed Dec 17, 2026: remote
+1c005916f7a9ce0b0be4829a7786fd17e1ef2128,
+tree 2d236567bb9e6a6944b37f9e3ffd3c52505eff40
+verified local = remote, sync gate OK,
+422 ref-create standing, patch_ref 200,
+head re-read separately. Verify: two
+runs of the fixed verify.sh; section
+497's 12 checks passed in both, and
+each run's sole failure was a
+different unrelated caps-timing load
+flake (run 1: texture fetcher over
+GetTexture; run 2: GetMesh fallback
+when GetMesh2 is absent) — 5888 of
+5889 checks passing each time. The
+harness failure stops the script
+before the Android compile and native
+stages, so neither is claimed this
+step; the override signature was
+verified against the SDK android.jar
+instead. UNVERIFIED-ON-DEVICE.

@@ -122,3 +122,26 @@ show or act on them would be a
 separate deliberate decision.
 HOME/reload, Asset Blacklist and
 downloads remain Joe's calls.
+
+## Landing
+
+Step landed Dec 17, 2026: remote
+5ad4a63671faf6e2a3adfed9defbdcc4646c5b94,
+tree 6f5e64d7ccca7f3f2cb9ee7dea71b8533302e082
+verified local = remote, sync gate OK,
+standing 422 on ref-create, patch_ref
+200, head re-read separately. Verify: the
+first run of the fixed verify.sh failed
+one unrelated timing-sensitive check
+(connect creates the texture fetcher);
+the re-run passed the harness all PASS
+(6089 total, section 512's 13 checks
+included) and the Android compile stage,
+then the native stage stopped exit 127 —
+the NDK r27c tree is gone from this VM
+(disk cleanup; no download taken,
+source-only). This step touches no
+native code, so the stages covering
+it passed; the native check is owed
+once an NDK stands again.
+UNVERIFIED-ON-DEVICE.

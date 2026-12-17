@@ -1609,6 +1609,70 @@ fun mediaFullscreenStatusLine(
 }
 
 /**
+ * What a redirect loop gets (M6 step
+ * 434 — docs/M6-MEDIA-REDIRECT-LOOP.md).
+ * No onTooManyRedirects stood on the
+ * standing WebViewClient, so a page
+ * bouncing through redirects past the
+ * platform limit took the platform
+ * default: the load cancelled with no
+ * report, and the wearer saw a face
+ * that simply never arrived. The loop
+ * is refused instead, always: the
+ * cancel message is sent and the
+ * continue message never is (a
+ * keep-redirecting surface is Joe's
+ * call, unbuilt), and the refusal is
+ * reported. The URL is never read,
+ * shown or logged.
+ */
+enum class MediaRedirectLoop {
+    /** cancelMsg sent; the load stops. */
+    REFUSED,
+}
+
+/**
+ * Classify one redirect loop. No input
+ * continues: neither kind of media,
+ * and not the paused state either. The
+ * parameters stand so the rule is
+ * stated, and tested, over exactly the
+ * inputs a future continue surface
+ * would have to re-decide — that
+ * surface is Joe's call, unbuilt.
+ */
+fun mediaRedirectLoop(
+    objectMedia: Boolean,
+    paused: Boolean,
+): MediaRedirectLoop {
+    if (objectMedia || paused) {
+        return MediaRedirectLoop.REFUSED
+    }
+    return MediaRedirectLoop.REFUSED
+}
+
+/**
+ * The status line for a refused
+ * redirect loop. The URL never rides
+ * it; parcel media names itself, as
+ * the other media lines do.
+ */
+fun mediaRedirectLoopStatusLine(
+    faceIndex: Int,
+    objectMedia: Boolean,
+    decision: MediaRedirectLoop,
+): String {
+    val word = when (decision) {
+        MediaRedirectLoop.REFUSED -> "REFUSED"
+    }
+    return if (objectMedia) {
+        "FACE $faceIndex REDIRECT LOOP $word"
+    } else {
+        "PARCEL REDIRECT LOOP $word"
+    }
+}
+
+/**
  * Which way one history move goes (M6
  * step 422 — docs/M6-MEDIA-HISTORY.md).
  */

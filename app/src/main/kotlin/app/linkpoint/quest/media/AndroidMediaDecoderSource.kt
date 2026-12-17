@@ -73,6 +73,8 @@ import app.linkpoint.quest.session.mediaSafeBrowsing
 import app.linkpoint.quest.session.mediaSafeBrowsingKind
 import app.linkpoint.quest.session.MediaFullscreen
 import app.linkpoint.quest.session.mediaFullscreen
+import app.linkpoint.quest.session.MediaRedirectLoop
+import app.linkpoint.quest.session.mediaRedirectLoop
 import app.linkpoint.quest.session.MediaProbedNavigation
 import app.linkpoint.quest.session.UrlConnectionMediaHeadProber
 import app.linkpoint.quest.session.mediaLinkProbeOwed
@@ -528,6 +530,26 @@ class AndroidMediaDecoderSource(
         key: MediaFaceKey,
         objectMedia: Boolean,
         decision: MediaFullscreen,
+    ) -> Unit = { _, _, _ -> },
+    /**
+     * The standing page looped through
+     * redirects past the platform limit
+     * (M6 step 434 — docs/M6-MEDIA-
+     * REDIRECT-LOOP.md): the face,
+     * whether it is object media, and
+     * the pure decision for the status
+     * line. The loop is always refused
+     * — the cancel message is sent and
+     * the continue message never is —
+     * the URL is never read, and the
+     * sim is never told. Before this
+     * step the platform default
+     * cancelled with no report.
+     */
+    private val onRedirectLoop: (
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaRedirectLoop,
     ) -> Unit = { _, _, _ -> },
     /**
      * A WEB decoder's reported history
@@ -1220,6 +1242,22 @@ class AndroidMediaDecoderSource(
                             callback?.backToSafety(true)
                             capture(null)
                         }
+
+                        // M6 step 434: the
+                        // transport looped
+                        // through redirects —
+                        // cancelled, never
+                        // continued, and the
+                        // capture closes as a
+                        // refusal.
+                        override fun onTooManyRedirects(
+                            view: WebView?,
+                            cancelMsg: Message?,
+                            continueMsg: Message?,
+                        ) {
+                            cancelMsg?.sendToTarget()
+                            capture(null)
+                        }
                     }
                 handler.postDelayed(
                     { capture(null) },
@@ -1790,6 +1828,36 @@ class AndroidMediaDecoderSource(
                                 PARCEL_MEDIA_KEY,
                         paused = decoder.paused,
                         kind = kind,
+                    ),
+                )
+            }
+
+            // M6 step 434: the page looped
+            // through redirects past the
+            // platform limit. The loop is
+            // refused, always — the cancel
+            // message is sent and the
+            // continue message never is —
+            // and a current decoder
+            // reports; a stale decoder's
+            // loop is still cancelled but
+            // reports nothing. The URL is
+            // not read.
+            override fun onTooManyRedirects(
+                view: WebView?,
+                cancelMsg: Message?,
+                continueMsg: Message?,
+            ) {
+                cancelMsg?.sendToTarget()
+                if (!current(decoder)) return
+                onRedirectLoop(
+                    decoder.key,
+                    decoder.key != PARCEL_MEDIA_KEY,
+                    mediaRedirectLoop(
+                        objectMedia =
+                            decoder.key !=
+                                PARCEL_MEDIA_KEY,
+                        paused = decoder.paused,
                     ),
                 )
             }

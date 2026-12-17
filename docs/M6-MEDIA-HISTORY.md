@@ -164,3 +164,15 @@ type/ENTER + controls panel + link click
 next M6 parity piece (HEAD-probe
 Content-Disposition); HOME/reload and
 Asset Blacklist only if Joe wants.
+
+## Landing
+
+Step landed Dec 16, 2026: remote
+203f01130cb82dae82b1eacfa8df1ac58f039fe7,
+tree d9348c9f8b2ddcf4ac3aaf98ac69554925538560
+verified local = remote, sync gate OK,
+422 ref-create standing, patch_ref 200,
+head re-read separately. Verify: one run
+exit 0, "M2 verify OK", section 476
+all PASS, 5662 total.
+UNVERIFIED-ON-DEVICE.

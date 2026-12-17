@@ -119,3 +119,38 @@ script continue would be a separate
 deliberate decision. HOME/reload, Asset
 Blacklist and downloads remain Joe's
 calls.
+
+## Landing
+
+Step landed Dec 17, 2026: remote
+c7d2af2c45d822bac6a1124a9328603218695e06,
+tree 98d4b71fb48eea2356503fc46bfc82bc84005f1b
+verified local = remote, sync gate OK,
+patch_ref 200, head re-read separately.
+Verify: a first run of the fixed
+verify.sh failed two checks — this
+section's standing-span extraction
+(the Boolean return type meant the
+usual span marker matched a later
+brace; fixed in the harness) and a
+connect check that passed on the
+re-run; a second identical run passed
+the harness all PASS (6024 total,
+section 507's 12 checks included) and
+the Android compile stage, then the
+native stage stopped exit 127 — the
+NDK r27c tree is gone from this VM
+(disk cleanup; no download taken,
+source-only). This step touches no
+native code, so the stages covering
+it passed; the native check is owed
+once an NDK stands again. Landing
+needed retries: the large activity
+blob POST disconnected repeatedly
+under base64 encoding, so the quest
+push copy now prefers UTF-8 blob
+encoding (base64 fallback for binary),
+after which blobs and tree landed;
+the ref-create POST disconnected
+instead of the standing 422, and
+patch_ref moved main. UNVERIFIED-ON-DEVICE.

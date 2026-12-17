@@ -113,6 +113,8 @@ import app.linkpoint.quest.session.MediaQuotaExceeded
 import app.linkpoint.quest.session.mediaQuotaExceeded
 import app.linkpoint.quest.session.MediaVideoPoster
 import app.linkpoint.quest.session.mediaVideoPoster
+import app.linkpoint.quest.session.MediaVideoProgress
+import app.linkpoint.quest.session.mediaVideoProgress
 import app.linkpoint.quest.session.MediaProbedNavigation
 import app.linkpoint.quest.session.UrlConnectionMediaHeadProber
 import app.linkpoint.quest.session.mediaLinkProbeOwed
@@ -1023,6 +1025,38 @@ class AndroidMediaDecoderSource(
         decision: MediaVideoPoster,
     ) -> Unit = { _, _, _ -> },
     /**
+     * The standing page asked for
+     * a video loading progress
+     * view (M6 step 451 — docs/
+     * M6-MEDIA-VIDEO-PROGRESS.md):
+     * the face, whether it is
+     * object media, and the pure
+     * decision for the status
+     * line. Only the first ask a
+     * decoder makes is shown; the
+     * platform may ask per video
+     * element, and repeats would
+     * restate the identical
+     * content-free line. The
+     * getter takes no argument,
+     * so nothing about the video
+     * is read, retained, shown or
+     * logged, no view is supplied
+     * — null, exactly the platform
+     * default — and the decoder
+     * is not stopped: no progress
+     * view is information, not a
+     * refusal. The sim is never
+     * told. Before this step the
+     * platform default answered
+     * silently.
+     */
+    private val onVideoProgress: (
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaVideoProgress,
+    ) -> Unit = { _, _, _ -> },
+    /**
      * A WEB decoder's reported history
      * (M6 step 422 — docs/M6-MEDIA-
      * HISTORY.md): the face, its URL,
@@ -1278,6 +1312,21 @@ class AndroidMediaDecoderSource(
          * retained.
          */
         var videoPosterReported: Boolean = false
+        /**
+         * Whether this decoder has
+         * reported its first
+         * progress-view ask (M6
+         * step 451). Per-decoder by
+         * construction: a replaced
+         * decoder starts fresh and
+         * its first ask reports;
+         * repeats on this decoder
+         * stay silent. Only the
+         * fact stands — nothing
+         * about any video is ever
+         * retained.
+         */
+        var videoProgressReported: Boolean = false
     }
 
     private class VideoStanding(
@@ -1992,6 +2041,29 @@ class AndroidMediaDecoderSource(
                         // the face.
                         override fun getDefaultVideoPoster(
                         ): Bitmap? {
+                            return null
+                        }
+
+                        // M6 step 451: the
+                        // transport's page
+                        // asked for a video
+                        // loading progress
+                        // view. Answered
+                        // with none, and
+                        // not reported
+                        // either: no view
+                        // is not a refusal,
+                        // so the candidate
+                        // stands, and the
+                        // transport is a
+                        // throwaway
+                        // candidate, not
+                        // the standing
+                        // page, so its ask
+                        // would misstate
+                        // the face.
+                        override fun getVideoLoadingProgressView(
+                        ): View? {
                             return null
                         }
                     }
@@ -2975,6 +3047,62 @@ class AndroidMediaDecoderSource(
                             .videoPosterReported =
                             true
                         onVideoPoster(
+                            decoder.key,
+                            decoder.key !=
+                                PARCEL_MEDIA_KEY,
+                            decision,
+                        )
+                    }
+                }
+                return null
+            }
+
+            // M6 step 451: this page
+            // asked for a video
+            // loading progress view.
+            // Only the first ask from
+            // a current decoder
+            // reports — the platform
+            // may ask per video
+            // element, so repeats and
+            // a stale decoder's ask
+            // report nothing. None is
+            // supplied either way:
+            // null, exactly the
+            // platform default, so
+            // what the page shows
+            // does not change. The
+            // decoder is not stopped
+            // either: no progress
+            // view is information,
+            // not a refusal, and
+            // transport death stays
+            // with onReceivedError.
+            // The getter takes no
+            // argument, so nothing
+            // about the video is ever
+            // retained or shown.
+            override fun getVideoLoadingProgressView(
+            ): View? {
+                if (current(decoder)) {
+                    val decision =
+                        mediaVideoProgress(
+                            alreadyReported =
+                                decoder
+                                    .videoProgressReported,
+                            objectMedia =
+                                decoder.key !=
+                                    PARCEL_MEDIA_KEY,
+                            paused =
+                                decoder.paused,
+                        )
+                    if (decision ==
+                        MediaVideoProgress.REPORTED
+                    ) {
+                        decoder
+                            .videoProgressReported =
+                            true
+                        onVideoProgress(
                             decoder.key,
                             decoder.key !=
                                 PARCEL_MEDIA_KEY,

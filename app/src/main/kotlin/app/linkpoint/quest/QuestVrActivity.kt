@@ -270,6 +270,8 @@ import app.linkpoint.quest.session.MediaVideoSize
 import app.linkpoint.quest.session.mediaVideoSizeStatusLine
 import app.linkpoint.quest.session.MediaTimedText
 import app.linkpoint.quest.session.mediaTimedTextStatusLine
+import app.linkpoint.quest.session.MediaRoutingChange
+import app.linkpoint.quest.session.mediaRoutingChangeStatusLine
 import app.linkpoint.quest.session.MediaTimeDiscontinuity
 import app.linkpoint.quest.session.mediaTimeDiscontinuityStatusLine
 import app.linkpoint.quest.session.MediaSubtitleData
@@ -8876,6 +8878,12 @@ class QuestVrActivity : Activity() {
             onTimedText = { key, objectMedia,
                     decision ->
                 onMediaTimedText(
+                    key, objectMedia, decision,
+                )
+            },
+            onRoutingChange = { key, objectMedia,
+                    decision ->
+                onMediaRoutingChange(
                     key, objectMedia, decision,
                 )
             },
@@ -40088,6 +40096,40 @@ profileBlockText(entry, notesPeer),
     ) {
         val line =
             mediaTimedTextStatusLine(
+                key.faceIndex, objectMedia,
+                decision,
+            )
+        if (objectMedia && mediaControlsOpen &&
+            inspectObjectId == key.objectId
+        ) {
+            mediaControlsStatus = line
+            mediaControlsStatusError = false
+        } else {
+            touchStatus = line
+        }
+    }
+
+    /**
+     * A VIDEO decoder's player reported
+     * a routing change (M6 step 463 —
+     * docs/M6-MEDIA-ROUTING-CHANGE.md):
+     * reported on the controls panel
+     * when it shows this object, else
+     * on the touch status line (parcel
+     * media's only line). A route
+     * change is information, not an
+     * error, so the panel line is not
+     * error-styled. This handler moves
+     * nothing and tells the sim
+     * nothing.
+     */
+    private fun onMediaRoutingChange(
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaRoutingChange,
+    ) {
+        val line =
+            mediaRoutingChangeStatusLine(
                 key.faceIndex, objectMedia,
                 decision,
             )

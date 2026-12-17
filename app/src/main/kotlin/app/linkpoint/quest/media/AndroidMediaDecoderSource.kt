@@ -133,6 +133,8 @@ import app.linkpoint.quest.session.MediaVideoSize
 import app.linkpoint.quest.session.mediaVideoSize
 import app.linkpoint.quest.session.MediaTimedText
 import app.linkpoint.quest.session.mediaTimedText
+import app.linkpoint.quest.session.MediaRoutingChange
+import app.linkpoint.quest.session.mediaRoutingChange
 import app.linkpoint.quest.session.MediaTimeDiscontinuity
 import app.linkpoint.quest.session.mediaTimeDiscontinuity
 import app.linkpoint.quest.session.MediaSubtitleData
@@ -1333,6 +1335,31 @@ class AndroidMediaDecoderSource(
     ) -> Unit = { _, _, _ -> },
     /**
      * A VIDEO decoder's player reported
+     * a routing change (M6 step 463 —
+     * docs/M6-MEDIA-ROUTING-CHANGE.md):
+     * the face, whether it is object
+     * media, and the pure decision for
+     * the status line. Only the first
+     * call a decoder reports is shown;
+     * repeats would restate the
+     * identical content-free line. The
+     * router the call carries is never
+     * read, so nothing is retained,
+     * shown or logged, and the decoder
+     * is not stopped: a route change is
+     * information, not a refusal, and
+     * playback stands as it did. The
+     * sim is never told. Before this
+     * step no such listener stood and
+     * the word went nowhere.
+     */
+    private val onRoutingChange: (
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaRoutingChange,
+    ) -> Unit = { _, _, _ -> },
+    /**
+     * A VIDEO decoder's player reported
      * a media-time discontinuity (M6
      * step 462 — docs/M6-MEDIA-TIME-
      * DISCONTINUITY.md): the face,
@@ -1833,6 +1860,21 @@ class AndroidMediaDecoderSource(
          * metadata the call carries
          * is never retained.
          */
+        /**
+         * Whether this decoder has
+         * reported its first routing
+         * change (M6 step 463).
+         * Per-decoder by construction:
+         * a replaced decoder starts
+         * fresh and its first call
+         * reports; repeats on this
+         * decoder stay silent. Only
+         * the fact stands — the
+         * router the call carries
+         * is never retained.
+         */
+        var routingChangeReported: Boolean = false
+
         /**
          * Whether this decoder has
          * reported its first media-time
@@ -5264,6 +5306,43 @@ class AndroidMediaDecoderSource(
                 }
             }
         }
+        // M6 step 463: this player
+        // reported a routing change.
+        // Only the first call from
+        // this decoder reports —
+        // repeats report nothing.
+        // Nothing is decided here:
+        // the router the call carries
+        // is not read, and the
+        // decoder stands as before.
+        // A stale decoder reports
+        // nothing. A null handler
+        // posts on the main thread,
+        // like the other listeners.
+        player.addOnRoutingChangedListener({ _ ->
+            if (current(decoder)) {
+                val decision = mediaRoutingChange(
+                    alreadyReported =
+                        decoder.routingChangeReported,
+                    objectMedia =
+                        decoder.key !=
+                            PARCEL_MEDIA_KEY,
+                    paused = decoder.paused,
+                )
+                if (decision ==
+                    MediaRoutingChange.REPORTED
+                ) {
+                    decoder.routingChangeReported =
+                        true
+                    onRoutingChange(
+                        decoder.key,
+                        decoder.key !=
+                            PARCEL_MEDIA_KEY,
+                        decision,
+                    )
+                }
+            }
+        }, null)
         // M6 step 461: this player
         // reported subtitle data.
         // Only the first call from

@@ -4431,6 +4431,101 @@ fun mediaTimedMetadataStatusLine(
 }
 
 /**
+ * What a VIDEO decoder's routing
+ * change gets (M6 step 463 —
+ * docs/M6-MEDIA-ROUTING-CHANGE.md).
+ * Steps 448-462 reported the player's
+ * other listeners; survey found the
+ * routing listener still absent: when
+ * the platform told the player its
+ * audio output route had changed, the
+ * word went nowhere. The call carries
+ * the router; taken honestly, it is
+ * not read, stored or shown — which
+ * device audio goes to is an
+ * audio-output surface this shell has
+ * never carried, and acting on the
+ * change (choosing a preferred device,
+ * rerouting) would be its own
+ * deliberate surface. Only the fact
+ * that the player reported a routing
+ * change is reported, once per
+ * decoder; repeats stay silent rather
+ * than restating the identical
+ * content-free line. Nothing is
+ * decided: playback is not paused,
+ * seeked or stopped and stands as it
+ * did. A replaced decoder is a new
+ * player and reports afresh.
+ */
+enum class MediaRoutingChange {
+    /** First routing change; reported. */
+    REPORTED,
+
+    /** Repeat; never shown. */
+    IGNORED,
+}
+
+/**
+ * Classify one routing-change call
+ * against whether this decoder has
+ * already reported one
+ * ([alreadyReported]). There is no
+ * absent case: the router is always
+ * delivered but is never read, so it
+ * does not enter the model. Neither
+ * kind of media, and not the paused
+ * state either, changes that; those
+ * parameters stand so the rule is
+ * stated, and tested, over exactly the
+ * inputs a future re-decision would
+ * have to revisit.
+ */
+fun mediaRoutingChange(
+    alreadyReported: Boolean,
+    objectMedia: Boolean,
+    paused: Boolean,
+): MediaRoutingChange {
+    if (alreadyReported) {
+        return MediaRoutingChange.IGNORED
+    }
+    if (objectMedia || paused) {
+        // Stated, changing nothing:
+        // the first-report rule
+        // above decides.
+    }
+    return MediaRoutingChange.REPORTED
+}
+
+/**
+ * The status line for a reported
+ * routing change: that the player
+ * reported one, never the route
+ * itself; parcel media names itself,
+ * as the other media lines do.
+ * IGNORED has no line: it is never
+ * shown, so it formats as the empty
+ * string rather than a line that
+ * could mislead.
+ */
+fun mediaRoutingChangeStatusLine(
+    faceIndex: Int,
+    objectMedia: Boolean,
+    decision: MediaRoutingChange,
+): String {
+    return when (decision) {
+        MediaRoutingChange.IGNORED -> ""
+        MediaRoutingChange.REPORTED -> {
+            if (objectMedia) {
+                "FACE $faceIndex ROUTING CHANGE"
+            } else {
+                "PARCEL ROUTING CHANGE"
+            }
+        }
+    }
+}
+
+/**
  * What a VIDEO decoder's media-time
  * discontinuity gets (M6 step 462 —
  * docs/M6-MEDIA-TIME-DISCONTINUITY.md).

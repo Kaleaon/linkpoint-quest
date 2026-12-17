@@ -139,3 +139,25 @@ next M6 parity piece
 `onConsoleMessage` defaults remain);
 HOME/reload and Asset Blacklist only if
 Joe wants.
+
+## Landing
+
+Step landed Dec 17, 2026: remote
+aab50db14d9d4b66f6cdcaad56d57995334d504b,
+tree f78ea3db2569e63c88bbe6e04514a6ee0dc0db85
+verified local = remote, sync gate OK,
+422 ref-create standing, patch_ref 200,
+head re-read separately. Verify: first
+run was cut by SIGTERM during the
+Android compile stage after the harness
+passed (section 489 included); the
+re-run passed harness all PASS (5787
+total, section 489 included) and the
+Android compile stage, then the native
+stage stopped exit 127 -- the NDK r27c
+tree is gone from this VM (disk cleanup;
+no download taken, source-only). This
+step touches no native code, so the
+stages covering it passed; the native
+check is owed once an NDK stands again.
+UNVERIFIED-ON-DEVICE.

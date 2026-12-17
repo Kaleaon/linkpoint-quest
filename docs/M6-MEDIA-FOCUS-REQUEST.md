@@ -94,3 +94,22 @@ mean deciding what focus means on a
 VR face, a deliberate decision, not a
 default. HOME/reload, Asset Blacklist
 and downloads remain Joe's calls.
+
+## Landing
+
+Step landed Dec 17, 2026: remote
+7eac1553ff9087b865e0fddd3d813a911102deb0,
+tree 2e327bb8796fb2b6081f3b7be23b9ed734ce4561
+verified local = remote, sync gate OK,
+422 ref-create standing, patch_ref 200,
+head re-read separately. Verify: one
+run passed harness all PASS (5877
+total, section 496 included) and the
+Android compile stage, then the native
+stage stopped exit 127 — the NDK r27c
+tree is gone from this VM (disk cleanup;
+no download taken, source-only). This
+step touches no native code, so the
+stages covering it passed; the native
+check is owed once an NDK stands again.
+UNVERIFIED-ON-DEVICE.

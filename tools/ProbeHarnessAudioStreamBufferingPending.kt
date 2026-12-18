@@ -101,7 +101,7 @@ internal fun audioStreamBufferingPendingChecks(seed: File) {
         ).substringBefore("m.setDataSource")
         body.contains("buffering = false") &&
             body.contains(
-                "if (wantPlaying && !seeking && " +
+                "if (wantPlaying && prepared && !seeking && " +
                     "status == StreamStatus.BUFFERING)",
             )
     }

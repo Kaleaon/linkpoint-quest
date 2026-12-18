@@ -85,7 +85,7 @@ internal fun audioStreamBufferingChecks(seed: File) {
             "m.setOnInfoListener",
         ).substringBefore("m.setDataSource")
         body.contains(
-            "audioStreamBuffering(started, wantPlaying, ended)",
+            "audioStreamBuffering(started, wantPlaying, ended, prepared, errored)",
         ) && body.contains("buffering = true") &&
             body.contains("set(StreamStatus.BUFFERING, null)") &&
             body.contains("buffering = false") &&

@@ -84,7 +84,7 @@ internal fun audioStreamSeekUnderStallChecks(seed: File) {
             "m.setOnInfoListener",
         ).substringBefore("m.setDataSource")
         body.contains(
-            "if (wantPlaying && !seeking && " +
+            "if (wantPlaying && prepared && !seeking && " +
                 "status == StreamStatus.BUFFERING)",
         )
     }

@@ -525,8 +525,20 @@ fun audioStreamBuffering(
     started: Boolean,
     wantPlaying: Boolean,
     ended: Boolean,
+    prepared: Boolean = true,
+    errored: Boolean = false,
 ): AudioStreamBuffering = when {
     ended -> AudioStreamBuffering.IGNORED
+    // M6 step 474: a stall reported on an
+    // errored stream is ignored — the
+    // error listener already cleared the
+    // flag and stood ERROR, and the info
+    // listener must not flip the word to
+    // BUFFERING (then PLAYING at stall
+    // end) over a dead player apply will
+    // never start again
+    // (docs/M6-AUDIO-STREAM-BUFFERING-UNPREPARED.md).
+    errored -> AudioStreamBuffering.IGNORED
     // M6 step 472: a stall that begins
     // while paused still stands pending
     // — the flag, not the BUFFERING word
@@ -535,8 +547,16 @@ fun audioStreamBuffering(
     // PLAYING through its silence; its
     // end clears the flag wanted or not
     // (docs/M6-AUDIO-STREAM-BUFFERING-PENDING.md).
+    // M6 step 474: a stall that begins
+    // before the stream is prepared
+    // likewise stands pending — the
+    // BUFFERING word must not overwrite
+    // PREPARING, nor its end flip to
+    // PLAYING before apply may start;
+    // prepared arriving under the flag
+    // surfaces BUFFERING through apply.
     started ->
-        if (wantPlaying) AudioStreamBuffering.STALLS
+        if (wantPlaying && prepared) AudioStreamBuffering.STALLS
         else AudioStreamBuffering.PENDING
     else -> AudioStreamBuffering.RESUMES
 }

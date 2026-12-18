@@ -119,7 +119,14 @@ internal class StreamPlayer(private val onChange: (StreamStatus, String?) -> Uni
                     MediaPlayer.MEDIA_INFO_BUFFERING_END -> false
                     else -> return@setOnInfoListener false
                 }
-                when (audioStreamBuffering(started, wantPlaying, ended)) {
+                // M6 step 474: the rule is told
+                // whether the stream is prepared
+                // and errored — a stall before
+                // prepared stands pending under
+                // PREPARING, a stall after error
+                // is ignored under ERROR
+                // (docs/M6-AUDIO-STREAM-BUFFERING-UNPREPARED.md).
+                when (audioStreamBuffering(started, wantPlaying, ended, prepared, errored)) {
                     AudioStreamBuffering.STALLS -> {
                         buffering = true
                         set(StreamStatus.BUFFERING, null)
@@ -128,10 +135,17 @@ internal class StreamPlayer(private val onChange: (StreamStatus, String?) -> Uni
                     // paused stands pending without
                     // the word
                     // (docs/M6-AUDIO-STREAM-BUFFERING-PENDING.md).
+                    // M6 step 474: likewise a stall
+                    // begun before prepared.
                     AudioStreamBuffering.PENDING -> buffering = true
                     AudioStreamBuffering.RESUMES -> {
                         buffering = false
-                        if (wantPlaying && !seeking && status == StreamStatus.BUFFERING) {
+                        // Step 474: the word flips
+                        // only once prepared — a
+                        // pending stall ending
+                        // before prepared leaves
+                        // PREPARING standing.
+                        if (wantPlaying && prepared && !seeking && status == StreamStatus.BUFFERING) {
                             set(StreamStatus.PLAYING, null)
                         }
                     }

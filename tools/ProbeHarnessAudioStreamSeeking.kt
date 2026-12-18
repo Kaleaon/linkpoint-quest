@@ -91,7 +91,7 @@ internal fun audioStreamSeekingChecks(seed: File) {
     // is also gated on the want.
     check("buffering end cannot flip seeking to playing") {
         player.contains(
-            "if (wantPlaying && !seeking && status == StreamStatus.BUFFERING)",
+            "if (wantPlaying && prepared && !seeking && status == StreamStatus.BUFFERING)",
         )
     }
     check("apply cannot start against the seek") {

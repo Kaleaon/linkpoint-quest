@@ -10,6 +10,7 @@ import app.linkpoint.quest.xr.audioStreamCallbackStands
 import app.linkpoint.quest.xr.audioStreamSeek
 import app.linkpoint.quest.xr.audioStreamEnds
 import app.linkpoint.quest.xr.audioStreamMayApply
+import app.linkpoint.quest.xr.audioStreamMayConfigure
 import app.linkpoint.quest.xr.audioStreamMayStart
 import app.linkpoint.quest.xr.audioStreamOpenFailureReleases
 import app.linkpoint.quest.xr.audioStreamReplay
@@ -55,7 +56,21 @@ internal class StreamPlayer(private val onChange: (StreamStatus, String?) -> Uni
             if (!address.isNullOrBlank()) { release(); this.url = address; open(address) }
         }
         wantPlaying = play
-        player?.let { it.isLooping = loop; it.setVolume(volume, volume) }
+        // M6 step 477: an errored player is
+        // retained for the deliberate retry
+        // but never configured again — loop
+        // and volume on a player in the
+        // Error state are outside
+        // MediaPlayer's valid-state contract,
+        // and a throw here is uncaught in
+        // the per-frame plan
+        // (docs/M6-AUDIO-STREAM-ERRORED-CONFIGURE.md).
+        // The retry above reopened a fresh
+        // player, which this same update
+        // then configures.
+        if (audioStreamMayConfigure(errored)) {
+            player?.let { it.isLooping = loop; it.setVolume(volume, volume) }
+        }
         apply()
     }
 

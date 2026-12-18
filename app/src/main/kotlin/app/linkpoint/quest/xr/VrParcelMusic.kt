@@ -744,3 +744,37 @@ fun audioStreamCallbackStands(
 fun audioStreamOpenFailureReleases(
     created: Boolean,
 ): Boolean = created
+
+/**
+ * M6 step 477 — a parcel audio stream
+ * that errored is not configured again
+ * (docs/M6-AUDIO-STREAM-ERRORED-
+ * CONFIGURE.md). Step 470 gated
+ * apply() so the per-frame plan stops
+ * starting or pausing a dead player,
+ * but survey found update()'s own
+ * per-frame touch ungated: the error
+ * listener retains the player (the
+ * address stands for step 469's
+ * deliberate retry), so every frame
+ * after an error still set isLooping
+ * and setVolume on a player standing
+ * in MediaPlayer's Error state, where
+ * only reset and release are valid —
+ * an IllegalStateException there is
+ * uncaught in the parcel player's
+ * apply, crashing the frame instead
+ * of standing ERROR until the retry.
+ * The pure rule: loop and volume are
+ * configured only while the stream is
+ * unerrored; a preparing stream still
+ * configures (its loop must stand
+ * before it can complete), and the
+ * retry's reopened player is
+ * configured by the same update()
+ * that reopened it, so no change is
+ * lost. Nothing is sent to the sim.
+ */
+fun audioStreamMayConfigure(
+    errored: Boolean,
+): Boolean = !errored

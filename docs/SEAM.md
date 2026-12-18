@@ -1255,9 +1255,13 @@ whole — and, M6 step 476, the
 open-failure-release rule — a failed
 open resetting and releasing the
 player it created instead of leaking
-it unreachable — ported blob
+it unreachable — and, M6 step 477,
+the errored-configure rule — an
+errored player retained for the
+deliberate retry never configured
+again — ported blob
 now
-`5b1526d03171230dc27a0bc5b19fcd3841c48a5d`, see
+`d8abe9fef191bb8f14298f57dba4f6cdae75618b`, see
 docs/M6-AUDIO-STREAM-ENDED.md,
 docs/M6-AUDIO-STREAM-BUFFERING.md,
 docs/M6-AUDIO-STREAM-SEEKING.md,
@@ -1267,8 +1271,9 @@ docs/M6-AUDIO-STREAM-SEEK-PENDING.md and
 docs/M6-AUDIO-STREAM-BUFFERING-PENDING.md,
 docs/M6-AUDIO-STREAM-SEEK-UNDER-STALL.md,
 docs/M6-AUDIO-STREAM-BUFFERING-UNPREPARED.md,
-docs/M6-AUDIO-STREAM-STALE-CALLBACK.md and
-docs/M6-AUDIO-STREAM-OPEN-FAILURE-RELEASE.md).
+docs/M6-AUDIO-STREAM-STALE-CALLBACK.md,
+docs/M6-AUDIO-STREAM-OPEN-FAILURE-RELEASE.md and
+docs/M6-AUDIO-STREAM-ERRORED-CONFIGURE.md).
 The harness asserts the ported blob SHA. The parcel
 music player owns two of them — music at `musicVolume`,
 media at `previewVolume` — and applies the

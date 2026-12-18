@@ -671,30 +671,79 @@ class ViewerSession(
         parcelMusicOnFeed = musicOn
         parcelMusicVolumeFeed = musicVolume.coerceIn(0f, 1f)
         val candidate = parcelVideoMedia(media)
+        // M6 step 483: the seek is asked
+        // — and its clock advanced —
+        // only while the video stream
+        // stands (connected, music on,
+        // a candidate present, the same
+        // condition that stands the
+        // impl in snapshot). Music off,
+        // disconnected, or no candidate
+        // drops the impl and releases
+        // the decoder; a position
+        // commanded then, or the
+        // unchanged position on return,
+        // was never re-asked and the
+        // fresh decoder started from
+        // the beginning. The clock
+        // resets while no stream
+        // stands, a pending seek the
+        // fallen (or replaced) stream
+        // never carried is dropped
+        // with it, and a new address
+        // at the same time is due on
+        // its fresh decoder
+        // (docs/M6-PARCEL-VIDEO-SEEK-REOPENED.md).
+        val streamStands = connected && musicOn &&
+            candidate != null
+        val sameStream = parcelLastSeekUrl == null ||
+            (candidate != null &&
+                candidate.url == parcelLastSeekUrl)
+        if (!streamStands || !sameStream) {
+            parcelPendingSeekSeconds = null
+        }
         if (candidate != null &&
             parcelVideoSeekDue(
+                streamStands,
                 playback.timeSeconds,
                 parcelLastSeekSeconds,
-                parcelLastSeekUrl == null ||
-                    candidate.url == parcelLastSeekUrl,
+                sameStream,
             )
         ) {
             parcelPendingSeekSeconds = playback.timeSeconds
-            val live = mediaDecoderManager.applyControl(
-                MediaControlCommand(
-                    PARCEL_MEDIA_KEY,
-                    MediaControlAction.SEEK,
-                    playback.timeSeconds,
-                ),
-            )
+            // A live seek only reaches the
+            // decoder standing on this
+            // candidate; a replaced
+            // address's seek rides the
+            // pending seek into its Start
+            // instead of seeking the old
+            // decoder on its way out.
+            val live = if (
+                mediaImpls[PARCEL_MEDIA_KEY]
+                    ?.currentUrl == candidate.url
+            ) {
+                mediaDecoderManager.applyControl(
+                    MediaControlCommand(
+                        PARCEL_MEDIA_KEY,
+                        MediaControlAction.SEEK,
+                        playback.timeSeconds,
+                    ),
+                )
+            } else {
+                emptyList()
+            }
             if (live.isNotEmpty()) {
                 queueMediaDecoderCommands(live)
                 parcelPendingSeekSeconds = null
             }
         }
-        if (candidate != null) {
-            parcelLastSeekSeconds = playback.timeSeconds
+        parcelLastSeekSeconds = parcelVideoSeekClock(
+            streamStands, playback.timeSeconds,
+        )
+        if (streamStands && candidate != null) {
             parcelLastSeekUrl = candidate.url
+        } else {
+            parcelLastSeekUrl = null
         }
     }
 

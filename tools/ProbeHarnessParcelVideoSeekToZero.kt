@@ -35,24 +35,24 @@ internal fun parcelVideoSeekToZeroChecks(seed: File) {
     // to zero, step 482
     // (docs/M6-PARCEL-VIDEO-SEEK-TO-ZERO.md).
     check("same stream, zero after a nonzero time: due") {
-        parcelVideoSeekDue(0f, 30f, sameStream = true)
+        parcelVideoSeekDue(true, 0f, 30f, sameStream = true)
     }
     check("same stream, zero asked twice: not due twice") {
-        !parcelVideoSeekDue(0f, 0f, sameStream = true)
+        !parcelVideoSeekDue(true, 0f, 0f, sameStream = true)
     }
     check("first standing at zero: fresh stream seeks nothing") {
-        !parcelVideoSeekDue(0f, Float.NaN, sameStream = true)
+        !parcelVideoSeekDue(true, 0f, Float.NaN, sameStream = true)
     }
     check("new address at zero: fresh stream seeks nothing") {
-        !parcelVideoSeekDue(0f, 30f, sameStream = false)
+        !parcelVideoSeekDue(true, 0f, 30f, sameStream = false)
     }
     check("negative and NaN times: never due") {
-        !parcelVideoSeekDue(-5f, 30f) &&
-            !parcelVideoSeekDue(Float.NaN, 30f)
+        !parcelVideoSeekDue(true, -5f, 30f) &&
+            !parcelVideoSeekDue(true, Float.NaN, 30f)
     }
     check("nonzero rule unchanged: distinct due, same not") {
-        parcelVideoSeekDue(12.5f, 30f) &&
-            !parcelVideoSeekDue(30f, 30f)
+        parcelVideoSeekDue(true, 12.5f, 30f) &&
+            !parcelVideoSeekDue(true, 30f, 30f)
     }
     val mediaId = UUID(0, 4820)
     val video = ParcelMedia(

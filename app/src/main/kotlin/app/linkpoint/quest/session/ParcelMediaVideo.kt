@@ -111,16 +111,63 @@ val PARCEL_MEDIA_KEY: MediaFaceKey =
  * to the sim.
  */
 fun parcelVideoSeekDue(
+    streamStands: Boolean,
     timeSeconds: Float,
     lastSeekSeconds: Float,
     sameStream: Boolean = true,
-): Boolean = when {
+): Boolean = streamStands && when {
+    // M6 step 483: a new address at
+    // the same commanded time is a
+    // fresh decoder standing at the
+    // beginning — due like any other
+    // distinct time (docs/M6-PARCEL-
+    // VIDEO-SEEK-REOPENED.md).
     timeSeconds > 0f ->
-        timeSeconds != lastSeekSeconds
+        !sameStream ||
+            timeSeconds != lastSeekSeconds
     timeSeconds == 0f ->
         sameStream && lastSeekSeconds > 0f
     else -> false
 }
+
+/**
+ * M6 step 483 — a reopened parcel
+ * video stream is asked its
+ * position again (docs/M6-PARCEL-
+ * VIDEO-SEEK-REOPENED.md), the
+ * twins steps 479–480 closed for
+ * audio. The session asked — and
+ * advanced its seek clock —
+ * whether or not a video stream
+ * stood: music off, disconnected,
+ * or no candidate drops the impl
+ * and releases the decoder, so a
+ * position commanded then reached
+ * no decoder, and the unchanged
+ * position was never re-asked when
+ * the stream returned — the fresh
+ * decoder started from the
+ * beginning, out of step with the
+ * parcel, until a new time was
+ * commanded. The pure rules mirror
+ * audio's: a seek is due only
+ * while the stream stands
+ * (connected, music on, a video
+ * candidate present — the same
+ * condition that stands the impl),
+ * and the clock resets to its
+ * first-standing NaN whenever no
+ * stream stands, so the returning
+ * stream is asked whatever time
+ * then stands. A stream standing
+ * throughout still asks each
+ * position once. Nothing is sent
+ * to the sim.
+ */
+fun parcelVideoSeekClock(
+    streamStands: Boolean,
+    timeSeconds: Float,
+): Float = if (streamStands) timeSeconds else Float.NaN
 
 /**
  * Step the standing parcel impl over the parcel

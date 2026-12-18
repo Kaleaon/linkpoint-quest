@@ -40,7 +40,22 @@ data class QuestLoginRequest(
     /** Set from the form's critical-message checkbox — never hardcoded. */
     val readCritical: Boolean,
     val mfaToken: String = "",
-)
+) {
+    /**
+     * M6 step 490 — the generated data-class
+     * toString printed the password and MFA
+     * token verbatim, so any log, status word
+     * or bug report interpolating the request
+     * leaked both, against the rule above
+     * (docs/M6-LOGIN-SECRET-TOSTRING.md).
+     * The secrets stand redacted; the rest
+     * stays for diagnosis.
+     */
+    override fun toString(): String =
+        "QuestLoginRequest(gridKey=$gridKey, username=$username, " +
+            "password=<redacted>, start=$start, agreeToTos=$agreeToTos, " +
+            "readCritical=$readCritical, mfaToken=<redacted>)"
+}
 
 /** What a login attempt came back with. Carries no credential. */
 sealed interface CoreLoginResult {
@@ -80,7 +95,17 @@ sealed interface CoreLoginResult {
          * come from the region's GetDisplayNames lookup.
          */
         val buddies: List<Buddy> = emptyList(),
-    ) : CoreLoginResult
+    ) : CoreLoginResult {
+        // M6 step 490: the generated toString
+        // nested the region facts, seed
+        // capability and session id included
+        // (docs/M6-LOGIN-SECRET-TOSTRING.md).
+        override fun toString(): String =
+            "LoggedIn(avatarName=$avatarName, agentId=$agentId, " +
+                "region=$region, inventoryRootId=$inventoryRootId, " +
+                "inventorySkeleton=${inventorySkeleton.size} folders, " +
+                "buddies=${buddies.size})"
+    }
     data class Refused(val code: String, val message: String, val mfaRequired: Boolean) : CoreLoginResult
     data object NotLinked : CoreLoginResult
     data class Failed(val message: String) : CoreLoginResult
@@ -99,7 +124,17 @@ data class LoginRegionFacts(
     val circuitCode: Int,
     val seedCapability: String,
     val sessionId: String,
-)
+) {
+    // M6 step 490: the generated toString
+    // printed the seed capability (a bearer
+    // address), the session id and the
+    // circuit code, against the rule above
+    // (docs/M6-LOGIN-SECRET-TOSTRING.md).
+    override fun toString(): String =
+        "LoginRegionFacts(simIp=$simIp, simPort=$simPort, " +
+            "circuitCode=<redacted>, seedCapability=<redacted>, " +
+            "sessionId=<redacted>)"
+}
 
 /** Synchronous contract — the activity calls it on a worker thread. */
 fun interface CoreLogin {

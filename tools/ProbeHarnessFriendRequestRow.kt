@@ -368,4 +368,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     audioStreamAddressLogChecks(seed)
     eventQueueFailureWordChecks(seed)
     httpAddressFailureChecks(seed)
+    loginSecretToStringChecks(seed)
 }

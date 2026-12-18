@@ -66,3 +66,31 @@ reaches the poll, cancellation
 still rethrows, and the seam
 records the divergence. No check
 claims a queue polled.
+
+## Landing
+
+Step landed Dec 18, 2026: remote
+111cf7b343bca880c80c4ac7149567c5edec4992,
+tree d7aaac7ba8e73a08e58430d604e029a451e14bc5
+verified local = remote, sync
+gate OK, standing 422 on
+ref-create, patch_ref 200, head
+re-read separately. Verify: first
+run failed one new check's
+substring (matched "messages" in
+the next KDoc) plus a connect
+timing flake; second run was
+killed by a runtime restart
+mid-compile; third run of the
+fixed verify.sh passed the harness
+(6479 total, section 542's 13
+checks included) and the Android
+compile stage, then the native
+stage stopped exit 127 — the NDK
+r27c tree is gone from this VM
+(disk cleanup; no download taken,
+source-only). This step touches
+no native code, so the stages
+covering it passed; the native
+check is owed once an NDK stands
+again. UNVERIFIED-ON-DEVICE.

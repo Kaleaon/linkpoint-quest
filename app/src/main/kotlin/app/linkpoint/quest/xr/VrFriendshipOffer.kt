@@ -152,6 +152,15 @@ data class FriendshipOfferEntry(
 
     /** True once the offer has been accepted or declined. */
     val isAnswered: Boolean get() = answer != FriendAnswerState.PENDING
+
+    // The offer's message is private text addressed to the
+    // wearer: it never rides a toString into a log or bug
+    // report (M6 step 504).
+    override fun toString(): String =
+        "FriendshipOfferEntry(sessionId=$sessionId, " +
+            "fromId=$fromId, fromName=$fromName, " +
+            "text=<redacted>, answer=$answer, " +
+            "atEpochMs=$atEpochMs)"
 }
 
 /**
@@ -396,6 +405,12 @@ data class FriendRequestSend(
             sessionIdForIm = UUID.randomUUID(),
         )
     }
+
+    // The unsent offer message never rides a toString
+    // (M6 step 504).
+    override fun toString(): String =
+        "FriendRequestSend(toId=$toId, " +
+            "message=<redacted>, fromName=$fromName)"
 }
 
 /**

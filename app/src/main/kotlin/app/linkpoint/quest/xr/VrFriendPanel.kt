@@ -377,7 +377,25 @@ data class FriendPanelState(
     val messageFilterQuery: String = "",
     /** The message page standing (step 248) — clamped in the renderer and written back by the activity. */
     val messagePage: Int = 0,
-)
+) {
+    // The status can embed the armed request message and
+    // the filter queries are typed text: none of them ride
+    // a toString (M6 step 504). The nested entries stand
+    // redacted through their own override.
+    override fun toString(): String =
+        "FriendPanelState(mode=$mode, " +
+            "friends=<redacted:${friends.size}>, " +
+            "friend=$friend, hover=$hover, " +
+            "status=<redacted>, " +
+            "statusError=$statusError, " +
+            "filterQuery=<redacted>, " +
+            "listedCount=$listedCount, " +
+            "totalCount=$totalCount, " +
+            "listPage=$listPage, " +
+            "listPageCount=$listPageCount, " +
+            "messageFilterQuery=<redacted>, " +
+            "messagePage=$messagePage)"
+}
 
 /**
  * The friend requests in list order: the request that

@@ -43085,7 +43085,7 @@ fun main(args: Array<String>) {
     }
     check("stream player port blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/quest/audio/StreamPlayer.kt").readBytes()
-        gitBlobSha(bytes) == "463b0482fafdc91edf42af9cc8722b13929562b2"
+        gitBlobSha(bytes) == "99516148f99eca6041085834d61bf80e31f744c9"
     }
     check("a sound row is a sound and a texture / notecard / script / landmark / card row is not") {
         val sound = InventoryItem(

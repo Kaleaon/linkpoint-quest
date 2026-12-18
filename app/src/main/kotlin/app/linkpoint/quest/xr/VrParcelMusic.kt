@@ -557,7 +557,7 @@ fun audioStreamBuffering(
  * sim.
  */
 enum class AudioStreamSeek {
-    SEEKS, RESUMES, IGNORED,
+    SEEKS, PENDING, RESUMES, IGNORED,
 }
 
 fun audioStreamSeek(
@@ -565,10 +565,19 @@ fun audioStreamSeek(
     wantPlaying: Boolean,
     ended: Boolean,
 ): AudioStreamSeek = when {
-    !wantPlaying || ended ->
-        AudioStreamSeek.IGNORED
-    completed -> AudioStreamSeek.RESUMES
-    else -> AudioStreamSeek.SEEKS
+    ended -> AudioStreamSeek.IGNORED
+    completed ->
+        if (wantPlaying) AudioStreamSeek.RESUMES
+        else AudioStreamSeek.IGNORED
+    // M6 step 471: a seek issued while
+    // paused still stands pending — the
+    // flag, not the SEEKING word — so
+    // play pressed before it completes
+    // cannot start against it or read
+    // PLAYING through its silence
+    // (docs/M6-AUDIO-STREAM-SEEK-PENDING.md).
+    wantPlaying -> AudioStreamSeek.SEEKS
+    else -> AudioStreamSeek.PENDING
 }
 
 /**

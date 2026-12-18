@@ -35,10 +35,10 @@ internal fun audioStreamSeekingChecks(seed: File) {
             completed = true, wantPlaying = true, ended = false,
         ) == AudioStreamSeek.RESUMES
     }
-    check("unwanted stream seek ignored") {
+    check("unwanted stream seek stands pending") {
         audioStreamSeek(
             completed = false, wantPlaying = false, ended = false,
-        ) == AudioStreamSeek.IGNORED &&
+        ) == AudioStreamSeek.PENDING &&
             audioStreamSeek(
                 completed = true, wantPlaying = false, ended = false,
             ) == AudioStreamSeek.IGNORED

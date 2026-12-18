@@ -627,6 +627,16 @@ class ViewerSession(
     /** The last TIME value seen — a seek fires once per distinct target. */
     private var parcelLastSeekSeconds: Float = Float.NaN
 
+    /**
+     * The address the seek clock was asked of (M6
+     * step 482): a zero rewind is due only on the
+     * stream that was asked away from the start —
+     * a fresh address already stands at zero.
+     * User content, held only to compare, never
+     * logged.
+     */
+    private var parcelLastSeekUrl: String? = null
+
     /** The wearer pressed PLAY over a failed parcel impl: restart it once. */
     private var parcelRestartFailed: Boolean = false
 
@@ -660,9 +670,14 @@ class ViewerSession(
         parcelControlFeed = control
         parcelMusicOnFeed = musicOn
         parcelMusicVolumeFeed = musicVolume.coerceIn(0f, 1f)
-        if (parcelVideoMedia(media) != null &&
-            playback.timeSeconds != parcelLastSeekSeconds &&
-            playback.timeSeconds > 0f
+        val candidate = parcelVideoMedia(media)
+        if (candidate != null &&
+            parcelVideoSeekDue(
+                playback.timeSeconds,
+                parcelLastSeekSeconds,
+                parcelLastSeekUrl == null ||
+                    candidate.url == parcelLastSeekUrl,
+            )
         ) {
             parcelPendingSeekSeconds = playback.timeSeconds
             val live = mediaDecoderManager.applyControl(
@@ -677,8 +692,9 @@ class ViewerSession(
                 parcelPendingSeekSeconds = null
             }
         }
-        if (parcelVideoMedia(media) != null) {
+        if (candidate != null) {
             parcelLastSeekSeconds = playback.timeSeconds
+            parcelLastSeekUrl = candidate.url
         }
     }
 
@@ -696,6 +712,7 @@ class ViewerSession(
         parcelConnectedFeed = false
         parcelPendingSeekSeconds = null
         parcelLastSeekSeconds = Float.NaN
+        parcelLastSeekUrl = null
         parcelRestartFailed = false
     }
 

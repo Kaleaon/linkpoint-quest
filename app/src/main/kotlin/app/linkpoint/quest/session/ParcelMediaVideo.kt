@@ -79,6 +79,50 @@ val PARCEL_MEDIA_KEY: MediaFaceKey =
     MediaFaceKey(UUID(0L, 412L), -1)
 
 /**
+ * M6 step 482 — a parcel video seek
+ * to zero is due (docs/M6-PARCEL-
+ * VIDEO-SEEK-TO-ZERO.md), the twin
+ * of step 481's audio rule. The
+ * session's seek gate required a
+ * commanded time past zero, while
+ * the command table clamps TIME at
+ * zero and STOP resets the time to
+ * zero, so a TIME to the start, or
+ * STOP after a nonzero TIME, asked
+ * for a rewind that never reached
+ * the decoder — yet the seek clock
+ * still advanced to zero, so it was
+ * never re-asked and the video
+ * played on (or resumed on PLAY)
+ * from where it stood. The pure
+ * rule: a nonzero time is due when
+ * distinct from the last asked, as
+ * before; zero is due only on the
+ * same stream (same address) whose
+ * clock last stood nonzero — the
+ * stream asked away from the start
+ * is the one asked back. A fresh
+ * stream at zero (clock NaN, or a
+ * new address) already stands at
+ * the start, and zero asked twice
+ * is asked once, so those seek
+ * nothing. Negative and NaN times
+ * are never due. Nothing is sent
+ * to the sim.
+ */
+fun parcelVideoSeekDue(
+    timeSeconds: Float,
+    lastSeekSeconds: Float,
+    sameStream: Boolean = true,
+): Boolean = when {
+    timeSeconds > 0f ->
+        timeSeconds != lastSeekSeconds
+    timeSeconds == 0f ->
+        sameStream && lastSeekSeconds > 0f
+    else -> false
+}
+
+/**
  * Step the standing parcel impl over the parcel
  * feed. Returns the impl that stands now, or null
  * when no candidate stands (no media, audio-only,

@@ -381,4 +381,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     groupSecretToStringChecks(seed)
     chatSecretToStringChecks(seed)
     storedLogSecretToStringChecks(seed)
+    scriptDialogSecretToStringChecks(seed)
 }

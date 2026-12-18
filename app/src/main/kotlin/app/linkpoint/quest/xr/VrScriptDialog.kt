@@ -68,6 +68,19 @@ data class ScriptDialogEntry(
 
     /** The status line's one-liner: the object the dialog comes from, never an invented name. */
     fun describe(): String = objectName.ifBlank { "Object" }
+
+    /**
+     * The message and button labels never ride a toString
+     * (M6 step 503): a script's prompt is user content
+     * addressed to the wearer, and any log interpolating
+     * the entry (or the queue holding it) must not leak
+     * it. Ids, names, channel, button count and seq stay.
+     */
+    override fun toString(): String =
+        "ScriptDialogEntry(objectId=$objectId, " +
+            "objectName=$objectName, ownerName=$ownerName, " +
+            "message=<redacted>, channel=$channel, " +
+            "buttons=<redacted:${buttons.size}>, seq=$seq)"
 }
 
 /** A button answer: the dialog's object + channel, the button's index + label. */
@@ -76,7 +89,13 @@ data class ScriptDialogAnswer(
     val channel: Int,
     val buttonIndex: Int,
     val label: String,
-)
+) {
+    /** The chosen label never rides a toString (M6 step 503); ids stay. */
+    override fun toString(): String =
+        "ScriptDialogAnswer(objectId=$objectId, " +
+            "channel=$channel, buttonIndex=$buttonIndex, " +
+            "label=<redacted>)"
+}
 
 /**
  * The queued dialogs, oldest first. An immutable value: the

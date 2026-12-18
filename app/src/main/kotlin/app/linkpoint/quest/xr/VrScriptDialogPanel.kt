@@ -264,7 +264,20 @@ data class ScriptDialogPanelState(
     val hover: LoginFormHover? = null,
     val status: String = "",
     val statusError: Boolean = false,
-)
+) {
+    /**
+     * The unsent textbox draft, the typed filter query
+     * and the status (which can embed that query) never
+     * ride a toString (M6 step 503); the entry stands
+     * redacted through its own override.
+     */
+    override fun toString(): String =
+        "ScriptDialogPanelState(entry=$entry, " +
+            "draft=<redacted>, cursor=$cursor, " +
+            "messagePage=$messagePage, " +
+            "filterQuery=<redacted>, hover=$hover, " +
+            "status=<redacted>, statusError=$statusError)"
+}
 
 /** One hit of the script dialog view — a button, the textbox composer, SEND, or IGNORE. */
 sealed interface ScriptDialogPanelHit {

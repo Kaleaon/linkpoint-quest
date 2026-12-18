@@ -106,7 +106,17 @@ data class StoredImLine(
     val own: Boolean,
     /** When the line arrived, epoch millis — 0 when no time was recorded (M6 step 161). */
     val atEpochMs: Long = 0L,
-)
+) {
+    // M6 step 502: a stored IM line is private
+    // conversation at rest — its text never rides
+    // a toString into a log or bug report; ids,
+    // names, own flag and timestamp stay. The
+    // serialize path reads the field directly.
+    override fun toString(): String =
+        "StoredImLine(peerId=$peerId, peerName=$peerName, " +
+            "senderName=$senderName, text=<redacted>, " +
+            "own=$own, atEpochMs=$atEpochMs)"
+}
 
 /**
  * One group line as stored: the session it belongs to
@@ -131,7 +141,17 @@ data class StoredGroupLine(
      * line restored from a store written before this step.
      */
     val senderId: UUID? = null,
-)
+) {
+    // M6 step 502: a stored group line likewise —
+    // text stands redacted; ids, names, own flag,
+    // timestamp and sender id stay.
+    override fun toString(): String =
+        "StoredGroupLine(sessionId=$sessionId, " +
+            "groupId=$groupId, groupName=$groupName, " +
+            "senderName=$senderName, text=<redacted>, " +
+            "own=$own, atEpochMs=$atEpochMs, " +
+            "senderId=$senderId)"
+}
 
 private fun base64(text: String): String =
     Base64.getEncoder().encodeToString(text.toByteArray(Charsets.UTF_8))

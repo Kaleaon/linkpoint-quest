@@ -380,4 +380,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     imSecretToStringChecks(seed)
     groupSecretToStringChecks(seed)
     chatSecretToStringChecks(seed)
+    storedLogSecretToStringChecks(seed)
 }

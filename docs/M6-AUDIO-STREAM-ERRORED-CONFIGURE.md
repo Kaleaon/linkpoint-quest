@@ -59,3 +59,24 @@ deliberate retry is a device-run
 fact. HOME/reload, Asset Blacklist
 and downloads remain Joe's calls.
 DRM preparation remains not taken.
+
+## Landing
+
+Step landed Dec 18, 2026: remote
+8252c5bfcdf27a33556ff31f9f33cabc34168f45,
+tree 3d97cda3064bf3c82404962101bb8d0a68f3e917 verified
+local = remote, sync gate OK,
+standing 422 on ref-create, patch_ref
+200, head re-read separately. Verify:
+one run of the fixed verify.sh passed
+the harness (6336 total, section 531's
+13 checks included) and the Android
+compile stage, then the native stage
+stopped exit 127 — the NDK r27c tree
+is gone from this VM (disk cleanup;
+no download taken, source-only). This
+step touches no native code, so the
+stages covering it passed; the native
+check is owed once an NDK stands
+again.
+UNVERIFIED-ON-DEVICE.

@@ -51,3 +51,30 @@ redactions stand in source; the other
 password fields stand in the already-
 redacted family. No check claims a login
 ran.
+
+## Landing
+
+Step landed Dec 18, 2026: remote
+07a1018b9925fb5a2106bdb894c81843f01b7641,
+tree 80cb4f6d90408face046a370b974c294b9fae97f
+verified local = remote, sync
+gate OK, standing 422 on
+ref-create, patch_ref 200, head
+re-read separately. Verify: the
+first run passed section 548's 10
+checks but one unrelated connect
+check failed (the timing-flake
+class step 488 recorded); the
+second run passed the harness
+(6551 total, section 548's 10
+checks included) and the Android
+compile stage, then the native
+stage stopped exit 127 — the NDK
+r27c tree is gone from this VM
+(disk cleanup; no download taken,
+source-only). This step touches
+no native code, so the stages
+covering it passed; the native
+check is owed once an NDK stands
+again.
+UNVERIFIED-ON-DEVICE.

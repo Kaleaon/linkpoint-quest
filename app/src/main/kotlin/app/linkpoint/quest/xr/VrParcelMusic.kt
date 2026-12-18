@@ -376,6 +376,16 @@ data class ParcelMusicPlanResult(
      * time is asked again. Null while no stream stands.
      */
     val lastSeekUrl: String? = null,
+    /**
+     * The playback state this plan saw (M6
+     * step 484): the next plan compares it
+     * against the standing state, so a
+     * STOP landing after PLAYING / PAUSED
+     * at a commanded zero still rewinds —
+     * the player advanced past zero while
+     * the seek clock stood at zero.
+     */
+    val lastPlaybackState: MediaState = MediaState.STOPPED,
 )
 
 /**
@@ -408,6 +418,7 @@ fun parcelMusicPlan(
     userMediaControl: UserMediaControl = UserMediaControl.FOLLOW,
     lastSeekSeconds: Float,
     lastSeekUrl: String? = null,
+    lastPlaybackState: MediaState = MediaState.STOPPED,
 ): ParcelMusicPlanResult {
     val musicUrl = parcel?.musicUrl?.takeIf { it.isNotBlank() }
     val musicWanted = connected && settings.musicOn && musicUrl != null
@@ -446,7 +457,10 @@ fun parcelMusicPlan(
     // first standing (or a caller that
     // carries no address), never a change.
     val sameStream = lastSeekUrl == null || audio?.url == lastSeekUrl
-    val seekMs = if (parcelMediaSeekDue(mediaStreamStands, playback.timeSeconds, lastSeekSeconds, sameStream)) {
+    val seekMs = if (parcelMediaSeekDue(
+            mediaStreamStands, playback.timeSeconds, lastSeekSeconds, sameStream,
+            parcelMediaStopRewind(lastPlaybackState, playback),
+        )) {
         (playback.timeSeconds * 1000).toInt()
     } else {
         null
@@ -465,6 +479,7 @@ fun parcelMusicPlan(
         ),
         lastSeekSeconds = nextSeek,
         lastSeekUrl = if (mediaStreamStands) audio?.url else null,
+        lastPlaybackState = playback.state,
     )
 }
 
@@ -910,6 +925,7 @@ fun parcelMediaSeekDue(
     timeSeconds: Float,
     lastSeekSeconds: Float,
     sameStream: Boolean = true,
+    stopRewind: Boolean = false,
 ): Boolean = streamStands && when {
     timeSeconds > 0f ->
         !sameStream || timeSeconds != lastSeekSeconds
@@ -929,9 +945,51 @@ fun parcelMediaSeekDue(
     // still seek nothing
     // (docs/M6-AUDIO-STREAM-SEEK-TO-ZERO.md).
     timeSeconds == 0f ->
-        sameStream && lastSeekSeconds > 0f
+        sameStream && (lastSeekSeconds > 0f ||
+            // M6 step 484: STOP after
+            // playing (or pausing) from a
+            // commanded zero — the clock
+            // stood at zero while the
+            // player advanced past it, so
+            // the transition itself is the
+            // rewind ask. A fresh stream
+            // (clock NaN) already stands
+            // at zero and seeks nothing
+            // (docs/M6-PARCEL-MEDIA-STOP-REWIND.md).
+            (stopRewind && lastSeekSeconds == 0f))
     else -> false
 }
+
+/**
+ * M6 step 484 — a STOP transition is
+ * a rewind ask (docs/M6-PARCEL-MEDIA-
+ * STOP-REWIND.md). Steps 481–483
+ * rewound a zero commanded after a
+ * nonzero TIME, but a STOP after
+ * playing from zero with no TIME
+ * ever commanded asked nothing: the
+ * commanded time stood at zero the
+ * whole play, the seek clock read
+ * zero as already asked, and PLAY
+ * resumed where the player stood
+ * instead of restarting. The pure
+ * rule reads the transition, not
+ * the time: PLAYING or PAUSED into
+ * STOPPED at zero. STOPPED into
+ * STOPPED is no transition, and a
+ * stopped state carrying a nonzero
+ * time is not the command table's
+ * STOP shape. Shared by the audio
+ * plan and the parcel-video feed.
+ * Nothing is sent to the sim.
+ */
+fun parcelMediaStopRewind(
+    previousState: MediaState,
+    playback: MediaPlayback,
+): Boolean =
+    previousState != MediaState.STOPPED &&
+        playback.state == MediaState.STOPPED &&
+        playback.timeSeconds == 0f
 
 /**
  * M6 step 480 — a reopened parcel

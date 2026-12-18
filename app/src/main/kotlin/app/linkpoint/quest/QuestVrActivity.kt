@@ -30,6 +30,7 @@ import app.linkpoint.core.model.DirPlaceResult
 import app.linkpoint.core.model.GroupRole
 import app.linkpoint.core.model.InventoryItem
 import app.linkpoint.core.model.MediaPlayback
+import app.linkpoint.core.model.MediaState
 import app.linkpoint.core.model.ParcelMedia
 import app.linkpoint.core.model.MuteCacheStore
 import app.linkpoint.core.model.MuteType
@@ -8553,6 +8554,17 @@ class QuestVrActivity : Activity() {
     private var parcelMusicLastSeekUrl: String? = null
 
     /**
+     * The playback state the last parcel-music
+     * plan saw (M6 step 484): a STOP landing
+     * after PLAYING / PAUSED at a commanded
+     * zero rewinds the player, which advanced
+     * past zero while the seek clock stood
+     * at zero (docs/M6-PARCEL-MEDIA-STOP-REWIND.md).
+     */
+    private var parcelMusicLastPlaybackState: MediaState =
+        MediaState.STOPPED
+
+    /**
      * The wearer's local play override for the parcel
      * media (M6 step 186 — docs/M6-MEDIA-PLAY.md):
      * FOLLOW until the wearer taps PLAY / PAUSE on the
@@ -8587,9 +8599,20 @@ class QuestVrActivity : Activity() {
      * playback on a media URL change, and the override
      * follows the same rule.
      */
-    private fun applyParcelMusic() {
+    private fun applyParcelMusic(
+        commandedPlayback: MediaPlayback? = null,
+    ) {
         val rc = regionConnect
         val connected = rc?.state == RegionConnectState.CONNECTED
+        // Step 484: a command's own playback
+        // rides its UI post, so a STOP and the
+        // PLAY after it landing before the UI
+        // thread runs still apply in order —
+        // re-reading the connect would see
+        // PLAYING twice and the STOP's rewind
+        // would never be asked.
+        val playback = commandedPlayback
+            ?: rc?.mediaPlayback ?: MediaPlayback()
         if (rc?.parcelMedia != lastParcelMediaForControl) {
             lastParcelMediaForControl = rc?.parcelMedia
             userMediaControl = UserMediaControl.FOLLOW
@@ -8599,13 +8622,15 @@ class QuestVrActivity : Activity() {
             settings = audioSettings,
             parcel = rc?.parcelInfo,
             media = rc?.parcelMedia,
-            playback = rc?.mediaPlayback ?: MediaPlayback(),
+            playback = playback,
             userMediaControl = userMediaControl,
             lastSeekSeconds = parcelMusicLastSeekSeconds,
             lastSeekUrl = parcelMusicLastSeekUrl,
+            lastPlaybackState = parcelMusicLastPlaybackState,
         )
         parcelMusicLastSeekSeconds = result.lastSeekSeconds
         parcelMusicLastSeekUrl = result.lastSeekUrl
+        parcelMusicLastPlaybackState = result.lastPlaybackState
         parcelMusicPlayer().apply(result.plan)
         // Parcel video/page (M6 step 412): the same
         // feed drives the session's parcel impl —
@@ -8617,7 +8642,7 @@ class QuestVrActivity : Activity() {
         viewerSession?.applyParcelMedia(
             connected = connected,
             media = rc?.parcelMedia,
-            playback = rc?.mediaPlayback ?: MediaPlayback(),
+            playback = playback,
             control = userMediaControl,
             musicOn = audioSettings.musicOn,
             musicVolume = audioSettings.musicVolume,
@@ -8641,6 +8666,7 @@ class QuestVrActivity : Activity() {
         // fresh and is asked its position.
         parcelMusicLastSeekSeconds = Float.NaN
         parcelMusicLastSeekUrl = null
+        parcelMusicLastPlaybackState = MediaState.STOPPED
         userMediaControl = UserMediaControl.FOLLOW
         lastParcelMediaForControl = null
         parcelMusicPlayer?.stop()
@@ -46206,7 +46232,9 @@ profileBlockText(entry, notesPeer),
                                 // so each posts to the UI thread.
                                 onParcelProperties = { runOnUiThread { applyParcelMusic() } },
                                 onParcelMedia = { runOnUiThread { applyParcelMusic() } },
-                                onMediaPlayback = { runOnUiThread { applyParcelMusic() } },
+                                onMediaPlayback = { playback ->
+                                    runOnUiThread { applyParcelMusic(playback) }
+                                },
                             )
                             regionConnect = rc
                             // The worn-mesh resolver (docs/M3-MESH-FETCH.md):

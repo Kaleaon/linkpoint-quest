@@ -49,8 +49,8 @@ internal fun audioStreamSeekBeforePreparedChecks(seed: File) {
                 "VrParcelMusic.kt",
         ).readText()
         src.contains(
-            "parcelMediaSeekDue(mediaStreamStands, " +
-                "playback.timeSeconds, lastSeekSeconds, sameStream)",
+            "mediaStreamStands, playback.timeSeconds, " +
+                "lastSeekSeconds, sameStream,",
         ) && src.contains(
             "val nextSeek = parcelMediaSeekClock(" +
                 "mediaStreamStands, playback.timeSeconds)",

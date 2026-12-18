@@ -115,6 +115,7 @@ fun parcelVideoSeekDue(
     timeSeconds: Float,
     lastSeekSeconds: Float,
     sameStream: Boolean = true,
+    stopRewind: Boolean = false,
 ): Boolean = streamStands && when {
     // M6 step 483: a new address at
     // the same commanded time is a
@@ -126,7 +127,16 @@ fun parcelVideoSeekDue(
         !sameStream ||
             timeSeconds != lastSeekSeconds
     timeSeconds == 0f ->
-        sameStream && lastSeekSeconds > 0f
+        sameStream && (lastSeekSeconds > 0f ||
+            // M6 step 484: the STOP
+            // transition after playing
+            // from a commanded zero is
+            // the rewind ask, the audio
+            // rule's twin; a fresh
+            // decoder (clock NaN) already
+            // stands at zero
+            // (docs/M6-PARCEL-MEDIA-STOP-REWIND.md).
+            (stopRewind && lastSeekSeconds == 0f))
     else -> false
 }
 

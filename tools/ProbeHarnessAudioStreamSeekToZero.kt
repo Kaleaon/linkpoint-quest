@@ -154,7 +154,7 @@ internal fun audioStreamSeekToZeroChecks(seed: File) {
                 "VrParcelMusic.kt",
         ).readText()
         src.contains("timeSeconds == 0f ->") &&
-            src.contains("sameStream && lastSeekSeconds > 0f") &&
+            src.contains("sameStream && (lastSeekSeconds > 0f ||") &&
             src.contains("(playback.timeSeconds * 1000).toInt()")
     }
     check("player takes the zero seek through the held path") {

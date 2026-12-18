@@ -115,8 +115,8 @@ internal fun audioStreamSeekWhileSilencedChecks(seed: File) {
     ).readText()
     check("plan asks the seek rule of the standing stream once") {
         src.split(
-            "parcelMediaSeekDue(mediaStreamStands, " +
-                "playback.timeSeconds, lastSeekSeconds, sameStream)",
+            "mediaStreamStands, playback.timeSeconds, " +
+                "lastSeekSeconds, sameStream,",
         ).size - 1 == 1 &&
             src.contains(
                 "val mediaStreamStands = connected && " +

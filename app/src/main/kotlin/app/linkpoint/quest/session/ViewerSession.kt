@@ -24,6 +24,7 @@ import app.linkpoint.quest.render.arrivedBaseMaterials
 import app.linkpoint.quest.render.planMediaImpls
 import app.linkpoint.quest.xr.ParcelVideoState
 import app.linkpoint.quest.xr.UserMediaControl
+import app.linkpoint.quest.xr.parcelMediaStopRewind
 import app.linkpoint.quest.xr.parcelVideoMedia
 import java.util.UUID
 
@@ -664,6 +665,14 @@ class ViewerSession(
         ) {
             parcelRestartFailed = true
         }
+        // M6 step 484: the feed's standing
+        // state before this apply — a STOP
+        // landing after PLAYING / PAUSED at
+        // a commanded zero rewinds the
+        // decoder the clock alone would
+        // leave standing where it played to
+        // (docs/M6-PARCEL-MEDIA-STOP-REWIND.md).
+        val previousPlaybackState = parcelPlaybackFeed.state
         parcelConnectedFeed = connected
         parcelMediaFeed = media
         parcelPlaybackFeed = playback
@@ -708,6 +717,9 @@ class ViewerSession(
                 playback.timeSeconds,
                 parcelLastSeekSeconds,
                 sameStream,
+                parcelMediaStopRewind(
+                    previousPlaybackState, playback,
+                ),
             )
         ) {
             parcelPendingSeekSeconds = playback.timeSeconds

@@ -61,3 +61,25 @@ facts carry the seed while their word
 hides it; all three overrides stand
 in source; the position renders as
 values. No check claims a crossing ran.
+
+## Landing
+
+Step landed Dec 18, 2026: remote
+ef84dc7e8d5e92e1fe3b7ff26248f31f9e848038,
+tree cc99d48115776ddb4c3e9fd2263b3f8625ffea09
+verified local = remote, sync
+gate OK, standing 422 on
+ref-create, patch_ref 200, head
+re-read separately. Verify: one
+run passed the harness (6531 total,
+section 546's 13 checks included)
+and the Android compile stage,
+then the native stage stopped
+exit 127 — the NDK r27c tree is
+gone from this VM (disk cleanup;
+no download taken, source-only).
+This step touches no native code,
+so the stages covering it passed;
+the native check is owed once an
+NDK stands again.
+UNVERIFIED-ON-DEVICE.

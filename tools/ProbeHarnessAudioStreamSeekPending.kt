@@ -104,7 +104,7 @@ internal fun audioStreamSeekPendingChecks(seed: File) {
         val body = player.substringAfter(
             "m.setOnSeekCompleteListener",
         ).substringBefore("m.setOnInfoListener")
-        body.contains("if (!seeking) return@setOnSeekCompleteListener") &&
+        body.contains("if (!callbackStands(m) || !seeking) return@setOnSeekCompleteListener") &&
             body.contains("seeking = false") &&
             body.contains("AudioStreamSeek.PENDING")
     }

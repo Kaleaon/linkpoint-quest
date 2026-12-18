@@ -1246,9 +1246,14 @@ step 474, the buffering-unprepared
 rule — a stall before prepared
 standing pending under PREPARING, a
 stall after error ignored under
-ERROR — ported blob
+ERROR — and, M6 step 475, the
+stale-callback rule — all five
+listeners standing only for the
+player still current, a replaced
+player's queued callback ignored
+whole — ported blob
 now
-`0b37a7a1ffeb43a73c376762a787ec93fca514db`, see
+`ec5c9bdf215fe1c55a6a544741445e3c1993fc77`, see
 docs/M6-AUDIO-STREAM-ENDED.md,
 docs/M6-AUDIO-STREAM-BUFFERING.md,
 docs/M6-AUDIO-STREAM-SEEKING.md,
@@ -1256,8 +1261,9 @@ docs/M6-AUDIO-STREAM-ERROR-RETRY.md,
 docs/M6-AUDIO-STREAM-UNEXPECTED-STOP.md,
 docs/M6-AUDIO-STREAM-SEEK-PENDING.md and
 docs/M6-AUDIO-STREAM-BUFFERING-PENDING.md,
-docs/M6-AUDIO-STREAM-SEEK-UNDER-STALL.md and
-docs/M6-AUDIO-STREAM-BUFFERING-UNPREPARED.md).
+docs/M6-AUDIO-STREAM-SEEK-UNDER-STALL.md,
+docs/M6-AUDIO-STREAM-BUFFERING-UNPREPARED.md and
+docs/M6-AUDIO-STREAM-STALE-CALLBACK.md).
 The harness asserts the ported blob SHA. The parcel
 music player owns two of them — music at `musicVolume`,
 media at `previewVolume` — and applies the

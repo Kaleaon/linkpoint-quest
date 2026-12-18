@@ -6,6 +6,7 @@ import android.util.Log
 import app.linkpoint.quest.xr.AudioStreamBuffering
 import app.linkpoint.quest.xr.AudioStreamSeek
 import app.linkpoint.quest.xr.audioStreamBuffering
+import app.linkpoint.quest.xr.audioStreamCallbackStands
 import app.linkpoint.quest.xr.audioStreamSeek
 import app.linkpoint.quest.xr.audioStreamEnds
 import app.linkpoint.quest.xr.audioStreamMayApply
@@ -90,21 +91,33 @@ internal class StreamPlayer(private val onChange: (StreamStatus, String?) -> Uni
         try {
             val m = MediaPlayer()
             m.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
-            m.setOnPreparedListener { prepared = true; apply() }
+            // M6 step 475: every listener
+            // stands only for the player
+            // still current — a replaced
+            // player's queued callback must
+            // not prepare, end, error, seek
+            // or stall the stream that
+            // replaced it
+            // (docs/M6-AUDIO-STREAM-STALE-CALLBACK.md).
+            m.setOnPreparedListener {
+                if (callbackStands(m)) { prepared = true; apply() }
+            }
             m.setOnCompletionListener {
-                if (audioStreamEnds(it.isLooping)) {
+                if (callbackStands(m) && audioStreamEnds(it.isLooping)) {
                     ended = true; buffering = false; seeking = false
                     set(StreamStatus.ENDED, null)
                 }
             }
             m.setOnErrorListener { _, what, extra ->
-                Log.w(TAG, "Stream error $what/$extra for $address")
-                prepared = false; buffering = false; seeking = false; errored = true
-                set(StreamStatus.ERROR, "The stream could not be played (error $what)")
+                if (callbackStands(m)) {
+                    Log.w(TAG, "Stream error $what/$extra for $address")
+                    prepared = false; buffering = false; seeking = false; errored = true
+                    set(StreamStatus.ERROR, "The stream could not be played (error $what)")
+                }
                 true
             }
             m.setOnSeekCompleteListener {
-                if (!seeking) return@setOnSeekCompleteListener
+                if (!callbackStands(m) || !seeking) return@setOnSeekCompleteListener
                 seeking = false
                 when (audioStreamSeek(true, wantPlaying, ended)) {
                     AudioStreamSeek.RESUMES ->
@@ -114,6 +127,7 @@ internal class StreamPlayer(private val onChange: (StreamStatus, String?) -> Uni
                 }
             }
             m.setOnInfoListener { _, what, _ ->
+                if (!callbackStands(m)) return@setOnInfoListener true
                 val started = when (what) {
                     MediaPlayer.MEDIA_INFO_BUFFERING_START -> true
                     MediaPlayer.MEDIA_INFO_BUFFERING_END -> false
@@ -163,6 +177,15 @@ internal class StreamPlayer(private val onChange: (StreamStatus, String?) -> Uni
             set(StreamStatus.ERROR, e.message ?: "Could not open the stream")
         }
     }
+
+    // M6 step 475: a callback stands
+    // only from the current player;
+    // release() and the retry/address
+    // reopen replace it, and a queued
+    // callback from the old one is
+    // stale (docs/M6-AUDIO-STREAM-STALE-CALLBACK.md).
+    private fun callbackStands(m: MediaPlayer): Boolean =
+        audioStreamCallbackStands(player === m)
 
     private fun apply() {
         val m = player ?: return

@@ -680,3 +680,43 @@ fun audioStreamMayApply(
     prepared: Boolean,
     errored: Boolean,
 ): Boolean = prepared && !errored
+
+/**
+ * M6 step 475 — a parcel audio stream
+ * callback from a replaced player is
+ * stale (docs/M6-AUDIO-STREAM-STALE-
+ * CALLBACK.md). Steps 466-474 gated
+ * each listener on the stream's own
+ * state; survey found none gated on
+ * WHICH player called: open()
+ * registers all five listeners on a
+ * fresh MediaPlayer whose callbacks
+ * write the shared prepared / ended /
+ * buffering / seeking / errored flags
+ * and the status word, while a new
+ * address and step 469's retry both
+ * release() the old player and open()
+ * a new one, and stop releases to
+ * none. A callback already queued
+ * from the replaced player could
+ * therefore land on its successor: a
+ * stale prepared set prepared before
+ * the new stream was ready, so apply
+ * started an unprepared player and
+ * step 470's catch errored the new
+ * stream; a stale error stood ERROR
+ * and errored over a healthy
+ * PREPARING; a stale completion
+ * stood ENDED; stale seek-complete
+ * and info flipped the word. The
+ * pure rule: a callback stands only
+ * from the player still current;
+ * every other player's callback is
+ * ignored whole. Nothing is read
+ * from the stale call beyond its
+ * identity, and nothing is sent to
+ * the sim.
+ */
+fun audioStreamCallbackStands(
+    current: Boolean,
+): Boolean = current

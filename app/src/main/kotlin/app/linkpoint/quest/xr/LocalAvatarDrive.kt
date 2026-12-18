@@ -83,7 +83,21 @@ import app.linkpoint.core.tracking.yawQuat
  */
 
 /** One driven bone: its parent-relative rotation + how it was determined. */
-data class BoneDrive(val rotation: Quat, val provenance: Provenance)
+data class BoneDrive(val rotation: Quat, val provenance: Provenance) {
+    /**
+     * Pose data is never logged or reported
+     * (docs/TRACKING.md, treated like
+     * credentials), so the generated
+     * toString — which printed the driven
+     * rotation verbatim, and rides inside
+     * every LocalAvatarPose word — is
+     * overridden. The rotation stands
+     * redacted; the provenance stays. The
+     * fields themselves are untouched.
+     */
+    override fun toString(): String =
+        "BoneDrive(rotation=<redacted>, provenance=$provenance)"
+}
 
 /**
  * One driven local avatar: the Bento bone map the scene draws
@@ -104,6 +118,23 @@ data class LocalAvatarPose(
     /** The solved frame's timestamp — the drive is dated by its input. */
     val drivenAtNs: Long,
 ) {
+    /**
+     * Pose data is never logged or reported
+     * (docs/TRACKING.md, treated like
+     * credentials), so the generated
+     * toString — which printed the bone map
+     * and the pelvis placement verbatim —
+     * is overridden. The bones and root
+     * transform stand redacted; the live
+     * flags and timestamp stay. The fields
+     * themselves are untouched.
+     */
+    override fun toString(): String =
+        "LocalAvatarPose(bones=<redacted>, " +
+            "rootPosition=<redacted>, rootRotation=<redacted>, " +
+            "eyesTracked=$eyesTracked, faceDriven=$faceDriven, " +
+            "drivenAtNs=$drivenAtNs)"
+
     fun bone(name: String): BoneDrive? = bones[name]
 
     /** Bones in the map — the count the status line reports. */

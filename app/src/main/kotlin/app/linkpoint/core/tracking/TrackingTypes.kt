@@ -149,6 +149,23 @@ data class JointPose(
     val provenance: Provenance,
 ) {
     /**
+     * Pose data is never logged or reported
+     * (docs/TRACKING.md, treated like
+     * credentials), so the generated
+     * toString — which printed the position
+     * and rotation verbatim, and rides
+     * inside every TrackedPose, HandPose,
+     * ArmPose and TorsoPose word — is
+     * overridden. The transform stands
+     * redacted; the provenance, which is
+     * not pose data, stays. The fields
+     * themselves are untouched.
+     */
+    override fun toString(): String =
+        "JointPose(position=<redacted>, " +
+            "rotation=<redacted>, provenance=$provenance)"
+
+    /**
      * Blend toward [other] by [alpha] (0 = this, 1 = other). The
      * result's provenance is the weaker of the two inputs — a blend
      * of an estimate with a measurement is partly an estimate, and

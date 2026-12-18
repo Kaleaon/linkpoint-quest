@@ -374,4 +374,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     regionSecretToStringChecks(seed)
     loginFormSecretToStringChecks(seed)
     gazeFaceSecretToStringChecks(seed)
+    poseSecretToStringChecks(seed)
 }

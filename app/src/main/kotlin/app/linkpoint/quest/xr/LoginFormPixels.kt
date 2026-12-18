@@ -1248,7 +1248,22 @@ data class LoginFormState(
     val statusError: Boolean = false,
     val loggingIn: Boolean = false,
     val cursors: Map<LoginFormField, Int> = emptyMap(),
-)
+) {
+    // M6 step 494: the generated toString
+    // printed the real password and the MFA
+    // code verbatim, against the rule above
+    // (docs/M6-LOGIN-FORM-SECRET-TOSTRING.md).
+    // The secrets stand redacted; the rest
+    // stays for diagnosis.
+    override fun toString(): String =
+        "LoginFormState(username=$username, " +
+            "password=<redacted>, grid=$grid, start=$start, " +
+            "mfa=<redacted>, tosAccepted=$tosAccepted, " +
+            "criticalRead=$criticalRead, focused=$focused, " +
+            "hover=$hover, status=$status, " +
+            "statusError=$statusError, loggingIn=$loggingIn, " +
+            "cursors=$cursors)"
+}
 
 /** The caret position of a text field in this snapshot — the end of its text when unrecorded. */
 fun LoginFormState.cursorOf(field: LoginFormField): Int =

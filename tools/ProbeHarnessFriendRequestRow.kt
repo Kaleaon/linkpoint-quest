@@ -364,4 +364,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     parcelVideoSeekReopenedChecks(seed)
     parcelMediaStopRewindChecks(seed)
     audioStreamSeekFromEndedChecks(seed)
+    parcelVideoSeekFromEndedChecks(seed)
 }

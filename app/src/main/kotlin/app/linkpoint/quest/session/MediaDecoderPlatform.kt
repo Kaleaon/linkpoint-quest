@@ -115,6 +115,38 @@ fun mediaSeekMs(seconds: Float): Int? {
 }
 
 /**
+ * M6 step 486 — a video decoder seek
+ * from ended resumes (docs/M6-PARCEL-
+ * VIDEO-SEEK-FROM-ENDED.md), the twin
+ * step 485 closed for parcel audio.
+ * A non-looping parcel video that
+ * ended under a standing PLAYING
+ * command, then took a TIME seek,
+ * seeked a player in MediaPlayer's
+ * PlaybackCompleted state, which
+ * seekTo does not start; seek-complete
+ * only reported the position, the
+ * impl still stood PLAYING on its
+ * last frame, and nothing re-applied
+ * play — the commanded position stood
+ * frozen until some later event. The
+ * pure rule: a seek that began from
+ * the ended state resumes on
+ * seek-complete unless the decoder
+ * stands paused (a paused seek stays
+ * paused for the PLAY that follows,
+ * whose resume starts it). An
+ * ordinary seek needs no resume —
+ * the playing player carries on
+ * platform-side. Nothing is sent to
+ * the sim.
+ */
+fun mediaDecoderSeekFromEndedResumes(
+    seekFromEnded: Boolean,
+    paused: Boolean,
+): Boolean = seekFromEnded && !paused
+
+/**
  * A viewer-local volume as a decoder
  * volume: clamped 0..1, NaN refuses (null
  * — the standing volume keeps), infinite

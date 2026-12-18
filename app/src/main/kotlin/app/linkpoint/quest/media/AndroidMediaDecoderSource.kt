@@ -168,6 +168,7 @@ import app.linkpoint.quest.session.mediaCallbackCurrent
 import app.linkpoint.quest.session.mediaDecoderSize
 import app.linkpoint.quest.session.mediaDecoderVolume
 import app.linkpoint.quest.session.mediaFrameDue
+import app.linkpoint.quest.session.mediaDecoderSeekFromEndedResumes
 import app.linkpoint.quest.session.mediaSeekMs
 import app.linkpoint.quest.session.packArgbMediaFrame
 import app.linkpoint.quest.session.packYuv420MediaFrame
@@ -1943,6 +1944,29 @@ class AndroidMediaDecoderSource(
          */
         var drmInfoReported: Boolean = false
         var endedReported: Boolean = false
+        /**
+         * Whether this decoder's player
+         * stands completed (M6 step 486
+         * — docs/M6-PARCEL-VIDEO-SEEK-
+         * FROM-ENDED.md): set on every
+         * completion (unlike the
+         * report-once flag above, a
+         * resumed stream that ends again
+         * stands ended again), cleared
+         * by the seek or resume that
+         * leaves the completed state.
+         */
+        var ended: Boolean = false
+        /**
+         * Whether the standing seek began
+         * from the ended state and owes a
+         * resume on seek-complete (step
+         * 486): seekTo does not start a
+         * completed player, so without
+         * this the commanded position
+         * stands frozen under PLAYING.
+         */
+        var seekFromEnded: Boolean = false
 
         /**
          * Whether this decoder has
@@ -5249,7 +5273,34 @@ class AndroidMediaDecoderSource(
             false
         }
         player.setOnSeekCompleteListener {
-            if (current(decoder)) reportPosition(decoder)
+            if (current(decoder)) {
+                // M6 step 486: a seek that
+                // began from the ended
+                // state resumes here —
+                // seekTo alone left the
+                // completed player frozen
+                // at the commanded position
+                // under a standing PLAYING.
+                // Paused, the owed resume
+                // is dropped: the PLAY that
+                // follows starts it through
+                // resume (docs/M6-PARCEL-
+                // VIDEO-SEEK-FROM-ENDED.md).
+                if (mediaDecoderSeekFromEndedResumes(
+                        decoder.seekFromEnded,
+                        decoder.paused,
+                    )
+                ) {
+                    decoder.seekFromEnded = false
+                    runCatching { player.start() }
+                        .onFailure { fail(decoder) }
+                } else if (decoder.paused) {
+                    decoder.seekFromEnded = false
+                }
+                if (current(decoder)) {
+                    reportPosition(decoder)
+                }
+            }
         }
         // M6 step 457: this player is
         // buffering. Only the first
@@ -5549,6 +5600,13 @@ class AndroidMediaDecoderSource(
         // decoder reports nothing.
         player.setOnCompletionListener { _ ->
             if (current(decoder)) {
+                // M6 step 486: the player
+                // stands completed whatever
+                // the report-once flag says,
+                // so a later seek knows it
+                // began from ended.
+                decoder.ended = true
+                decoder.seekFromEnded = false
                 val decision = mediaEnded(
                     alreadyReported =
                         decoder.endedReported,
@@ -5626,6 +5684,12 @@ class AndroidMediaDecoderSource(
             is WebStanding -> decoder.webView.onPause()
             is VideoStanding -> {
                 decoder.pauseAfterFirstFrame = false
+                // M6 step 486: pausing drops
+                // any owed seek-from-ended
+                // resume; resume() starts
+                // the player when PLAY
+                // follows.
+                decoder.seekFromEnded = false
                 if (decoder.prepared) {
                     runCatching { decoder.player.pause() }
                     // The settled position stands
@@ -5646,6 +5710,11 @@ class AndroidMediaDecoderSource(
             }
             is VideoStanding -> {
                 decoder.pauseAfterFirstFrame = false
+                // M6 step 486: starting
+                // leaves the completed
+                // state behind.
+                decoder.ended = false
+                decoder.seekFromEnded = false
                 if (decoder.prepared) {
                     runCatching { decoder.player.start() }
                         .onFailure { fail(decoder) }
@@ -5659,6 +5728,16 @@ class AndroidMediaDecoderSource(
         if (decoder !is VideoStanding) return
         val seekMs = mediaSeekMs(seconds) ?: return
         if (decoder.prepared) {
+            // M6 step 486: remember a seek
+            // that began from the ended
+            // state — seek-complete owes
+            // it a resume (seekTo does
+            // not start a completed
+            // player).
+            if (decoder.ended) {
+                decoder.seekFromEnded = true
+                decoder.ended = false
+            }
             runCatching { decoder.player.seekTo(seekMs) }
         } else {
             decoder.pendingSeekMs = seekMs

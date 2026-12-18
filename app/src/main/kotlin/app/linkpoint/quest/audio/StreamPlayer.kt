@@ -16,6 +16,7 @@ import app.linkpoint.quest.xr.audioStreamMayStart
 import app.linkpoint.quest.xr.audioStreamOpenFailureReleases
 import app.linkpoint.quest.xr.audioStreamReplay
 import app.linkpoint.quest.xr.audioStreamRetry
+import app.linkpoint.quest.xr.audioStreamSeekFromEndedResumes
 import app.linkpoint.quest.xr.audioStreamSeekRequest
 
 enum class StreamStatus { IDLE, PREPARING, PLAYING, BUFFERING, SEEKING, PAUSED, ENDED, ERROR }
@@ -50,6 +51,15 @@ internal class StreamPlayer(private val onChange: (StreamStatus, String?) -> Uni
     // dropping it desyncs the media for
     // good (docs/M6-AUDIO-STREAM-SEEK-BEFORE-PREPARED.md).
     private var pendingSeekMs: Int? = null
+    // M6 step 485: a seek issued from the
+    // ended state owes a resume — seekTo
+    // does not start a completed player,
+    // so seek-complete (or stall-end,
+    // whichever stands last) re-applies
+    // the want instead of only flipping
+    // the word to PLAYING over silence
+    // (docs/M6-AUDIO-STREAM-SEEK-FROM-ENDED.md).
+    private var seekFromEnded = false
     private var status = StreamStatus.IDLE
 
     val positionMs: Int get() = if (prepared) player?.currentPosition ?: 0 else 0
@@ -112,7 +122,8 @@ internal class StreamPlayer(private val onChange: (StreamStatus, String?) -> Uni
     private fun seekNow(ms: Int) {
         if (prepared) {
             // A seek is a deliberate move: an ended stream may play from there.
-            if (ended) { ended = false; if (status == StreamStatus.ENDED) set(StreamStatus.PAUSED, null) }
+            // Step 485: remember it began ended, so completion can resume it.
+            if (ended) { seekFromEnded = true; ended = false; if (status == StreamStatus.ENDED) set(StreamStatus.PAUSED, null) }
             when (audioStreamSeek(false, wantPlaying, ended, buffering)) {
                 AudioStreamSeek.SEEKS -> {
                     seeking = true
@@ -134,7 +145,7 @@ internal class StreamPlayer(private val onChange: (StreamStatus, String?) -> Uni
 
     fun release() {
         player?.let { runCatching { it.reset() }; runCatching { it.release() } }
-        player = null; prepared = false; url = null; ended = false; buffering = false; seeking = false; errored = false; pendingSeekMs = null
+        player = null; prepared = false; url = null; ended = false; buffering = false; seeking = false; errored = false; pendingSeekMs = null; seekFromEnded = false
         set(StreamStatus.IDLE, null)
     }
 
@@ -172,14 +183,14 @@ internal class StreamPlayer(private val onChange: (StreamStatus, String?) -> Uni
             }
             m.setOnCompletionListener {
                 if (callbackStands(m) && audioStreamEnds(it.isLooping)) {
-                    ended = true; buffering = false; seeking = false
+                    ended = true; buffering = false; seeking = false; seekFromEnded = false
                     set(StreamStatus.ENDED, null)
                 }
             }
             m.setOnErrorListener { _, what, extra ->
                 if (callbackStands(m)) {
                     Log.w(TAG, "Stream error $what/$extra for $address")
-                    prepared = false; buffering = false; seeking = false; errored = true
+                    prepared = false; buffering = false; seeking = false; errored = true; seekFromEnded = false
                     set(StreamStatus.ERROR, "The stream could not be played (error $what)")
                 }
                 true
@@ -189,9 +200,28 @@ internal class StreamPlayer(private val onChange: (StreamStatus, String?) -> Uni
                 seeking = false
                 when (audioStreamSeek(true, wantPlaying, ended)) {
                     AudioStreamSeek.RESUMES ->
-                        set(if (buffering) StreamStatus.BUFFERING else StreamStatus.PLAYING, null)
+                        // M6 step 485: a seek from
+                        // the ended state resumes
+                        // through apply — the
+                        // completed player never
+                        // started on seekTo. A
+                        // standing stall holds the
+                        // flag for its end instead.
+                        if (audioStreamSeekFromEndedResumes(
+                                seekFromEnded, wantPlaying, buffering, seeking,
+                            )
+                        ) {
+                            seekFromEnded = false; apply()
+                        } else {
+                            set(if (buffering) StreamStatus.BUFFERING else StreamStatus.PLAYING, null)
+                        }
                     AudioStreamSeek.SEEKS, AudioStreamSeek.PENDING,
-                    AudioStreamSeek.IGNORED -> Unit
+                    AudioStreamSeek.IGNORED ->
+                        // Unwanted: the PLAY that
+                        // follows starts it — unless
+                        // a stall still stands, whose
+                        // end then owes the resume.
+                        if (!buffering) seekFromEnded = false
                 }
             }
             m.setOnInfoListener { _, what, _ ->
@@ -222,13 +252,28 @@ internal class StreamPlayer(private val onChange: (StreamStatus, String?) -> Uni
                     AudioStreamBuffering.PENDING -> buffering = true
                     AudioStreamBuffering.RESUMES -> {
                         buffering = false
-                        // Step 474: the word flips
-                        // only once prepared — a
-                        // pending stall ending
-                        // before prepared leaves
-                        // PREPARING standing.
-                        if (wantPlaying && prepared && !seeking && status == StreamStatus.BUFFERING) {
-                            set(StreamStatus.PLAYING, null)
+                        // M6 step 485: the stall
+                        // was the last thing
+                        // holding a seek-from-ended
+                        // resume — apply starts it.
+                        // A seek still standing
+                        // keeps the flag for its
+                        // completion instead.
+                        if (audioStreamSeekFromEndedResumes(
+                                seekFromEnded, wantPlaying, buffering, seeking,
+                            )
+                        ) {
+                            seekFromEnded = false; apply()
+                        } else {
+                            if (!seeking) seekFromEnded = false
+                            // Step 474: the word flips
+                            // only once prepared — a
+                            // pending stall ending
+                            // before prepared leaves
+                            // PREPARING standing.
+                            if (wantPlaying && prepared && !seeking && status == StreamStatus.BUFFERING) {
+                                set(StreamStatus.PLAYING, null)
+                            }
                         }
                     }
                     AudioStreamBuffering.IGNORED -> Unit
@@ -249,7 +294,7 @@ internal class StreamPlayer(private val onChange: (StreamStatus, String?) -> Uni
             if (audioStreamOpenFailureReleases(created != null)) {
                 created?.let { runCatching { it.reset() }; runCatching { it.release() } }
             }
-            player = null; prepared = false; buffering = false; seeking = false; errored = true
+            player = null; prepared = false; buffering = false; seeking = false; errored = true; seekFromEnded = false
             set(StreamStatus.ERROR, e.message ?: "Could not open the stream")
         }
     }
@@ -288,7 +333,7 @@ internal class StreamPlayer(private val onChange: (StreamStatus, String?) -> Uni
             // Stand errored like the error listener, so the
             // per-frame plan stops re-applying against the dead
             // player and step 469's deliberate retry can reopen.
-            prepared = false; buffering = false; seeking = false; errored = true
+            prepared = false; buffering = false; seeking = false; errored = true; seekFromEnded = false
             set(StreamStatus.ERROR, "The player stopped unexpectedly")
         }
     }

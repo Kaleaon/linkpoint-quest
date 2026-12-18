@@ -60,7 +60,7 @@ internal fun audioStreamUnexpectedStopChecks(seed: File) {
     check("unexpected stop stands errored") {
         player.contains(
             "prepared = false; buffering = false; seeking = false; " +
-                "errored = true\n            set(StreamStatus.ERROR, " +
+                "errored = true; seekFromEnded = false\n            set(StreamStatus.ERROR, " +
                 "\"The player stopped unexpectedly\")",
         )
     }

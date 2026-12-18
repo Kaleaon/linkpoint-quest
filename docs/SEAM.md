@@ -1264,9 +1264,16 @@ seek-before-prepared rule — a seek
 asked while the stream prepares (or
 stands errored for the retry) held
 and issued on prepared, never
-dropped — ported blob
+dropped — and, M6 step 485, the
+seek-from-ended rule — a seek issued
+from the ended state resuming
+through apply at seek-complete or
+stall-end instead of flipping the
+word to PLAYING over a completed
+player seekTo never started —
+ported blob
 now
-`d07dff7686ece39b08633c37211a022c4c2dbf51`, see
+`a8e868ff951c9e7c06b95af00043b1ab241a3a38`, see
 docs/M6-AUDIO-STREAM-ENDED.md,
 docs/M6-AUDIO-STREAM-BUFFERING.md,
 docs/M6-AUDIO-STREAM-SEEKING.md,
@@ -1279,7 +1286,8 @@ docs/M6-AUDIO-STREAM-BUFFERING-UNPREPARED.md,
 docs/M6-AUDIO-STREAM-STALE-CALLBACK.md,
 docs/M6-AUDIO-STREAM-OPEN-FAILURE-RELEASE.md and
 docs/M6-AUDIO-STREAM-ERRORED-CONFIGURE.md and
-docs/M6-AUDIO-STREAM-SEEK-BEFORE-PREPARED.md).
+docs/M6-AUDIO-STREAM-SEEK-BEFORE-PREPARED.md and
+docs/M6-AUDIO-STREAM-SEEK-FROM-ENDED.md).
 The harness asserts the ported blob SHA. The parcel
 music player owns two of them — music at `musicVolume`,
 media at `previewVolume` — and applies the

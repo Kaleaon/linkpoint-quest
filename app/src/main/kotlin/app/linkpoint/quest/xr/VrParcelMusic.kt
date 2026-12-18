@@ -1029,3 +1029,48 @@ fun parcelMediaSeekClock(
     streamStands: Boolean,
     timeSeconds: Float,
 ): Float = if (streamStands) timeSeconds else Float.NaN
+
+/**
+ * M6 step 485 — a parcel audio seek
+ * from the ended state resumes
+ * playback (docs/M6-AUDIO-STREAM-
+ * SEEK-FROM-ENDED.md). Step 466
+ * stood a non-looping stream ended
+ * while the simulator still
+ * commands PLAYING, and seekNow
+ * already cleared that end for a
+ * deliberate move — but a player in
+ * MediaPlayer's PlaybackCompleted
+ * state does not start on seekTo,
+ * and the seek-complete listener
+ * only flipped the word to PLAYING.
+ * The plan is applied on parcel
+ * events, not per frame, and the
+ * want never toggled, so a TIME
+ * commanded after the end seeked a
+ * silent player and claimed PLAYING
+ * over the silence until some later
+ * event re-applied the plan. The
+ * pure rule: a seek that began from
+ * the ended state resumes through
+ * the player's own apply once the
+ * seek completes — wanted, with no
+ * stall or seek still standing. A
+ * stall standing at seek-complete
+ * holds the resume for its end; a
+ * seek still standing at stall-end
+ * holds it for seek-complete. An
+ * ordinary seek (never ended) needs
+ * no resume: the playing player
+ * carries on platform-side, and an
+ * unwanted seek stays paused for
+ * the PLAY that follows. Nothing
+ * is sent to the sim.
+ */
+fun audioStreamSeekFromEndedResumes(
+    seekFromEnded: Boolean,
+    wantPlaying: Boolean,
+    buffering: Boolean,
+    seeking: Boolean,
+): Boolean = seekFromEnded && wantPlaying &&
+    !buffering && !seeking

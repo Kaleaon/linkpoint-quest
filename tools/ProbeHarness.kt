@@ -4477,7 +4477,7 @@ fun main(args: Array<String>) {
     }
     check("feed Messages blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Messages.kt").readBytes()
-        gitBlobSha(bytes) == "c5a017bdf5f00f554a5268eaed7144eeeb47564f"
+        gitBlobSha(bytes) == "b9492b82c93c477db30ed234f661be487a72fc64"
     }
     check("feed message ids distinct") {
         val ids = listOf(

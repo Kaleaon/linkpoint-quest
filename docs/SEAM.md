@@ -537,7 +537,12 @@ Dec 4, 2026 — the remote main head read this run).
   consumes — plus the UDP circuit itself: sequence numbers,
   reliable delivery, ping replies, duplicate suppression)
 - `core/src/main/kotlin/app/linkpoint/core/net/Messages.kt`
-  — blob `9a89706ba3053a1801196e27758473f3713dfd46`
+  — blob `b9492b82c93c477db30ed234f661be487a72fc64`
+  (M6 step 492: `Incoming.CrossedRegion` overrides
+  `toString` with its seed capability standing
+  redacted — see docs/M6-CROSSING-SECRET-TOSTRING.md;
+  the pin line had lagged the harness pin
+  `c5a017bd…` and now stands at the current blob)
   (message builders incl. `Outgoing` and
   `Messages.completePingCheck`, which the circuit calls;
   its model imports resolve against the already-vendored

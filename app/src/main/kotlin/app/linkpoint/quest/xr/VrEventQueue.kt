@@ -41,6 +41,24 @@ data class TeleportFinishFacts(
     /** The crossing the re-enter loop follows, like a CrossedRegion. */
     fun toCrossedRegionFacts() =
         CrossedRegionFacts(simIp, simPort, regionHandle, seedCapability, position, lookAt)
+
+    /**
+     * M6 step 492 — the generated data-class
+     * toString printed the seed capability
+     * (a bearer <redacted>) and the circuit
+     * code verbatim, so any log, status word
+     * or bug report interpolating the arrival
+     * leaked them
+     * (docs/M6-CROSSING-SECRET-TOSTRING.md).
+     * The secrets stand redacted; the rest
+     * stays for diagnosis.
+     */
+    override fun toString(): String =
+        "TeleportFinishFacts(simIp=$simIp, simPort=$simPort, " +
+            "seedCapability=<redacted>, circuitCode=<redacted>, " +
+            "regionHandle=$regionHandle, " +
+            "position=${position.contentToString()}, " +
+            "lookAt=${lookAt.contentToString()})"
 }
 
 /**

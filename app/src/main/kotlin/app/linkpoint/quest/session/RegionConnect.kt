@@ -220,7 +220,24 @@ data class CrossedRegionFacts(
     val seedCapability: String,
     val position: FloatArray,
     val lookAt: FloatArray,
-)
+) {
+    /**
+     * M6 step 492 — the generated data-class
+     * toString printed the seed capability
+     * (a bearer <redacted>) verbatim, so any
+     * log, status word or bug report
+     * interpolating the crossing leaked it
+     * (docs/M6-CROSSING-SECRET-TOSTRING.md).
+     * The seed stands redacted; the rest
+     * stays for diagnosis.
+     */
+    override fun toString(): String =
+        "CrossedRegionFacts(ip=$ip, port=$port, " +
+            "regionHandle=$regionHandle, " +
+            "seedCapability=<redacted>, " +
+            "position=${position.contentToString()}, " +
+            "lookAt=${lookAt.contentToString()})"
+}
 
 /** Lifecycle of the region connection behind the world feed. */
 enum class RegionConnectState {

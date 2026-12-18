@@ -228,7 +228,23 @@ sealed class Incoming {
     data class TeleportProgress(val flags: Long, val message: String) : Incoming()
     data class TeleportFailed(val reason: String) : Incoming()
     data class TeleportLocal(val position: FloatArray, val lookAt: FloatArray, val flags: Long) : Incoming()
-    data class CrossedRegion(val ip: String, val port: Int, val regionHandle: Long, val seedCap: String, val position: FloatArray, val lookAt: FloatArray) : Incoming()
+    data class CrossedRegion(val ip: String, val port: Int, val regionHandle: Long, val seedCap: String, val position: FloatArray, val lookAt: FloatArray) : Incoming() {
+        /**
+         * M6 step 492 — the generated data-class
+         * toString printed the seed capability
+         * (a bearer <redacted>) verbatim, so any
+         * log, status word or bug report
+         * interpolating the crossing leaked it
+         * (docs/M6-CROSSING-SECRET-TOSTRING.md).
+         * The seed stands redacted; the rest
+         * stays for diagnosis.
+         */
+        override fun toString(): String =
+            "CrossedRegion(ip=$ip, port=$port, " +
+                "regionHandle=$regionHandle, seedCap=<redacted>, " +
+                "position=${position.contentToString()}, " +
+                "lookAt=${lookAt.contentToString()})"
+    }
     /** A one-shot sound played at a place (llTriggerSound, collision sounds, UI sounds from the simulator). */
     data class SoundTrigger(val soundId: UUID, val ownerId: UUID, val objectId: UUID, val parentId: UUID, val regionHandle: Long, val position: FloatArray, val gain: Float) : Incoming()
     /** A sound attached to an object (llPlaySound / llLoopSound); [flags] are the [app.linkpoint.core.scene.SoundFlags] bits. */

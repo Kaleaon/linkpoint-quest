@@ -159,6 +159,25 @@ data class RegionFacts(
     /** Agent id from the login reply (`agent_id`). */
     val agentId: UUID,
 ) {
+    /**
+     * M6 step 493 — the generated data-class
+     * toString printed the circuit code, the
+     * seed capability (a bearer address) and
+     * the session id verbatim, against the
+     * never-logged rule above, so any log,
+     * status word or bug report interpolating
+     * the facts leaked them
+     * (docs/M6-REGION-SECRET-TOSTRING.md).
+     * The three secrets stand redacted; host,
+     * port and the (public) agent id stay for
+     * diagnosis.
+     */
+    override fun toString(): String =
+        "RegionFacts(simIp=$simIp, simPort=$simPort, " +
+            "circuitCode=<redacted>, " +
+            "seedCapability=<redacted>, " +
+            "sessionId=<redacted>, agentId=$agentId)"
+
     companion object {
         /**
          * Build connect facts from the login binding's region
@@ -2291,7 +2310,18 @@ class RegionConnect(
         val teleport: Boolean,
         val circuitCode: Int?,
         val resendTeleport: Boolean = false,
-    )
+    ) {
+        // M6 step 493: the nested facts redact
+        // their seed (step 492), but the
+        // generated toString still printed this
+        // entry's own circuit code verbatim
+        // (docs/M6-REGION-SECRET-TOSTRING.md).
+        override fun toString(): String =
+            "QueuedReenter(facts=$facts, " +
+                "teleport=$teleport, " +
+                "circuitCode=<redacted>, " +
+                "resendTeleport=$resendTeleport)"
+    }
     /** The camera position the next connect starts from (a crossing's position, or null for the region default). */
     private var startPosition: FloatArray? = null
     private var movementDone: CompletableDeferred<RegionConnectResult>? = null

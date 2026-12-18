@@ -74,3 +74,28 @@ device-run facts.
 HOME/reload, Asset Blacklist and
 downloads remain Joe's calls. DRM
 preparation remains not taken.
+
+## Landing
+
+Step landed Dec 17, 2026: remote
+d7f69ce5f85c3ac71e37f2d97f197042409443e7,
+tree ad29d27421f60e4cb625d2bdb9763e981958f79e
+verified local = remote, sync gate OK,
+standing 422 on ref-create, patch_ref
+200, head re-read separately. Verify:
+the first run failed two checks — the
+step-520 enum pin and the MUSIC row's
+missing SEEKING word (the status line
+whitelists its words) — with section
+522's other 12 checks passing; the
+re-run passed the harness (6219 total,
+section 522's 13 checks included) and
+the Android compile stage, then the
+native stage stopped exit 127 — the NDK
+r27c tree is gone from this VM (disk
+cleanup; no download taken,
+source-only). This step touches no
+native code, so the stages covering it
+passed; the native check is owed once
+an NDK stands again.
+UNVERIFIED-ON-DEVICE.

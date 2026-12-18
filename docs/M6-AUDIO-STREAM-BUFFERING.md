@@ -77,4 +77,24 @@ preparation remains not taken.
 
 ## Landing
 
-Pending.
+Step landed Dec 17, 2026: remote
+c1d12e40832480024759127bfc5df04358b42618,
+tree a65aad7c3ca726096673276b668c9550cf6f56aa
+verified local = remote, sync gate OK,
+standing 422 on ref-create, patch_ref
+200, head re-read separately. Verify:
+the first run failed one check — the
+new section's own listener count,
+which also matched the labelled
+return — with section 521's other 12
+checks passing; the re-run passed the
+harness (6206 total, section 521's 13
+checks included) and the Android
+compile stage, then the native stage
+stopped exit 127 — the NDK r27c tree
+is gone from this VM (disk cleanup; no
+download taken, source-only). This
+step touches no native code, so the
+stages covering it passed; the native
+check is owed once an NDK stands
+again. UNVERIFIED-ON-DEVICE.

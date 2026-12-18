@@ -66,7 +66,8 @@ preparation remains not taken.
 ## Landing
 
 Step landed Dec 17, 2026: remote
-PENDING, tree PENDING verified
+9f6ea746157b19285b0e6d9c70fc427044df1fab,
+tree a492ab10686339ee0756b243979dde9d659e3f8c verified
 local = remote, sync gate OK,
 standing 422 on ref-create, patch_ref
 200, head re-read separately. Verify:

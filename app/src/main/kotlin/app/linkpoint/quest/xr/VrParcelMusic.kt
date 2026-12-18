@@ -910,8 +910,28 @@ fun parcelMediaSeekDue(
     timeSeconds: Float,
     lastSeekSeconds: Float,
     sameStream: Boolean = true,
-): Boolean = streamStands && timeSeconds > 0f &&
-    (!sameStream || timeSeconds != lastSeekSeconds)
+): Boolean = streamStands && when {
+    timeSeconds > 0f ->
+        !sameStream || timeSeconds != lastSeekSeconds
+    // M6 step 481: zero is a commanded
+    // position too — a TIME to the start,
+    // or STOP resetting the time after a
+    // nonzero TIME, on the stream that
+    // was asked that nonzero time. The
+    // > 0 gate dropped it while the
+    // clock still advanced to zero, so
+    // it was never re-asked and the
+    // media played on from where it
+    // stood. A fresh or reopened stream
+    // already stands at zero (clock NaN,
+    // or a new address), and zero asked
+    // twice is asked once, so those
+    // still seek nothing
+    // (docs/M6-AUDIO-STREAM-SEEK-TO-ZERO.md).
+    timeSeconds == 0f ->
+        sameStream && lastSeekSeconds > 0f
+    else -> false
+}
 
 /**
  * M6 step 480 — a reopened parcel

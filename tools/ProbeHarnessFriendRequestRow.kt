@@ -379,4 +379,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     keyboardSecretToStringChecks(seed)
     imSecretToStringChecks(seed)
     groupSecretToStringChecks(seed)
+    chatSecretToStringChecks(seed)
 }

@@ -148,6 +148,16 @@ data class ChatLine(
         ChatKind.EMOTE -> "$sender $text"
         ChatKind.SYSTEM -> "— $text"
     }
+
+    // M6 step 501: nearby chat includes whispers
+    // and script-channel lines — its text never
+    // rides a toString into a log or bug report;
+    // sender, kind, own flag, timestamp and
+    // sender id stay.
+    override fun toString(): String =
+        "ChatLine(sender=$sender, text=<redacted>, " +
+            "kind=$kind, own=$own, atEpochMs=$atEpochMs, " +
+            "senderId=$senderId)"
 }
 
 /**
@@ -283,6 +293,14 @@ data class ChatSend(
     val chatType: Int,
     val channel: Int = CHAT_CHANNEL_PUBLIC,
 ) {
+    // M6 step 501: the unsent chat line — a whisper
+    // or a script-channel command as readily as a
+    // say — stands redacted; kind, chat type and
+    // channel stay.
+    override fun toString(): String =
+        "ChatSend(text=<redacted>, kind=$kind, " +
+            "chatType=$chatType, channel=$channel)"
+
     /** What goes on the wire (an emote keeps its "/me " prefix). */
     val sentText: String get() = if (kind == ChatKind.EMOTE) "/me $text" else text
 

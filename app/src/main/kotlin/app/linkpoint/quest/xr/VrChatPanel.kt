@@ -500,7 +500,31 @@ data class ChatPanelState(
      * three conversation views pass it.
      */
     val wrappedRows: List<ChatLogRow>? = null,
-)
+) {
+    // M6 step 501: the snapshot carries the unsent
+    // draft, the filter query the wearer typed and
+    // the wrapped message rows — none of that text
+    // rides a toString; counts and flags stay.
+    // Lines nest ChatLine, whose own word stands
+    // redacted.
+    override fun toString(): String =
+        "ChatPanelState(lines=$lines, draft=<redacted>, " +
+            "cursor=$cursor, hover=$hover, status=$status, " +
+            "statusError=$statusError, imUnread=$imUnread, " +
+            "groupUnread=$groupUnread, " +
+            "offerUnanswered=$offerUnanswered, " +
+            "friendUnanswered=$friendUnanswered, " +
+            "typingLine=$typingLine, " +
+            "balanceRefreshing=$balanceRefreshing, " +
+            "saveDimmed=$saveDimmed, page=$page, " +
+            "pageCount=$pageCount, " +
+            "showScrollback=$showScrollback, " +
+            "showLogFilter=$showLogFilter, " +
+            "filterQuery=<redacted>, " +
+            "matchedCount=$matchedCount, " +
+            "totalCount=$totalCount, " +
+            "wrappedRows=<redacted>)"
+}
 
 /** The log lines this view shows — the newest [CHAT_PANEL_VISIBLE_LINES], oldest first. */
 fun VrChatLog.panelLines(): List<ChatLine> = lines.takeLast(CHAT_PANEL_VISIBLE_LINES)

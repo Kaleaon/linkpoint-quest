@@ -77,7 +77,10 @@ internal fun audioStreamErrorRetryChecks(seed: File) {
         )
     }
     check("failed open marks the stream errored") {
-        player.contains("player = null; errored = true")
+        player.contains(
+            "player = null; prepared = false; buffering = false; " +
+                "seeking = false; errored = true",
+        )
     }
     check("release clears the error") {
         player.contains(

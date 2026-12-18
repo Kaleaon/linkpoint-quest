@@ -720,3 +720,27 @@ fun audioStreamMayApply(
 fun audioStreamCallbackStands(
     current: Boolean,
 ): Boolean = current
+
+/**
+ * M6 step 476 — a parcel audio stream
+ * whose open fails releases the player
+ * it created (docs/M6-AUDIO-STREAM-
+ * OPEN-FAILURE-RELEASE.md). Survey
+ * after step 475 found open()'s catch
+ * discarding the fresh MediaPlayer
+ * without releasing it: setDataSource
+ * or prepareAsync throwing left a
+ * native player unreachable — player
+ * stood null, so release() could
+ * never reach it — and every failed
+ * address and every step-469 retry of
+ * a bad address leaked another. The
+ * pure rule: a failed open releases
+ * exactly when a player was created
+ * before the failure; a constructor
+ * failure created nothing to release.
+ * Nothing is sent to the sim.
+ */
+fun audioStreamOpenFailureReleases(
+    created: Boolean,
+): Boolean = created

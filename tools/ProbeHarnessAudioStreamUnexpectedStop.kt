@@ -72,7 +72,7 @@ internal fun audioStreamUnexpectedStopChecks(seed: File) {
         player.split(
             "prepared = false; buffering = false; seeking = false; " +
                 "errored = true",
-        ).size - 1 == 2
+        ).size - 1 == 3
     }
     check("release clears the stood error") {
         player.contains(

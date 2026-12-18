@@ -1251,9 +1251,13 @@ stale-callback rule — all five
 listeners standing only for the
 player still current, a replaced
 player's queued callback ignored
-whole — ported blob
+whole — and, M6 step 476, the
+open-failure-release rule — a failed
+open resetting and releasing the
+player it created instead of leaking
+it unreachable — ported blob
 now
-`ec5c9bdf215fe1c55a6a544741445e3c1993fc77`, see
+`5b1526d03171230dc27a0bc5b19fcd3841c48a5d`, see
 docs/M6-AUDIO-STREAM-ENDED.md,
 docs/M6-AUDIO-STREAM-BUFFERING.md,
 docs/M6-AUDIO-STREAM-SEEKING.md,
@@ -1262,8 +1266,9 @@ docs/M6-AUDIO-STREAM-UNEXPECTED-STOP.md,
 docs/M6-AUDIO-STREAM-SEEK-PENDING.md and
 docs/M6-AUDIO-STREAM-BUFFERING-PENDING.md,
 docs/M6-AUDIO-STREAM-SEEK-UNDER-STALL.md,
-docs/M6-AUDIO-STREAM-BUFFERING-UNPREPARED.md and
-docs/M6-AUDIO-STREAM-STALE-CALLBACK.md).
+docs/M6-AUDIO-STREAM-BUFFERING-UNPREPARED.md,
+docs/M6-AUDIO-STREAM-STALE-CALLBACK.md and
+docs/M6-AUDIO-STREAM-OPEN-FAILURE-RELEASE.md).
 The harness asserts the ported blob SHA. The parcel
 music player owns two of them — music at `musicVolume`,
 media at `previewVolume` — and applies the

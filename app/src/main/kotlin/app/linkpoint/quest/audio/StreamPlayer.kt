@@ -11,6 +11,7 @@ import app.linkpoint.quest.xr.audioStreamSeek
 import app.linkpoint.quest.xr.audioStreamEnds
 import app.linkpoint.quest.xr.audioStreamMayApply
 import app.linkpoint.quest.xr.audioStreamMayStart
+import app.linkpoint.quest.xr.audioStreamOpenFailureReleases
 import app.linkpoint.quest.xr.audioStreamReplay
 import app.linkpoint.quest.xr.audioStreamRetry
 
@@ -88,8 +89,14 @@ internal class StreamPlayer(private val onChange: (StreamStatus, String?) -> Uni
     }
 
     private fun open(address: String) {
+        // M6 step 476: the created player is
+        // remembered outside the try, so a
+        // failed open can release it instead
+        // of leaking it unreachable
+        // (docs/M6-AUDIO-STREAM-OPEN-FAILURE-RELEASE.md).
+        var created: MediaPlayer? = null
         try {
-            val m = MediaPlayer()
+            val m = MediaPlayer().also { created = it }
             m.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
             // M6 step 475: every listener
             // stands only for the player
@@ -173,7 +180,15 @@ internal class StreamPlayer(private val onChange: (StreamStatus, String?) -> Uni
             m.prepareAsync()
         } catch (e: Exception) {
             Log.w(TAG, "Could not open $address: ${e.message}")
-            player = null; errored = true
+            // M6 step 476: release the player
+            // this open created — player
+            // stands null below, so nothing
+            // else could ever reach it — and
+            // stand the error listener's state.
+            if (audioStreamOpenFailureReleases(created != null)) {
+                created?.let { runCatching { it.reset() }; runCatching { it.release() } }
+            }
+            player = null; prepared = false; buffering = false; seeking = false; errored = true
             set(StreamStatus.ERROR, e.message ?: "Could not open the stream")
         }
     }

@@ -79,3 +79,27 @@ stream prepares is a device-run
 fact. HOME/reload, Asset Blacklist
 and downloads remain Joe's calls.
 DRM preparation remains not taken.
+
+## Landing
+
+Step landed Dec 18, 2026: remote
+c0113aa8d9fba7b15122476d10a0aaacb3b5cf84,
+tree 2c34d21a65240afe8d3e662915070244d9c1d330 verified
+local = remote, sync gate OK,
+standing 422 on ref-create, patch_ref
+200, head re-read separately. Written
+and locally committed by the prior run
+(17e81ba); this run reviewed, verified
+and landed it. Verify: one run of the
+fixed verify.sh passed the harness
+(6349 total, section 532's 13 checks
+included) and the Android compile
+stage, then the native stage stopped
+exit 127 — the NDK r27c tree is gone
+from this VM (disk cleanup; no
+download taken, source-only). This
+step touches no native code, so the
+stages covering it passed; the native
+check is owed once an NDK stands
+again.
+UNVERIFIED-ON-DEVICE.

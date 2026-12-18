@@ -3,11 +3,13 @@ package app.linkpoint.quest.audio
 import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.util.Log
+import app.linkpoint.quest.xr.AudioStreamBuffering
+import app.linkpoint.quest.xr.audioStreamBuffering
 import app.linkpoint.quest.xr.audioStreamEnds
 import app.linkpoint.quest.xr.audioStreamMayStart
 import app.linkpoint.quest.xr.audioStreamReplay
 
-enum class StreamStatus { IDLE, PREPARING, PLAYING, PAUSED, ENDED, ERROR }
+enum class StreamStatus { IDLE, PREPARING, PLAYING, BUFFERING, PAUSED, ENDED, ERROR }
 
 /**
  * One internet audio stream (or audio file) behind a [MediaPlayer]: give it the address and whether it should be playing and
@@ -22,6 +24,9 @@ internal class StreamPlayer(private val onChange: (StreamStatus, String?) -> Uni
     // M6 step 466: a non-looping stream that reached its end stands
     // ended; the per-frame plan must not restart it (docs/M6-AUDIO-STREAM-ENDED.md).
     private var ended = false
+    // M6 step 467: a buffering stall stands BUFFERING, not
+    // PLAYING through silence (docs/M6-AUDIO-STREAM-BUFFERING.md).
+    private var buffering = false
     private var status = StreamStatus.IDLE
 
     val positionMs: Int get() = if (prepared) player?.currentPosition ?: 0 else 0
@@ -48,7 +53,7 @@ internal class StreamPlayer(private val onChange: (StreamStatus, String?) -> Uni
 
     fun release() {
         player?.let { runCatching { it.reset() }; runCatching { it.release() } }
-        player = null; prepared = false; url = null; ended = false
+        player = null; prepared = false; url = null; ended = false; buffering = false
         set(StreamStatus.IDLE, null)
     }
 
@@ -59,14 +64,35 @@ internal class StreamPlayer(private val onChange: (StreamStatus, String?) -> Uni
             m.setOnPreparedListener { prepared = true; apply() }
             m.setOnCompletionListener {
                 if (audioStreamEnds(it.isLooping)) {
-                    ended = true
+                    ended = true; buffering = false
                     set(StreamStatus.ENDED, null)
                 }
             }
             m.setOnErrorListener { _, what, extra ->
                 Log.w(TAG, "Stream error $what/$extra for $address")
-                prepared = false
+                prepared = false; buffering = false
                 set(StreamStatus.ERROR, "The stream could not be played (error $what)")
+                true
+            }
+            m.setOnInfoListener { _, what, _ ->
+                val started = when (what) {
+                    MediaPlayer.MEDIA_INFO_BUFFERING_START -> true
+                    MediaPlayer.MEDIA_INFO_BUFFERING_END -> false
+                    else -> return@setOnInfoListener false
+                }
+                when (audioStreamBuffering(started, wantPlaying, ended)) {
+                    AudioStreamBuffering.STALLS -> {
+                        buffering = true
+                        set(StreamStatus.BUFFERING, null)
+                    }
+                    AudioStreamBuffering.RESUMES -> {
+                        buffering = false
+                        if (status == StreamStatus.BUFFERING) {
+                            set(StreamStatus.PLAYING, null)
+                        }
+                    }
+                    AudioStreamBuffering.IGNORED -> Unit
+                }
                 true
             }
             m.setDataSource(address)
@@ -84,8 +110,9 @@ internal class StreamPlayer(private val onChange: (StreamStatus, String?) -> Uni
         val m = player ?: return
         if (!prepared) return
         try {
-            if (audioStreamMayStart(ended, wantPlaying) && !m.isPlaying) { m.start(); set(StreamStatus.PLAYING, null) }
-            else if (!wantPlaying && m.isPlaying) { m.pause(); set(StreamStatus.PAUSED, null) }
+            if (!buffering && audioStreamMayStart(ended, wantPlaying) && !m.isPlaying) { m.start(); set(StreamStatus.PLAYING, null) }
+            else if (!wantPlaying && m.isPlaying) { m.pause(); buffering = false; set(StreamStatus.PAUSED, null) }
+            else if (!wantPlaying && status == StreamStatus.BUFFERING) { buffering = false; set(StreamStatus.PAUSED, null) }
             else if (!wantPlaying && status == StreamStatus.PREPARING) set(StreamStatus.PAUSED, null)
         } catch (e: IllegalStateException) {
             set(StreamStatus.ERROR, "The player stopped unexpectedly")

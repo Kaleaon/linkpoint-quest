@@ -98,7 +98,7 @@ internal fun audioStreamEndedChecks(seed: File) {
         player.split("setOnCompletionListener").size - 1 == 1 &&
             player.contains(
                 "enum class StreamStatus " +
-                    "{ IDLE, PREPARING, PLAYING, PAUSED, ENDED, ERROR }",
+                    "{ IDLE, PREPARING, PLAYING, BUFFERING, PAUSED, ENDED, ERROR }",
             )
     }
     check("error and prepared listeners stand") {

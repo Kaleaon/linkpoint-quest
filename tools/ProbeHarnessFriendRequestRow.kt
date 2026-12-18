@@ -345,4 +345,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaDrmInfoChecks(seed)
     mediaEndedChecks(seed)
     audioStreamEndedChecks(seed)
+    audioStreamBufferingChecks(seed)
 }

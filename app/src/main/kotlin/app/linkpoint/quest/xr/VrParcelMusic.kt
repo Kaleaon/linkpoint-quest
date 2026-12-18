@@ -441,6 +441,7 @@ fun parcelMusicStatusLine(musicOn: Boolean, musicUrl: String?, status: String): 
     else -> when (status) {
         "PREPARING" -> "LOADING STREAM..."
         "PLAYING" -> "PLAYING"
+        "BUFFERING" -> "BUFFERING"
         "PAUSED" -> "PAUSED"
         "ENDED" -> "ENDED"
         "ERROR" -> "COULD NOT PLAY"
@@ -490,3 +491,42 @@ fun audioStreamReplay(
     wasWantPlaying: Boolean,
     wantPlaying: Boolean,
 ): Boolean = ended && !wasWantPlaying && wantPlaying
+
+/**
+ * M6 step 467 — a parcel audio stream
+ * that stalls, says so
+ * (docs/M6-AUDIO-STREAM-BUFFERING.md).
+ * Step 466 stood the ended stream;
+ * survey found the same player's info
+ * listener absent entirely, so a
+ * buffering stall — the platform
+ * pausing playback to refill — left
+ * the status standing PLAYING through
+ * silence, and the per-frame apply
+ * could start() against the stall and
+ * flip the word straight back. The
+ * VIDEO decoder got its buffering
+ * report at step 457; the audio
+ * stream never did. The pure rule:
+ * a stall stands only on a stream
+ * wanted playing and not ended, its
+ * end resumes only that same stream,
+ * and every other info call is
+ * ignored — no code, percent or
+ * address is read, stored or shown,
+ * and nothing is sent to the sim.
+ */
+enum class AudioStreamBuffering {
+    STALLS, RESUMES, IGNORED,
+}
+
+fun audioStreamBuffering(
+    started: Boolean,
+    wantPlaying: Boolean,
+    ended: Boolean,
+): AudioStreamBuffering = when {
+    !wantPlaying || ended ->
+        AudioStreamBuffering.IGNORED
+    started -> AudioStreamBuffering.STALLS
+    else -> AudioStreamBuffering.RESUMES
+}

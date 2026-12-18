@@ -1219,9 +1219,12 @@ package, `app.linkpoint.viewer.audio` →
 `221acae8fd47b9892a5f0ce487070040a22573f4`; M6 step 466
 diverges from the port by exactly the ended-stands rule —
 `StreamStatus.ENDED`, the `ended` flag, and the pure-rule
-gates — ported blob now
-`1679e6f310604c54a569652c2d26b1945c60a341`, see
-docs/M6-AUDIO-STREAM-ENDED.md).
+gates — and, M6 step 467, the buffering-stands rule —
+`StreamStatus.BUFFERING`, the `buffering` flag, and the
+info listener — ported blob now
+`bf488af2f6685591e328e23680d66c4ebbca2c80`, see
+docs/M6-AUDIO-STREAM-ENDED.md and
+docs/M6-AUDIO-STREAM-BUFFERING.md).
 The harness asserts the ported blob SHA. The parcel
 music player owns two of them — music at `musicVolume`,
 media at `previewVolume` — and applies the

@@ -5,6 +5,7 @@ import android.media.MediaPlayer
 import android.util.Log
 import app.linkpoint.quest.xr.AudioStreamBuffering
 import app.linkpoint.quest.xr.AudioStreamSeek
+import app.linkpoint.quest.xr.AudioStreamSeekRequest
 import app.linkpoint.quest.xr.audioStreamBuffering
 import app.linkpoint.quest.xr.audioStreamCallbackStands
 import app.linkpoint.quest.xr.audioStreamSeek
@@ -15,6 +16,7 @@ import app.linkpoint.quest.xr.audioStreamMayStart
 import app.linkpoint.quest.xr.audioStreamOpenFailureReleases
 import app.linkpoint.quest.xr.audioStreamReplay
 import app.linkpoint.quest.xr.audioStreamRetry
+import app.linkpoint.quest.xr.audioStreamSeekRequest
 
 enum class StreamStatus { IDLE, PREPARING, PLAYING, BUFFERING, SEEKING, PAUSED, ENDED, ERROR }
 
@@ -40,6 +42,14 @@ internal class StreamPlayer(private val onChange: (StreamStatus, String?) -> Uni
     // M6 step 469: an errored stream retries only when play is
     // asked again, never on the standing want (docs/M6-AUDIO-STREAM-ERROR-RETRY.md).
     private var errored = false
+    // M6 step 478: a seek asked before the
+    // stream prepares (or while it stands
+    // errored for the retry) is held here,
+    // latest wins, and issued on prepared —
+    // the plan asks each position once, so
+    // dropping it desyncs the media for
+    // good (docs/M6-AUDIO-STREAM-SEEK-BEFORE-PREPARED.md).
+    private var pendingSeekMs: Int? = null
     private var status = StreamStatus.IDLE
 
     val positionMs: Int get() = if (prepared) player?.currentPosition ?: 0 else 0
@@ -53,7 +63,16 @@ internal class StreamPlayer(private val onChange: (StreamStatus, String?) -> Uni
         if (audioStreamReplay(ended, wantPlaying, play)) ended = false
         if (audioStreamRetry(errored, wantPlaying, play)) {
             val address = url
-            if (!address.isNullOrBlank()) { release(); this.url = address; open(address) }
+            if (!address.isNullOrBlank()) {
+                // M6 step 478: a held seek
+                // survives the retry's reopen —
+                // release() clears it with the
+                // old player, so it is restored
+                // onto the fresh one and issued
+                // when that stream prepares.
+                val held = pendingSeekMs
+                release(); this.url = address; open(address); pendingSeekMs = held
+            }
         }
         wantPlaying = play
         // M6 step 477: an errored player is
@@ -75,6 +94,22 @@ internal class StreamPlayer(private val onChange: (StreamStatus, String?) -> Uni
     }
 
     fun seekTo(ms: Int) {
+        // M6 step 478: the plan asks each
+        // position once, so a seek the
+        // stream cannot take yet is held
+        // for prepared instead of dropped;
+        // with no stream standing it is
+        // dropped, never carried onto the
+        // next address
+        // (docs/M6-AUDIO-STREAM-SEEK-BEFORE-PREPARED.md).
+        when (audioStreamSeekRequest(prepared, player != null || errored)) {
+            AudioStreamSeekRequest.NOW -> { pendingSeekMs = null; seekNow(ms) }
+            AudioStreamSeekRequest.HELD -> pendingSeekMs = ms.coerceAtLeast(0)
+            AudioStreamSeekRequest.DROPPED -> Unit
+        }
+    }
+
+    private fun seekNow(ms: Int) {
         if (prepared) {
             // A seek is a deliberate move: an ended stream may play from there.
             if (ended) { ended = false; if (status == StreamStatus.ENDED) set(StreamStatus.PAUSED, null) }
@@ -99,7 +134,7 @@ internal class StreamPlayer(private val onChange: (StreamStatus, String?) -> Uni
 
     fun release() {
         player?.let { runCatching { it.reset() }; runCatching { it.release() } }
-        player = null; prepared = false; url = null; ended = false; buffering = false; seeking = false; errored = false
+        player = null; prepared = false; url = null; ended = false; buffering = false; seeking = false; errored = false; pendingSeekMs = null
         set(StreamStatus.IDLE, null)
     }
 
@@ -122,7 +157,18 @@ internal class StreamPlayer(private val onChange: (StreamStatus, String?) -> Uni
             // replaced it
             // (docs/M6-AUDIO-STREAM-STALE-CALLBACK.md).
             m.setOnPreparedListener {
-                if (callbackStands(m)) { prepared = true; apply() }
+                if (callbackStands(m)) {
+                    prepared = true
+                    // M6 step 478: a seek held
+                    // while preparing is issued
+                    // now, through the same
+                    // seeking/pending word a
+                    // live seek stands; apply()
+                    // after it cannot start
+                    // against the standing seek.
+                    pendingSeekMs?.let { pendingSeekMs = null; seekNow(it) }
+                    apply()
+                }
             }
             m.setOnCompletionListener {
                 if (callbackStands(m) && audioStreamEnds(it.isLooping)) {

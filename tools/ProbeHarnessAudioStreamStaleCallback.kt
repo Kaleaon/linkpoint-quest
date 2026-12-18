@@ -57,7 +57,8 @@ internal fun audioStreamStaleCallbackChecks(seed: File) {
             "m.setOnPreparedListener",
         ).substringBefore("m.setOnCompletionListener")
         body.contains("if (callbackStands(m))") &&
-            body.contains("prepared = true; apply()")
+            body.contains("prepared = true") &&
+            body.contains("pendingSeekMs?.let")
     }
     check("completion stands only for the current player") {
         val body = player.substringAfter(

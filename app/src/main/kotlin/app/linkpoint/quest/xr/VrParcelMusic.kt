@@ -778,3 +778,55 @@ fun audioStreamOpenFailureReleases(
 fun audioStreamMayConfigure(
     errored: Boolean,
 ): Boolean = !errored
+
+/**
+ * M6 step 478 — a parcel audio seek
+ * asked before the stream is prepared
+ * is held, not dropped
+ * (docs/M6-AUDIO-STREAM-SEEK-BEFORE-
+ * PREPARED.md). Survey after step 477
+ * found seekTo() gated whole on
+ * prepared: a seek arriving while the
+ * stream still prepares — the normal
+ * case joining a parcel whose media
+ * already stands partway through,
+ * where the same frame's update()
+ * has just opened the address — was
+ * discarded, and parcelMusicPlan
+ * emits each seek once per distinct
+ * playback time and advances its
+ * seek clock whether or not the
+ * player could honour it, so the
+ * position was never asked again and
+ * the media played from the start,
+ * out of step with the parcel, until
+ * the simulator commanded a new
+ * time. The same drop met a seek
+ * asked of an errored stream awaiting
+ * step 469's deliberate retry. The
+ * pure rule: a seek on a prepared
+ * stream goes now; a seek on a
+ * stream that stands but is not
+ * prepared — preparing, or errored
+ * with its address retained — is
+ * held (latest wins) and issued the
+ * frame the stream prepares, through
+ * the same seeking/pending word
+ * steps 468/471/473 stand; a seek
+ * with no stream standing is
+ * dropped, so a stale position can
+ * never land on the next address.
+ * Nothing is sent to the sim.
+ */
+enum class AudioStreamSeekRequest {
+    NOW, HELD, DROPPED,
+}
+
+fun audioStreamSeekRequest(
+    prepared: Boolean,
+    hasStream: Boolean,
+): AudioStreamSeekRequest = when {
+    prepared -> AudioStreamSeekRequest.NOW
+    hasStream -> AudioStreamSeekRequest.HELD
+    else -> AudioStreamSeekRequest.DROPPED
+}

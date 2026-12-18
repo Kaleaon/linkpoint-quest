@@ -270,6 +270,8 @@ import app.linkpoint.quest.session.MediaVideoSize
 import app.linkpoint.quest.session.mediaVideoSizeStatusLine
 import app.linkpoint.quest.session.MediaTimedText
 import app.linkpoint.quest.session.mediaTimedTextStatusLine
+import app.linkpoint.quest.session.MediaEnded
+import app.linkpoint.quest.session.mediaEndedStatusLine
 import app.linkpoint.quest.session.MediaDrmInfo
 import app.linkpoint.quest.session.mediaDrmInfoStatusLine
 import app.linkpoint.quest.session.MediaRoutingChange
@@ -8880,6 +8882,12 @@ class QuestVrActivity : Activity() {
             onTimedText = { key, objectMedia,
                     decision ->
                 onMediaTimedText(
+                    key, objectMedia, decision,
+                )
+            },
+            onEnded = { key, objectMedia,
+                    decision ->
+                onMediaEnded(
                     key, objectMedia, decision,
                 )
             },
@@ -40104,6 +40112,39 @@ profileBlockText(entry, notesPeer),
     ) {
         val line =
             mediaTimedTextStatusLine(
+                key.faceIndex, objectMedia,
+                decision,
+            )
+        if (objectMedia && mediaControlsOpen &&
+            inspectObjectId == key.objectId
+        ) {
+            mediaControlsStatus = line
+            mediaControlsStatusError = false
+        } else {
+            touchStatus = line
+        }
+    }
+
+    /**
+     * A VIDEO decoder's player reached
+     * the end of its stream (M6 step
+     * 465 — docs/M6-MEDIA-ENDED.md):
+     * reported on the controls panel
+     * when it shows this object, else
+     * on the touch status line (parcel
+     * media's only line). Ended is
+     * information, not an error, so the
+     * panel line is not error-styled.
+     * This handler moves nothing and
+     * tells the sim nothing.
+     */
+    private fun onMediaEnded(
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaEnded,
+    ) {
+        val line =
+            mediaEndedStatusLine(
                 key.faceIndex, objectMedia,
                 decision,
             )

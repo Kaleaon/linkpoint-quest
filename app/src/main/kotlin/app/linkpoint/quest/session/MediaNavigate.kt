@@ -4431,6 +4431,100 @@ fun mediaTimedMetadataStatusLine(
 }
 
 /**
+ * What a VIDEO decoder's ended
+ * playback gets (M6 step 465 —
+ * docs/M6-MEDIA-ENDED.md).
+ * Steps 448-464 reported the player's
+ * other listeners; survey found the
+ * completion listener standing empty:
+ * a non-looping stream that reached
+ * its end kept its last frame
+ * standing with no word back, so an
+ * ended face read exactly like a
+ * stalled or frozen one. The call
+ * carries nothing but the player
+ * itself, which is never read,
+ * stored or shown. Only the fact
+ * that playback ended is reported,
+ * once per decoder; a repeat (seek
+ * back and play to the end again)
+ * stays silent rather than restating
+ * the identical content-free line.
+ * Nothing is decided: the last frame
+ * stands, playback is not restarted,
+ * seeked or stopped, and the decoder
+ * is not released. A replaced
+ * decoder is a new player and reports
+ * afresh. A looping player never
+ * completes, so it never reports.
+ */
+enum class MediaEnded {
+    /** First completion; reported. */
+    REPORTED,
+
+    /** Repeat; never shown. */
+    IGNORED,
+}
+
+/**
+ * Classify one completion call
+ * against whether this decoder has
+ * already reported one
+ * ([alreadyReported]). There is no
+ * absent case: the call carries no
+ * content to read, so nothing else
+ * enters the model. Neither kind of
+ * media, and not the paused state
+ * either, changes that; those
+ * parameters stand so the rule is
+ * stated, and tested, over exactly
+ * the inputs a future re-decision
+ * would have to revisit.
+ */
+fun mediaEnded(
+    alreadyReported: Boolean,
+    objectMedia: Boolean,
+    paused: Boolean,
+): MediaEnded {
+    if (alreadyReported) {
+        return MediaEnded.IGNORED
+    }
+    if (objectMedia || paused) {
+        // Stated, changing nothing:
+        // the first-report rule
+        // above decides.
+    }
+    return MediaEnded.REPORTED
+}
+
+/**
+ * The status line for reported ended
+ * playback: that it ended, never
+ * anything about the stream; parcel
+ * media names itself, as the other
+ * media lines do. IGNORED has no
+ * line: it is never shown, so it
+ * formats as the empty string rather
+ * than a line that could mislead.
+ */
+fun mediaEndedStatusLine(
+    faceIndex: Int,
+    objectMedia: Boolean,
+    decision: MediaEnded,
+): String {
+    return when (decision) {
+        MediaEnded.IGNORED -> ""
+        MediaEnded.REPORTED -> {
+            if (objectMedia) {
+                "FACE $faceIndex ENDED"
+            } else {
+                "PARCEL ENDED"
+            }
+        }
+    }
+}
+
+/**
  * What a VIDEO decoder's DRM info
  * gets (M6 step 464 —
  * docs/M6-MEDIA-DRM-INFO.md).

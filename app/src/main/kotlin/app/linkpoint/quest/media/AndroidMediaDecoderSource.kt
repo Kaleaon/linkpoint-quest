@@ -133,6 +133,8 @@ import app.linkpoint.quest.session.MediaVideoSize
 import app.linkpoint.quest.session.mediaVideoSize
 import app.linkpoint.quest.session.MediaTimedText
 import app.linkpoint.quest.session.mediaTimedText
+import app.linkpoint.quest.session.MediaEnded
+import app.linkpoint.quest.session.mediaEnded
 import app.linkpoint.quest.session.MediaDrmInfo
 import app.linkpoint.quest.session.mediaDrmInfo
 import app.linkpoint.quest.session.MediaRoutingChange
@@ -1336,6 +1338,33 @@ class AndroidMediaDecoderSource(
         decision: MediaTimedText,
     ) -> Unit = { _, _, _ -> },
     /**
+     * A VIDEO decoder's player reached
+     * the end of its stream (M6 step
+     * 465 — docs/M6-MEDIA-ENDED.md):
+     * the face, whether it is object
+     * media, and the pure decision for
+     * the status line. Only the first
+     * completion a decoder reports is
+     * shown; repeats would restate the
+     * identical content-free line. The
+     * call carries nothing to read, so
+     * nothing is retained, shown or
+     * logged, the last frame stands,
+     * and the decoder is not stopped
+     * or released: ended is
+     * information, not a refusal, and
+     * the error listener remains
+     * transport death. The sim is
+     * never told. Before this step the
+     * completion listener stood empty
+     * and the word went nowhere.
+     */
+    private val onEnded: (
+        key: MediaFaceKey,
+        objectMedia: Boolean,
+        decision: MediaEnded,
+    ) -> Unit = { _, _, _ -> },
+    /**
      * A VIDEO decoder's player reported
      * DRM info (M6 step 464 —
      * docs/M6-MEDIA-DRM-INFO.md): the
@@ -1900,7 +1929,20 @@ class AndroidMediaDecoderSource(
          * info the call carries is
          * never retained.
          */
+        /**
+         * Whether this decoder has
+         * reported its first ended
+         * playback (M6 step 465).
+         * Per-decoder by construction:
+         * a replaced decoder starts
+         * fresh and its first call
+         * reports; repeats on this
+         * decoder stay silent. Only
+         * the fact stands — the call
+         * carries nothing to retain.
+         */
         var drmInfoReported: Boolean = false
+        var endedReported: Boolean = false
 
         /**
          * Whether this decoder has
@@ -5491,11 +5533,44 @@ class AndroidMediaDecoderSource(
                 }
             }
         }
-        // Completion without loop keeps the
-        // last frame standing; nothing to
-        // report — the media ended, it did
-        // not die.
-        player.setOnCompletionListener { }
+        // M6 step 465: this player
+        // reached the end of its
+        // stream. Completion without
+        // loop keeps the last frame
+        // standing, and now says so:
+        // only the first call from
+        // this decoder reports —
+        // repeats report nothing.
+        // Nothing is decided here:
+        // the call carries nothing to
+        // read, playback is not
+        // restarted, and the decoder
+        // stands as before. A stale
+        // decoder reports nothing.
+        player.setOnCompletionListener { _ ->
+            if (current(decoder)) {
+                val decision = mediaEnded(
+                    alreadyReported =
+                        decoder.endedReported,
+                    objectMedia =
+                        decoder.key !=
+                            PARCEL_MEDIA_KEY,
+                    paused = decoder.paused,
+                )
+                if (decision ==
+                    MediaEnded.REPORTED
+                ) {
+                    decoder.endedReported =
+                        true
+                    onEnded(
+                        decoder.key,
+                        decoder.key !=
+                            PARCEL_MEDIA_KEY,
+                        decision,
+                    )
+                }
+            }
+        }
         player.setDataSource(command.url)
         player.prepareAsync()
     }

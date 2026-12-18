@@ -284,6 +284,26 @@ data class FaceExpressionState(
     val cheekPuff: Float,
     val tongueOut: Float,
 ) {
+    /**
+     * M6 step 495 — the generated data-class
+     * toString printed every expression
+     * channel verbatim, so any log, status
+     * word or bug report interpolating a
+     * state leaked the wearer's face. Face
+     * weights are never logged or reported —
+     * the same redaction rule as gaze (this
+     * file's doc;
+     * docs/M6-GAZE-FACE-SECRET-TOSTRING.md).
+     * The channels stand redacted; the fields
+     * themselves are untouched.
+     */
+    override fun toString(): String =
+        "FaceExpressionState(browRaise=<redacted>, " +
+            "browLower=<redacted>, eyesClosed=<redacted>, " +
+            "jawDrop=<redacted>, smile=<redacted>, " +
+            "lipPucker=<redacted>, cheekPuff=<redacted>, " +
+            "tongueOut=<redacted>)"
+
     companion object {
         val NEUTRAL = FaceExpressionState(0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f)
     }

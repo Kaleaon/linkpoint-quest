@@ -66,7 +66,24 @@ const val GAZE_MAX_YAW_RAD: Float = 0.43633f
 const val GAZE_MAX_PITCH_RAD: Float = 0.26180f
 
 /** One frame's clamped gaze direction, in head space. Null gaze = head-gaze fallback. */
-data class GazePose(val yaw: Float, val pitch: Float)
+data class GazePose(val yaw: Float, val pitch: Float) {
+    /**
+     * M6 step 495 — the generated data-class
+     * toString printed the gaze yaw and pitch
+     * verbatim, and [SolvedFrame] nests this
+     * type, so any log, status word or bug
+     * report interpolating a solved frame
+     * leaked where the wearer was looking.
+     * Gaze is never logged or reported
+     * (docs/EYE-TRACKING.md, redacted like
+     * credentials —
+     * docs/M6-GAZE-FACE-SECRET-TOSTRING.md).
+     * The values stand redacted; the fields
+     * themselves are untouched.
+     */
+    override fun toString(): String =
+        "GazePose(yaw=<redacted>, pitch=<redacted>)"
+}
 
 /** One solved frame: the pose the grid egress + local drive consume, plus the gaze. */
 data class SolvedFrame(

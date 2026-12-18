@@ -570,3 +570,34 @@ fun audioStreamSeek(
     completed -> AudioStreamSeek.RESUMES
     else -> AudioStreamSeek.SEEKS
 }
+
+/**
+ * M6 step 469 — a parcel audio stream
+ * that errored, retries when asked
+ * again (docs/M6-AUDIO-STREAM-ERROR-
+ * RETRY.md). Steps 466-468 stood the
+ * ended, buffering and seeking stream;
+ * survey found the same player's error
+ * standing forever: the error listener
+ * cleared prepared and stood ERROR, and
+ * the per-frame plan only reopens on a
+ * new address — so a transient network
+ * error silenced the parcel stream
+ * until the parcel or its address
+ * changed, and toggling music off and
+ * on, the wearer's one deliberate
+ * remedy, did nothing. The pure rule
+ * mirrors step 466's replay: play asked
+ * again after not asking, on an errored
+ * stream, is a deliberate retry and
+ * reopens the same address once; the
+ * want merely standing never retries,
+ * so the per-frame plan cannot hammer
+ * a dead address. Nothing is sent to
+ * the sim.
+ */
+fun audioStreamRetry(
+    errored: Boolean,
+    wasWantPlaying: Boolean,
+    wantPlaying: Boolean,
+): Boolean = errored && !wasWantPlaying && wantPlaying

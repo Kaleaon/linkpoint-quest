@@ -10,6 +10,7 @@ import app.linkpoint.quest.xr.audioStreamSeek
 import app.linkpoint.quest.xr.audioStreamEnds
 import app.linkpoint.quest.xr.audioStreamMayStart
 import app.linkpoint.quest.xr.audioStreamReplay
+import app.linkpoint.quest.xr.audioStreamRetry
 
 enum class StreamStatus { IDLE, PREPARING, PLAYING, BUFFERING, SEEKING, PAUSED, ENDED, ERROR }
 
@@ -32,6 +33,9 @@ internal class StreamPlayer(private val onChange: (StreamStatus, String?) -> Uni
     // M6 step 468: an in-flight seek stands SEEKING, not
     // PLAYING through silence (docs/M6-AUDIO-STREAM-SEEKING.md).
     private var seeking = false
+    // M6 step 469: an errored stream retries only when play is
+    // asked again, never on the standing want (docs/M6-AUDIO-STREAM-ERROR-RETRY.md).
+    private var errored = false
     private var status = StreamStatus.IDLE
 
     val positionMs: Int get() = if (prepared) player?.currentPosition ?: 0 else 0
@@ -43,6 +47,10 @@ internal class StreamPlayer(private val onChange: (StreamStatus, String?) -> Uni
             if (!url.isNullOrBlank()) open(url)
         }
         if (audioStreamReplay(ended, wantPlaying, play)) ended = false
+        if (audioStreamRetry(errored, wantPlaying, play)) {
+            val address = url
+            if (!address.isNullOrBlank()) { release(); this.url = address; open(address) }
+        }
         wantPlaying = play
         player?.let { it.isLooping = loop; it.setVolume(volume, volume) }
         apply()
@@ -62,7 +70,7 @@ internal class StreamPlayer(private val onChange: (StreamStatus, String?) -> Uni
 
     fun release() {
         player?.let { runCatching { it.reset() }; runCatching { it.release() } }
-        player = null; prepared = false; url = null; ended = false; buffering = false; seeking = false
+        player = null; prepared = false; url = null; ended = false; buffering = false; seeking = false; errored = false
         set(StreamStatus.IDLE, null)
     }
 
@@ -79,7 +87,7 @@ internal class StreamPlayer(private val onChange: (StreamStatus, String?) -> Uni
             }
             m.setOnErrorListener { _, what, extra ->
                 Log.w(TAG, "Stream error $what/$extra for $address")
-                prepared = false; buffering = false; seeking = false
+                prepared = false; buffering = false; seeking = false; errored = true
                 set(StreamStatus.ERROR, "The stream could not be played (error $what)")
                 true
             }
@@ -119,7 +127,7 @@ internal class StreamPlayer(private val onChange: (StreamStatus, String?) -> Uni
             m.prepareAsync()
         } catch (e: Exception) {
             Log.w(TAG, "Could not open $address: ${e.message}")
-            player = null
+            player = null; errored = true
             set(StreamStatus.ERROR, e.message ?: "Could not open the stream")
         }
     }

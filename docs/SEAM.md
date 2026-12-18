@@ -1225,11 +1225,15 @@ info listener — and, M6 step 468, the
 seeking-stands rule —
 `StreamStatus.SEEKING`, the `seeking`
 flag, and the seek-complete listener —
+and, M6 step 469, the error-retry rule —
+the `errored` flag and the deliberate
+re-want reopening the same address —
 ported blob now
-`845ba1033e34e5f3eba74de9102fec725868f872`, see
+`189b0424b339864fd313d758c223886cf3285137`, see
 docs/M6-AUDIO-STREAM-ENDED.md,
-docs/M6-AUDIO-STREAM-BUFFERING.md and
-docs/M6-AUDIO-STREAM-SEEKING.md).
+docs/M6-AUDIO-STREAM-BUFFERING.md,
+docs/M6-AUDIO-STREAM-SEEKING.md and
+docs/M6-AUDIO-STREAM-ERROR-RETRY.md).
 The harness asserts the ported blob SHA. The parcel
 music player owns two of them — music at `musicVolume`,
 media at `previewVolume` — and applies the

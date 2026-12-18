@@ -4,12 +4,14 @@ import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.util.Log
 import app.linkpoint.quest.xr.AudioStreamBuffering
+import app.linkpoint.quest.xr.AudioStreamSeek
 import app.linkpoint.quest.xr.audioStreamBuffering
+import app.linkpoint.quest.xr.audioStreamSeek
 import app.linkpoint.quest.xr.audioStreamEnds
 import app.linkpoint.quest.xr.audioStreamMayStart
 import app.linkpoint.quest.xr.audioStreamReplay
 
-enum class StreamStatus { IDLE, PREPARING, PLAYING, BUFFERING, PAUSED, ENDED, ERROR }
+enum class StreamStatus { IDLE, PREPARING, PLAYING, BUFFERING, SEEKING, PAUSED, ENDED, ERROR }
 
 /**
  * One internet audio stream (or audio file) behind a [MediaPlayer]: give it the address and whether it should be playing and
@@ -27,6 +29,9 @@ internal class StreamPlayer(private val onChange: (StreamStatus, String?) -> Uni
     // M6 step 467: a buffering stall stands BUFFERING, not
     // PLAYING through silence (docs/M6-AUDIO-STREAM-BUFFERING.md).
     private var buffering = false
+    // M6 step 468: an in-flight seek stands SEEKING, not
+    // PLAYING through silence (docs/M6-AUDIO-STREAM-SEEKING.md).
+    private var seeking = false
     private var status = StreamStatus.IDLE
 
     val positionMs: Int get() = if (prepared) player?.currentPosition ?: 0 else 0
@@ -47,13 +52,17 @@ internal class StreamPlayer(private val onChange: (StreamStatus, String?) -> Uni
         if (prepared) {
             // A seek is a deliberate move: an ended stream may play from there.
             if (ended) { ended = false; if (status == StreamStatus.ENDED) set(StreamStatus.PAUSED, null) }
+            if (audioStreamSeek(false, wantPlaying, ended) == AudioStreamSeek.SEEKS) {
+                seeking = true
+                set(StreamStatus.SEEKING, null)
+            }
             player?.seekTo(ms.coerceAtLeast(0))
         }
     }
 
     fun release() {
         player?.let { runCatching { it.reset() }; runCatching { it.release() } }
-        player = null; prepared = false; url = null; ended = false; buffering = false
+        player = null; prepared = false; url = null; ended = false; buffering = false; seeking = false
         set(StreamStatus.IDLE, null)
     }
 
@@ -64,15 +73,24 @@ internal class StreamPlayer(private val onChange: (StreamStatus, String?) -> Uni
             m.setOnPreparedListener { prepared = true; apply() }
             m.setOnCompletionListener {
                 if (audioStreamEnds(it.isLooping)) {
-                    ended = true; buffering = false
+                    ended = true; buffering = false; seeking = false
                     set(StreamStatus.ENDED, null)
                 }
             }
             m.setOnErrorListener { _, what, extra ->
                 Log.w(TAG, "Stream error $what/$extra for $address")
-                prepared = false; buffering = false
+                prepared = false; buffering = false; seeking = false
                 set(StreamStatus.ERROR, "The stream could not be played (error $what)")
                 true
+            }
+            m.setOnSeekCompleteListener {
+                if (!seeking) return@setOnSeekCompleteListener
+                seeking = false
+                when (audioStreamSeek(true, wantPlaying, ended)) {
+                    AudioStreamSeek.RESUMES ->
+                        set(if (buffering) StreamStatus.BUFFERING else StreamStatus.PLAYING, null)
+                    AudioStreamSeek.SEEKS, AudioStreamSeek.IGNORED -> Unit
+                }
             }
             m.setOnInfoListener { _, what, _ ->
                 val started = when (what) {
@@ -87,7 +105,7 @@ internal class StreamPlayer(private val onChange: (StreamStatus, String?) -> Uni
                     }
                     AudioStreamBuffering.RESUMES -> {
                         buffering = false
-                        if (status == StreamStatus.BUFFERING) {
+                        if (!seeking && status == StreamStatus.BUFFERING) {
                             set(StreamStatus.PLAYING, null)
                         }
                     }
@@ -110,9 +128,9 @@ internal class StreamPlayer(private val onChange: (StreamStatus, String?) -> Uni
         val m = player ?: return
         if (!prepared) return
         try {
-            if (!buffering && audioStreamMayStart(ended, wantPlaying) && !m.isPlaying) { m.start(); set(StreamStatus.PLAYING, null) }
-            else if (!wantPlaying && m.isPlaying) { m.pause(); buffering = false; set(StreamStatus.PAUSED, null) }
-            else if (!wantPlaying && status == StreamStatus.BUFFERING) { buffering = false; set(StreamStatus.PAUSED, null) }
+            if (!buffering && !seeking && audioStreamMayStart(ended, wantPlaying) && !m.isPlaying) { m.start(); set(StreamStatus.PLAYING, null) }
+            else if (!wantPlaying && m.isPlaying) { m.pause(); buffering = false; seeking = false; set(StreamStatus.PAUSED, null) }
+            else if (!wantPlaying && (status == StreamStatus.BUFFERING || status == StreamStatus.SEEKING)) { buffering = false; seeking = false; set(StreamStatus.PAUSED, null) }
             else if (!wantPlaying && status == StreamStatus.PREPARING) set(StreamStatus.PAUSED, null)
         } catch (e: IllegalStateException) {
             set(StreamStatus.ERROR, "The player stopped unexpectedly")

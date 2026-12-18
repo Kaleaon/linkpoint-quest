@@ -98,24 +98,24 @@ internal fun audioStreamBufferingChecks(seed: File) {
     }
     check("apply cannot start against the stall") {
         player.contains(
-            "!buffering && audioStreamMayStart(ended, wantPlaying)",
+            "!buffering && !seeking && audioStreamMayStart(ended, wantPlaying)",
         ) && player.split(".start()").size - 1 == 1
     }
     check("unwanting a stalled stream pauses it") {
         player.contains(
             "else if (!wantPlaying && " +
-                "status == StreamStatus.BUFFERING)",
+                "(status == StreamStatus.BUFFERING || status == StreamStatus.SEEKING))",
         )
     }
     check("end error and release clear the stall") {
-        player.contains("ended = true; buffering = false") &&
-            player.contains("prepared = false; buffering = false") &&
-            player.contains("url = null; ended = false; buffering = false")
+        player.contains("ended = true; buffering = false; seeking = false") &&
+            player.contains("prepared = false; buffering = false; seeking = false") &&
+            player.contains("url = null; ended = false; buffering = false; seeking = false")
     }
     check("status enum carries BUFFERING") {
         player.contains(
             "enum class StreamStatus " +
-                "{ IDLE, PREPARING, PLAYING, BUFFERING, PAUSED, ENDED, ERROR }",
+                "{ IDLE, PREPARING, PLAYING, BUFFERING, SEEKING, PAUSED, ENDED, ERROR }",
         )
     }
 }

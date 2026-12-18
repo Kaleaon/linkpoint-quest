@@ -1221,10 +1221,15 @@ diverges from the port by exactly the ended-stands rule —
 `StreamStatus.ENDED`, the `ended` flag, and the pure-rule
 gates — and, M6 step 467, the buffering-stands rule —
 `StreamStatus.BUFFERING`, the `buffering` flag, and the
-info listener — ported blob now
-`bf488af2f6685591e328e23680d66c4ebbca2c80`, see
-docs/M6-AUDIO-STREAM-ENDED.md and
-docs/M6-AUDIO-STREAM-BUFFERING.md).
+info listener — and, M6 step 468, the
+seeking-stands rule —
+`StreamStatus.SEEKING`, the `seeking`
+flag, and the seek-complete listener —
+ported blob now
+`845ba1033e34e5f3eba74de9102fec725868f872`, see
+docs/M6-AUDIO-STREAM-ENDED.md,
+docs/M6-AUDIO-STREAM-BUFFERING.md and
+docs/M6-AUDIO-STREAM-SEEKING.md).
 The harness asserts the ported blob SHA. The parcel
 music player owns two of them — music at `musicVolume`,
 media at `previewVolume` — and applies the

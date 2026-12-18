@@ -442,6 +442,7 @@ fun parcelMusicStatusLine(musicOn: Boolean, musicUrl: String?, status: String): 
         "PREPARING" -> "LOADING STREAM..."
         "PLAYING" -> "PLAYING"
         "BUFFERING" -> "BUFFERING"
+        "SEEKING" -> "SEEKING"
         "PAUSED" -> "PAUSED"
         "ENDED" -> "ENDED"
         "ERROR" -> "COULD NOT PLAY"
@@ -529,4 +530,43 @@ fun audioStreamBuffering(
         AudioStreamBuffering.IGNORED
     started -> AudioStreamBuffering.STALLS
     else -> AudioStreamBuffering.RESUMES
+}
+
+
+/**
+ * M6 step 468 — a parcel audio stream
+ * that is seeking, says so
+ * (docs/M6-AUDIO-STREAM-SEEKING.md).
+ * Steps 466-467 stood the ended and
+ * buffering stream; survey found the
+ * same player's seek standing silent:
+ * seekTo is asynchronous, yet no
+ * seek-complete listener stood, so a
+ * wanted stream read PLAYING through
+ * the seek's silence and the MUSIC row
+ * claimed a position not yet reached.
+ * The pure rule: a seek stands only on
+ * a stream wanted playing and not
+ * ended; its completion resumes only
+ * that same stream (to BUFFERING if a
+ * stall still stands, else PLAYING);
+ * an unwanted or ended stream's seek
+ * is ignored — no position is read,
+ * stored or shown beyond the seek
+ * itself, and nothing is sent to the
+ * sim.
+ */
+enum class AudioStreamSeek {
+    SEEKS, RESUMES, IGNORED,
+}
+
+fun audioStreamSeek(
+    completed: Boolean,
+    wantPlaying: Boolean,
+    ended: Boolean,
+): AudioStreamSeek = when {
+    !wantPlaying || ended ->
+        AudioStreamSeek.IGNORED
+    completed -> AudioStreamSeek.RESUMES
+    else -> AudioStreamSeek.SEEKS
 }

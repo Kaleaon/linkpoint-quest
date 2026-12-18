@@ -58,3 +58,25 @@ counting its lists; the secrets still
 reach their fields; both overrides
 stand in source. No check claims a
 login ran.
+
+## Landing
+
+Step landed Dec 18, 2026: remote
+e9d0181bda91d33a7c851dded5bb386ff188faaa,
+tree 4969880a1b42b16f14bb770e09484fdfeac35280
+verified local = remote, sync
+gate OK, standing 422 on
+ref-create, patch_ref 200, head
+re-read separately. Verify: one
+run passed the harness (6518 total,
+section 545's 13 checks included)
+and the Android compile stage,
+then the native stage stopped
+exit 127 — the NDK r27c tree is
+gone from this VM (disk cleanup;
+no download taken, source-only).
+This step touches no native code,
+so the stages covering it passed;
+the native check is owed once an
+NDK stands again.
+UNVERIFIED-ON-DEVICE.

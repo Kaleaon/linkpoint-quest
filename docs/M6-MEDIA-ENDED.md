@@ -135,3 +135,27 @@ would be a separate deliberate
 decision. HOME/reload, Asset
 Blacklist and downloads remain
 Joe's calls.
+
+## Landing
+
+Step landed Dec 17, 2026: remote
+580934f14cbeca5ac974db41852a88944b2f2770,
+tree 14971568cc1631daccc8a391373e88ac493b0607
+verified local = remote, sync gate OK,
+standing 422 on ref-create, patch_ref
+200, head re-read separately. Verify:
+the first run failed one unrelated
+timing-sensitive check (connect falls
+back to GetMesh when GetMesh2 is
+absent) with section 519's 13 checks
+passing; the re-run passed the harness
+(6180 total, section 519's 13 checks
+included) and the Android compile
+stage, then the native stage stopped
+exit 127 — the NDK r27c tree is gone
+from this VM (disk cleanup; no
+download taken, source-only). This
+step touches no native code, so the
+stages covering it passed; the native
+check is owed once an NDK stands
+again. UNVERIFIED-ON-DEVICE.

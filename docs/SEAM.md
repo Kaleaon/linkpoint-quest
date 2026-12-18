@@ -33,10 +33,16 @@ byte-identical, SHA-pinned, re-sync by re-fetch + harness check.
   (channel `Linkpoint Viewer`, fallback version — the shell sends
   its own stamped version instead, see `QuestBuildInfo`)
 - `core/src/main/kotlin/app/linkpoint/core/login/Login.kt`
-  — blob `f67e80a9fb31fd93127107239c43232bd55149b7`
+  — blob `ee6803c8418b36e906a6f54630d8fd29c22f7b6b`
   (`LoginClient.login`, `Grid` with custom-grid support,
   `LoginRequest` with `viewerVersion` + `tosAccepted` +
-  `criticalRead`)
+  `criticalRead`; and, M6 step 491, the
+  core-login-secrets-never-ride-a-toString rule —
+  `LoginRequest` / `LoginResult` override `toString`
+  with password, MFA token/hash, device id, session
+  ids, circuit code, seed capability and the raw map
+  standing redacted — see
+  docs/M6-CORE-LOGIN-SECRET-TOSTRING.md)
 - `core/src/main/kotlin/app/linkpoint/core/login/XmlRpc.kt`
   — blob `551cc90597eecde8b3994de32e268116a4f06a32`
   (the small XML-RPC slice the login service speaks)

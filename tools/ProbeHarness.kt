@@ -2513,7 +2513,7 @@ fun main(args: Array<String>) {
     }
     check("login vendored Login blob sha") {
         gitBlobSha(File(seed, "app/src/main/kotlin/app/linkpoint/core/login/Login.kt").readBytes()) ==
-            "f67e80a9fb31fd93127107239c43232bd55149b7"
+            "ee6803c8418b36e906a6f54630d8fd29c22f7b6b"
     }
     check("login vendored XmlRpc blob sha") {
         gitBlobSha(File(seed, "app/src/main/kotlin/app/linkpoint/core/login/XmlRpc.kt").readBytes()) ==

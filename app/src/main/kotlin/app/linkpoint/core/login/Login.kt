@@ -157,7 +157,26 @@ data class LoginRequest(
      * (a `critical` login refusal surfaces it; the next attempt may then assert this).
      */
     val criticalRead: Boolean = false,
-)
+) {
+    /**
+     * M6 step 491 — the generated data-class
+     * toString printed the password, MFA token
+     * and hash, and the device id (kept raw on
+     * this install, never sent raw) verbatim,
+     * so any log, status word or bug report
+     * interpolating the request leaked them
+     * (docs/M6-CORE-LOGIN-SECRET-TOSTRING.md).
+     * The secrets stand redacted; the rest
+     * stays for diagnosis.
+     */
+    override fun toString(): String =
+        "LoginRequest(grid=${grid.key}, username=$username, " +
+            "password=<redacted>, start=$start, " +
+            "mfaToken=<redacted>, mfaHash=<redacted>, " +
+            "deviceId=<redacted>, platformVersion=$platformVersion, " +
+            "viewerVersion=$viewerVersion, tosAccepted=$tosAccepted, " +
+            "criticalRead=$criticalRead)"
+}
 
 data class Buddy(val id: String, val rightsGiven: Int, val rightsHas: Int)
 
@@ -184,6 +203,30 @@ data class LoginResult(
     val raw: Map<String, Any?>,
 ) {
     val fullName: String get() = "$firstName $lastName"
+
+    /**
+     * M6 step 491 — the generated data-class
+     * toString printed the session and secure
+     * session ids, the circuit code, the seed
+     * capability (a bearer address), the MFA
+     * hash and the whole raw response map,
+     * secrets included, so any log, status
+     * word or bug report interpolating the
+     * result leaked them
+     * (docs/M6-CORE-LOGIN-SECRET-TOSTRING.md).
+     * The secrets stand redacted; the rest
+     * stays for diagnosis.
+     */
+    override fun toString(): String =
+        "LoginResult(agentId=$agentId, sessionId=<redacted>, " +
+            "secureSessionId=<redacted>, circuitCode=<redacted>, " +
+            "simIp=$simIp, simPort=$simPort, seedCapability=<redacted>, " +
+            "firstName=$firstName, lastName=$lastName, " +
+            "regionX=$regionX, regionY=$regionY, message=$message, " +
+            "buddies=${buddies.size}, inventoryRootId=$inventoryRootId, " +
+            "inventorySkeleton=${inventorySkeleton.size} folders, " +
+            "activeGestures=${activeGestures.size}, " +
+            "mfaHash=<redacted>, raw=<redacted>)"
 }
 
 object LoginClient {

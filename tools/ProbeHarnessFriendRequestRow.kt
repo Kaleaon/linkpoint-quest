@@ -369,4 +369,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     eventQueueFailureWordChecks(seed)
     httpAddressFailureChecks(seed)
     loginSecretToStringChecks(seed)
+    coreLoginSecretToStringChecks(seed)
 }

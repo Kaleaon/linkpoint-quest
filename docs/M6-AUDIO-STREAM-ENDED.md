@@ -71,4 +71,24 @@ preparation remains not taken.
 
 ## Landing
 
-Pending.
+Step landed Dec 17, 2026: remote
+f1959b3e46c6e4958a1865ecebc6b446ec15cb15,
+tree 350fc3e4d65fa2f690d07a9116e218964998f91f
+verified local = remote, sync gate OK,
+standing 422 on ref-create, patch_ref
+200, head re-read separately. Verify:
+the first run failed one check — the
+harness's pinned StreamPlayer port blob
+SHA, updated with the SEAM divergence
+recorded — with section 520's 13 checks
+passing; the re-run passed the harness
+(6193 total, section 520's 13 checks
+included) and the Android compile
+stage, then the native stage stopped
+exit 127 — the NDK r27c tree is gone
+from this VM (disk cleanup; no
+download taken, source-only). This
+step touches no native code, so the
+stages covering it passed; the native
+check is owed once an NDK stands
+again. UNVERIFIED-ON-DEVICE.

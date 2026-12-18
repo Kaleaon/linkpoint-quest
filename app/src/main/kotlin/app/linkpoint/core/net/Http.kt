@@ -46,6 +46,27 @@ interface Http {
     }
 }
 
+/**
+ * M6 step 489 — an address parse
+ * failure never carries the address
+ * (docs/M6-HTTP-ADDRESS-FAILURE.md).
+ * The request path rethrew the URI
+ * parser's own text, which names the
+ * input it refused, and kept the
+ * parser failure as the cause — so
+ * any caller surfacing the failure,
+ * or printing its chain, could put
+ * a capability address (a bearer
+ * secret) into a status word or a
+ * log. Step 488 closed one caller;
+ * this closes the source for every
+ * caller: the word is fixed, takes
+ * no address and no parser text,
+ * and the failure carries no cause.
+ */
+fun httpAddressFailureWord(): String =
+    "The address could not be read"
+
 /** [Http] over java.net, which is available on every Android version without extra dependencies. */
 class UrlConnectionHttp : Http {
     override suspend fun get(url: String, headers: Map<String, String>, timeoutMs: Int) =
@@ -71,10 +92,14 @@ class UrlConnectionHttp : Http {
         val upperMethod = method.uppercase()
         val u = try {
             URI(url).toURL()
-        } catch (e: URISyntaxException) {
-            throw MalformedURLException(e.message).apply { initCause(e) }
-        } catch (e: IllegalArgumentException) {
-            throw MalformedURLException(e.message).apply { initCause(e) }
+        } catch (_: URISyntaxException) {
+            // M6 step 489: fixed word, no
+            // cause — the parser text names
+            // the address it refused
+            // (docs/M6-HTTP-ADDRESS-FAILURE.md).
+            throw MalformedURLException(httpAddressFailureWord())
+        } catch (_: IllegalArgumentException) {
+            throw MalformedURLException(httpAddressFailureWord())
         }
         require(u.protocol == "https" || u.protocol == "http") { "Only http(s) URLs are supported" }
         val conn = u.openConnection() as HttpURLConnection

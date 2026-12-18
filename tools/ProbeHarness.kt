@@ -2521,7 +2521,7 @@ fun main(args: Array<String>) {
     }
     check("login vendored Http blob sha") {
         gitBlobSha(File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Http.kt").readBytes()) ==
-            "1104f5703c909e42c16ec937ec4814e5867d17f3"
+            "e091cf977fa1d775cae31c6a04ef2f47867ce40f"
     }
     check("login vendored Models blob sha") {
         gitBlobSha(File(seed, "app/src/main/kotlin/app/linkpoint/core/model/Models.kt").readBytes()) ==

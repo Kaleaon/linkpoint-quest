@@ -77,8 +77,12 @@ byte-identical, SHA-pinned, re-sync by re-fetch + harness check.
   preserve the label. New blob
   `53f8f2b969995acab389f45ba4a462cb17908ebd`.
 - `core/src/main/kotlin/app/linkpoint/core/net/Http.kt`
-  — blob `1104f5703c909e42c16ec937ec4814e5867d17f3`
-  (`Http` interface + `UrlConnectionHttp` over `java.net`)
+  — blob `e091cf977fa1d775cae31c6a04ef2f47867ce40f`
+  (`Http` interface + `UrlConnectionHttp` over `java.net`;
+  and, M6 step 489, the
+  address-parse-failure-never-carries-the-address rule —
+  a fixed failure word, no parser text, no cause — see
+  docs/M6-HTTP-ADDRESS-FAILURE.md)
 
 Vendored at: `app/src/main/kotlin/app/linkpoint/core/` (same
 paths as the trunk). The harness asserts all five blob SHAs.

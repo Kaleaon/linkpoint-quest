@@ -369,6 +369,13 @@ data class ParcelMusicPlanResult(
     val plan: ParcelMusicPlan,
     /** The playback time the next plan compares against — the flat rule updates it whenever audio stands. */
     val lastSeekSeconds: Float,
+    /**
+     * The address that clock was asked of (M6 step 480):
+     * a seek clock only stands for the stream it was
+     * asked of, so a new address at the same commanded
+     * time is asked again. Null while no stream stands.
+     */
+    val lastSeekUrl: String? = null,
 )
 
 /**
@@ -400,6 +407,7 @@ fun parcelMusicPlan(
     playback: MediaPlayback,
     userMediaControl: UserMediaControl = UserMediaControl.FOLLOW,
     lastSeekSeconds: Float,
+    lastSeekUrl: String? = null,
 ): ParcelMusicPlanResult {
     val musicUrl = parcel?.musicUrl?.takeIf { it.isNotBlank() }
     val musicWanted = connected && settings.musicOn && musicUrl != null
@@ -423,12 +431,27 @@ fun parcelMusicPlan(
     // with the parcel
     // (docs/M6-AUDIO-STREAM-SEEK-WHILE-SILENCED.md).
     val mediaStreamStands = connected && settings.musicOn && audio != null
-    val seekMs = if (parcelMediaSeekDue(mediaStreamStands, playback.timeSeconds, lastSeekSeconds)) {
+    // M6 step 480: the clock stands only
+    // for the stream it was asked of. A
+    // stream that fell (music off,
+    // disconnected, media gone) was
+    // released, and a new address opens a
+    // fresh player — either way the
+    // reopened stream starts from the
+    // beginning, so the same commanded
+    // time must be asked again instead of
+    // reading as already asked
+    // (docs/M6-AUDIO-STREAM-SEEK-REOPENED.md).
+    // A null last address is the clock's
+    // first standing (or a caller that
+    // carries no address), never a change.
+    val sameStream = lastSeekUrl == null || audio?.url == lastSeekUrl
+    val seekMs = if (parcelMediaSeekDue(mediaStreamStands, playback.timeSeconds, lastSeekSeconds, sameStream)) {
         (playback.timeSeconds * 1000).toInt()
     } else {
         null
     }
-    val nextSeek = if (mediaStreamStands) playback.timeSeconds else lastSeekSeconds
+    val nextSeek = parcelMediaSeekClock(mediaStreamStands, playback.timeSeconds)
     return ParcelMusicPlanResult(
         plan = ParcelMusicPlan(
             // The URL rides only while the stream is wanted
@@ -441,6 +464,7 @@ fun parcelMusicPlan(
             mediaSeekMs = seekMs,
         ),
         lastSeekSeconds = nextSeek,
+        lastSeekUrl = if (mediaStreamStands) audio?.url else null,
     )
 }
 
@@ -885,4 +909,45 @@ fun parcelMediaSeekDue(
     streamStands: Boolean,
     timeSeconds: Float,
     lastSeekSeconds: Float,
-): Boolean = streamStands && timeSeconds != lastSeekSeconds && timeSeconds > 0f
+    sameStream: Boolean = true,
+): Boolean = streamStands && timeSeconds > 0f &&
+    (!sameStream || timeSeconds != lastSeekSeconds)
+
+/**
+ * M6 step 480 — a reopened parcel
+ * media stream is asked its position
+ * again (docs/M6-AUDIO-STREAM-SEEK-
+ * REOPENED.md). Step 479 froze the
+ * seek clock while no stream stood,
+ * which re-asked a position
+ * commanded while silenced — but
+ * survey found the unchanged
+ * position never re-asked: music
+ * toggled off and on, a disconnect
+ * and reconnect, or an UNLOAD and
+ * return all release the player, so
+ * the reopened stream starts from
+ * the beginning, yet the frozen
+ * clock read the standing commanded
+ * time as already asked and no seek
+ * was due. A ParcelMediaUpdate
+ * naming a new address at the same
+ * commanded time (the update does
+ * not reset playback) met the same
+ * silence on its fresh player. The
+ * pure rules: the clock resets to
+ * its first-standing NaN whenever
+ * no stream stands, so the returning
+ * stream is asked whatever time
+ * then stands; and a seek is due on
+ * a stream the clock was not asked
+ * of, at the same time or any other
+ * past zero. A stream standing
+ * throughout still asks each
+ * position once. Nothing is sent to
+ * the sim.
+ */
+fun parcelMediaSeekClock(
+    streamStands: Boolean,
+    timeSeconds: Float,
+): Float = if (streamStands) timeSeconds else Float.NaN

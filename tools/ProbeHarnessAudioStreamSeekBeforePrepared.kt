@@ -50,10 +50,10 @@ internal fun audioStreamSeekBeforePreparedChecks(seed: File) {
         ).readText()
         src.contains(
             "parcelMediaSeekDue(mediaStreamStands, " +
-                "playback.timeSeconds, lastSeekSeconds)",
+                "playback.timeSeconds, lastSeekSeconds, sameStream)",
         ) && src.contains(
-            "val nextSeek = if (mediaStreamStands) " +
-                "playback.timeSeconds else lastSeekSeconds",
+            "val nextSeek = parcelMediaSeekClock(" +
+                "mediaStreamStands, playback.timeSeconds)",
         )
     }
     val player = File(

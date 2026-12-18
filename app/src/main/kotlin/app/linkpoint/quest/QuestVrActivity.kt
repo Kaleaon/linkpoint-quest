@@ -8544,6 +8544,15 @@ class QuestVrActivity : Activity() {
     private var parcelMusicLastSeekSeconds: Float = Float.NaN
 
     /**
+     * The address that seek clock was asked of (M6
+     * step 480): a new media address at the same
+     * commanded time opens a fresh player from the
+     * beginning, so the plan asks its position again
+     * instead of reading the clock as already asked.
+     */
+    private var parcelMusicLastSeekUrl: String? = null
+
+    /**
      * The wearer's local play override for the parcel
      * media (M6 step 186 — docs/M6-MEDIA-PLAY.md):
      * FOLLOW until the wearer taps PLAY / PAUSE on the
@@ -8593,8 +8602,10 @@ class QuestVrActivity : Activity() {
             playback = rc?.mediaPlayback ?: MediaPlayback(),
             userMediaControl = userMediaControl,
             lastSeekSeconds = parcelMusicLastSeekSeconds,
+            lastSeekUrl = parcelMusicLastSeekUrl,
         )
         parcelMusicLastSeekSeconds = result.lastSeekSeconds
+        parcelMusicLastSeekUrl = result.lastSeekUrl
         parcelMusicPlayer().apply(result.plan)
         // Parcel video/page (M6 step 412): the same
         // feed drives the session's parcel impl —
@@ -8624,6 +8635,12 @@ class QuestVrActivity : Activity() {
      * command, never pre-paused by the last region's tap.
      */
     private fun stopParcelMusic() {
+        // Step 480: the stopped stream's seek clock
+        // dies with it — the next region's media,
+        // even at the same commanded time, opens
+        // fresh and is asked its position.
+        parcelMusicLastSeekSeconds = Float.NaN
+        parcelMusicLastSeekUrl = null
         userMediaControl = UserMediaControl.FOLLOW
         lastParcelMediaForControl = null
         parcelMusicPlayer?.stop()

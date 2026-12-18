@@ -101,12 +101,12 @@ internal fun audioStreamSeekWhileSilencedChecks(seed: File) {
         )
         held.plan.mediaSeekMs == 12500 && held.lastSeekSeconds == 12.5f
     }
-    check("no audio media: clock preserved as before") {
+    check("no audio media: clock reset, step 480") {
         val result = parcelMusicPlan(
             true, VrAudioSettings.DEFAULT, null, null, playing,
             UserMediaControl.FOLLOW, 3f,
         )
-        result.plan.mediaSeekMs == null && result.lastSeekSeconds == 3f
+        result.plan.mediaSeekMs == null && result.lastSeekSeconds.isNaN()
     }
     val src = File(
         seed,
@@ -116,17 +116,17 @@ internal fun audioStreamSeekWhileSilencedChecks(seed: File) {
     check("plan asks the seek rule of the standing stream once") {
         src.split(
             "parcelMediaSeekDue(mediaStreamStands, " +
-                "playback.timeSeconds, lastSeekSeconds)",
+                "playback.timeSeconds, lastSeekSeconds, sameStream)",
         ).size - 1 == 1 &&
             src.contains(
                 "val mediaStreamStands = connected && " +
                     "settings.musicOn && audio != null",
             )
     }
-    check("clock advances only while the stream stands") {
+    check("clock resets while no stream stands, step 480") {
         src.contains(
-            "val nextSeek = if (mediaStreamStands) " +
-                "playback.timeSeconds else lastSeekSeconds",
+            "val nextSeek = parcelMediaSeekClock(" +
+                "mediaStreamStands, playback.timeSeconds)",
         )
     }
 }

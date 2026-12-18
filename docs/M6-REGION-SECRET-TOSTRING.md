@@ -62,3 +62,30 @@ result word carries no secret; both
 new overrides stand in source with the
 circuit code redacted in each. No check
 claims a connect ran.
+
+## Landing
+
+Step landed Dec 18, 2026: remote
+e4cd8b16f6258cec1951a755ac27168e57bf1f40,
+tree 44339d5a25337fd521c6754a70fc4c66d23a31f5
+verified local = remote, sync
+gate OK, standing 422 on
+ref-create, patch_ref 200, head
+re-read separately. Verify: the
+first run stopped in the harness
+compile — the new section file was
+missing from verify.sh's explicit
+file list; added to the fixed
+script, and the second run passed
+the harness (6541 total, section
+547's 10 checks included) and the
+Android compile stage, then the
+native stage stopped exit 127 —
+the NDK r27c tree is gone from
+this VM (disk cleanup; no download
+taken, source-only). This step
+touches no native code, so the
+stages covering it passed; the
+native check is owed once an NDK
+stands again.
+UNVERIFIED-ON-DEVICE.

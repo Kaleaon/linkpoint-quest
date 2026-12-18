@@ -348,4 +348,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     audioStreamBufferingChecks(seed)
     audioStreamSeekingChecks(seed)
     audioStreamErrorRetryChecks(seed)
+    audioStreamUnexpectedStopChecks(seed)
 }

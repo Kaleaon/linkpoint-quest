@@ -601,3 +601,34 @@ fun audioStreamRetry(
     wasWantPlaying: Boolean,
     wantPlaying: Boolean,
 ): Boolean = errored && !wasWantPlaying && wantPlaying
+
+/**
+ * M6 step 470 — a parcel audio stream
+ * that stops unexpectedly, stands
+ * errored (docs/M6-AUDIO-STREAM-
+ * UNEXPECTED-STOP.md). Step 469 made
+ * an errored stream retry on a
+ * deliberate re-want; survey found the
+ * one error path that never became
+ * errored: apply()'s
+ * IllegalStateException catch stood
+ * ERROR but left prepared true and
+ * errored false, so the per-frame plan
+ * re-ran start()/pause() against the
+ * dead player every frame, re-firing
+ * the error word each time, and
+ * toggling music off and on could not
+ * reopen it — step 469's retry never
+ * saw it. The pure rule: apply may
+ * touch the player only while prepared
+ * and unerrored; the catch now stands
+ * the same errored state the error
+ * listener stands (prepared, buffering
+ * and seeking cleared), so the stream
+ * waits quietly for the deliberate
+ * retry. Nothing is sent to the sim.
+ */
+fun audioStreamMayApply(
+    prepared: Boolean,
+    errored: Boolean,
+): Boolean = prepared && !errored

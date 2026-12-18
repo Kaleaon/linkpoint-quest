@@ -1227,13 +1227,18 @@ seeking-stands rule —
 flag, and the seek-complete listener —
 and, M6 step 469, the error-retry rule —
 the `errored` flag and the deliberate
-re-want reopening the same address —
+re-want reopening the same address — and,
+M6 step 470, the unexpected-stop rule —
+apply()'s IllegalStateException catch
+standing the same errored state, apply
+gated on prepared-and-unerrored —
 ported blob now
-`189b0424b339864fd313d758c223886cf3285137`, see
+`463b0482fafdc91edf42af9cc8722b13929562b2`, see
 docs/M6-AUDIO-STREAM-ENDED.md,
 docs/M6-AUDIO-STREAM-BUFFERING.md,
-docs/M6-AUDIO-STREAM-SEEKING.md and
-docs/M6-AUDIO-STREAM-ERROR-RETRY.md).
+docs/M6-AUDIO-STREAM-SEEKING.md,
+docs/M6-AUDIO-STREAM-ERROR-RETRY.md and
+docs/M6-AUDIO-STREAM-UNEXPECTED-STOP.md).
 The harness asserts the ported blob SHA. The parcel
 music player owns two of them — music at `musicVolume`,
 media at `previewVolume` — and applies the

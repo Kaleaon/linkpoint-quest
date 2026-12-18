@@ -8,6 +8,7 @@ import app.linkpoint.quest.xr.AudioStreamSeek
 import app.linkpoint.quest.xr.audioStreamBuffering
 import app.linkpoint.quest.xr.audioStreamSeek
 import app.linkpoint.quest.xr.audioStreamEnds
+import app.linkpoint.quest.xr.audioStreamMayApply
 import app.linkpoint.quest.xr.audioStreamMayStart
 import app.linkpoint.quest.xr.audioStreamReplay
 import app.linkpoint.quest.xr.audioStreamRetry
@@ -134,13 +135,19 @@ internal class StreamPlayer(private val onChange: (StreamStatus, String?) -> Uni
 
     private fun apply() {
         val m = player ?: return
-        if (!prepared) return
+        // M6 step 470: an errored stream is never applied
+        // against again (docs/M6-AUDIO-STREAM-UNEXPECTED-STOP.md).
+        if (!audioStreamMayApply(prepared, errored)) return
         try {
             if (!buffering && !seeking && audioStreamMayStart(ended, wantPlaying) && !m.isPlaying) { m.start(); set(StreamStatus.PLAYING, null) }
             else if (!wantPlaying && m.isPlaying) { m.pause(); buffering = false; seeking = false; set(StreamStatus.PAUSED, null) }
             else if (!wantPlaying && (status == StreamStatus.BUFFERING || status == StreamStatus.SEEKING)) { buffering = false; seeking = false; set(StreamStatus.PAUSED, null) }
             else if (!wantPlaying && status == StreamStatus.PREPARING) set(StreamStatus.PAUSED, null)
         } catch (e: IllegalStateException) {
+            // Stand errored like the error listener, so the
+            // per-frame plan stops re-applying against the dead
+            // player and step 469's deliberate retry can reopen.
+            prepared = false; buffering = false; seeking = false; errored = true
             set(StreamStatus.ERROR, "The player stopped unexpectedly")
         }
     }

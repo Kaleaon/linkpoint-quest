@@ -66,3 +66,28 @@ parcel's position is a device-run
 fact. HOME/reload, Asset Blacklist
 and downloads remain Joe's calls.
 DRM preparation remains not taken.
+
+## Landing
+
+Step landed Dec 18, 2026: remote
+1a76ddf9360a2d496df98a408c6e07d0f1b86391,
+tree b023fb9cfc885edcfe25dbe6cb670d4bf063d60e verified
+local = remote, sync gate OK,
+standing 422 on ref-create, patch_ref
+200, head re-read separately. Verify:
+first run of the fixed verify.sh
+failed one unrelated timing check
+(TeleportFinish event-queue re-entry,
+a 5 s poll under CPU throttle; all
+13 new checks passed); re-run passed
+the harness (6362 total, section
+533's 13 checks included) and the
+Android compile stage, then the
+native stage stopped exit 127 — the
+NDK r27c tree is gone from this VM
+(disk cleanup; no download taken,
+source-only). This step touches no
+native code, so the stages covering
+it passed; the native check is owed
+once an NDK stands again.
+UNVERIFIED-ON-DEVICE.

@@ -90,7 +90,11 @@ data class VrKeyboardKey(
 /** One key press's edit — what the activity applies to the focused field. */
 sealed interface VrKeyboardEdit {
     /** Insert this character at the cursor (M4 step 7 — was: append at the end). */
-    data class Char(val ch: kotlin.Char) : VrKeyboardEdit
+    data class Char(val ch: kotlin.Char) : VrKeyboardEdit {
+        // M6 step 498: a typed character can be a password
+        // character — it never rides a toString.
+        override fun toString(): String = "Char(ch=<redacted>)"
+    }
 
     /** Delete the character before the cursor (nothing at the start of the field). */
     data object Backspace : VrKeyboardEdit
@@ -115,7 +119,12 @@ sealed interface VrKeyboardEdit {
 }
 
 /** The result of applying a keyboard edit at a cursor: the new text and the new cursor. */
-data class KeyboardEditResult(val text: String, val cursor: Int)
+data class KeyboardEditResult(val text: String, val cursor: Int) {
+    // M6 step 498: the edited text can be the password or MFA
+    // code — it never rides a toString; the cursor stays.
+    override fun toString(): String =
+        "KeyboardEditResult(text=<redacted>, cursor=$cursor)"
+}
 
 /**
  * The keyboard's layout in panel fractions — the one definition
@@ -271,7 +280,16 @@ data class VrKeyboardState(
      * by field as before.
      */
     val masked: Boolean = false,
-)
+) {
+    // M6 step 498: [value] can be the password, MFA code or a
+    // media page's password — the state doc says it is never
+    // logged, so its word stands redacted; the rest stays.
+    override fun toString(): String =
+        "VrKeyboardState(field=$field, value=<redacted>, " +
+            "cursor=$cursor, shift=$shift, symbols=$symbols, " +
+            "hover=$hover, status=$status, " +
+            "statusError=$statusError, masked=$masked)"
+}
 
 /** The field's current text, from the form snapshot. */
 fun LoginFormState.valueOf(field: LoginFormField): String = when (field) {

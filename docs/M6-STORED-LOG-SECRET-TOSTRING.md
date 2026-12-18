@@ -52,3 +52,26 @@ carry the real text; a list of stored
 lines hides every text; both overrides
 stand in source. No check claims a
 message was read on a headset.
+
+## Landing
+
+Step landed Dec 18, 2026: remote
+b9f906c5c96975a615a92ab42ff6ced33d68f5c2,
+tree 2b9657fb32872ca2b9c1b7f177721ebd62fad99f
+verified local = remote, sync gate OK,
+standing 422 on ref-create, patch_ref
+200, head re-read separately. Verify:
+first run passed section 556 with one
+unrelated connect timing flake
+(connect failed re-enter reports the
+crossing failure); second run passed
+the harness (6643 total, section 556's
+10 checks included) and the Android
+compile stage, then the native stage
+stopped exit 127 — the NDK r27c tree
+is gone from this VM (disk cleanup;
+no download taken, source-only). This
+step touches no native code, so the
+stages covering it passed; the native
+check is owed once an NDK stands
+again. UNVERIFIED-ON-DEVICE.

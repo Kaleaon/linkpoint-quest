@@ -91,9 +91,28 @@ preparation remains not taken.
 ## Landing
 
 Step landed Dec 18, 2026: remote
-PENDING, tree PENDING verified
-local = remote, sync gate OK,
-standing 422 on ref-create,
-patch_ref 200, head re-read
-separately. Verify: PENDING.
+5a77d8dc6e1b69ebfa5b65ee04ccf50bd2e35081,
+tree 44d2e1c8508cda5edce0aa2512c08a1d2f49581d
+verified local = remote, sync
+gate OK, standing 422 on
+ref-create, patch_ref 200, head
+re-read separately. Verify: the
+first run failed the ported-blob
+pin, one older source pin naming
+the error state's old shape, and
+a kick timing check (all 13 new
+checks passed); pins moved, the
+second run was SIGTERM'd
+mid-harness, and the third passed
+the harness (6440 total, section
+539's 13 checks included) and the
+Android compile stage, then the
+native stage stopped exit 127 —
+the NDK r27c tree is gone from
+this VM (disk cleanup; no
+download taken, source-only).
+This step touches no native code,
+so the stages covering it passed;
+the native check is owed once an
+NDK stands again.
 UNVERIFIED-ON-DEVICE.

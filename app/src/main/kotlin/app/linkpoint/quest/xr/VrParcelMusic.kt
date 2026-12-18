@@ -518,7 +518,7 @@ fun audioStreamReplay(
  * and nothing is sent to the sim.
  */
 enum class AudioStreamBuffering {
-    STALLS, RESUMES, IGNORED,
+    STALLS, PENDING, RESUMES, IGNORED,
 }
 
 fun audioStreamBuffering(
@@ -526,9 +526,18 @@ fun audioStreamBuffering(
     wantPlaying: Boolean,
     ended: Boolean,
 ): AudioStreamBuffering = when {
-    !wantPlaying || ended ->
-        AudioStreamBuffering.IGNORED
-    started -> AudioStreamBuffering.STALLS
+    ended -> AudioStreamBuffering.IGNORED
+    // M6 step 472: a stall that begins
+    // while paused still stands pending
+    // — the flag, not the BUFFERING word
+    // — so play pressed before it ends
+    // cannot start against it or read
+    // PLAYING through its silence; its
+    // end clears the flag wanted or not
+    // (docs/M6-AUDIO-STREAM-BUFFERING-PENDING.md).
+    started ->
+        if (wantPlaying) AudioStreamBuffering.STALLS
+        else AudioStreamBuffering.PENDING
     else -> AudioStreamBuffering.RESUMES
 }
 

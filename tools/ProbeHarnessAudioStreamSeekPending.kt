@@ -73,7 +73,7 @@ internal fun audioStreamSeekPendingChecks(seed: File) {
     }
     check("play during a pending seek reads SEEKING") {
         player.contains(
-            "else if (wantPlaying && seeking && " +
+            "else if (wantPlaying && seeking && !buffering && " +
                 "status != StreamStatus.SEEKING) " +
                 "set(StreamStatus.SEEKING, null)",
         )
@@ -84,18 +84,19 @@ internal fun audioStreamSeekPendingChecks(seed: File) {
                 "audioStreamMayStart(ended, wantPlaying)",
         ) && player.split(".start()").size - 1 == 1
     }
+    // Step 472 moved these pins: pausing
+    // clears neither pending flag now.
     check("pausing never clears the pending seek") {
         !player.contains(
             "m.pause(); buffering = false; seeking = false",
         ) && player.contains(
-            "m.pause(); buffering = false; " +
-                "set(StreamStatus.PAUSED, null)",
+            "m.pause(); set(StreamStatus.PAUSED, null)",
         )
     }
     check("unwanting stands PAUSED, seek still pending") {
         player.contains(
             "status == StreamStatus.BUFFERING || " +
-                "status == StreamStatus.SEEKING)) { buffering = false; " +
+                "status == StreamStatus.SEEKING)) { " +
                 "set(StreamStatus.PAUSED, null) }",
         )
     }

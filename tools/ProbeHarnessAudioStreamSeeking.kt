@@ -87,9 +87,11 @@ internal fun audioStreamSeekingChecks(seed: File) {
         ) && !body.contains(".start()") &&
             !body.contains(".pause()")
     }
+    // Step 472 moved this pin: the flip
+    // is also gated on the want.
     check("buffering end cannot flip seeking to playing") {
         player.contains(
-            "if (!seeking && status == StreamStatus.BUFFERING)",
+            "if (wantPlaying && !seeking && status == StreamStatus.BUFFERING)",
         )
     }
     check("apply cannot start against the seek") {

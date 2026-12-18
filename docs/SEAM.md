@@ -1235,14 +1235,18 @@ gated on prepared-and-unerrored — and,
 M6 step 471, the seek-pending rule — a
 seek issued while paused standing
 pending, pausing never clearing it —
-ported blob now
-`99516148f99eca6041085834d61bf80e31f744c9`, see
+and, M6 step 472, the
+buffering-pending rule — a stall begun
+while paused standing pending, pausing
+never clearing it — ported blob now
+`90d6322312077f6f2359f35944bde421c9746fc5`, see
 docs/M6-AUDIO-STREAM-ENDED.md,
 docs/M6-AUDIO-STREAM-BUFFERING.md,
 docs/M6-AUDIO-STREAM-SEEKING.md,
 docs/M6-AUDIO-STREAM-ERROR-RETRY.md,
-docs/M6-AUDIO-STREAM-UNEXPECTED-STOP.md and
-docs/M6-AUDIO-STREAM-SEEK-PENDING.md).
+docs/M6-AUDIO-STREAM-UNEXPECTED-STOP.md,
+docs/M6-AUDIO-STREAM-SEEK-PENDING.md and
+docs/M6-AUDIO-STREAM-BUFFERING-PENDING.md).
 The harness asserts the ported blob SHA. The parcel
 music player owns two of them — music at `musicVolume`,
 media at `previewVolume` — and applies the

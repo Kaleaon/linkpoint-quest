@@ -120,9 +120,14 @@ internal class StreamPlayer(private val onChange: (StreamStatus, String?) -> Uni
                         buffering = true
                         set(StreamStatus.BUFFERING, null)
                     }
+                    // M6 step 472: a stall begun while
+                    // paused stands pending without
+                    // the word
+                    // (docs/M6-AUDIO-STREAM-BUFFERING-PENDING.md).
+                    AudioStreamBuffering.PENDING -> buffering = true
                     AudioStreamBuffering.RESUMES -> {
                         buffering = false
-                        if (!seeking && status == StreamStatus.BUFFERING) {
+                        if (wantPlaying && !seeking && status == StreamStatus.BUFFERING) {
                             set(StreamStatus.PLAYING, null)
                         }
                     }
@@ -148,14 +153,19 @@ internal class StreamPlayer(private val onChange: (StreamStatus, String?) -> Uni
         if (!audioStreamMayApply(prepared, errored)) return
         try {
             if (!buffering && !seeking && audioStreamMayStart(ended, wantPlaying) && !m.isPlaying) { m.start(); set(StreamStatus.PLAYING, null) }
+            // M6 step 472: play asked while a stall stands
+            // pending reads BUFFERING until it ends; the
+            // start above stays gated on the flag.
+            else if (wantPlaying && buffering && status != StreamStatus.BUFFERING) set(StreamStatus.BUFFERING, null)
             // M6 step 471: play asked while a seek stands
             // pending reads SEEKING until it completes; the
             // start above stays gated on the flag.
-            else if (wantPlaying && seeking && status != StreamStatus.SEEKING) set(StreamStatus.SEEKING, null)
-            // Pausing never clears a pending seek: only its
-            // completion (or end / error / release) does.
-            else if (!wantPlaying && m.isPlaying) { m.pause(); buffering = false; set(StreamStatus.PAUSED, null) }
-            else if (!wantPlaying && (status == StreamStatus.BUFFERING || status == StreamStatus.SEEKING)) { buffering = false; set(StreamStatus.PAUSED, null) }
+            else if (wantPlaying && seeking && !buffering && status != StreamStatus.SEEKING) set(StreamStatus.SEEKING, null)
+            // Pausing never clears a pending seek or stall:
+            // only completion / stall end (or end / error /
+            // release) does.
+            else if (!wantPlaying && m.isPlaying) { m.pause(); set(StreamStatus.PAUSED, null) }
+            else if (!wantPlaying && (status == StreamStatus.BUFFERING || status == StreamStatus.SEEKING)) { set(StreamStatus.PAUSED, null) }
             else if (!wantPlaying && status == StreamStatus.PREPARING) set(StreamStatus.PAUSED, null)
         } catch (e: IllegalStateException) {
             // Stand errored like the error listener, so the

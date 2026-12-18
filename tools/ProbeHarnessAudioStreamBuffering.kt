@@ -35,13 +35,16 @@ internal fun audioStreamBufferingChecks(seed: File) {
             started = false, wantPlaying = true, ended = false,
         ) == AudioStreamBuffering.RESUMES
     }
-    check("unwanted stream stall ignored") {
+    // Step 472 moved this pin: an
+    // unwanted stall stands pending and
+    // its end clears the flag.
+    check("unwanted stream stall stands pending") {
         audioStreamBuffering(
             started = true, wantPlaying = false, ended = false,
-        ) == AudioStreamBuffering.IGNORED &&
+        ) == AudioStreamBuffering.PENDING &&
             audioStreamBuffering(
                 started = false, wantPlaying = false, ended = false,
-            ) == AudioStreamBuffering.IGNORED
+            ) == AudioStreamBuffering.RESUMES
     }
     check("ended stream stall ignored") {
         audioStreamBuffering(

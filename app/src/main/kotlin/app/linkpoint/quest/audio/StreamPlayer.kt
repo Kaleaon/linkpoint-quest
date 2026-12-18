@@ -16,6 +16,8 @@ import app.linkpoint.quest.xr.audioStreamMayStart
 import app.linkpoint.quest.xr.audioStreamOpenFailureReleases
 import app.linkpoint.quest.xr.audioStreamReplay
 import app.linkpoint.quest.xr.audioStreamRetry
+import app.linkpoint.quest.xr.audioStreamErrorLog
+import app.linkpoint.quest.xr.audioStreamOpenFailureLog
 import app.linkpoint.quest.xr.audioStreamSeekFromEndedResumes
 import app.linkpoint.quest.xr.audioStreamSeekRequest
 
@@ -189,7 +191,10 @@ internal class StreamPlayer(private val onChange: (StreamStatus, String?) -> Uni
             }
             m.setOnErrorListener { _, what, extra ->
                 if (callbackStands(m)) {
-                    Log.w(TAG, "Stream error $what/$extra for $address")
+                    // M6 step 487: codes only — the stream
+                    // address is compare-only, never logged
+                    // (docs/M6-AUDIO-STREAM-ADDRESS-LOG.md).
+                    Log.w(TAG, audioStreamErrorLog(what, extra))
                     prepared = false; buffering = false; seeking = false; errored = true; seekFromEnded = false
                     set(StreamStatus.ERROR, "The stream could not be played (error $what)")
                 }
@@ -285,7 +290,10 @@ internal class StreamPlayer(private val onChange: (StreamStatus, String?) -> Uni
             set(StreamStatus.PREPARING, null)
             m.prepareAsync()
         } catch (e: Exception) {
-            Log.w(TAG, "Could not open $address: ${e.message}")
+            // M6 step 487: neither the address nor the
+            // exception text (which can carry it) is
+            // logged or surfaced.
+            Log.w(TAG, audioStreamOpenFailureLog())
             // M6 step 476: release the player
             // this open created — player
             // stands null below, so nothing
@@ -295,7 +303,7 @@ internal class StreamPlayer(private val onChange: (StreamStatus, String?) -> Uni
                 created?.let { runCatching { it.reset() }; runCatching { it.release() } }
             }
             player = null; prepared = false; buffering = false; seeking = false; errored = true; seekFromEnded = false
-            set(StreamStatus.ERROR, e.message ?: "Could not open the stream")
+            set(StreamStatus.ERROR, audioStreamOpenFailureLog())
         }
     }
 

@@ -1074,3 +1074,44 @@ fun audioStreamSeekFromEndedResumes(
     seeking: Boolean,
 ): Boolean = seekFromEnded && wantPlaying &&
     !buffering && !seeking
+
+/**
+ * M6 step 487 — a parcel audio
+ * stream's address is never logged
+ * (docs/M6-AUDIO-STREAM-ADDRESS-
+ * LOG.md). The ported StreamPlayer
+ * logged the full stream address on
+ * a player error and on a failed
+ * open, and surfaced the open
+ * exception's own message as the
+ * status word — a setDataSource
+ * failure message can carry the
+ * address it refused. Media
+ * addresses are compare-only in
+ * this shell (they identify the
+ * parcel's stream, which is the
+ * parcel owner's to publish in-world,
+ * not ours to write to the device
+ * log), so both log lines and the
+ * status word are built here from
+ * the error codes alone: the codes
+ * stay for diagnosis, the address
+ * and the exception text never
+ * leave the player. Nothing is
+ * sent to the sim.
+ */
+fun audioStreamErrorLog(
+    what: Int,
+    extra: Int,
+): String = "Stream error $what/$extra"
+
+/**
+ * M6 step 487 — the failed-open
+ * line, likewise address-free: it
+ * serves as both the log line and
+ * the status word, replacing the
+ * exception message the port
+ * surfaced verbatim.
+ */
+fun audioStreamOpenFailureLog(): String =
+    "Could not open the stream"

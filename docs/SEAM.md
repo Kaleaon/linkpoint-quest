@@ -1271,9 +1271,15 @@ through apply at seek-complete or
 stall-end instead of flipping the
 word to PLAYING over a completed
 player seekTo never started —
-ported blob
+and, M6 step 487, the
+address-never-logged rule — the
+error and failed-open log lines
+and the ERROR status word built
+from codes alone, the stream
+address and exception text never
+logged or surfaced — ported blob
 now
-`a8e868ff951c9e7c06b95af00043b1ab241a3a38`, see
+`a970006feefb612f828f6d8a26c926868494052f`, see
 docs/M6-AUDIO-STREAM-ENDED.md,
 docs/M6-AUDIO-STREAM-BUFFERING.md,
 docs/M6-AUDIO-STREAM-SEEKING.md,
@@ -1287,7 +1293,8 @@ docs/M6-AUDIO-STREAM-STALE-CALLBACK.md,
 docs/M6-AUDIO-STREAM-OPEN-FAILURE-RELEASE.md and
 docs/M6-AUDIO-STREAM-ERRORED-CONFIGURE.md and
 docs/M6-AUDIO-STREAM-SEEK-BEFORE-PREPARED.md and
-docs/M6-AUDIO-STREAM-SEEK-FROM-ENDED.md).
+docs/M6-AUDIO-STREAM-SEEK-FROM-ENDED.md and
+docs/M6-AUDIO-STREAM-ADDRESS-LOG.md).
 The harness asserts the ported blob SHA. The parcel
 music player owns two of them — music at `musicVolume`,
 media at `previewVolume` — and applies the

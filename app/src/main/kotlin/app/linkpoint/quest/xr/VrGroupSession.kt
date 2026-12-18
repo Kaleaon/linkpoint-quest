@@ -123,6 +123,14 @@ data class GroupLine(
         get() = if (senderId != null && senderId != UUID(0, 0)) senderId else null
     /** "Pyn: hello" — an own line renders with our name, like anyone else's. */
     fun describe(): String = "$senderName: $text"
+
+    // M6 step 500: a group-chat line is private
+    // conversation — its text never rides a toString
+    // into a log or bug report; sender, own flag,
+    // timestamp and sender id stay.
+    override fun toString(): String =
+        "GroupLine(senderName=$senderName, text=<redacted>, " +
+            "own=$own, atEpochMs=$atEpochMs, senderId=$senderId)"
 }
 
 /**
@@ -506,6 +514,13 @@ data class GroupSend(
     val groupId: UUID,
     val text: String,
 ) {
+    // M6 step 500: the unsent group reply is private
+    // too — its text stands redacted; session and
+    // group ids stay.
+    override fun toString(): String =
+        "GroupSend(sessionId=$sessionId, groupId=$groupId, " +
+            "text=<redacted>)"
+
     /** The ImprovedInstantMessage for this send (reliable, dialog 17, on the group session id). */
     fun toOutgoing(agentId: UUID, loginSessionId: UUID, fromName: String): Outgoing =
         Messages.instantMessage(

@@ -378,4 +378,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     faceWeightsSecretToStringChecks(seed)
     keyboardSecretToStringChecks(seed)
     imSecretToStringChecks(seed)
+    groupSecretToStringChecks(seed)
 }

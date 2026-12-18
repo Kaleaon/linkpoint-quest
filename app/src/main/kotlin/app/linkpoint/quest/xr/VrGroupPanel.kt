@@ -338,7 +338,34 @@ data class GroupPanelState(
     val logTotalCount: Int = 0,
     /** The page's wrapped rows (step 260) — the chat view's shape, passed straight through; null clips as before. Session-only. */
     val wrappedRows: List<ChatLogRow>? = null,
-)
+) {
+    // M6 step 500: the snapshot carries the unsent
+    // draft, the filter queries the wearer typed and
+    // the wrapped message rows — none of that private
+    // text rides a toString; mode, counts and flags
+    // stay. Sessions and lines nest GroupLine, whose
+    // own word stands redacted.
+    override fun toString(): String =
+        "GroupPanelState(mode=$mode, sessions=$sessions, " +
+            "groupName=$groupName, lines=$lines, " +
+            "draft=<redacted>, cursor=$cursor, hover=$hover, " +
+            "status=$status, statusError=$statusError, " +
+            "inviteCount=$inviteCount, " +
+            "chatInviteCount=$chatInviteCount, " +
+            "chatInviteArmed=$chatInviteArmed, " +
+            "leaveLabel=$leaveLabel, leaveArmed=$leaveArmed, " +
+            "muteLabel=$muteLabel, muteDimmed=$muteDimmed, " +
+            "page=$page, pageCount=$pageCount, " +
+            "showScrollback=$showScrollback, " +
+            "saveDimmed=$saveDimmed, " +
+            "filterQuery=<redacted>, " +
+            "listedCount=$listedCount, totalCount=$totalCount, " +
+            "listPage=$listPage, listPageCount=$listPageCount, " +
+            "logFilterQuery=<redacted>, " +
+            "logMatchedCount=$logMatchedCount, " +
+            "logTotalCount=$logTotalCount, " +
+            "wrappedRows=<redacted>)"
+}
 
 /** The log lines this session view shows — the newest [GROUP_PANEL_VISIBLE_LINES], oldest first. */
 fun GroupSession.panelLines(): List<GroupLine> = lines.takeLast(GROUP_PANEL_VISIBLE_LINES)

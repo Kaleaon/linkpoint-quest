@@ -3,8 +3,11 @@ package app.linkpoint.quest.audio
 import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.util.Log
+import app.linkpoint.quest.xr.audioStreamEnds
+import app.linkpoint.quest.xr.audioStreamMayStart
+import app.linkpoint.quest.xr.audioStreamReplay
 
-enum class StreamStatus { IDLE, PREPARING, PLAYING, PAUSED, ERROR }
+enum class StreamStatus { IDLE, PREPARING, PLAYING, PAUSED, ENDED, ERROR }
 
 /**
  * One internet audio stream (or audio file) behind a [MediaPlayer]: give it the address and whether it should be playing and
@@ -16,6 +19,9 @@ internal class StreamPlayer(private val onChange: (StreamStatus, String?) -> Uni
     private var url: String? = null
     private var prepared = false
     private var wantPlaying = false
+    // M6 step 466: a non-looping stream that reached its end stands
+    // ended; the per-frame plan must not restart it (docs/M6-AUDIO-STREAM-ENDED.md).
+    private var ended = false
     private var status = StreamStatus.IDLE
 
     val positionMs: Int get() = if (prepared) player?.currentPosition ?: 0 else 0
@@ -26,18 +32,23 @@ internal class StreamPlayer(private val onChange: (StreamStatus, String?) -> Uni
             this.url = url
             if (!url.isNullOrBlank()) open(url)
         }
+        if (audioStreamReplay(ended, wantPlaying, play)) ended = false
         wantPlaying = play
         player?.let { it.isLooping = loop; it.setVolume(volume, volume) }
         apply()
     }
 
     fun seekTo(ms: Int) {
-        if (prepared) player?.seekTo(ms.coerceAtLeast(0))
+        if (prepared) {
+            // A seek is a deliberate move: an ended stream may play from there.
+            if (ended) { ended = false; if (status == StreamStatus.ENDED) set(StreamStatus.PAUSED, null) }
+            player?.seekTo(ms.coerceAtLeast(0))
+        }
     }
 
     fun release() {
         player?.let { runCatching { it.reset() }; runCatching { it.release() } }
-        player = null; prepared = false; url = null
+        player = null; prepared = false; url = null; ended = false
         set(StreamStatus.IDLE, null)
     }
 
@@ -46,7 +57,12 @@ internal class StreamPlayer(private val onChange: (StreamStatus, String?) -> Uni
             val m = MediaPlayer()
             m.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
             m.setOnPreparedListener { prepared = true; apply() }
-            m.setOnCompletionListener { if (!m.isLooping) set(StreamStatus.PAUSED, null) }
+            m.setOnCompletionListener {
+                if (audioStreamEnds(it.isLooping)) {
+                    ended = true
+                    set(StreamStatus.ENDED, null)
+                }
+            }
             m.setOnErrorListener { _, what, extra ->
                 Log.w(TAG, "Stream error $what/$extra for $address")
                 prepared = false
@@ -68,7 +84,7 @@ internal class StreamPlayer(private val onChange: (StreamStatus, String?) -> Uni
         val m = player ?: return
         if (!prepared) return
         try {
-            if (wantPlaying && !m.isPlaying) { m.start(); set(StreamStatus.PLAYING, null) }
+            if (audioStreamMayStart(ended, wantPlaying) && !m.isPlaying) { m.start(); set(StreamStatus.PLAYING, null) }
             else if (!wantPlaying && m.isPlaying) { m.pause(); set(StreamStatus.PAUSED, null) }
             else if (!wantPlaying && status == StreamStatus.PREPARING) set(StreamStatus.PAUSED, null)
         } catch (e: IllegalStateException) {

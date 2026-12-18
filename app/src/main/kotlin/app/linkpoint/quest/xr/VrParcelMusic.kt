@@ -442,7 +442,51 @@ fun parcelMusicStatusLine(musicOn: Boolean, musicUrl: String?, status: String): 
         "PREPARING" -> "LOADING STREAM..."
         "PLAYING" -> "PLAYING"
         "PAUSED" -> "PAUSED"
+        "ENDED" -> "ENDED"
         "ERROR" -> "COULD NOT PLAY"
         else -> "PARCEL STREAM"
     }
 }
+
+/**
+ * M6 step 466 — a non-looping parcel
+ * audio stream that ends, stands ended
+ * (docs/M6-AUDIO-STREAM-ENDED.md).
+ * Step 465 reported the VIDEO decoder's
+ * completion; survey found the AUDIO
+ * stream player's completion standing
+ * as PAUSED while the plan is applied
+ * every frame — so the next frame's
+ * apply saw want-playing and not
+ * playing and started it again: a
+ * non-looping audio media looped
+ * anyway, against its own loop flag,
+ * and the status flipped back to
+ * PLAYING with no word it had ended.
+ * The pure rule: completion ends the
+ * stream only when it is not looping
+ * (a looping player never completes,
+ * the guard states it); an ended
+ * stream may not start again while
+ * the want stands unchanged; a fresh
+ * want — play asked again after not
+ * asking — is a deliberate replay and
+ * clears the end. A seek or a new
+ * address likewise clears it in the
+ * player. Nothing is sent to the sim.
+ */
+fun audioStreamEnds(looping: Boolean): Boolean =
+    !looping
+
+/** Whether an ended stream may start: never while ended, never unwanted. */
+fun audioStreamMayStart(
+    ended: Boolean,
+    wantPlaying: Boolean,
+): Boolean = wantPlaying && !ended
+
+/** A deliberate replay: play asked again after not asking, on an ended stream. */
+fun audioStreamReplay(
+    ended: Boolean,
+    wasWantPlaying: Boolean,
+    wantPlaying: Boolean,
+): Boolean = ended && !wasWantPlaying && wantPlaying

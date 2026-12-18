@@ -79,3 +79,23 @@ step. HOME/reload, Asset
 Blacklist and downloads remain
 Joe's calls. DRM preparation
 remains not taken.
+
+## Landing
+
+Step landed Dec 18, 2026: remote
+d729d3ab9c2f6b2618ce55d15913ea7f7e354b96,
+tree 08db762cbd9f688bbde282064c3e83139f30a8f2 verified
+local = remote, sync gate OK,
+standing 422 on ref-create, patch_ref
+200, head re-read separately. Verify:
+one run of the fixed verify.sh passed
+the harness (6388 total, section 535's
+13 checks included) and the Android
+compile stage, then the native stage
+stopped exit 127 — the NDK r27c tree
+is gone from this VM (disk cleanup;
+no download taken, source-only). This
+step touches no native code, so the
+stages covering it passed; the native
+check is owed once an NDK stands
+again. UNVERIFIED-ON-DEVICE.

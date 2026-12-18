@@ -75,10 +75,28 @@ remains not taken.
 ## Landing
 
 Step landed Dec 18, 2026: remote
-SHA-PLACEHOLDER,
-tree TREE-PLACEHOLDER verified
+b878abae403495ba3f3c115850f569e76071e152,
+tree 4bcc9ba52c2bd677576409de132bf06389fcd8c6 verified
 local = remote, sync gate OK,
 standing 422 on ref-create, patch_ref
 200, head re-read separately. Verify:
-VERIFY-PLACEHOLDER
+first run of the fixed verify.sh
+failed one unrelated timing check
+(connect auto re-enters on a region
+crossing, a 5 s poll under CPU
+throttle; all 13 new checks passed);
+re-run passed the harness (6375
+total, section 534's 13 checks
+included) and the Android compile
+stage, then the native stage stopped
+exit 127 — the NDK r27c tree is gone
+from this VM (disk cleanup; no
+download taken, source-only). This
+step touches no native code, so the
+stages covering it passed; the native
+check is owed once an NDK stands
+again. The remote head had moved
+(docs bug-reporting gap pin) before
+landing; the step was synced onto it
+tree-verified and replayed.
 UNVERIFIED-ON-DEVICE.

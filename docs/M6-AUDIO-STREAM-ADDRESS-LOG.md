@@ -67,3 +67,26 @@ the status word is the fixed line,
 and the seam records the
 divergence. No check claims a
 stream played.
+
+## Landing
+
+Step landed Dec 18, 2026: remote
+de0488c97d411b00f214de2e3dfbe6401850936e,
+tree aff5569577a1bda5737422ac8fdf8dce8a0a0909
+verified local = remote, sync
+gate OK, standing 422 on
+ref-create, patch_ref 200, head
+re-read separately. Verify: one
+run of the fixed verify.sh passed
+the harness (6466 total, section
+541's 13 checks included) and the
+Android compile stage, then the
+native stage stopped exit 127 —
+the NDK r27c tree is gone from
+this VM (disk cleanup; no
+download taken, source-only).
+This step touches no native code,
+so the stages covering it passed;
+the native check is owed once an
+NDK stands again.
+UNVERIFIED-ON-DEVICE.

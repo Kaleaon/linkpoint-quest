@@ -57,6 +57,21 @@ data class XrFaceSampleFacts(
     /** The 2 confidences (lower face, upper face), clamped 0..1 by the parser. */
     val confidences: FloatArray,
 ) {
+    /**
+     * M6 step 497 — the generated data-class
+     * toString carried the raw weight and
+     * confidence arrays. Face weights are
+     * never logged or reported (the feed's
+     * doc; docs/M6-FACE-WEIGHTS-SECRET-TOSTRING.md).
+     * Both stand redacted; kind, validity,
+     * source and timestamp stay.
+     */
+    override fun toString(): String =
+        "XrFaceSampleFacts(kind=$kind, reason=$reason, " +
+            "xrResult=$xrResult, timestampNs=$timestampNs, " +
+            "valid=$valid, dataSource=$dataSource, " +
+            "weights=<redacted>, confidences=<redacted>)"
+
     companion object {
         /** An invalid sample: zeros, never a stale face. */
         val INVALID = XrFaceSampleFacts(

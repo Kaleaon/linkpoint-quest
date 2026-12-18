@@ -69,6 +69,20 @@ data class FaceFrame(
         result = 31 * result + sampledAtNs.hashCode()
         return result
     }
+
+    /**
+     * M6 step 497 — the generated data-class
+     * toString nested the weights word (which
+     * printed the smile channel until this
+     * step). Face weights are never logged
+     * or reported (this file's doc;
+     * docs/M6-FACE-WEIGHTS-SECRET-TOSTRING.md).
+     * Weights and confidences stand redacted;
+     * the timestamp stays.
+     */
+    override fun toString(): String =
+        "FaceFrame(weights=<redacted>, " +
+            "confidences=<redacted>, sampledAtNs=$sampledAtNs)"
 }
 
 /**

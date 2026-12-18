@@ -229,9 +229,21 @@ class FaceWeights(
         return result
     }
 
+    /**
+     * M6 step 497 — this word used to print
+     * the smile channel verbatim, so any log,
+     * status word or bug report interpolating
+     * a face leaked part of the wearer's
+     * expression. Face weights are never
+     * logged or reported — the same redaction
+     * rule as gaze (this file's doc;
+     * docs/M6-FACE-WEIGHTS-SECRET-TOSTRING.md).
+     * The weights stand redacted; validity,
+     * source and provenance stay.
+     */
     override fun toString(): String =
-        "FaceWeights(valid=$isValid, source=$dataSource, provenance=$provenance, " +
-            "smile=${"%.2f".format(expressionState().smile)})"
+        "FaceWeights(valid=$isValid, source=$dataSource, " +
+            "provenance=$provenance, weights=<redacted>)"
 
     companion object {
         /** A neutral face: all weights zero, valid, visual, DEFAULT provenance. */

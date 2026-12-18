@@ -38,17 +38,21 @@ internal fun audioStreamSeekBeforePreparedChecks(seed: File) {
         audioStreamSeekRequest(prepared = false, hasStream = false) ==
             AudioStreamSeekRequest.DROPPED
     }
-    check("plan asks each position once, clock advancing regardless") {
+    check("plan asks each position once while the stream stands") {
+        // Step 479: the ask and the clock
+        // both stand on the media stream
+        // standing, so a silenced position
+        // is re-asked when it stands again.
         val src = File(
             seed,
             "app/src/main/kotlin/app/linkpoint/quest/xr/" +
                 "VrParcelMusic.kt",
         ).readText()
         src.contains(
-            "val seekMs = if (audio != null && " +
-                "playback.timeSeconds != lastSeekSeconds",
+            "parcelMediaSeekDue(mediaStreamStands, " +
+                "playback.timeSeconds, lastSeekSeconds)",
         ) && src.contains(
-            "val nextSeek = if (audio != null) " +
+            "val nextSeek = if (mediaStreamStands) " +
                 "playback.timeSeconds else lastSeekSeconds",
         )
     }

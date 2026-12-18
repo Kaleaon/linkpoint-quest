@@ -407,12 +407,28 @@ fun parcelMusicPlan(
     val mediaWanted = connected && settings.musicOn && audio != null &&
         mediaWantedByControl(userMediaControl, playback.state == MediaState.PLAYING)
     val mediaLoop = playback.loop || (audio?.loop == true)
-    val seekMs = if (audio != null && playback.timeSeconds != lastSeekSeconds && playback.timeSeconds > 0f) {
+    // M6 step 479: the seek is asked —
+    // and its clock advanced — only
+    // while the media stream stands
+    // (connected, music on, audio media
+    // present, the same condition that
+    // keeps its URL in the plan below).
+    // Asked while silenced, the seek
+    // reached a released player and
+    // step 478 dropped it, yet the
+    // clock still advanced, so turning
+    // music back on never re-asked the
+    // position and the media restarted
+    // from the beginning out of step
+    // with the parcel
+    // (docs/M6-AUDIO-STREAM-SEEK-WHILE-SILENCED.md).
+    val mediaStreamStands = connected && settings.musicOn && audio != null
+    val seekMs = if (parcelMediaSeekDue(mediaStreamStands, playback.timeSeconds, lastSeekSeconds)) {
         (playback.timeSeconds * 1000).toInt()
     } else {
         null
     }
-    val nextSeek = if (audio != null) playback.timeSeconds else lastSeekSeconds
+    val nextSeek = if (mediaStreamStands) playback.timeSeconds else lastSeekSeconds
     return ParcelMusicPlanResult(
         plan = ParcelMusicPlan(
             // The URL rides only while the stream is wanted
@@ -830,3 +846,43 @@ fun audioStreamSeekRequest(
     hasStream -> AudioStreamSeekRequest.HELD
     else -> AudioStreamSeekRequest.DROPPED
 }
+
+/**
+ * M6 step 479 — a parcel media seek
+ * is asked only while its stream
+ * stands (docs/M6-AUDIO-STREAM-SEEK-
+ * WHILE-SILENCED.md). Step 478 held a
+ * seek asked of a preparing or
+ * errored stream, but survey found
+ * the plan still asking — and
+ * advancing its seek clock — while
+ * no media stream stood at all:
+ * music off or disconnected releases
+ * the media player (its URL leaves
+ * the plan), so the seek landed on
+ * step 478's DROPPED, yet the clock
+ * moved past the position. Turning
+ * music back on, or reconnecting,
+ * therefore never re-asked it and
+ * the media restarted from the
+ * beginning, out of step with the
+ * parcel, until the simulator
+ * commanded a new time — the same
+ * desync step 478 closed, one level
+ * up. The pure rule: a seek is due
+ * only while the stream stands,
+ * at a distinct time past zero; the
+ * plan advances its clock only
+ * under the same standing, so a
+ * position commanded while silenced
+ * is asked the frame the stream
+ * stands again. A stream standing
+ * paused under the wearer's PAUSE
+ * still takes the seek, as before.
+ * Nothing is sent to the sim.
+ */
+fun parcelMediaSeekDue(
+    streamStands: Boolean,
+    timeSeconds: Float,
+    lastSeekSeconds: Float,
+): Boolean = streamStands && timeSeconds != lastSeekSeconds && timeSeconds > 0f

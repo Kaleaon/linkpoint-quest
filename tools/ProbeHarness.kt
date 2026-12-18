@@ -43980,7 +43980,10 @@ fun main(args: Array<String>) {
         val result = parcelMusicPlan(true, off, parcelInfoFull, parcelMediaAudio, MediaPlayback(), UserMediaControl.FOLLOW, Float.NaN)
         result.plan.music.url == null && !result.plan.music.play &&
             result.plan.media.url == null && !result.plan.media.play &&
-            result.plan.mediaSeekMs == null && result.lastSeekSeconds == 0f
+            // Step 479: silenced, the seek clock
+            // is not advanced past a position
+            // never asked.
+            result.plan.mediaSeekMs == null && result.lastSeekSeconds.isNaN()
     }
     check("parcel music plan: a seek fires once per distinct time, never at zero, never twice") {
         val playing = MediaPlayback(MediaState.PLAYING, 12.5f, false)

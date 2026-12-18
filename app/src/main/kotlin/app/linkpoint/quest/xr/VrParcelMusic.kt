@@ -573,6 +573,7 @@ fun audioStreamSeek(
     completed: Boolean,
     wantPlaying: Boolean,
     ended: Boolean,
+    buffering: Boolean = false,
 ): AudioStreamSeek = when {
     ended -> AudioStreamSeek.IGNORED
     completed ->
@@ -585,6 +586,15 @@ fun audioStreamSeek(
     // cannot start against it or read
     // PLAYING through its silence
     // (docs/M6-AUDIO-STREAM-SEEK-PENDING.md).
+    // M6 step 473: a seek issued under a
+    // standing stall likewise stands
+    // pending — the flag, not the SEEKING
+    // word — so BUFFERING keeps the
+    // precedence step 472 gave it; when
+    // the stall ends, apply surfaces
+    // SEEKING until the seek completes
+    // (docs/M6-AUDIO-STREAM-SEEK-UNDER-STALL.md).
+    wantPlaying && buffering -> AudioStreamSeek.PENDING
     wantPlaying -> AudioStreamSeek.SEEKS
     else -> AudioStreamSeek.PENDING
 }

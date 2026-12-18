@@ -61,7 +61,7 @@ internal class StreamPlayer(private val onChange: (StreamStatus, String?) -> Uni
         if (prepared) {
             // A seek is a deliberate move: an ended stream may play from there.
             if (ended) { ended = false; if (status == StreamStatus.ENDED) set(StreamStatus.PAUSED, null) }
-            when (audioStreamSeek(false, wantPlaying, ended)) {
+            when (audioStreamSeek(false, wantPlaying, ended, buffering)) {
                 AudioStreamSeek.SEEKS -> {
                     seeking = true
                     set(StreamStatus.SEEKING, null)
@@ -69,6 +69,10 @@ internal class StreamPlayer(private val onChange: (StreamStatus, String?) -> Uni
                 // M6 step 471: issued while paused, the seek
                 // stands pending without the word
                 // (docs/M6-AUDIO-STREAM-SEEK-PENDING.md).
+                // M6 step 473: issued under a standing
+                // stall, likewise pending — BUFFERING
+                // keeps precedence
+                // (docs/M6-AUDIO-STREAM-SEEK-UNDER-STALL.md).
                 AudioStreamSeek.PENDING -> seeking = true
                 AudioStreamSeek.RESUMES, AudioStreamSeek.IGNORED -> Unit
             }

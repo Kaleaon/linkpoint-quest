@@ -71,7 +71,7 @@ internal fun audioStreamSeekingChecks(seed: File) {
     }
     check("seek stands SEEKING, completion resumes") {
         player.contains(
-            "audioStreamSeek(false, wantPlaying, ended)",
+            "audioStreamSeek(false, wantPlaying, ended, buffering)",
         ) && player.contains("seeking = true") &&
             player.contains("set(StreamStatus.SEEKING, null)") &&
             player.contains(

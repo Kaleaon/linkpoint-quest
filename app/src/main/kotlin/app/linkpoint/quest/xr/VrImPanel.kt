@@ -315,7 +315,33 @@ data class ImPanelState(
     val logTotalCount: Int = 0,
     /** The page's wrapped rows (step 260) — the chat view's shape, passed straight through; null clips as before. Thread-only. */
     val wrappedRows: List<ChatLogRow>? = null,
-)
+) {
+    // M6 step 499: the snapshot carries the unsent draft,
+    // the filter queries the wearer typed and the wrapped
+    // message rows — none of that private text rides a
+    // toString; mode, counts and flags stay. Threads and
+    // lines nest ImLine, whose own word stands redacted.
+    override fun toString(): String =
+        "ImPanelState(mode=$mode, threads=$threads, " +
+            "peerName=$peerName, lines=$lines, " +
+            "draft=<redacted>, cursor=$cursor, hover=$hover, " +
+            "status=$status, statusError=$statusError, " +
+            "typingPeers=$typingPeers, typingLine=$typingLine, " +
+            "showFriendsButton=$showFriendsButton, " +
+            "friendsOnline=$friendsOnline, " +
+            "followLabel=$followLabel, followLit=$followLit, " +
+            "teleportLabel=$teleportLabel, page=$page, " +
+            "pageCount=$pageCount, " +
+            "showScrollback=$showScrollback, " +
+            "saveDimmed=$saveDimmed, " +
+            "filterQuery=<redacted>, " +
+            "listedCount=$listedCount, totalCount=$totalCount, " +
+            "listPage=$listPage, listPageCount=$listPageCount, " +
+            "logFilterQuery=<redacted>, " +
+            "logMatchedCount=$logMatchedCount, " +
+            "logTotalCount=$logTotalCount, " +
+            "wrappedRows=<redacted>)"
+}
 
 /** The log lines this thread view shows — the newest [IM_PANEL_VISIBLE_LINES], oldest first. */
 fun ImThread.panelLines(): List<ImLine> = lines.takeLast(IM_PANEL_VISIBLE_LINES)

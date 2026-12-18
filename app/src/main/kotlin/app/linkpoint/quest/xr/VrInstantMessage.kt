@@ -86,6 +86,13 @@ data class ImLine(
 ) {
     /** "Pyn: hello" — an own line renders with our name, like anyone else's. */
     fun describe(): String = "$senderName: $text"
+
+    // M6 step 499: a 1:1 message is private conversation —
+    // its text never rides a toString into a log or bug
+    // report; sender, own flag and timestamp stay.
+    override fun toString(): String =
+        "ImLine(senderName=$senderName, text=<redacted>, " +
+            "own=$own, atEpochMs=$atEpochMs)"
 }
 
 /**
@@ -295,6 +302,11 @@ data class ImSend(
     val toName: String,
     val text: String,
 ) {
+    // M6 step 499: the unsent reply is private too — its
+    // text stands redacted; recipient stays.
+    override fun toString(): String =
+        "ImSend(toId=$toId, toName=$toName, text=<redacted>)"
+
     /** The ImprovedInstantMessage for this send (reliable, dialog 0). */
     fun toOutgoing(agentId: UUID, sessionId: UUID, fromName: String): Outgoing =
         Messages.instantMessage(agentId, sessionId, fromName, toId, text)

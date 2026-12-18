@@ -5269,7 +5269,7 @@ fun main(args: Array<String>) {
     // --- 20. M2 caps environment fetch: seed capability -> ExtEnvironment -> ViewerSession.applyEnvironment.
     check("env Caps blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/net/Caps.kt").readBytes()
-        gitBlobSha(bytes) == "3372a4717cafe27cee008f208bb3f9c21e3b7383"
+        gitBlobSha(bytes) == "89c7b7a171e7dc6729c327b720f35657f6e24965"
     }
     check("env Environment blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/env/Environment.kt").readBytes()

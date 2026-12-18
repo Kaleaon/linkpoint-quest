@@ -892,11 +892,16 @@ verify — those files were not re-vendored).
   — blob `43ecb2523e5d44e2cb40c78637702a406e08d62d`
   (spherical-harmonics irradiance — `EnvSample.shIrradiance`)
 - `core/src/main/kotlin/app/linkpoint/core/net/Caps.kt`
-  — blob `3372a4717cafe27cee008f208bb3f9c21e3b7383`
+  — blob `89c7b7a171e7dc6729c327b720f35657f6e24965`
   (`Caps.fetch` — the wanted-capability LLSD POST to the seed
   — plus `EventQueue`; the WANTED list grew at this head:
   InventoryAPIv3, voice signalling, ObjectMedia,
-  ChatSessionRequest, …)
+  ChatSessionRequest, …; and, M6 step 488, the
+  failure-word-never-carries-the-address rule — the
+  event queue's five-failure word built from the
+  failure count alone, the capability address and
+  exception text never surfaced — see
+  docs/M6-EVENT-QUEUE-FAILURE-WORD.md)
 
 Vendored at: `app/src/main/kotlin/app/linkpoint/core/` (same
 paths as the trunk). The harness asserts all five blob SHAs.

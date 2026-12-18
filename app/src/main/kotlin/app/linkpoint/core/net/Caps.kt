@@ -43,6 +43,37 @@ object Caps {
 class SimEvent(val message: String, val body: Map<String, Any?>)
 
 /**
+ * M6 step 488 — the event queue's
+ * failure word never carries the
+ * capability address
+ * (docs/M6-EVENT-QUEUE-FAILURE-
+ * WORD.md). The vendored queue
+ * surfaced the caught exception's
+ * own message after five failures,
+ * and that text can carry the
+ * EventQueueGet address itself:
+ * the HTTP layer rethrows a URI
+ * parse failure as a
+ * MalformedURLException holding
+ * the parser's message, which
+ * names the input it refused. A
+ * capability address is a bearer
+ * secret — whoever holds it can
+ * poll the queue — so the word is
+ * built here from the failure
+ * count alone: the count stays
+ * for diagnosis, neither the
+ * address nor the exception text
+ * leaves the queue. Nothing is
+ * sent to the sim.
+ */
+fun eventQueueFailureWord(
+    failures: Int,
+): String =
+    "The event queue keeps failing " +
+        "(${failures.coerceAtLeast(1)} attempts)"
+
+/**
  * Long-polls the EventQueueGet capability. Teleports, region crossings and many other messages
  * reach a viewer only this way.
  */
@@ -71,7 +102,11 @@ class EventQueue(private val http: Http, private val url: String) {
                 throw e
             } catch (e: Exception) {
                 failures++
-                if (failures >= 5) { onError("The event queue keeps failing: ${e.message}"); return }
+                // M6 step 488: count only — the
+                // exception text can carry the
+                // capability address itself
+                // (docs/M6-EVENT-QUEUE-FAILURE-WORD.md).
+                if (failures >= 5) { onError(eventQueueFailureWord(failures)); return }
                 delay(1_000L * failures)
             }
         }

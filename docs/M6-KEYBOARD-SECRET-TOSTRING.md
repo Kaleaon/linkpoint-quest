@@ -55,15 +55,22 @@ was pressed on a headset.
 
 ## Landing
 
-Step landed Dec 18, 2026: remote and
-tree recorded in the follow-up docs
-commit. Verify: the harness and the
-Android compile stage cover this step;
-the native stage stops exit 127 — the
-NDK r27c tree is gone from this VM
-(disk cleanup; no download taken,
-source-only). This step touches no
-native code, so the stages covering
-it are the ones that matter; the
-native check is owed once an NDK
-stands again. UNVERIFIED-ON-DEVICE.
+Step landed Dec 18, 2026: remote
+b45b6b4c413da8889f3d330d6f3a5b09d0e29120,
+tree e466d08207def979911c3b9e9ca51a95c6a2b779
+verified local = remote, sync gate OK,
+standing 422 on ref-create, patch_ref
+200, head re-read separately. Verify:
+first run passed section 552 with one
+unrelated connect timing flake (kick
+mid-handshake); second run passed the
+harness (6597 total, section 552's 12
+checks included) and the Android
+compile stage, then the native stage
+stopped exit 127 — the NDK r27c tree
+is gone from this VM (disk cleanup;
+no download taken, source-only). This
+step touches no native code, so the
+stages covering it passed; the native
+check is owed once an NDK stands
+again. UNVERIFIED-ON-DEVICE.

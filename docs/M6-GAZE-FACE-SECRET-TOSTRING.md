@@ -63,6 +63,21 @@ claims a capture ran.
 
 ## Landing
 
-To be filled in by the follow-up docs
-commit once the step lands.
+Step landed Dec 18, 2026: remote
+5e004bf1829a513a93ffcbb0f4475d46cd9587c4,
+tree cd2d4ec6dc8cecf9cbed46cb42e09be2b35ac617
+verified local = remote, sync
+gate OK, standing 422 on
+ref-create, patch_ref 200, head
+re-read separately. Verify: one
+run passed the harness (6561 total,
+section 549's 10 checks included)
+and the Android compile stage, then
+the native stage stopped exit 127 —
+the NDK r27c tree is gone from this
+VM (disk cleanup; no download taken,
+source-only). This step touches no
+native code, so the stages covering
+it passed; the native check is owed
+once an NDK stands again.
 UNVERIFIED-ON-DEVICE.

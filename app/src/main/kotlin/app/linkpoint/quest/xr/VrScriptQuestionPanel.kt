@@ -129,7 +129,24 @@ data class ScriptQuestionPanelState(
     val pickApplyLit: Boolean = false,
     val pickedCount: Int = 0,
     val requestedCount: Int = 0,
-)
+) {
+    // The entry, hover, status and pick lines
+    // never ride a toString (M6 step 523);
+    // mode, counts and flags stay.
+    override fun toString(): String =
+        "ScriptQuestionPanelState(" +
+            "entry=<redacted:${entry != null}>, " +
+            "hover=<redacted:${hover != null}>, " +
+            "status=<redacted>, " +
+            "statusError=$statusError, mode=$mode, " +
+            "pickLines=<redacted:${pickLines.size}>, " +
+            "pickLineCount=$pickLineCount, " +
+            "pickPage=$pickPage, " +
+            "pickPageCount=$pickPageCount, " +
+            "pickApplyLit=$pickApplyLit, " +
+            "pickedCount=$pickedCount, " +
+            "requestedCount=$requestedCount)"
+}
 
 /** One hit of the script permission view — GRANT, DENY, PICK, or MUTE. */
 sealed interface ScriptQuestionPanelHit {

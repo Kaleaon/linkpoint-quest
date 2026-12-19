@@ -70,7 +70,7 @@ internal fun loginFormSecretToStringChecks(seed: File) {
             seed,
             "app/src/main/kotlin/app/linkpoint/quest/xr/LoginFormPixels.kt",
         ).readText()
-        src.split("override fun toString()").size == 2 &&
+        src.split("override fun toString()").size == 3 &&
             src.contains("LoginFormState(username=")
     }
     check("both secrets stand redacted in source") {

@@ -56,7 +56,19 @@ data class TexturePreviewPanelState(
     val hover: LoginFormHover? = null,
     val status: String = "",
     val statusError: Boolean = false,
-)
+) {
+    // The title, texture, hover and status
+    // never ride a toString (M6 step 523);
+    // the flags stay.
+    override fun toString(): String =
+        "TexturePreviewPanelState(" +
+            "title=<redacted>, " +
+            "texture=<redacted:${texture != null}>, " +
+            "loading=$loading, failed=$failed, " +
+            "hover=<redacted:${hover != null}>, " +
+            "status=<redacted>, " +
+            "statusError=$statusError)"
+}
 
 /** One hit of the texture preview — BACK only. The picture itself is never a hit. */
 sealed interface TexturePreviewPanelHit {

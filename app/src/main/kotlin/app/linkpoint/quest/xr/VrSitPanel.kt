@@ -115,7 +115,18 @@ data class SitPanelState(
     val hover: LoginFormHover? = null,
     val status: String = "",
     val statusError: Boolean = false,
-)
+) {
+    // The hover and status never ride a
+    // toString (M6 step 523); the sit and
+    // walk words stand redacted in place.
+    override fun toString(): String =
+        "SitPanelState(sit=$sit, " +
+            "walkToSit=$walkToSit, " +
+            "alwaysRun=$alwaysRun, " +
+            "hover=<redacted:${hover != null}>, " +
+            "status=<redacted>, " +
+            "statusError=$statusError)"
+}
 
 /**
  * Renders the sit view into RGBA8 pixels, top row first —

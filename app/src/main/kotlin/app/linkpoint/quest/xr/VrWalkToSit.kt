@@ -52,7 +52,15 @@ data class WalkToSitState(
     val localId: Long,
     val position: Vec3,
     val updatedAtMs: Long,
-)
+) {
+    // The seat position never rides a toString
+    // (M6 step 523); ids and stamp stay.
+    override fun toString(): String =
+        "WalkToSitState(targetId=$targetId, " +
+            "localId=$localId, " +
+            "position=<redacted>, " +
+            "updatedAtMs=$updatedAtMs)"
+}
 
 /** One tick's outcome kind. */
 enum class WalkToSitOutcome {

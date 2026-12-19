@@ -1280,7 +1280,14 @@ data class LoginFieldWindow(
     val shown: String,
     val start: Int,
     val caretSlot: Int,
-)
+) {
+    // The shown slice can be the password's —
+    // it never rides a toString (M6 step
+    // 523); offset and caret stay.
+    override fun toString(): String =
+        "LoginFieldWindow(shown=<redacted>, " +
+            "start=$start, caretSlot=$caretSlot)"
+}
 
 /**
  * Windows [value] to its caret for a box [maxChars]

@@ -216,7 +216,19 @@ data class AudioSettingsPanelState(
     val musicStatus: String = "",
     val mediaStatus: String = "",
     val mediaAction: String = "",
-)
+) {
+    // The status lines and hover never ride a
+    // toString (M6 step 523); the settings
+    // flags / volumes stay.
+    override fun toString(): String =
+        "AudioSettingsPanelState(settings=$settings, " +
+            "hover=<redacted:${hover != null}>, " +
+            "status=<redacted>, " +
+            "statusError=$statusError, " +
+            "musicStatus=<redacted>, " +
+            "mediaStatus=<redacted>, " +
+            "mediaAction=<redacted>)"
+}
 
 /**
  * Renders the sound view into RGBA8 pixels, top row

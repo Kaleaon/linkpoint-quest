@@ -401,4 +401,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     buildFriendsSecretToStringChecks(seed)
     groupInventoryPanelSecretToStringChecks(seed)
     chatImPanelSecretToStringChecks(seed)
+    settingsCapturePanelSecretToStringChecks(seed)
 }

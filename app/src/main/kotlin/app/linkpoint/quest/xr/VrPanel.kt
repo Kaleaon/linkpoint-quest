@@ -76,7 +76,13 @@ data class VrPanelGeometry(
 data class VrPanelPose(
     val position: DoubleArray,
     val orientation: DoubleArray,
-)
+) {
+    // The head-locked pose never rides a
+    // toString (M6 step 523).
+    override fun toString(): String =
+        "VrPanelPose(position=<redacted>, " +
+            "orientation=<redacted>)"
+}
 
 /**
  * One panel layer for a frame: the pose + physical size the frame
@@ -90,7 +96,14 @@ data class VrPanelLayer(
     val widthM: Double,
     val heightM: Double,
     val imageIndex: Int,
-)
+) {
+    // The nested pose never rides a toString
+    // (M6 step 523); size and index stay.
+    override fun toString(): String =
+        "VrPanelLayer(pose=<redacted>, " +
+            "widthM=$widthM, heightM=$heightM, " +
+            "imageIndex=$imageIndex)"
+}
 
 /**
  * Places the panel in front of the head: centre = head position +

@@ -106,7 +106,23 @@ data class ScriptPanelState(
     val hasObject: Boolean = false,
     /** The standing filter query (step 239) — blank is no filter; lit FILTER while it stands. The renderer derives the match counts from the wrap it owns. */
     val filterQuery: String = "",
-)
+) {
+    // The title, text, hover, status, run
+    // status and filter query never ride a
+    // toString (M6 step 523); page and flags
+    // stay.
+    override fun toString(): String =
+        "ScriptPanelState(title=<redacted>, " +
+            "text=<redacted:${text != null}>, " +
+            "page=$page, loading=$loading, " +
+            "failed=$failed, " +
+            "hover=<redacted:${hover != null}>, " +
+            "status=<redacted>, " +
+            "statusError=$statusError, " +
+            "runStatus=<redacted:${runStatus != null}>, " +
+            "hasObject=$hasObject, " +
+            "filterQuery=<redacted>)"
+}
 
 /** One hit of the script reader — PREV, NEXT, BACK, the run toggle, or the reset. The text itself is never a hit. */
 sealed interface ScriptPanelHit {

@@ -259,7 +259,14 @@ data class SitCamera(
     val eyeOffset: Vec3,
     val atOffset: Vec3,
     val forceMouselook: Boolean,
-)
+) {
+    // The camera offsets never ride a toString
+    // (M6 step 523); the flag stays.
+    override fun toString(): String =
+        "SitCamera(eyeOffset=<redacted>, " +
+            "atOffset=<redacted>, " +
+            "forceMouselook=$forceMouselook)"
+}
 
 /** One offset as "x y z" at a tenth of a metre (step 353); a non-finite component reads "?", never a crash or a fake zero. */
 fun formatSitOffset(v: Vec3): String =

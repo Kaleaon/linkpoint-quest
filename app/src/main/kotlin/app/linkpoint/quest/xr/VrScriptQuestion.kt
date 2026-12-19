@@ -133,6 +133,16 @@ data class ScriptQuestionEntry(
 
     /** The status line's one-liner: the object the request comes from, never an invented name. */
     fun describe(): String = objectName.ifBlank { "Object" }
+
+    // The object and owner names never ride a
+    // toString (M6 step 523); ids, bits and
+    // order stay.
+    override fun toString(): String =
+        "ScriptQuestionEntry(taskId=$taskId, " +
+            "itemId=$itemId, " +
+            "objectName=<redacted>, " +
+            "objectOwner=<redacted>, " +
+            "questions=$questions, seq=$seq)"
 }
 
 /**
@@ -160,6 +170,11 @@ data class ScriptQuestionAnswer(
 data class VrScriptQuestions(
     val entries: List<ScriptQuestionEntry> = emptyList(),
 ) {
+    // The queued requests whole never ride a
+    // toString (M6 step 523).
+    override fun toString(): String =
+        "VrScriptQuestions(entries=<redacted:${entries.size}>)"
+
     companion object {
         val EMPTY = VrScriptQuestions()
     }

@@ -81,7 +81,19 @@ data class TransactionsPanelState(
     val listedCount: Int = rows.size,
     /** The matches' count (step 231) — [rows] is one page of them; the whole listed list unfiltered. */
     val matchedCount: Int = listedCount,
-)
+) {
+    // The ledger rows, summary, status and typed
+    // filter query never ride a toString (M6 step
+    // 512).
+    override fun toString(): String =
+        "TransactionsPanelState(rows=<redacted:${rows.size}>, " +
+            "page=$page, pageCount=$pageCount, tab=$tab, " +
+            "summary=<redacted>, hover=$hover, " +
+            "status=<redacted>, statusError=$statusError, " +
+            "filterQuery=<redacted>, " +
+            "listedCount=$listedCount, " +
+            "matchedCount=$matchedCount)"
+}
 
 /** One hit of the Transactions view — the tab cycler or a footer button. */
 sealed interface TransactionsPanelHit {

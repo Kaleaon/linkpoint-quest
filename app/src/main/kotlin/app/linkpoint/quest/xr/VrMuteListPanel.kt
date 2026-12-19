@@ -413,7 +413,22 @@ data class MuteListPanelState(
     val detailFilterQuery: String = "",
     /** The detail page showing (step 256) — clamped against the matched lines when drawn. */
     val detailPage: Int = 0,
-)
+) {
+    // The muted names, status and typed filter
+    // queries never ride a toString (M6 step 512).
+    override fun toString(): String =
+        "MuteListPanelState(mode=$mode, " +
+            "rows=<redacted:${rows.size}>, " +
+            "row=${if (row == null) null else "<redacted>"}, " +
+            "hover=$hover, status=<redacted>, " +
+            "statusError=$statusError, " +
+            "filterQuery=<redacted>, " +
+            "listedCount=$listedCount, " +
+            "totalCount=$totalCount, page=$page, " +
+            "pageCount=$pageCount, " +
+            "detailFilterQuery=<redacted>, " +
+            "detailPage=$detailPage)"
+}
 
 /** One hit of the mute list — a muted row (by visible index), FILTER, PREV, NEXT, or BACK. */
 sealed interface MuteListPanelHit {

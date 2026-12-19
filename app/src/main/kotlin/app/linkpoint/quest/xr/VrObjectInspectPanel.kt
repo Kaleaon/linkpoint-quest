@@ -384,7 +384,44 @@ data class ObjectInspectPanelState(
      * face with nothing to control).
      */
     val mediaVisible: Boolean = false,
-)
+) {
+    // The object, owner / creator / group names,
+    // status, pending price and typed filter query
+    // never ride a toString (M6 step 512).
+    override fun toString(): String =
+        "ObjectInspectPanelState(entry=${if (entry == null) null else "<redacted>"}, " +
+            "ownerName=<redacted>, creatorName=<redacted>, " +
+            "groupName=<redacted>, loading=$loading, " +
+            "failed=$failed, hover=$hover, " +
+            "status=<redacted>, statusError=$statusError, " +
+            "buyPendingPrice=${if (buyPendingPrice == null) null else "<redacted>"}, " +
+            "buyInFlight=$buyInFlight, " +
+            "payVisible=$payVisible, " +
+            "payInFlight=$payInFlight, " +
+            "takeVisible=$takeVisible, " +
+            "takePending=$takePending, " +
+            "takeInFlight=$takeInFlight, " +
+            "takeCopyVisible=$takeCopyVisible, " +
+            "takeCopyPending=$takeCopyPending, " +
+            "deleteVisible=$deleteVisible, " +
+            "deletePending=$deletePending, " +
+            "deleteInFlight=$deleteInFlight, " +
+            "returnVisible=$returnVisible, " +
+            "returnPending=$returnPending, " +
+            "returnInFlight=$returnInFlight, " +
+            "duplicateVisible=$duplicateVisible, " +
+            "duplicatePending=$duplicatePending, " +
+            "renameVisible=$renameVisible, " +
+            "renamePending=$renamePending, " +
+            "descriptionEditVisible=$descriptionEditVisible, " +
+            "descriptionEditPending=$descriptionEditPending, " +
+            "delinkVisible=$delinkVisible, " +
+            "delinkPending=$delinkPending, hidden=$hidden, " +
+            "contentsVisible=$contentsVisible, " +
+            "descriptionFilterQuery=<redacted>, " +
+            "descriptionPage=$descriptionPage, " +
+            "mediaVisible=$mediaVisible)"
+}
 
 /** One hit of the inspector view — BACK, REFRESH (M6 step 89), BUY (M6 step 95), PAY (M6 step 109), TAKE (M6 step 167), TAKE COPY (M6 step 168), DELETE (M6 step 169), RETURN (M6 step 170), HIDE (M6 step 150), CONTENTS (M6 step 189), FILTER, PREV or NEXT (M6 step 250). */
 sealed interface ObjectInspectPanelHit {

@@ -40,7 +40,13 @@ data class PendingObjectPayment(
     val objectId: UUID,
     val amount: Int,
     val name: String,
-)
+) {
+    // The object name and payment amount never
+    // ride a toString (M6 step 512).
+    override fun toString(): String =
+        "PendingObjectPayment(objectId=$objectId, " +
+            "amount=<redacted>, name=<redacted>)"
+}
 
 /**
  * The verdict of a MoneyBalanceReply against a pending
@@ -54,10 +60,22 @@ data class PendingObjectPayment(
  */
 sealed interface ObjectPayNotice {
     /** The balance moved for our payment: it landed. */
-    data class Confirmed(val objectId: UUID, val amount: Int, val name: String) : ObjectPayNotice
+    data class Confirmed(val objectId: UUID, val amount: Int, val name: String) : ObjectPayNotice {
+        // The object name and payment amount never
+        // ride a toString (M6 step 512).
+        override fun toString(): String =
+            "Confirmed(objectId=$objectId, " +
+                "amount=<redacted>, name=<redacted>)"
+    }
 
     /** The balance moved the other way: it failed. */
-    data class Failed(val objectId: UUID, val amount: Int, val name: String) : ObjectPayNotice
+    data class Failed(val objectId: UUID, val amount: Int, val name: String) : ObjectPayNotice {
+        // The object name and payment amount never
+        // ride a toString (M6 step 512).
+        override fun toString(): String =
+            "Failed(objectId=$objectId, amount=<redacted>, " +
+                "name=<redacted>)"
+    }
 
     /** Not a verdict on this payment. */
     data object Other : ObjectPayNotice

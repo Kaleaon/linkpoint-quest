@@ -232,6 +232,18 @@ data class TransactionLedgerEntry(
     val description: String,
     val source: TransactionLedgerSource = TransactionLedgerSource.SESSION,
 ) {
+    // The amounts and transaction description
+    // never ride a toString (M6 step 512).
+    override fun toString(): String =
+        "TransactionLedgerEntry(typeCode=$typeCode, " +
+            "incoming=$incoming, " +
+            "counterpartId=$counterpartId, " +
+            "counterpartIsGroup=$counterpartIsGroup, " +
+            "signedAmount=<redacted>, " +
+            "balanceAfter=${if (balanceAfter == null) null else "<redacted>"}, " +
+            "atEpochMs=$atEpochMs, success=$success, " +
+            "description=<redacted>, source=$source)"
+
     /** The kind word this entry reads as on a ledger row. */
     val kindName: String get() = transactionKindName(typeCode)
 }
@@ -291,6 +303,12 @@ fun ledgerEntryFor(
  * `TransactionHistoryTotals` rule).
  */
 data class TransactionTotals(val earned: Int, val spent: Int, val count: Int) {
+    // The earned / spent amounts never ride a
+    // toString (M6 step 512).
+    override fun toString(): String =
+        "TransactionTotals(earned=<redacted>, " +
+            "spent=<redacted>, count=$count)"
+
     val net: Int get() = earned - spent
 }
 
@@ -312,6 +330,11 @@ data class TransactionTotals(val earned: Int, val spent: Int, val count: Int) {
 data class TransactionLedger(
     val entries: List<TransactionLedgerEntry> = emptyList(),
 ) {
+    // The transaction descriptions never ride a
+    // toString (M6 step 512).
+    override fun toString(): String =
+        "TransactionLedger(entries=<redacted:${entries.size}>)"
+
     companion object {
         /** The empty ledger — a fresh login starts here. */
         val EMPTY: TransactionLedger = TransactionLedger()
@@ -386,7 +409,12 @@ data class TransactionLedger(
 }
 
 /** One ledger row as the panel draws it — the text and whether it failed. */
-data class LedgerRow(val text: String, val failed: Boolean)
+data class LedgerRow(val text: String, val failed: Boolean) {
+    // The ledger row text never rides a toString
+    // (M6 step 512).
+    override fun toString(): String =
+        "LedgerRow(text=<redacted>, failed=$failed)"
+}
 
 /**
  * One ledger entry's line: "+L$ 50 GIFT Pyn" — the

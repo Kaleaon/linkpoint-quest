@@ -65,6 +65,11 @@ import app.linkpoint.core.net.Incoming
  * new balance.
  */
 data class VrBalance(val balance: Int? = null) {
+    // The balance never rides a toString (M6 step
+    // 512).
+    override fun toString(): String =
+        "VrBalance(balance=${if (balance == null) null else "<redacted>"})"
+
     companion object {
         val EMPTY = VrBalance()
     }

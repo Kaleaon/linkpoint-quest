@@ -127,6 +127,13 @@ data class VrMute(
     /** The groups muted this login, by group id (M6 step 63 — docs/M6-MUTE-GROUP.md). */
     val mutedGroupIds: Set<UUID> = emptySet(),
 ) {
+    // Who is muted never rides a toString (M6 step
+    // 512).
+    override fun toString(): String =
+        "VrMute(mutedObjectIds=<redacted:${mutedObjectIds.size}>, " +
+            "mutedResidentIds=<redacted:${mutedResidentIds.size}>, " +
+            "mutedGroupIds=<redacted:${mutedGroupIds.size}>)"
+
     companion object {
         val EMPTY = VrMute()
     }

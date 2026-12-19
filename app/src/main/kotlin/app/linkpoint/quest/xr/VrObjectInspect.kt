@@ -149,7 +149,20 @@ data class ObjectInspectEntry(
      * "nobody made it".
      */
     val creatorId: UUID? = null,
-)
+) {
+    // The object name and description never ride a
+    // toString (M6 step 512).
+    override fun toString(): String =
+        "ObjectInspectEntry(objectId=$objectId, " +
+            "ownerId=$ownerId, groupId=$groupId, " +
+            "name=<redacted>, description=<redacted>, " +
+            "baseMask=$baseMask, ownerMask=$ownerMask, " +
+            "groupMask=$groupMask, " +
+            "everyoneMask=$everyoneMask, " +
+            "nextOwnerMask=$nextOwnerMask, " +
+            "saleType=$saleType, salePrice=$salePrice, " +
+            "creatorId=$creatorId)"
+}
 
 /**
  * The wire reply as the shell's record — the fields the
@@ -463,6 +476,14 @@ data class VrObjectInspect(
     val failed: Set<UUID> = emptySet(),
     val payPrices: Map<UUID, ObjectPayPrice> = emptyMap(),
 ) {
+    // The inspected objects never ride a toString
+    // (M6 step 512).
+    override fun toString(): String =
+        "VrObjectInspect(entries=<redacted:${entries.size}>, " +
+            "loading=<redacted:${loading.size}>, " +
+            "failed=<redacted:${failed.size}>, " +
+            "payPrices=<redacted:${payPrices.size}>)"
+
     companion object {
         val EMPTY = VrObjectInspect()
     }

@@ -302,18 +302,50 @@ fun objectPaySourceName(id: UUID): String = "Object ${id.toString().take(8)}"
  * line names a group from the membership list, never from
  * the display-name cache, so the notice carries it.
  */
-data class PendingPayment(val destId: UUID, val amount: Int, val isGroup: Boolean = false)
+data class PendingPayment(val destId: UUID, val amount: Int, val isGroup: Boolean = false) {
+    // The payment amount never rides a toString
+    // (M6 step 512).
+    override fun toString(): String =
+        "PendingPayment(destId=$destId, " +
+            "amount=<redacted>, isGroup=$isGroup)"
+}
 
 /** What one MoneyBalanceReply means as a payment, if anything. */
 sealed interface PayNotice {
     /** Our pending gift confirmed (the reply said it succeeded). */
-    data class Confirmed(val destId: UUID, val amount: Int, val isGroup: Boolean = false) : PayNotice
+    data class Confirmed(val destId: UUID, val amount: Int, val isGroup: Boolean = false) : PayNotice {
+        // The payment amount never rides a toString
+        // (M6 step 512).
+        override fun toString(): String =
+            "Confirmed(destId=$destId, amount=<redacted>, " +
+                "isGroup=$isGroup)"
+    }
     /** Our pending gift refused (the reply said it failed). */
-    data class Failed(val destId: UUID, val amount: Int, val isGroup: Boolean = false) : PayNotice
+    data class Failed(val destId: UUID, val amount: Int, val isGroup: Boolean = false) : PayNotice {
+        // The payment amount never rides a toString
+        // (M6 step 512).
+        override fun toString(): String =
+            "Failed(destId=$destId, amount=<redacted>, " +
+                "isGroup=$isGroup)"
+    }
     /** Someone else paid us — the source and the amount. [isObject] says the source is an object id (a type-5009 OBJECT_PAYS notice, M6 step 110 — docs/M6-OBJECT-PAYS-US.md), not a resident: the line names it from the object's name, never from the display-name cache. [isGroupDividend] says the source is a group id (a type-6004 GROUP_DIVIDEND notice, M6 step 111 — docs/M6-GROUP-DIVIDEND.md), not a resident: the line names it from the group's name, never from the display-name cache. [isGrid] says the source is the zero UUID — the grid itself paying us (a stipend, a Linden grant, a dwell bonus; M6 step 146 — docs/M6-PAY-GRID.md): the line reads "L$ 50 FROM THE GRID" and no name resolver is ever asked for it, because the zero UUID can never answer one. The three flags never stand together — one reply carries one source. */
-    data class Received(val sourceId: UUID, val amount: Int, val isObject: Boolean = false, val isGroupDividend: Boolean = false, val isGrid: Boolean = false) : PayNotice
+    data class Received(val sourceId: UUID, val amount: Int, val isObject: Boolean = false, val isGroupDividend: Boolean = false, val isGrid: Boolean = false) : PayNotice {
+        // The payment amount never rides a toString
+        // (M6 step 512).
+        override fun toString(): String =
+            "Received(sourceId=$sourceId, amount=<redacted>, " +
+                "isObject=$isObject, " +
+                "isGroupDividend=$isGroupDividend, " +
+                "isGrid=$isGrid)"
+    }
     /** We paid someone else, and the shell did not send it (M6 step 145 — docs/M6-PAY-SENT.md): the destination and the amount. [isDestGroup] says the destination is a group id (the reply's own IsDestGroup flag, the base's `MoneyTransaction.isDestGroup`) — the line names it from the group's name, never from the display-name cache. A payment the shell sent matches the pending record first and reads Confirmed, never Sent; a payment from another viewer or session, an automatic deduction the grid reports (group dues, a join fee), or any other settled outgoing transfer with a real destination reads Sent. */
-    data class Sent(val destId: UUID, val amount: Int, val isDestGroup: Boolean = false) : PayNotice
+    data class Sent(val destId: UUID, val amount: Int, val isDestGroup: Boolean = false) : PayNotice {
+        // The payment amount never rides a toString
+        // (M6 step 512).
+        override fun toString(): String =
+            "Sent(destId=$destId, amount=<redacted>, " +
+                "isDestGroup=$isDestGroup)"
+    }
     /** No payment in this reply — a plain balance answer or someone else's money. */
     data object Other : PayNotice
 }

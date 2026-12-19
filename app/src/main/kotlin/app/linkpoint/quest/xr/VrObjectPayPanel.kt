@@ -76,7 +76,17 @@ data class ObjectPayPanelState(
     val hover: LoginFormHover? = null,
     val status: String = "",
     val statusError: Boolean = false,
-)
+) {
+    // The pay prices, object name, typed amount
+    // draft and status never ride a toString (M6
+    // step 512).
+    override fun toString(): String =
+        "ObjectPayPanelState(payPrice=<redacted>, " +
+            "objectName=<redacted>, " +
+            "selected=${if (selected == null) null else "<redacted>"}, " +
+            "customDraft=<redacted>, hover=$hover, " +
+            "status=<redacted>, statusError=$statusError)"
+}
 
 /** What a tap on the pay view hit: the back button, a preset, the custom row, or the send button. */
 sealed interface ObjectPayPanelHit {

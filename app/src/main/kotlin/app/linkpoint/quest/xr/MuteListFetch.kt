@@ -126,7 +126,16 @@ data class MuteListSeed(
     val crc: Long,
     /** The file text as downloaded, for the cache store. */
     val rawText: String,
-)
+) {
+    // The muted names and the raw list text never
+    // ride a toString (M6 step 512).
+    override fun toString(): String =
+        "MuteListSeed(objectIds=<redacted:${objectIds.size}>, " +
+            "residentIds=<redacted:${residentIds.size}>, " +
+            "groupIds=<redacted:${groupIds.size}>, " +
+            "entries=<redacted:${entries.size}>, crc=$crc, " +
+            "rawText=<redacted>)"
+}
 
 /**
  * One step of the fetch: the outgoings to send on
@@ -140,7 +149,14 @@ data class MuteListFetchResult(
     val sends: List<Outgoing> = emptyList(),
     val seed: MuteListSeed? = null,
     val failed: String? = null,
-)
+) {
+    // The mute-list seed and failure text never
+    // ride a toString (M6 step 512).
+    override fun toString(): String =
+        "MuteListFetchResult(sends=<redacted:${sends.size}>, " +
+            "seed=${if (seed == null) null else "<redacted>"}, " +
+            "failed=${if (failed == null) null else "<redacted>"})"
+}
 
 /**
  * The mute-list seed fetch: one request → one

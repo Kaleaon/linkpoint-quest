@@ -98,7 +98,14 @@ data class RadarDot(
     val displayName: String?,
     /** True only when [displayName] came from the grid. */
     val nameResolved: Boolean,
-)
+) {
+    // The resident name never rides a toString (M6
+    // step 512).
+    override fun toString(): String =
+        "RadarDot(agentId=$agentId, dxM=$dxM, dyM=$dyM, " +
+            "distanceM=$distanceM, displayName=<redacted>, " +
+            "nameResolved=$nameResolved)"
+}
 
 /** The radar plot for one frame: the dots to draw, and how many residents are in range in total. */
 data class RadarPlot(
@@ -131,6 +138,14 @@ data class RadarPlot(
      */
     val residents: List<RadarDot> = dots,
 ) {
+    // The resident names in the dots never ride a
+    // toString (M6 step 512).
+    override fun toString(): String =
+        "RadarPlot(dots=<redacted:${dots.size}>, " +
+            "totalInRange=$totalInRange, mode=$mode, " +
+            "youXM=$youXM, youYM=$youYM, " +
+            "residents=<redacted:${residents.size}>)"
+
     companion object {
         val EMPTY = RadarPlot(emptyList(), 0)
     }
@@ -193,7 +208,14 @@ data class RadarRow(
     val name: String,
     val distanceM: Float,
     val nameResolved: Boolean,
-)
+) {
+    // The resident name never rides a toString (M6
+    // step 512).
+    override fun toString(): String =
+        "RadarRow(agentId=$agentId, name=<redacted>, " +
+            "distanceM=$distanceM, " +
+            "nameResolved=$nameResolved)"
+}
 
 /**
  * The plot for one presence snapshot: the residents in range
@@ -686,7 +708,21 @@ data class RadarPanelState(
     val filterQuery: String = "",
     val matchedCount: Int = 0,
     val listedCount: Int = 0,
-)
+) {
+    // The residents, status and typed filter query
+    // never ride a toString (M6 step 512).
+    override fun toString(): String =
+        "RadarPanelState(plot=<redacted>, " +
+            "rows=<redacted:${rows.size}>, " +
+            "headKnown=$headKnown, mode=$mode, hover=$hover, " +
+            "status=<redacted>, statusError=$statusError, " +
+            "offerArmedFor=$offerArmedFor, " +
+            "requestArmedFor=$requestArmedFor, " +
+            "soundOn=$soundOn, page=$page, " +
+            "pageCount=$pageCount, filterQuery=<redacted>, " +
+            "matchedCount=$matchedCount, " +
+            "listedCount=$listedCount)"
+}
 
 /** The unresolved dot's colour — dim slate, against the resolved dot's teal. */
 internal val RADAR_DOT_UNRESOLVED = Rgb(100, 116, 139)

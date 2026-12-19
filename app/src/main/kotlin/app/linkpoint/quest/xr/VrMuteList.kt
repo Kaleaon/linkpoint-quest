@@ -73,6 +73,12 @@ data class MutedObjectRow(
     val synced: Boolean = true,
     val kind: MuteKind = MuteKind.OBJECT,
 ) {
+    // The muted name never rides a toString (M6
+    // step 512).
+    override fun toString(): String =
+        "MutedObjectRow(id=$id, name=<redacted>, " +
+            "synced=$synced, kind=$kind)"
+
     /**
      * The row's text: the grid's name, or "Object
      * <first 8 hex>" — "Resident <first 8 hex>" for

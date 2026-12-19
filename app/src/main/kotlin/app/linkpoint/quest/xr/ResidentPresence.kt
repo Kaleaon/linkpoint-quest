@@ -93,7 +93,14 @@ data class Resident(
     val displayName: String?,
     /** True only when [displayName] came from the grid. */
     val nameResolved: Boolean,
-)
+) {
+    // The resident name never rides a toString (M6
+    // step 512).
+    override fun toString(): String =
+        "Resident(agentId=$agentId, position=$position, " +
+            "distanceM=$distanceM, displayName=<redacted>, " +
+            "nameResolved=$nameResolved)"
+}
 
 /** One nameplate to draw: the text, its billboarded centre + rotation, and its world size. */
 data class Nameplate(
@@ -111,13 +118,27 @@ data class Nameplate(
      * plate, which carries one line only.
      */
     val subText: String? = null,
-)
+) {
+    // The plate text never rides a toString (M6
+    // step 512).
+    override fun toString(): String =
+        "Nameplate(agentId=$agentId, text=<redacted>, " +
+            "center=$center, rotation=$rotation, " +
+            "widthM=$widthM, heightM=$heightM, " +
+            "nameResolved=$nameResolved, subText=<redacted>)"
+}
 
 /** The presence for one snapshot: everyone in range, nearest first, and their plates. */
 data class ResidentPresence(
     val residents: List<Resident>,
     val nameplates: List<Nameplate>,
 ) {
+    // The resident names never ride a toString (M6
+    // step 512).
+    override fun toString(): String =
+        "ResidentPresence(residents=<redacted:${residents.size}>, " +
+            "nameplates=<redacted:${nameplates.size}>)"
+
     /** "No residents nearby", "1 resident nearby", "3 residents nearby". */
     fun describe(): String = when (residents.size) {
         0 -> "No residents nearby"

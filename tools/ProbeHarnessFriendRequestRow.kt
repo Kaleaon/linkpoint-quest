@@ -406,4 +406,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     searchEventPanelSecretToStringChecks(seed)
     teleportDestinationSecretToStringChecks(seed)
     pictureSoundSecretToStringChecks(seed)
+    objectHighlightHeldChecks(seed)
 }

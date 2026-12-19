@@ -1864,7 +1864,10 @@ class SyncedWorldScene(
      * Draws the touch highlight (docs/M6-OBJECT-HIGHLIGHT.md):
      * one thin box per edge of the struck object's expanded
      * bounding box, sharing the proxy's unit cube in the
-     * highlight appearance. The entities are built once and
+     * highlight appearance (amber while a grab is held,
+     * teal on hover — docs/M6-OBJECT-HIGHLIGHT-HELD.md;
+     * a held change rebuilds them in the other colour).
+     * The entities are otherwise built once and
      * their transforms updated per frame — the plan is
      * recomputed from the snapshot each frame, so a dragged
      * object carries its outline with it; no plan this frame
@@ -1881,7 +1884,7 @@ class SyncedWorldScene(
         }
         if (avatarCube == null) avatarCube = Geometry.upload(engine, AvatarKinematics.unitCubeFace())
         val cube = avatarCube!!
-        if (highlightEntities.size != plan.edges.size) rebuildHighlightEntities(plan.edges.size, cube)
+        if (highlightEntities.size != plan.edges.size || highlightHeld != plan.held) rebuildHighlightEntities(plan.edges.size, cube, plan.held)
         for ((i, edge) in plan.edges.withIndex()) {
             val entity = highlightEntities[i]
             tm.setTransform(
@@ -1897,10 +1900,10 @@ class SyncedWorldScene(
         highlightHeld = plan.held
     }
 
-    /** (Re)builds one entity per highlight edge, sharing the cube + material. */
-    private fun rebuildHighlightEntities(count: Int, cube: GpuFace) {
+    /** (Re)builds one entity per highlight edge, sharing the cube + material (amber while held, teal on hover). */
+    private fun rebuildHighlightEntities(count: Int, cube: GpuFace, held: Boolean) {
         clearHighlight()
-        val mat = materials.face(HIGHLIGHT_APPEARANCE, null, false, lighting)
+        val mat = materials.face(highlightAppearanceFor(held), null, false, lighting)
         repeat(count) {
             val entity = EntityManager.get().create()
             tm.create(entity)

@@ -406,6 +406,14 @@ val LASER_APPEARANCE =
 val HIGHLIGHT_APPEARANCE =
     FaceAppearance(FaceAppearance.NULL_ID, floatArrayOf(0.2f, 0.8f, 0.8f, 1f), 1f, 1f, 0f)
 
+/** The touch highlight while a grab is held (amber, opaque — the face indicator's colour, docs/M6-OBJECT-HIGHLIGHT-HELD.md): hover is teal, held is amber, so the outline itself says grabbed, not only which object. */
+val HIGHLIGHT_HELD_APPEARANCE =
+    FaceAppearance(FaceAppearance.NULL_ID, floatArrayOf(1f, 0.65f, 0.2f, 1f), 1f, 1f, 0f)
+
+/** The highlight appearance for one plan: amber while held, the laser's teal on hover. */
+fun highlightAppearanceFor(held: Boolean): FaceAppearance =
+    if (held) HIGHLIGHT_HELD_APPEARANCE else HIGHLIGHT_APPEARANCE
+
 /** The capture indicator's eye dot (teal — the laser's colour, docs/M5-CAPTURE-INDICATOR.md). */
 val INDICATOR_EYE_APPEARANCE =
     FaceAppearance(FaceAppearance.NULL_ID, floatArrayOf(0.2f, 0.8f, 0.8f, 1f), 1f, 1f, 0f)

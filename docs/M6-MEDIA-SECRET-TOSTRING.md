@@ -152,3 +152,30 @@ fields; a list of the types hides
 every text; all eighteen overrides
 stand in source. No check claims
 media was read on a headset.
+
+## Landing
+
+Step landed Dec 19, 2026: remote
+085ed4b3da84a0529a5f7f96ba00511681569de0,
+tree 3b1baf69e88cf0c09bb3797af1d41ea1f67e5dc9
+verified local = remote, sync gate OK,
+standing 422 on ref-create, patch_ref
+200, head re-read separately. Verify:
+an initial run stopped at harness
+compile (the new section file was not
+yet on verify.sh's compile line; wired,
+contents only); the next run passed
+section 568 with one unrelated timing
+flake (kick mid-handshake fails the
+connect with the reason); the re-run
+passed the harness (6823 total,
+section 568's 12 checks included) and
+the Android compile stage, then the
+native stage stopped exit 127 — the
+NDK r27c tree is gone from this VM
+(disk cleanup; no download taken,
+source-only). This step touches no
+native code, so the stages covering
+it passed; the native check is owed
+once an NDK stands again.
+UNVERIFIED-ON-DEVICE.

@@ -83,7 +83,13 @@ data class TypingEntry(
     val peerName: String,
     /** Wall-clock ms of the last TYPING_START for this peer; a repeat start refreshes it. */
     val seenAtMs: Long,
-)
+) {
+    // M6 step 522: names / messages / status never
+    // ride a toString into a log or bug report.
+    override fun toString(): String =
+        "TypingEntry(peerId=$peerId, peerName=<redacted>, " +
+            "seenAtMs=$seenAtMs)"
+}
 
 /**
  * The typing presence: which correspondents are typing right
@@ -94,6 +100,11 @@ data class TypingEntry(
 data class VrTyping(
     val entries: Map<UUID, TypingEntry> = emptyMap(),
 ) {
+    // M6 step 522: names / messages / status never
+    // ride a toString into a log or bug report.
+    override fun toString(): String =
+        "VrTyping(entries=<redacted:${entries.size}>)"
+
     /**
      * Whether this peer is typing — membership on a pruned
      * value (the activity prunes with the frame time before

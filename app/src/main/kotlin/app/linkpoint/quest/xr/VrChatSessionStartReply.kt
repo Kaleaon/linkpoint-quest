@@ -101,6 +101,14 @@ data class ChatSessionStartReply(
     val tempSessionId: UUID? = null,
     val sessionName: String = "",
 ) {
+    // M6 step 522: names / messages / status never
+    // ride a toString into a log or bug report.
+    override fun toString(): String =
+        "ChatSessionStartReply(sessionId=$sessionId, " +
+            "success=$success, " +
+            "tempSessionId=$tempSessionId, " +
+            "sessionName=<redacted>)"
+
     /**
      * The status line for this reply, naming the
      * session when a name is known ([standingName]

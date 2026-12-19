@@ -113,8 +113,8 @@ data class StoredImLine(
     // names, own flag and timestamp stay. The
     // serialize path reads the field directly.
     override fun toString(): String =
-        "StoredImLine(peerId=$peerId, peerName=$peerName, " +
-            "senderName=$senderName, text=<redacted>, " +
+        "StoredImLine(peerId=$peerId, peerName=<redacted>, " +
+            "senderName=<redacted>, text=<redacted>, " +
             "own=$own, atEpochMs=$atEpochMs)"
 }
 
@@ -147,8 +147,8 @@ data class StoredGroupLine(
     // timestamp and sender id stay.
     override fun toString(): String =
         "StoredGroupLine(sessionId=$sessionId, " +
-            "groupId=$groupId, groupName=$groupName, " +
-            "senderName=$senderName, text=<redacted>, " +
+            "groupId=$groupId, groupName=<redacted>, " +
+            "senderName=<redacted>, text=<redacted>, " +
             "own=$own, atEpochMs=$atEpochMs, " +
             "senderId=$senderId)"
 }

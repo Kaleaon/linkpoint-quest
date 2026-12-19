@@ -209,6 +209,12 @@ data class ForceCloseChatSession(
     val sessionId: UUID,
     val reason: String = "",
 ) {
+    // M6 step 522: names / messages / status never
+    // ride a toString into a log or bug report.
+    override fun toString(): String =
+        "ForceCloseChatSession(sessionId=$sessionId, " +
+            "reason=<redacted>)"
+
     /**
      * The status line for this close, naming
      * the session when a name is known and

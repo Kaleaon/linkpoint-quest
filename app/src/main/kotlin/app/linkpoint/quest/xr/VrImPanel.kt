@@ -322,11 +322,13 @@ data class ImPanelState(
     // toString; mode, counts and flags stay. Threads and
     // lines nest ImLine, whose own word stands redacted.
     override fun toString(): String =
-        "ImPanelState(mode=$mode, threads=$threads, " +
-            "peerName=$peerName, lines=$lines, " +
+        "ImPanelState(mode=$mode, " +
+            "threads=<redacted:${threads.size}>, " +
+            "peerName=<redacted>, " +
+            "lines=<redacted:${lines.size}>, " +
             "draft=<redacted>, cursor=$cursor, hover=$hover, " +
-            "status=$status, statusError=$statusError, " +
-            "typingPeers=$typingPeers, typingLine=$typingLine, " +
+            "status=<redacted>, statusError=$statusError, " +
+            "typingPeers=$typingPeers, typingLine=<redacted>, " +
             "showFriendsButton=$showFriendsButton, " +
             "friendsOnline=$friendsOnline, " +
             "followLabel=$followLabel, followLit=$followLit, " +

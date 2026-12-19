@@ -91,7 +91,7 @@ data class ImLine(
     // its text never rides a toString into a log or bug
     // report; sender, own flag and timestamp stay.
     override fun toString(): String =
-        "ImLine(senderName=$senderName, text=<redacted>, " +
+        "ImLine(senderName=<redacted>, text=<redacted>, " +
             "own=$own, atEpochMs=$atEpochMs)"
 }
 
@@ -109,6 +109,12 @@ data class ImThread(
     /** Incoming lines since [markRead]; own lines never count. */
     val unread: Int = 0,
 ) {
+    // M6 step 522: names / messages / status never
+    // ride a toString into a log or bug report.
+    override fun toString(): String =
+        "ImThread(peerId=$peerId, peerName=<redacted>, " +
+            "lines=<redacted:${lines.size}>, unread=$unread)"
+
     /** The latest line, or null when the thread is empty. */
     val lastLine: ImLine? get() = lines.lastOrNull()
 
@@ -184,6 +190,13 @@ data class VrImLog(
     /** The peer of the most recently appended line, or null when the log is empty. */
     val latestPeerId: UUID? = null,
 ) {
+    // M6 step 522: names / messages / status never
+    // ride a toString into a log or bug report.
+    override fun toString(): String =
+        "VrImLog(threads=<redacted:${threads.size}>, " +
+            "latestPeerId=$latestPeerId, " +
+            "totalUnread=$totalUnread)"
+
     /** Incoming lines across all threads since the last read; own lines never count. */
     val totalUnread: Int get() = threads.values.sumOf { it.unread }
 
@@ -305,7 +318,7 @@ data class ImSend(
     // M6 step 499: the unsent reply is private too — its
     // text stands redacted; recipient stays.
     override fun toString(): String =
-        "ImSend(toId=$toId, toName=$toName, text=<redacted>)"
+        "ImSend(toId=$toId, toName=<redacted>, text=<redacted>)"
 
     /** The ImprovedInstantMessage for this send (reliable, dialog 0). */
     fun toOutgoing(agentId: UUID, sessionId: UUID, fromName: String): Outgoing =

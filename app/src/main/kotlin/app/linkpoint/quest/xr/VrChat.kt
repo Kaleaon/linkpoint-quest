@@ -155,7 +155,7 @@ data class ChatLine(
     // sender, kind, own flag, timestamp and
     // sender id stay.
     override fun toString(): String =
-        "ChatLine(sender=$sender, text=<redacted>, " +
+        "ChatLine(sender=<redacted>, text=<redacted>, " +
             "kind=$kind, own=$own, atEpochMs=$atEpochMs, " +
             "senderId=$senderId)"
 }
@@ -172,6 +172,12 @@ data class VrChatLog(
     /** Incoming lines since [markRead]; own lines never count. */
     val unread: Int = 0,
 ) {
+    // M6 step 522: names / messages / status never
+    // ride a toString into a log or bug report.
+    override fun toString(): String =
+        "VrChatLog(lines=<redacted:${lines.size}>, " +
+            "unread=$unread)"
+
     /** The latest line, or null when the log is empty. */
     val lastLine: ChatLine? get() = lines.lastOrNull()
 

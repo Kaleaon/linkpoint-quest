@@ -125,7 +125,12 @@ fun chatPageLabel(page: Int, pageCount: Int): String {
  * centred "CHAT"), where the row's label band is not.
  */
 /** One wrapped row of a conversation log (step 260): [text] as drawn, [lineIndex] the line it came from in the (matched) list it was wrapped from — a long line owns several rows, every one of them tapping back to the same line. */
-data class ChatLogRow(val text: String, val lineIndex: Int)
+data class ChatLogRow(val text: String, val lineIndex: Int) {
+    // M6 step 522: names / messages / status never
+    // ride a toString into a log or bug report.
+    override fun toString(): String =
+        "ChatLogRow(text=<redacted>, lineIndex=$lineIndex)"
+}
 
 /**
  * The (matched) [lines] as wrapped rows at [maxChars]

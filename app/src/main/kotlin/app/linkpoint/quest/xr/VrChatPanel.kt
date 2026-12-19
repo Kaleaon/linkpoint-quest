@@ -508,13 +508,14 @@ data class ChatPanelState(
     // Lines nest ChatLine, whose own word stands
     // redacted.
     override fun toString(): String =
-        "ChatPanelState(lines=$lines, draft=<redacted>, " +
-            "cursor=$cursor, hover=$hover, status=$status, " +
+        "ChatPanelState(lines=<redacted:${lines.size}>, " +
+            "draft=<redacted>, " +
+            "cursor=$cursor, hover=$hover, status=<redacted>, " +
             "statusError=$statusError, imUnread=$imUnread, " +
             "groupUnread=$groupUnread, " +
             "offerUnanswered=$offerUnanswered, " +
             "friendUnanswered=$friendUnanswered, " +
-            "typingLine=$typingLine, " +
+            "typingLine=<redacted>, " +
             "balanceRefreshing=$balanceRefreshing, " +
             "saveDimmed=$saveDimmed, page=$page, " +
             "pageCount=$pageCount, " +

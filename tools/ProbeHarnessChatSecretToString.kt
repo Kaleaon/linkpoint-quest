@@ -43,9 +43,9 @@ internal fun chatSecretToStringChecks(seed: File) {
         val word = line.toString()
         !word.contains("meet-me") && !word.contains("secret")
     }
-    check("chat line word stands redacted, sender stays") {
+    check("chat line word stands redacted, sender redacted") {
         line.toString() ==
-            "ChatLine(sender=Pyn, text=<redacted>, " +
+            "ChatLine(sender=<redacted>, text=<redacted>, " +
             "kind=WHISPER, own=false, atEpochMs=42, " +
             "senderId=$sender)"
     }
@@ -112,7 +112,7 @@ internal fun chatSecretToStringChecks(seed: File) {
             chatFile.contains("text=<redacted>") &&
             panel.contains("draft=<redacted>") &&
             panel.contains("wrappedRows=<redacted>") &&
-            chatFile.split("override fun toString").size - 1 == 2 &&
+            chatFile.split("override fun toString").size - 1 == 3 &&
             panel.split("override fun toString").size - 1 == 1
     }
 }

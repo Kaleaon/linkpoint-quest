@@ -79,6 +79,13 @@ data class ChatSessionInviteEntry(
     val message: String,
     val voice: Boolean,
 ) {
+    // M6 step 522: names / messages / status never
+    // ride a toString into a log or bug report.
+    override fun toString(): String =
+        "ChatSessionInviteEntry(sessionId=$sessionId, " +
+            "fromId=$fromId, fromName=<redacted>, " +
+            "message=<redacted>, voice=$voice)"
+
     /** Who invited us, for display: the grid's name, or the shared fallback. */
     fun inviterLabel(): String = fromName.ifBlank { CHAT_FALLBACK_SENDER }
 
@@ -154,6 +161,14 @@ data class VrChatSessionInviteLog(
     /** The session id of the most recently arrived invitation, or null when empty. */
     val latestSessionId: UUID? = null,
 ) {
+    // M6 step 522: names / messages / status never
+    // ride a toString into a log or bug report.
+    override fun toString(): String =
+        "VrChatSessionInviteLog(" +
+            "entries=<redacted:${entries.size}>, " +
+            "latestSessionId=$latestSessionId, " +
+            "totalPending=$totalPending)"
+
     /** Invitations still waiting for an answer. */
     val totalPending: Int get() = entries.size
 

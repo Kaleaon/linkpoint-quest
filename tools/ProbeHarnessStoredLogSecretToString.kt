@@ -43,10 +43,10 @@ internal fun storedLogSecretToStringChecks(seed: File) {
         val word = im.toString()
         !word.contains("stored-im") && !word.contains("secret")
     }
-    check("stored IM word stands redacted, peer stays") {
+    check("stored IM word stands redacted, peer redacted") {
         im.toString() ==
-            "StoredImLine(peerId=$peer, peerName=Pyn, " +
-            "senderName=Pyn, text=<redacted>, " +
+            "StoredImLine(peerId=$peer, peerName=<redacted>, " +
+            "senderName=<redacted>, text=<redacted>, " +
             "own=false, atEpochMs=42)"
     }
     check("stored IM text still reaches its field") {
@@ -76,8 +76,8 @@ internal fun storedLogSecretToStringChecks(seed: File) {
     check("stored group word stands redacted, ids stay") {
         line.toString() ==
             "StoredGroupLine(sessionId=$session, " +
-            "groupId=$group, groupName=Family, " +
-            "senderName=Sen, text=<redacted>, " +
+            "groupId=$group, groupName=<redacted>, " +
+            "senderName=<redacted>, text=<redacted>, " +
             "own=true, atEpochMs=43, senderId=$sender)"
     }
     check("stored group text still reaches its field") {
@@ -91,7 +91,7 @@ internal fun storedLogSecretToStringChecks(seed: File) {
     check("a list of stored lines hides every text") {
         val word = listOf(im, line).toString()
         !word.contains("secret") &&
-            word.split("<redacted>").size - 1 == 2
+            word.split("<redacted>").size - 1 == 6
     }
     check("both words are overridden in source") {
         val store = File(

@@ -40,9 +40,9 @@ internal fun imSecretToStringChecks(seed: File) {
         val word = line.toString()
         !word.contains("meet-me") && !word.contains("secret")
     }
-    check("im line word stands redacted, sender stays") {
+    check("im line word stands redacted, sender redacted") {
         line.toString() ==
-            "ImLine(senderName=Pyn, text=<redacted>, " +
+            "ImLine(senderName=<redacted>, text=<redacted>, " +
             "own=false, atEpochMs=42)"
     }
     check("im line text still reaches its field") {
@@ -55,9 +55,9 @@ internal fun imSecretToStringChecks(seed: File) {
         val word = send.toString()
         !word.contains("reply") && !word.contains("secret")
     }
-    check("im send word stands redacted, recipient stays") {
+    check("im send word stands redacted, recipient redacted") {
         send.toString() ==
-            "ImSend(toId=$peer, toName=Pyn, text=<redacted>)"
+            "ImSend(toId=$peer, toName=<redacted>, text=<redacted>)"
     }
     check("im send text still reaches its field") {
         send.text == "reply-secret" && send.toId == peer
@@ -114,7 +114,7 @@ internal fun imSecretToStringChecks(seed: File) {
             im.contains("text=<redacted>") &&
             panel.contains("draft=<redacted>") &&
             panel.contains("wrappedRows=<redacted>") &&
-            im.split("override fun toString").size - 1 == 2 &&
+            im.split("override fun toString").size - 1 == 4 &&
             panel.split("override fun toString").size - 1 == 1
     }
 }

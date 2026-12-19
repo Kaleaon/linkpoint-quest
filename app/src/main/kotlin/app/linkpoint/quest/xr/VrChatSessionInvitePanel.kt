@@ -195,7 +195,20 @@ data class ChatSessionInvitePanelState(
     val listPage: Int = 0,
     /** How many pages the list runs to — at least one. */
     val listPageCount: Int = 1,
-)
+) {
+    // M6 step 522: names / messages / status never
+    // ride a toString into a log or bug report.
+    override fun toString(): String =
+        "ChatSessionInvitePanelState(" +
+            "invites=<redacted:${invites.size}>, " +
+            "selectedSessionId=$selectedSessionId, " +
+            "armedSessionId=$armedSessionId, " +
+            "acceptingSessionIds=$acceptingSessionIds, " +
+            "hover=$hover, status=<redacted>, " +
+            "statusError=$statusError, " +
+            "totalCount=$totalCount, listPage=$listPage, " +
+            "listPageCount=$listPageCount)"
+}
 
 /** One hit of the list — a row, ACCEPT, DISMISS, PREV, NEXT or BACK. */
 sealed interface ChatSessionInvitePanelHit {

@@ -136,3 +136,29 @@ fields; a list of the types hides
 every value; all twenty-two overrides
 stand in source. No check claims a
 native call ran on a headset.
+
+## Landing
+
+Step landed Dec 19, 2026: remote
+afd647c313498382850ca79836e7ad234619943b,
+tree e57f1d90ed8305cd11ef5ac7713833dbb63de03a
+verified local = remote, sync gate OK,
+standing 422 on ref-create, patch_ref
+200, head re-read separately. Verify:
+the first fixed verify.sh run passed
+section 573's 14 checks, with two
+unrelated timing flakes (connect
+failed re-enter, GetMesh fallback) and
+two stale override-count checks
+expecting the old counts in the media
+and xr / scene-draw sections (updated);
+the second run passed the harness
+whole (6880 total) and the Android
+compile stage, then the native stage
+stopped exit 127 — the NDK r27c tree
+is gone from this VM (disk cleanup; no
+download taken, source-only). This
+step touches no native code, so the
+stages covering it passed; the native
+check is owed once an NDK stands
+again. UNVERIFIED-ON-DEVICE.

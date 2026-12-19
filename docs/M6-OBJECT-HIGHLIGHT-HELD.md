@@ -62,8 +62,19 @@ outline drew on a headset.
 ## Landing
 
 Step landed Dec 19, 2026: remote
-PENDING, tree PENDING verified
-local = remote, sync gate OK,
+038f7a884403a13b6c8046518c55e26876f55fc0,
+tree 2ec7e286e2f933bd8dd20137ef775443467587bc
+verified local = remote, sync gate OK,
 standing 422 on ref-create,
 patch_ref 200, head re-read
-separately. Verify: PENDING.
+separately. Verify: first fixed
+verify.sh run passed section 582
+(8 checks) with one unrelated
+failure — the timing-polled
+GetMesh-fallback connect check,
+the flake its sibling check's
+comment documents; a rerun was
+SIGTERM-killed during harness
+compile, so no clean full run or
+Android compile stands for this
+step yet.

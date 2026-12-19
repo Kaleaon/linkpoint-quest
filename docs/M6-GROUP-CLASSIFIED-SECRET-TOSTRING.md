@@ -129,5 +129,22 @@ classified was read on a headset.
 ## Landing
 
 Step landed Dec 18, 2026: remote
-PENDING.
+427c551e4a9cace17c85195056919d89b91348ce,
+tree cf27d4e86dbc33d79357e724f4b1f362c98ce1d7
+verified local = remote, sync gate OK,
+standing 422 on ref-create, patch_ref
+200, head re-read separately. Verify:
+first run passed section 562 with one
+unrelated connect timing flake
+(teleport listeners); second run
+passed the harness (6727 total,
+section 562's 19 checks included) and
+the Android compile stage, then the
+native stage stopped exit 127 — the
+NDK r27c tree is gone from this VM
+(disk cleanup; no download taken,
+source-only). This step touches no
+native code, so the stages covering
+it passed; the native check is owed
+once an NDK stands again.
 UNVERIFIED-ON-DEVICE.

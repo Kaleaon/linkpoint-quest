@@ -622,6 +622,9 @@ class SyncedWorldScene(
 
     /** Whether the drawn laser wears the ground-plane violet (docs/M6-GROUND-DRAG-COLOUR.md). */
     var laserGroundPlane: Boolean = false
+
+    /** Whether the drawn laser strikes its target (teal) rather than passing everything (dim grey, docs/M6-LASER-NO-HIT-COLOUR.md). */
+    var laserHit: Boolean = false
         private set
 
     /** The capture indicator's eye-dot entity — null while the eye dot is not drawn. */
@@ -1770,14 +1773,18 @@ class SyncedWorldScene(
         val highlightPlan = highlightProvider?.invoke()
         val held = highlightPlan?.held == true
         val groundPlane = held && highlightPlan?.groundPlane == true
-        if (laserEntity != null && (laserHeld != held || laserGroundPlane != groundPlane)) clearLaser()
+        // A beam striking nothing wears dim grey, not the
+        // striking teal (docs/M6-LASER-NO-HIT-COLOUR.md);
+        // held colours win in laserAppearanceFor.
+        val hit = laser?.hit == true
+        if (laserEntity != null && (laserHeld != held || laserGroundPlane != groundPlane || laserHit != hit)) clearLaser()
         var entity = laserEntity
         if (entity == null) {
             val created = EntityManager.get().create()
             tm.create(created)
             RenderableManager.Builder(1)
                 .geometry(0, RenderableManager.PrimitiveType.TRIANGLES, cube.vb, cube.ib, 0, cube.indexCount)
-                .material(0, materials.face(laserAppearanceFor(held, groundPlane), null, false, lighting))
+                .material(0, materials.face(laserAppearanceFor(held, groundPlane, hit), null, false, lighting))
                 .boundingBox(Box(0f, 0f, 0f, 0.5f, 0.5f, 0.5f))
                 .culling(true).castShadows(false).receiveShadows(false)
                 .build(engine, created)
@@ -1785,6 +1792,7 @@ class SyncedWorldScene(
             laserEntity = created
             laserHeld = held
             laserGroundPlane = groundPlane
+            laserHit = hit
             entity = created
         }
         tm.setTransform(
@@ -1806,6 +1814,7 @@ class SyncedWorldScene(
         laserEntity = null
         laserHeld = false
         laserGroundPlane = false
+        laserHit = false
     }
 
     /**

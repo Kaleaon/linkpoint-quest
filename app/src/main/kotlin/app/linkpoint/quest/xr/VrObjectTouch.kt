@@ -303,7 +303,7 @@ fun objectTouchLaser(
     val dir = direction * (1f / dirLength)
     val length = hitDistanceM ?: maxLengthM
     if (length < 1e-4f || !length.isFinite()) return null
-    return PanelLaser(start, start + dir * length)
+    return PanelLaser(start, start + dir * length, hit = hitDistanceM != null)
 }
 
 /**

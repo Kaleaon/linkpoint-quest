@@ -184,6 +184,7 @@ fun placeLaserInRegion(laser: PanelLaser, rig: RigPlacement): PanelLaser =
     PanelLaser(
         start = placePointInRegion(laser.start, rig),
         end = placePointInRegion(laser.end, rig),
+        hit = laser.hit,
     )
 
 /**

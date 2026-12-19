@@ -77,7 +77,7 @@ internal fun groundDragColourChecks(
     ).readText()
     check("a ground-plane flip rebuilds beam and outline") {
         scene.contains(
-            "laserGroundPlane != groundPlane)) clearLaser()",
+            "laserGroundPlane != groundPlane || laserHit != hit)) clearLaser()",
         ) && scene.contains(
             "highlightGroundPlane != plan.groundPlane",
         )

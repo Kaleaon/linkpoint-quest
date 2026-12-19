@@ -70,15 +70,25 @@ data class PanelClick(
             "hand=$hand, sampledAtNs=$sampledAtNs)"
 }
 
-/** The laser beam for the scene: from the controller to the hit (or to max length). */
+/**
+ * The laser beam for the scene: from the controller to the
+ * hit (or to max length). [hit] is true only when the beam
+ * ends on the panel / object it strikes (M6 step 535) —
+ * a beam at max length struck nothing, and the scene
+ * colours it apart so the wearer can tell pointing at
+ * something from pointing past it.
+ */
 data class PanelLaser(
     val start: Vec3,
     val end: Vec3,
+    val hit: Boolean = false,
 ) {
     // The laser endpoints never ride a
-    // toString (M6 step 518).
+    // toString (M6 step 518); the hit
+    // flag stays.
     override fun toString(): String =
-        "PanelLaser(start=<redacted>, end=<redacted>)"
+        "PanelLaser(start=<redacted>, " +
+            "end=<redacted>, hit=$hit)"
 }
 
 /**
@@ -389,7 +399,7 @@ class PanelPointer {
         if (hand != null && hit != null) {
             val controller = if (hand == PanelPointerHand.LEFT) left else right
             val start = aimPosition(controller) ?: return null
-            return PanelLaser(start, hit.point)
+            return PanelLaser(start, hit.point, hit = true)
         }
         // No hover: the right hand points when its aim is valid,
         // else the left; the beam ends at max length.

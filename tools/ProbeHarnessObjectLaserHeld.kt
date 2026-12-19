@@ -61,9 +61,9 @@ internal fun objectLaserHeldChecks(
     }
     check("a held flip rebuilds the beam") {
         scene.contains(
-            "laserHeld != held || laserGroundPlane != groundPlane)) clearLaser()",
+            "laserHeld != held || laserGroundPlane != groundPlane || laserHit != hit)) clearLaser()",
         ) && scene.contains(
-            "materials.face(laserAppearanceFor(held, groundPlane)",
+            "materials.face(laserAppearanceFor(held, groundPlane, hit)",
         )
     }
     check("the drawn beam records its held state") {

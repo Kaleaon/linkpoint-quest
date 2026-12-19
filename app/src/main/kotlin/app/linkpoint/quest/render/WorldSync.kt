@@ -430,6 +430,14 @@ fun highlightAppearanceFor(held: Boolean, groundPlane: Boolean): FaceAppearance 
 fun laserAppearanceFor(held: Boolean, groundPlane: Boolean): FaceAppearance =
     if (held && groundPlane) HIGHLIGHT_GROUND_APPEARANCE else laserAppearanceFor(held)
 
+/** The laser while it strikes nothing (dim grey, opaque — docs/M6-LASER-NO-HIT-COLOUR.md): a beam at max length struck no panel or object, so it reads apart from the teal of a beam ending on its target. */
+val LASER_NO_HIT_APPEARANCE =
+    FaceAppearance(FaceAppearance.NULL_ID, floatArrayOf(0.45f, 0.45f, 0.45f, 1f), 1f, 1f, 0f)
+
+/** Laser colour by drag mode and strike: held colours win (a held beam ends on its grab), a striking beam is teal, a beam past everything is dim grey. */
+fun laserAppearanceFor(held: Boolean, groundPlane: Boolean, hit: Boolean): FaceAppearance =
+    if (held || hit) laserAppearanceFor(held, groundPlane) else LASER_NO_HIT_APPEARANCE
+
 /** The capture indicator's eye dot (teal — the laser's colour, docs/M5-CAPTURE-INDICATOR.md). */
 val INDICATOR_EYE_APPEARANCE =
     FaceAppearance(FaceAppearance.NULL_ID, floatArrayOf(0.2f, 0.8f, 0.8f, 1f), 1f, 1f, 0f)

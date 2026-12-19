@@ -338,7 +338,8 @@ internal fun xrSceneSecretToStringChecks(
             File(seed, path).readText()
                 .split("override fun toString").size - 1
         // CaptureSampler also carries GazePose's
-        // step-495 override.
+        // step-495 override; TouchLocomotion also
+        // carries TouchState's step-524 override.
         overrides(base + "CaptureSampler.kt") == 2 &&
             overrides(base + "CaptureSettings.kt") == 1 &&
             overrides(base + "CaptureIndicator.kt") == 2 &&
@@ -346,7 +347,7 @@ internal fun xrSceneSecretToStringChecks(
             overrides(base + "NativeXrSample.kt") == 5 &&
             overrides(base + "StereoFrame.kt") == 1 &&
             overrides(base + "NativeXrFrame.kt") == 5 &&
-            overrides(base + "TouchLocomotion.kt") == 2 &&
+            overrides(base + "TouchLocomotion.kt") == 3 &&
             overrides(base + "VrRigPlacement.kt") == 1 &&
             overrides(base + "QuestProbe.kt") == 1
     }

@@ -111,13 +111,27 @@ data class FollowTarget(
     val displayName: String,
     val position: Vec3,
     val updatedAtMs: Long,
-)
+) {
+    // The followed resident's name and position
+    // never ride a toString (M6 step 524).
+    override fun toString(): String =
+        "FollowTarget(agentId=$agentId, " +
+            "displayName=<redacted>, " +
+            "position=<redacted>, " +
+            "updatedAtMs=$updatedAtMs)"
+}
 
 /** One follow: its target (null while idle) + its status. An immutable value — one swap carries it. */
 data class FollowState(
     val target: FollowTarget? = null,
     val status: FollowStatus = FollowStatus.IDLE,
 ) {
+    // The follow target whole never rides a
+    // toString (M6 step 524).
+    override fun toString(): String =
+        "FollowState(target=<redacted:${target != null}>, " +
+            "status=$status)"
+
     companion object {
         val IDLE = FollowState()
     }
@@ -127,7 +141,13 @@ data class FollowState(
 data class FollowControl(
     val controlFlags: Long,
     val yawOffsetRadians: Float,
-)
+) {
+    // The steering yaw never rides a toString
+    // (M6 step 524).
+    override fun toString(): String =
+        "FollowControl(controlFlags=$controlFlags, " +
+            "yawOffsetRadians=<redacted>)"
+}
 
 /** One tick's outcome: the next state, the steering for this frame (null while not walking), whether the tick is waiting for a steerable fix (no solved pose or no region position yet), and whether this frame runs (past [FOLLOW_RUN_M]) — false while waiting, arrived, or lost. */
 data class FollowTick(
@@ -135,7 +155,14 @@ data class FollowTick(
     val control: FollowControl?,
     val waiting: Boolean = false,
     val running: Boolean = false,
-)
+) {
+    // The follow state and steering whole never
+    // ride a toString (M6 step 524).
+    override fun toString(): String =
+        "FollowTick(state=<redacted>, " +
+            "control=<redacted:${control != null}>, " +
+            "waiting=$waiting, running=$running)"
+}
 
 /**
  * Start following [agentId] from [position] at [nowMs]: the

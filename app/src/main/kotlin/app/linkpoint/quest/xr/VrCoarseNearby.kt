@@ -56,14 +56,27 @@ data class CoarseNearbyEntry(
     val zM: Int,
     /** Horizontal metres from our coarse slot — the radar's dot and row number. */
     val distanceM: Float,
-)
+) {
+    // The resident's region position never rides
+    // a toString (M6 step 524).
+    override fun toString(): String =
+        "CoarseNearbyEntry(agentId=$agentId, " +
+            "xM=<redacted>, yM=<redacted>, " +
+            "zM=<redacted>, distanceM=$distanceM)"
+}
 
 /** Our own slot from the coarse feed: region metres, Z in 4 m steps like the entries. */
 data class CoarseYou(
     val xM: Int,
     val yM: Int,
     val zM: Int,
-)
+) {
+    // Our own region position never rides a
+    // toString (M6 step 524).
+    override fun toString(): String =
+        "CoarseYou(xM=<redacted>, yM=<redacted>, " +
+            "zM=<redacted>)"
+}
 
 /**
  * The coarse nearby list for one update: the other
@@ -78,6 +91,12 @@ data class CoarseNearby(
     val entries: List<CoarseNearbyEntry>,
     val you: CoarseYou?,
 ) {
+    // The entries and our slot whole never ride
+    // a toString (M6 step 524).
+    override fun toString(): String =
+        "CoarseNearby(entries=<redacted:${entries.size}>, " +
+            "you=<redacted:${you != null}>)"
+
     companion object {
         val EMPTY = CoarseNearby(emptyList(), null)
     }

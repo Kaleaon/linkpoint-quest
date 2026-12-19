@@ -98,7 +98,15 @@ sealed interface ObjectDragEvent {
         /** Region-space offset from the object's position to the grab point, at grab time. */
         val grabOffsetInitial: Vec3,
         override val sampledAtNs: Long,
-    ) : ObjectDragEvent
+    ) : ObjectDragEvent {
+        // The grab hit and offset never ride a
+        // toString (M6 step 524).
+        override fun toString(): String =
+            "Grabbed(hit=<redacted>, hand=$hand, " +
+                "objectId=$objectId, " +
+                "grabOffsetInitial=<redacted>, " +
+                "sampledAtNs=$sampledAtNs)"
+    }
 
     data class Moved(
         override val hit: ObjectTouchHit,
@@ -125,7 +133,19 @@ sealed interface ObjectDragEvent {
          * wire reports.
          */
         val currentHit: ObjectTouchHit? = null,
-    ) : ObjectDragEvent
+    ) : ObjectDragEvent {
+        // The grab hit, offset and position never
+        // ride a toString (M6 step 524).
+        override fun toString(): String =
+            "Moved(hit=<redacted>, hand=$hand, " +
+                "objectId=$objectId, " +
+                "grabOffsetInitial=<redacted>, " +
+                "grabPosition=<redacted>, " +
+                "timeSinceLastMs=$timeSinceLastMs, " +
+                "groundPlane=$groundPlane, " +
+                "sampledAtNs=$sampledAtNs, " +
+                "currentHit=<redacted:${currentHit != null}>)"
+    }
 
     data class Released(
         override val hit: ObjectTouchHit,
@@ -141,7 +161,15 @@ sealed interface ObjectDragEvent {
          * touch cancels instead of lifting.
          */
         val cancelled: Boolean = false,
-    ) : ObjectDragEvent
+    ) : ObjectDragEvent {
+        // The grab hit whole never rides a
+        // toString (M6 step 524).
+        override fun toString(): String =
+            "Released(hit=<redacted>, hand=$hand, " +
+                "updatesSent=$updatesSent, " +
+                "sampledAtNs=$sampledAtNs, " +
+                "cancelled=$cancelled)"
+    }
 }
 
 /**
@@ -170,7 +198,22 @@ data class ObjectDragState(
     val events: Int,
     val lastEvent: ObjectDragEvent?,
     val sampledAtNs: Long,
-)
+) {
+    // The hits, drag distance and last event
+    // whole never ride a toString (M6 step 524).
+    override fun toString(): String =
+        "ObjectDragState(hovering=$hovering, " +
+            "hand=$hand, hit=<redacted:${hit != null}>, " +
+            "held=$held, " +
+            "heldHit=<redacted:${heldHit != null}>, " +
+            "heldHand=$heldHand, " +
+            "groundPlane=$groundPlane, " +
+            "dragDistanceM=<redacted>, grabs=$grabs, " +
+            "updates=$updates, releases=$releases, " +
+            "events=$events, " +
+            "lastEvent=<redacted:${lastEvent != null}>, " +
+            "sampledAtNs=$sampledAtNs)"
+}
 
 /**
  * The intersection of a ray with a plane, or null when the ray

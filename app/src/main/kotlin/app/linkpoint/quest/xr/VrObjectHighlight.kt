@@ -50,7 +50,13 @@ data class HighlightEdge(
     val center: Vec3,
     val rotation: Quat,
     val scale: Vec3,
-)
+) {
+    // The edge centre and rotation never ride
+    // a toString (M6 step 524).
+    override fun toString(): String =
+        "HighlightEdge(center=<redacted>, " +
+            "rotation=<redacted>, scale=<redacted>)"
+}
 
 /**
  * The highlight for one frame: which object it outlines
@@ -63,7 +69,13 @@ data class ObjectHighlightPlan(
     val localId: Long,
     val held: Boolean,
     val edges: List<HighlightEdge>,
-)
+) {
+    // The outline edges whole never ride a
+    // toString (M6 step 524).
+    override fun toString(): String =
+        "ObjectHighlightPlan(localId=$localId, " +
+            "held=$held, edges=<redacted:${edges.size}>)"
+}
 
 /**
  * The twelve edges of one object's expanded bounding box, in

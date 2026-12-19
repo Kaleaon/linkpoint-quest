@@ -84,7 +84,13 @@ data class ObjectTouchRay(
     val origin: Vec3,
     val direction: Vec3,
     val valid: Boolean,
-)
+) {
+    // The aim origin and direction never ride
+    // a toString (M6 step 524).
+    override fun toString(): String =
+        "ObjectTouchRay(origin=<redacted>, " +
+            "direction=<redacted>, valid=$valid)"
+}
 
 /**
  * One ray–OBB hit: the object the ray struck, the face it
@@ -100,7 +106,16 @@ data class ObjectTouchHit(
     val objectLocalPoint: Vec3,
     val uv: Vec3,
     val st: Vec3,
-)
+) {
+    // The hit point and face coordinates never
+    // ride a toString (M6 step 524).
+    override fun toString(): String =
+        "ObjectTouchHit(localId=$localId, " +
+            "faceIndex=$faceIndex, " +
+            "distanceM=<redacted>, point=<redacted>, " +
+            "objectLocalPoint=<redacted>, " +
+            "uv=<redacted>, st=<redacted>)"
+}
 
 /**
  * The SL box face number for the OBB face the ray entered,

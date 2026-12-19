@@ -67,7 +67,14 @@ data class TouchState(
     val left: TouchHand,
     val right: TouchHand,
     val sampledAtNs: Long,
-)
+) {
+    // The hands whole never ride a toString
+    // (M6 step 524).
+    override fun toString(): String =
+        "TouchState(left=<redacted>, " +
+            "right=<redacted>, " +
+            "sampledAtNs=$sampledAtNs)"
+}
 
 /** Builds a [TouchState] from a sample's two controllers (see [XrControllerSample]). */
 fun touchStateFrom(left: XrControllerSample, right: XrControllerSample, sampledAtNs: Long): TouchState =

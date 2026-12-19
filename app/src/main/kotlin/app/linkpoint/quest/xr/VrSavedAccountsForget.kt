@@ -54,9 +54,19 @@ sealed interface SavedAccountsForgetTap {
     /** The arm is off — the tap is not a forget tap; the activity fills the form instead. */
     object NotArmed : SavedAccountsForgetTap
     /** First tap on this account — it is now pending; a second tap on it confirms. */
-    data class FirstTap(val account: LoginPrefill) : SavedAccountsForgetTap
+    data class FirstTap(val account: LoginPrefill) : SavedAccountsForgetTap {
+        // The saved account never rides a
+        // toString (M6 step 511).
+        override fun toString(): String =
+            "FirstTap(account=<redacted>)"
+    }
     /** Second tap on the pending account — the activity forgets it. */
-    data class Confirm(val account: LoginPrefill) : SavedAccountsForgetTap
+    data class Confirm(val account: LoginPrefill) : SavedAccountsForgetTap {
+        // The saved account never rides a
+        // toString (M6 step 511).
+        override fun toString(): String =
+            "Confirm(account=<redacted>)"
+    }
 }
 
 /**
@@ -69,6 +79,12 @@ data class SavedAccountsForget(
     val armed: Boolean = false,
     val pending: LoginPrefill? = null,
 ) {
+    // The pending saved account never
+    // rides a toString (M6 step 511).
+    override fun toString(): String =
+        "SavedAccountsForget(armed=$armed, " +
+            "pending=${if (pending == null) null else "<redacted>"})"
+
     companion object {
         val EMPTY: SavedAccountsForget = SavedAccountsForget()
     }

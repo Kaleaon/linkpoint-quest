@@ -85,6 +85,12 @@ data class LoginPrefill(
     val grid: String,
     val username: String,
 ) {
+    // The saved username never rides a
+    // toString (M6 step 511); no password
+    // is stored in this type at all.
+    override fun toString(): String =
+        "LoginPrefill(grid=$grid, username=<redacted>)"
+
     companion object {
         val EMPTY = LoginPrefill(LOGIN_PREFILL_DEFAULT_GRID, "")
     }

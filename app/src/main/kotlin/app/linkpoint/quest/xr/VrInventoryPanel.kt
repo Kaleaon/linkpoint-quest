@@ -73,9 +73,19 @@ const val INVENTORY_PANEL_VISIBLE_ENTRIES: Int = 9
  */
 sealed interface InventoryEntry {
     /** A subfolder — tapping it opens the folder. */
-    data class Folder(val folder: InventoryFolder) : InventoryEntry
+    data class Folder(val folder: InventoryFolder) : InventoryEntry {
+        // The folder name never rides a
+        // toString (M6 step 511).
+        override fun toString(): String =
+            "Folder(folderId=${folder.id}, folder=<redacted>)"
+    }
     /** An item — tap opens the point picker (attachments), detaches it (worn this login), or plays / stops it (an animation, M6 step 33). */
-    data class Item(val item: InventoryItem) : InventoryEntry
+    data class Item(val item: InventoryItem) : InventoryEntry {
+        // The item name / description never
+        // rides a toString (M6 step 511).
+        override fun toString(): String =
+            "Item(itemId=${item.id}, item=<redacted>)"
+    }
 
     /**
      * The row's text: a folder reads "NAME /" (the slash
@@ -435,7 +445,40 @@ data class InventoryPanelState(
     val page: Int = 0,
     /** How many pages the (filtered) list runs to (step 206) — at least one. */
     val pageCount: Int = 1,
-)
+) {
+    // The folder title, entries, status
+    // and typed filter query never ride a
+    // toString (M6 step 511).
+    override fun toString(): String =
+        "InventoryPanelState(folderTitle=<redacted>, " +
+            "entries=<redacted:${entries.size}>, " +
+            "loading=$loading, " +
+            "hasInventory=$hasInventory, hover=$hover, " +
+            "status=<redacted>, statusError=$statusError, " +
+            "wornItemIds=$wornItemIds, " +
+            "playingAnimationIds=$playingAnimationIds, " +
+            "activeGestureItemIds=$activeGestureItemIds, " +
+            "mutedCount=$mutedCount, " +
+            "deleteArmed=$deleteArmed, " +
+            "pendingDeleteId=$pendingDeleteId, " +
+            "moveArmed=$moveArmed, " +
+            "pendingMoveId=$pendingMoveId, " +
+            "renameArmed=$renameArmed, " +
+            "pendingRenameId=$pendingRenameId, " +
+            "copyArmed=$copyArmed, " +
+            "pendingCopyId=$pendingCopyId, " +
+            "giveArmed=$giveArmed, " +
+            "pendingGiveId=$pendingGiveId, " +
+            "linkArmed=$linkArmed, " +
+            "pendingLinkId=$pendingLinkId, " +
+            "newFolderArmed=$newFolderArmed, " +
+            "showEmptyTrash=$showEmptyTrash, " +
+            "emptyTrashArmed=$emptyTrashArmed, " +
+            "filterQuery=<redacted>, " +
+            "listedCount=$listedCount, " +
+            "totalCount=$totalCount, page=$page, " +
+            "pageCount=$pageCount)"
+}
 
 /** One hit of the inventory list — an entry row (by visible index), the MUTED button, the DELETE button, the MOVE button, the COPY button, the GIVE button, the RENAME button, the NEW FOLDER button, or BACK. */
 sealed interface InventoryPanelHit {

@@ -81,6 +81,12 @@ const val CALLING_CARD_FOLDER_TYPE: Int = 2
 data class VrInventory(
     val state: InventoryState = InventoryState(),
 ) {
+    // The trunk inventory (folder / item
+    // names and descriptions) never rides
+    // a toString (M6 step 511).
+    override fun toString(): String =
+        "VrInventory(state=<redacted:${state.folders.size}>)"
+
     /** The inventory root folder id, or null when the reply carried none (or none parseable). */
     val rootId: UUID? get() = state.rootId
 

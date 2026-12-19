@@ -73,6 +73,11 @@ data class LandmarkEntry(
     /** The landmark's name as the grid sent it (blank when the grid sent none). */
     val name: String,
 ) {
+    // The landmark name never rides a
+    // toString (M6 step 511).
+    override fun toString(): String =
+        "LandmarkEntry(itemId=$itemId, name=<redacted>)"
+
     /** The row's text: the name, or "UNNAMED LANDMARK" when the grid sent none. */
     val label: String get() = name.ifBlank { "UNNAMED LANDMARK" }
 }

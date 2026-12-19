@@ -78,7 +78,19 @@ data class SavedAccountsPanelState(
     val matchedCount: Int = accounts.size,
     /** The saved list's whole count (step 258), for the title's "(m/t)". */
     val totalCount: Int = accounts.size,
-)
+) {
+    // The saved accounts, status and typed
+    // filter query never ride a toString
+    // (M6 step 511).
+    override fun toString(): String =
+        "SavedAccountsPanelState(" +
+            "accounts=<redacted:${accounts.size}>, " +
+            "hover=$hover, forget=$forget, " +
+            "status=<redacted>, statusError=$statusError, " +
+            "filterQuery=<redacted>, " +
+            "matchedCount=$matchedCount, " +
+            "totalCount=$totalCount)"
+}
 
 /** One hit of the accounts picker — an account row (by visible index), FILTER, FORGET, or BACK. */
 sealed interface SavedAccountsHit {

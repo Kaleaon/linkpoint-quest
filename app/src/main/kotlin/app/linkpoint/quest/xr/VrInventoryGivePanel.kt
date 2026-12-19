@@ -106,7 +106,19 @@ data class GiveRecipientPanelState(
     val listedCount: Int = rows.size,
     /** The matches' count (step 225) — [rows] is one page of them; the whole listed list unfiltered. */
     val matchedCount: Int = listedCount,
-)
+) {
+    // The recipient rows, status and typed
+    // filter query never ride a toString
+    // (M6 step 511).
+    override fun toString(): String =
+        "GiveRecipientPanelState(" +
+            "rows=<redacted:${rows.size}>, page=$page, " +
+            "pageCount=$pageCount, hover=$hover, " +
+            "status=<redacted>, statusError=$statusError, " +
+            "filterQuery=<redacted>, " +
+            "listedCount=$listedCount, " +
+            "matchedCount=$matchedCount)"
+}
 
 /**
  * The rows on one page — the page clamped into range, so

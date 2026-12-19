@@ -134,7 +134,21 @@ data class MoveFolderPanelState(
     val listedCount: Int = rows.size,
     /** The matches' count (step 226) — [rows] is one page of them; the whole listed list unfiltered. */
     val matchedCount: Int = listedCount,
-)
+) {
+    // The title, folder rows, status,
+    // empty text and typed filter query
+    // never ride a toString (M6 step 511).
+    override fun toString(): String =
+        "MoveFolderPanelState(title=<redacted>, " +
+            "rows=<redacted:${rows.size}>, page=$page, " +
+            "pageCount=$pageCount, hover=$hover, " +
+            "status=<redacted>, statusError=$statusError, " +
+            "emptyText=<redacted>, " +
+            "showFilter=$showFilter, " +
+            "filterQuery=<redacted>, " +
+            "listedCount=$listedCount, " +
+            "matchedCount=$matchedCount)"
+}
 
 /** One hit of the move-folder picker — a folder row (by visible index) or a footer button. */
 sealed interface MoveFolderHit {

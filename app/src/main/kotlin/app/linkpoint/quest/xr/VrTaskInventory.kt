@@ -112,7 +112,15 @@ data class TaskInventoryFetchResult(
     val sends: List<Outgoing> = emptyList(),
     val items: List<TaskInventoryItem>? = null,
     val failed: String? = null,
-)
+) {
+    // The contents items and failure text
+    // never ride a toString (M6 step 511).
+    override fun toString(): String =
+        "TaskInventoryFetchResult(" +
+            "sends=<redacted:${sends.size}>, " +
+            "items=${items?.let { "<redacted:${it.size}>" }}, " +
+            "failed=${if (failed == null) null else "<redacted>"})"
+}
 
 /**
  * One object's task-inventory fetch: one request → one
@@ -356,6 +364,13 @@ data class VrTaskContents(
     val loading: Set<UUID> = emptySet(),
     val failed: Set<UUID> = emptySet(),
 ) {
+    // The cached contents (item names /
+    // descriptions) never ride a toString
+    // (M6 step 511).
+    override fun toString(): String =
+        "VrTaskContents(items=<redacted:${items.size}>, " +
+            "loading=$loading, failed=$failed)"
+
     companion object {
         val EMPTY = VrTaskContents()
     }
@@ -634,7 +649,12 @@ sealed interface TaskCopyPick {
     /** No inventory root stands — "NO INVENTORY", nothing sent, no picker. */
     object NoInventory : TaskCopyPick
     /** The item is picked; the folder picker opens for it. */
-    data class Picked(val item: TaskInventoryItem) : TaskCopyPick
+    data class Picked(val item: TaskInventoryItem) : TaskCopyPick {
+        // The item name / description never
+        // rides a toString (M6 step 511).
+        override fun toString(): String =
+            "Picked(itemId=${item.itemId}, item=<redacted>)"
+    }
 }
 
 /**
@@ -872,7 +892,12 @@ sealed interface TaskMovePick {
     /** No inventory root stands — "NO INVENTORY", nothing sent, no picker. */
     object NoInventory : TaskMovePick
     /** The item is picked; the folder picker opens for it. */
-    data class Picked(val item: TaskInventoryItem) : TaskMovePick
+    data class Picked(val item: TaskInventoryItem) : TaskMovePick {
+        // The item name / description never
+        // rides a toString (M6 step 511).
+        override fun toString(): String =
+            "Picked(itemId=${item.itemId}, item=<redacted>)"
+    }
 }
 
 /**
@@ -906,9 +931,19 @@ fun isTaskDeletePending(item: TaskInventoryItem, pendingDeleteId: UUID?): Boolea
 /** What a tap on a contents row means while the DELETE arm is latched (step 203). */
 sealed interface TaskDeleteTap {
     /** First tap (or a tap on a different row): mark it, send nothing. */
-    data class Marked(val item: TaskInventoryItem) : TaskDeleteTap
+    data class Marked(val item: TaskInventoryItem) : TaskDeleteTap {
+        // The item name / description never
+        // rides a toString (M6 step 511).
+        override fun toString(): String =
+            "Marked(itemId=${item.itemId}, item=<redacted>)"
+    }
     /** Second tap on the marked row: the confirm — send the delete. */
-    data class Confirmed(val item: TaskInventoryItem) : TaskDeleteTap
+    data class Confirmed(val item: TaskInventoryItem) : TaskDeleteTap {
+        // The item name / description never
+        // rides a toString (M6 step 511).
+        override fun toString(): String =
+            "Confirmed(itemId=${item.itemId}, item=<redacted>)"
+    }
 }
 
 /**

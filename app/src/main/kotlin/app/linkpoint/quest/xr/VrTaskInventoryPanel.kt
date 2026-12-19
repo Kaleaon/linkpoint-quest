@@ -161,7 +161,28 @@ data class TaskInventoryPanelState(
     val filterQuery: String = "",
     /** The object's whole contents count (step 205) — [listedCount] is the filtered count while a query stands; equal to it unfiltered. */
     val totalCount: Int = listedCount,
-)
+) {
+    // The contents items, status and typed
+    // filter query never ride a toString
+    // (M6 step 511).
+    override fun toString(): String =
+        "TaskInventoryPanelState(" +
+            "items=<redacted:${items.size}>, " +
+            "listedCount=$listedCount, " +
+            "hasList=$hasList, loading=$loading, " +
+            "failed=$failed, page=$page, " +
+            "pageCount=$pageCount, hover=$hover, " +
+            "status=<redacted>, statusError=$statusError, " +
+            "playingAnimationIds=$playingAnimationIds, " +
+            "copyArmed=$copyArmed, " +
+            "pendingCopyId=$pendingCopyId, " +
+            "moveArmed=$moveArmed, " +
+            "pendingMoveId=$pendingMoveId, " +
+            "deleteArmed=$deleteArmed, " +
+            "pendingDeleteId=$pendingDeleteId, " +
+            "filterQuery=<redacted>, " +
+            "totalCount=$totalCount)"
+}
 
 /** One hit of the contents list — a contents row (by visible index), or a footer button. */
 sealed interface TaskInventoryPanelHit {

@@ -178,7 +178,12 @@ data class MoveFolderRow(
     val folderId: UUID,
     /** The row's text — the name, disambiguated (see [moveFolders]). */
     val label: String,
-)
+) {
+    // The folder label never rides a
+    // toString (M6 step 511).
+    override fun toString(): String =
+        "MoveFolderRow(folderId=$folderId, label=<redacted>)"
+}
 
 /**
  * The picker's folders, from the inventory: every folder

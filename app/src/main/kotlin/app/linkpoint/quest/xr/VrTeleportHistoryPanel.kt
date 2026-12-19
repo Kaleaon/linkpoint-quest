@@ -78,7 +78,20 @@ data class TeleportHistoryPanelState(
     val listedCount: Int = entries.size,
     /** The whole history's count (step 216) — SAVE's dim guard reads this, never the page slice. */
     val totalCount: Int = listedCount,
-)
+) {
+    // The history entries, status and
+    // typed filter query never ride a
+    // toString (M6 step 511).
+    override fun toString(): String =
+        "TeleportHistoryPanelState(" +
+            "entries=<redacted:${entries.size}>, " +
+            "page=$page, pageCount=$pageCount, " +
+            "hover=$hover, status=<redacted>, " +
+            "statusError=$statusError, " +
+            "filterQuery=<redacted>, " +
+            "listedCount=$listedCount, " +
+            "totalCount=$totalCount)"
+}
 
 /** One hit of the history picker — a history row (by visible index) or a footer button. */
 sealed interface TeleportHistoryHit {

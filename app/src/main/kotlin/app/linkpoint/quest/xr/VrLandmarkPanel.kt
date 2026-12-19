@@ -95,7 +95,21 @@ data class LandmarkPanelState(
     val listedCount: Int = entries.size,
     /** The whole list's count (step 215). */
     val totalCount: Int = listedCount,
-)
+) {
+    // The landmark entries, status and
+    // typed filter query never ride a
+    // toString (M6 step 511).
+    override fun toString(): String =
+        "LandmarkPanelState(" +
+            "entries=<redacted:${entries.size}>, " +
+            "page=$page, pageCount=$pageCount, " +
+            "loading=$loading, hover=$hover, " +
+            "status=<redacted>, statusError=$statusError, " +
+            "createArmed=$createArmed, " +
+            "filterQuery=<redacted>, " +
+            "listedCount=$listedCount, " +
+            "totalCount=$totalCount)"
+}
 
 /** One hit of the landmark picker — a landmark row (by visible index) or a footer button. */
 sealed interface LandmarkHit {

@@ -75,6 +75,12 @@ data class TeleportHistoryEntry(
      */
     val atEpochMs: Long = 0L,
 ) {
+    // The visited region never rides a
+    // toString (M6 step 511).
+    override fun toString(): String =
+        "TeleportHistoryEntry(region=<redacted>, " +
+            "x=$x, y=$y, z=$z, atEpochMs=$atEpochMs)"
+
     /** The row's text: the region, then the spot — "Ahern - 128, 128, 30". */
     val label: String get() = "$region - $x, $y, $z"
 
@@ -103,6 +109,11 @@ data class TeleportHistoryEntry(
 data class TeleportHistory(
     val entries: List<TeleportHistoryEntry> = emptyList(),
 ) {
+    // The visited destinations never ride
+    // a toString (M6 step 511).
+    override fun toString(): String =
+        "TeleportHistory(entries=<redacted:${entries.size}>)"
+
     companion object {
         val EMPTY: TeleportHistory = TeleportHistory()
     }

@@ -152,7 +152,12 @@ data class InventoryGive(
 data class GiveRecipientRow(
     val agentId: UUID,
     val label: String,
-)
+) {
+    // The recipient label never rides a
+    // toString (M6 step 511).
+    override fun toString(): String =
+        "GiveRecipientRow(agentId=$agentId, label=<redacted>)"
+}
 
 /**
  * The give picker's recipients, from the presence: every
@@ -192,6 +197,12 @@ data class InventoryGiveSend(
     val item: InventoryItem,
     val toId: UUID,
 ) {
+    // The gifted item's name / description
+    // never rides a toString (M6 step 511).
+    override fun toString(): String =
+        "InventoryGiveSend(itemId=${item.id}, " +
+            "item=<redacted>, toId=$toId)"
+
     /** The ImprovedInstantMessage for this gift (reliable, dialog 4). */
     fun toOutgoing(agentId: UUID, sessionId: UUID, fromName: String): Outgoing =
         Messages.instantMessage(

@@ -113,9 +113,16 @@ headset.
 ## Landing
 
 Step landed Dec 19, 2026: remote
-PENDING, tree PENDING verified
-local = remote, sync gate OK,
-standing 422 on ref-create, patch_ref
-200, head re-read separately. Verify:
-PENDING. This step touches no native
-code. UNVERIFIED-ON-DEVICE.
+74f0889b03e670b693dd9e3f91636514defb8138,
+tree 9a16400e820c9d6a0731119bfcafadc5fec34f1e
+verified local = remote, sync gate
+OK, standing 422 on ref-create,
+patch_ref 200, head re-read
+separately. Verify: first fixed
+verify.sh run passed section 577 with
+one stale login-form override-count
+check (updated); second harness all
+PASS (6914 checks) + Android compile
+passed, native exit 127 (NDK gone).
+This step touches no native code.
+UNVERIFIED-ON-DEVICE.

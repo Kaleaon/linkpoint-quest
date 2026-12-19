@@ -37,7 +37,21 @@ data class WornMeshEntry(
     val anchorRotation: Quat?,
     /** The fetch failure once FAILED, null otherwise. */
     val error: Throwable?,
-)
+) {
+    // The worn mesh asset, decoded mesh,
+    // anchor pose and fetch error never
+    // ride a toString (M6 step 516).
+    override fun toString(): String =
+        "WornMeshEntry(localId=$localId, " +
+            "pointId=$pointId, " +
+            "assetId=<redacted>, status=$status, " +
+            "decoded=<redacted:${decoded != null}>, " +
+            "anchorPosition=" +
+            "<redacted:${anchorPosition != null}>, " +
+            "anchorRotation=" +
+            "<redacted:${anchorRotation != null}>, " +
+            "error=<redacted:${error != null}>)"
+}
 
 /** The worn-mesh state after one [WornMeshAttachments.update]. */
 data class WornMeshState(
@@ -61,6 +75,18 @@ data class WornMeshState(
      */
     val hiddenClassicSlots: Set<Int> = emptySet(),
 ) {
+    // The worn entries and ready ids never
+    // ride a toString (M6 step 516).
+    override fun toString(): String =
+        "WornMeshState(" +
+            "entries=<redacted:${entries.size}>, " +
+            "readyAttachmentIds=" +
+            "<redacted:${readyAttachmentIds.size}>, " +
+            "pendingCount=$pendingCount, " +
+            "failedCount=$failedCount, " +
+            "hiddenClassicSlots=" +
+            "<redacted:${hiddenClassicSlots.size}>)"
+
     companion object {
         val EMPTY = WornMeshState(emptyList(), emptySet(), 0, 0)
     }

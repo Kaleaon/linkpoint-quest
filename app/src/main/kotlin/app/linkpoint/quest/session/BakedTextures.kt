@@ -30,6 +30,16 @@ data class BakedTextureState(
     /** Faces whose fetch or decode failed (the error is kept on the fetcher). */
     val failedCount: Int,
 ) {
+    // The baked texture ids never ride a
+    // toString (M6 step 516).
+    override fun toString(): String =
+        "BakedTextureState(" +
+            "faceIds=<redacted:${faceIds.size}>, " +
+            "hiddenFaceIndices=" +
+            "<redacted:${hiddenFaceIndices.size}>, " +
+            "pendingCount=$pendingCount, " +
+            "failedCount=$failedCount)"
+
     companion object {
         val EMPTY = BakedTextureState(
             List(AvatarBodyMesh.FACES.size) { null },

@@ -51,7 +51,19 @@ data class DrawnAttachment(
      * is hidden never draws.
      */
     val faceTextures: Map<Int, AttachmentFace> = emptyMap(),
-)
+) {
+    // The worn entry, world pose and face
+    // textures never ride a toString
+    // (M6 step 516).
+    override fun toString(): String =
+        "DrawnAttachment(entry=<redacted>, " +
+            "worldPosition=<redacted>, " +
+            "worldRotation=<redacted>, " +
+            "scale=$scale, rigged=$rigged, " +
+            "boneCount=$boneCount, " +
+            "faceTextures=" +
+            "<redacted:${faceTextures.size}>)"
+}
 
 /**
  * Plan this frame's worn-mesh draw from the resolver state.

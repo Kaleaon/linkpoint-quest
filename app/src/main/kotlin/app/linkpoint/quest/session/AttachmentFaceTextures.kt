@@ -18,7 +18,14 @@ data class AttachmentFace(
     val appearance: FaceAppearance,
     val textureId: UUID?,
     val hidden: Boolean,
-)
+) {
+    // The face appearance and texture id
+    // never ride a toString (M6 step 516).
+    override fun toString(): String =
+        "AttachmentFace(appearance=<redacted>, " +
+            "textureId=<redacted:${textureId != null}>, " +
+            "hidden=$hidden)"
+}
 
 /** The attachment-face texture state after one [AttachmentFaceTextures.update]. */
 data class AttachmentFaceTextureState(
@@ -36,6 +43,14 @@ data class AttachmentFaceTextureState(
     /** Faces whose fetch or decode failed (the error is kept on the fetcher). */
     val failedCount: Int,
 ) {
+    // The resolved faces never ride a
+    // toString (M6 step 516).
+    override fun toString(): String =
+        "AttachmentFaceTextureState(" +
+            "faces=<redacted:${faces.size}>, " +
+            "pendingCount=$pendingCount, " +
+            "failedCount=$failedCount)"
+
     companion object {
         val EMPTY = AttachmentFaceTextureState(emptyMap(), 0, 0)
     }

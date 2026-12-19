@@ -399,7 +399,26 @@ data class OfferPanelState(
     val detailFilterQuery: String = "",
     /** The detail page showing (step 255) — clamped against the matched lines when drawn. */
     val detailPage: Int = 0,
-)
+) {
+    // The status can embed an offer's text and both filter
+    // queries are text the wearer typed: none of them ride
+    // a toString (M6 step 506). The listed offers stand as
+    // a count; the open offer redacts through its own
+    // override.
+    override fun toString(): String =
+        "OfferPanelState(mode=$mode, " +
+            "offers=<redacted:${offers.size}>, " +
+            "offer=$offer, hover=$hover, " +
+            "status=<redacted>, " +
+            "statusError=$statusError, " +
+            "filterQuery=<redacted>, " +
+            "listedCount=$listedCount, " +
+            "totalCount=$totalCount, " +
+            "listPage=$listPage, " +
+            "listPageCount=$listPageCount, " +
+            "detailFilterQuery=<redacted>, " +
+            "detailPage=$detailPage)"
+}
 
 /**
  * The offers in list order: the offer that arrived last

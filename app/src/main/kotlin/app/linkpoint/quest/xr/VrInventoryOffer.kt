@@ -151,6 +151,19 @@ data class InventoryOfferEntry(
             answer == other.answer && atEpochMs == other.atEpochMs
     }
 
+    // The offer's text is private text addressed to the
+    // wearer and the bucket is the wire payload echoed by
+    // the answer: neither rides a toString into a log or
+    // bug report (M6 step 506).
+    override fun toString(): String =
+        "InventoryOfferEntry(sessionId=$sessionId, " +
+            "fromId=$fromId, fromName=$fromName, " +
+            "text=<redacted>, assetType=$assetType, " +
+            "objectId=$objectId, " +
+            "isTaskOffer=$isTaskOffer, " +
+            "bucket=<redacted:${bucket.size}>, " +
+            "answer=$answer, atEpochMs=$atEpochMs)"
+
     override fun hashCode(): Int {
         var result = sessionId.hashCode()
         result = 31 * result + fromId.hashCode()

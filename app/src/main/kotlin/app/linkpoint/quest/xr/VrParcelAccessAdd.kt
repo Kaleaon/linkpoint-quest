@@ -73,7 +73,15 @@ data class ParcelAccessAddSearch(
     val parcelLocalId: Int,
     val name: String,
     val sentAtMs: Long,
-)
+) {
+    // The typed add name and its region never rides a toString
+    // (M6 step 513).
+    override fun toString(): String =
+        "ParcelAccessAddSearch(queryId=$queryId, " +
+            "kind=$kind, regionName=<redacted>, " +
+            "parcelLocalId=$parcelLocalId, " +
+            "name=<redacted>, sentAtMs=$sentAtMs)"
+}
 
 /**
  * One add search's reply, resolved: the list and
@@ -92,7 +100,16 @@ data class ParcelAccessAddReply(
     val name: String,
     val matchId: UUID?,
     val matchHasNoId: Boolean = false,
-)
+) {
+    // The typed add name and its region never rides a toString
+    // (M6 step 513).
+    override fun toString(): String =
+        "ParcelAccessAddReply(kind=$kind, " +
+            "regionName=<redacted>, " +
+            "parcelLocalId=$parcelLocalId, " +
+            "name=<redacted>, matchId=$matchId, " +
+            "matchHasNoId=$matchHasNoId)"
+}
 
 /**
  * True once an add search has gone unanswered

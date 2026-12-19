@@ -62,6 +62,14 @@ data class ObjectRow(
      */
     val hidden: Boolean = false,
 ) {
+    // The object's hover text never rides a toString
+    // (M6 step 513).
+    override fun toString(): String =
+        "ObjectRow(localId=$localId, fullId=$fullId, " +
+            "kind=$kind, " +
+            "hoverText=${if (hoverText == null) null else "<redacted>"}, " +
+            "distanceM=$distanceM, hidden=$hidden)"
+
     /** Whether the row opens an inspector — a full id the shell actually has. */
     val inspectable: Boolean get() = fullId != null
 }

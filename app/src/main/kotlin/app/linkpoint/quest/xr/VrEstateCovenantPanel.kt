@@ -83,7 +83,16 @@ data class EstateCovenantPanelState(
     val hover: LoginFormHover? = null,
     val status: String = "",
     val statusError: Boolean = false,
-)
+) {
+    // The covenant, owner name and status never rides a toString
+    // (M6 step 513).
+    override fun toString(): String =
+        "EstateCovenantPanelState(" +
+            "covenant=<redacted>, " +
+            "ownerName=<redacted>, hover=$hover, " +
+            "status=<redacted>, " +
+            "statusError=$statusError)"
+}
 
 /**
  * Renders the covenant view into RGBA8 pixels, top row

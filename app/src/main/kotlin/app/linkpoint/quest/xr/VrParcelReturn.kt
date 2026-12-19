@@ -43,7 +43,13 @@ const val PARCEL_RETURN_OTHER: Long = 8L
 data class ParcelReturnArm(
     val regionName: String,
     val parcelLocalId: Int,
-)
+) {
+    // The parcel's region never rides a toString
+    // (M6 step 513).
+    override fun toString(): String =
+        "ParcelReturnArm(regionName=<redacted>, " +
+            "parcelLocalId=$parcelLocalId)"
+}
 
 /**
  * Why arming a return must refuse, or null when

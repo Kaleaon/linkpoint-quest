@@ -68,7 +68,14 @@ data class ObjectMediaFetchRequest(
     /** The announced `x-mv:<version>/<update uuid>` string, verbatim. */
     val versionString: String,
     val version: MediaVersion,
-)
+) {
+    // The media version string never rides a toString
+    // (M6 step 513).
+    override fun toString(): String =
+        "ObjectMediaFetchRequest(objectId=$objectId, " +
+            "versionString=<redacted>, " +
+            "version=<redacted>)"
+}
 
 /** One landed ObjectMedia answer, ready for `SceneStore.applyObjectMedia`. */
 data class ObjectMediaFetchResult(
@@ -77,7 +84,15 @@ data class ObjectMediaFetchResult(
     /** The version string the entries belong to (the reply's, else the request's). */
     val versionString: String,
     val version: MediaVersion,
-)
+) {
+    // The media entries and version string never rides a toString
+    // (M6 step 513).
+    override fun toString(): String =
+        "ObjectMediaFetchResult(objectId=$objectId, " +
+            "entries=<redacted:${entries.size}>, " +
+            "versionString=<redacted>, " +
+            "version=<redacted>)"
+}
 
 /**
  * Which objects owe an ObjectMedia fetch, and

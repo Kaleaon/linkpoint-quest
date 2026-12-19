@@ -127,14 +127,33 @@ data class PendingBuy(
     val ownerId: UUID,
     val amount: Int,
     val name: String,
-)
+) {
+    // The bought object's name and amount never rides a toString
+    // (M6 step 513).
+    override fun toString(): String =
+        "PendingBuy(objectId=$objectId, " +
+            "ownerId=$ownerId, amount=<redacted>, " +
+            "name=<redacted>)"
+}
 
 /** What one MoneyBalanceReply means as a purchase, if anything. */
 sealed interface BuyNotice {
     /** Our pending purchase confirmed (the reply said it succeeded). */
-    data class Confirmed(val objectId: UUID, val amount: Int, val name: String) : BuyNotice
+    data class Confirmed(val objectId: UUID, val amount: Int, val name: String) : BuyNotice {
+        // The confirmed purchase's name and amount
+        // never ride a toString (M6 step 513).
+        override fun toString(): String =
+            "Confirmed(objectId=$objectId, " +
+                "amount=<redacted>, name=<redacted>)"
+    }
     /** Our pending purchase refused (the reply said it failed). */
-    data class Failed(val objectId: UUID, val amount: Int, val name: String) : BuyNotice
+    data class Failed(val objectId: UUID, val amount: Int, val name: String) : BuyNotice {
+        // The refused purchase's name and amount
+        // never ride a toString (M6 step 513).
+        override fun toString(): String =
+            "Failed(objectId=$objectId, " +
+                "amount=<redacted>, name=<redacted>)"
+    }
     /** No purchase in this reply — a plain balance answer, a gift, or someone else's money. */
     data object Other : BuyNotice
 }

@@ -77,7 +77,13 @@ data class ParcelAccessListEntry(
     val agentId: UUID,
     val time: Int = 0,
     val flags: Long = 0L,
-)
+) {
+    // Who stands on an access list never rides a toString
+    // (M6 step 513).
+    override fun toString(): String =
+        "ParcelAccessListEntry(agentId=<redacted>, " +
+            "time=$time, flags=$flags)"
+}
 
 /**
  * The access-list state for this login: the parcel
@@ -102,6 +108,17 @@ data class VrParcelAccess(
     /** The last ask had nowhere to go. */
     val failed: Boolean = false,
 ) {
+    // The parcel, its access lists and pending asks never rides a toString
+    // (M6 step 513).
+    override fun toString(): String =
+        "VrParcelAccess(regionName=<redacted>, " +
+            "parcelLocalId=$parcelLocalId, " +
+            "parcelName=<redacted>, " +
+            "allowed=${if (allowed == null) null else "<redacted:${allowed.size}>"}, " +
+            "banned=${if (banned == null) null else "<redacted:${banned.size}>"}, " +
+            "pending=<redacted:${pending.size}>, " +
+            "failed=$failed)"
+
     /** True while either list's ask is still out. */
     val loading: Boolean get() = pending.isNotEmpty()
 
@@ -179,7 +196,13 @@ data class VrParcelAccess(
 data class ParcelAccessRow(
     val kind: ParcelAccessKind,
     val agentId: UUID,
-)
+) {
+    // Who stands on an access list never rides a toString
+    // (M6 step 513).
+    override fun toString(): String =
+        "ParcelAccessRow(kind=$kind, " +
+            "agentId=<redacted>)"
+}
 
 /**
  * The access view's rows: the allowed list first,

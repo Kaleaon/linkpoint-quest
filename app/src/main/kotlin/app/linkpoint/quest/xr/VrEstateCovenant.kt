@@ -43,6 +43,14 @@ data class VrEstateCovenant(
     /** The region the standing record was asked in — a record never crosses regions. */
     val regionName: String = "",
 ) {
+    // The covenant record and its region never rides a toString
+    // (M6 step 513).
+    override fun toString(): String =
+        "VrEstateCovenant(" +
+            "info=${if (info == null) null else "<redacted>"}, " +
+            "loading=$loading, failed=$failed, " +
+            "regionName=<redacted>)"
+
     /**
      * An ask went out in [region]: loading, a standing
      * record kept on show only while it is the same

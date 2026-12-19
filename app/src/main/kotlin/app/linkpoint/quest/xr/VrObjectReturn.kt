@@ -234,14 +234,27 @@ data class PendingReturn(
     val name: String,
     val regionHandle: Long,
     val sentAtMs: Long,
-)
+) {
+    // The returned object's name never rides a toString
+    // (M6 step 513).
+    override fun toString(): String =
+        "PendingReturn(objectId=$objectId, " +
+            "name=<redacted>, " +
+            "regionHandle=$regionHandle, " +
+            "sentAtMs=$sentAtMs)"
+}
 
 /** What one return notice means on the flat status line, if anything. */
 sealed interface ReturnNotice {
     /** No return notice stands — the line reads "". */
     data object None : ReturnNotice
     /** Our return confirmed: the object left the world snapshot. */
-    data class Confirmed(val name: String) : ReturnNotice
+    data class Confirmed(val name: String) : ReturnNotice {
+        // The returned object's name never rides
+        // a toString (M6 step 513).
+        override fun toString(): String =
+            "Confirmed(name=<redacted>)"
+    }
     /** Our return aged out with the object still standing — refused, or a slow sim; never a failure claim. */
     data object TimedOut : ReturnNotice
 }

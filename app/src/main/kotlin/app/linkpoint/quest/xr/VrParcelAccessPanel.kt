@@ -168,7 +168,20 @@ data class ParcelAccessPanelState(
     val hover: LoginFormHover? = null,
     val status: String = "",
     val statusError: Boolean = false,
-)
+) {
+    // The access lists, names, armed row and status never rides a toString
+    // (M6 step 513).
+    override fun toString(): String =
+        "ParcelAccessPanelState(access=<redacted>, " +
+            "names=<redacted:${names.size}>, page=$page, " +
+            "pendingRemoval=" +
+            "${if (pendingRemoval == null) null else "<redacted>"}, " +
+            "addArmedKind=$addArmedKind, " +
+            "addSearching=$addSearching, " +
+            "returnArmed=$returnArmed, hover=$hover, " +
+            "status=<redacted>, " +
+            "statusError=$statusError)"
+}
 
 /**
  * Renders the access view into RGBA8 pixels, top

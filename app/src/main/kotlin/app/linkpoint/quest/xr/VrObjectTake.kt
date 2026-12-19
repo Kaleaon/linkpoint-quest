@@ -182,14 +182,26 @@ data class PendingTake(
     val objectId: UUID,
     val name: String,
     val regionHandle: Long,
-)
+) {
+    // The taken object's name never rides a toString
+    // (M6 step 513).
+    override fun toString(): String =
+        "PendingTake(objectId=$objectId, " +
+            "name=<redacted>, " +
+            "regionHandle=$regionHandle)"
+}
 
 /** What one take notice means on the flat status line, if anything. */
 sealed interface TakeNotice {
     /** No take notice stands — the line reads "". */
     data object None : TakeNotice
     /** Our take confirmed: the object left the world snapshot. */
-    data class Confirmed(val name: String) : TakeNotice
+    data class Confirmed(val name: String) : TakeNotice {
+        // The taken object's name never rides
+        // a toString (M6 step 513).
+        override fun toString(): String =
+            "Confirmed(name=<redacted>)"
+    }
 }
 
 /**

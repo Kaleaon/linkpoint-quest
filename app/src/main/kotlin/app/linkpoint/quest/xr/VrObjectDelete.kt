@@ -196,14 +196,26 @@ data class PendingDelete(
     val objectId: UUID,
     val name: String,
     val regionHandle: Long,
-)
+) {
+    // The deleted object's name never rides a toString
+    // (M6 step 513).
+    override fun toString(): String =
+        "PendingDelete(objectId=$objectId, " +
+            "name=<redacted>, " +
+            "regionHandle=$regionHandle)"
+}
 
 /** What one delete notice means on the flat status line, if anything. */
 sealed interface DeleteNotice {
     /** No delete notice stands — the line reads "". */
     data object None : DeleteNotice
     /** Our delete confirmed: the object left the world snapshot. */
-    data class Confirmed(val name: String) : DeleteNotice
+    data class Confirmed(val name: String) : DeleteNotice {
+        // The deleted object's name never rides
+        // a toString (M6 step 513).
+        override fun toString(): String =
+            "Confirmed(name=<redacted>)"
+    }
 }
 
 /**

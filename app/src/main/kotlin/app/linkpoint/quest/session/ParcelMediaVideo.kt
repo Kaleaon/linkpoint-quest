@@ -431,7 +431,13 @@ enum class ParcelMediaClickOutcome {
 data class ParcelMediaClickDecision(
     val impl: MediaImplState,
     val outcome: ParcelMediaClickOutcome,
-)
+) {
+    // The parcel media impl and its addresses never rides a toString
+    // (M6 step 513).
+    override fun toString(): String =
+        "ParcelMediaClickDecision(impl=<redacted>, " +
+            "outcome=$outcome)"
+}
 
 /**
  * Decide one wearer click on a face whose

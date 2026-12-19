@@ -82,7 +82,19 @@ data class ObjectsPanelState(
     val listedCount: Int = rows.size,
     /** The matches' count (step 221) — [rows] is one page of them; the whole listed list unfiltered. */
     val matchedCount: Int = listedCount,
-)
+) {
+    // The object rows, header, status and filter query never rides a toString
+    // (M6 step 513).
+    override fun toString(): String =
+        "ObjectsPanelState(" +
+            "rows=<redacted:${rows.size}>, page=$page, " +
+            "pageCount=$pageCount, header=<redacted>, " +
+            "hover=$hover, status=<redacted>, " +
+            "statusError=$statusError, " +
+            "filterQuery=<redacted>, " +
+            "listedCount=$listedCount, " +
+            "matchedCount=$matchedCount)"
+}
 
 /** One hit of the objects view — an object row (by visible index), SEARCH, or a footer button. */
 sealed interface ObjectsPanelHit {

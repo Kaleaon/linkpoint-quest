@@ -354,7 +354,14 @@ data class ParcelStreamPlan(
     val play: Boolean,
     val loop: Boolean,
     val volume: Float,
-)
+) {
+    // The stream address never rides a toString
+    // (M6 step 513).
+    override fun toString(): String =
+        "ParcelStreamPlan(" +
+            "url=${if (url == null) null else "<redacted>"}, " +
+            "play=$play, loop=$loop, volume=$volume)"
+}
 
 /** The whole parcel-music decision for one frame: the music stream + the media stream + a seek, if one is due. */
 data class ParcelMusicPlan(
@@ -362,7 +369,14 @@ data class ParcelMusicPlan(
     val media: ParcelStreamPlan,
     /** A seek in milliseconds, applied once — null when no seek is due this frame. */
     val mediaSeekMs: Int?,
-)
+) {
+    // The stream plans never rides a toString
+    // (M6 step 513).
+    override fun toString(): String =
+        "ParcelMusicPlan(music=<redacted>, " +
+            "media=<redacted>, " +
+            "mediaSeekMs=$mediaSeekMs)"
+}
 
 /** A plan plus the seek clock the next frame needs — the flat player's `lastSeek`, carried out. */
 data class ParcelMusicPlanResult(
@@ -386,7 +400,16 @@ data class ParcelMusicPlanResult(
      * the seek clock stood at zero.
      */
     val lastPlaybackState: MediaState = MediaState.STOPPED,
-)
+) {
+    // The stream plan and its address never rides a toString
+    // (M6 step 513).
+    override fun toString(): String =
+        "ParcelMusicPlanResult(plan=<redacted>, " +
+            "lastSeekSeconds=$lastSeekSeconds, " +
+            "lastSeekUrl=" +
+            "${if (lastSeekUrl == null) null else "<redacted>"}, " +
+            "lastPlaybackState=$lastPlaybackState)"
+}
 
 /**
  * The flat viewer's `ParcelAudioPlayer.apply` rule as

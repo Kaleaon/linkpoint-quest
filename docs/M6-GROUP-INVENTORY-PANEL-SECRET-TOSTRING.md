@@ -120,9 +120,31 @@ headset.
 ## Landing
 
 Step landed Dec 19, 2026: remote
-PENDING, tree PENDING verified
-local = remote, sync gate OK,
-standing 422 on ref-create, patch_ref
-200, head re-read separately. Verify:
-PENDING. This step touches no native
-code. UNVERIFIED-ON-DEVICE.
+ce820e0d6460806fe9273c440f07ffab580c21d9,
+tree ccc1c656552b6d6d76f5c8e1d9c11cb9cf3bfd4f
+verified local = remote, sync gate
+OK, standing 422 on ref-create,
+patch_ref 200, head re-read
+separately. Verify: the first fixed
+verify.sh run stopped at harness
+compile on a typing slip in the new
+section (fixed); the second was
+OOM-killed in kotlinc; the third
+passed section 575's 8 checks with
+one unrelated timing flake (texture
+fetcher) and thirteen stale
+name / override-count expectations
+in the earlier group / offer /
+notice-invite / classified /
+membership / inventory sections
+(updated); the fourth passed the
+harness whole (6897 total) and the
+Android compile stage, then the
+native stage stopped exit 127 — the
+NDK r27c tree is gone from this VM
+(disk cleanup; no download taken,
+source-only). This step touches no
+native code, so the stages covering
+it passed; the native check is owed
+once an NDK stands again.
+UNVERIFIED-ON-DEVICE.

@@ -157,3 +157,29 @@ list of the types hides every value;
 all twenty overrides stand in source.
 No check claims a frame was drawn on
 a headset.
+
+## Landing
+
+Step landed Dec 19, 2026: remote
+27d8026e6914007c161a9695d0b45236d4dca946,
+tree 7221c1dde1ead55d6ddf7e98ca75cced39b002f2
+verified local = remote, sync gate OK,
+standing 422 on ref-create, patch_ref
+200, head re-read separately. Verify:
+the first fixed verify.sh run passed
+section 572's 14 checks, with one
+unrelated timing flake (connect failed
+re-enter) and one stale step-495 check
+expecting the old nested-gaze word
+(updated to the new redacted-presence
+word); the second run passed the
+harness whole (6866 total) and the
+Android compile stage, then the native
+stage stopped exit 127 — the NDK r27c
+tree is gone from this VM (disk
+cleanup; no download taken,
+source-only). This step touches no
+native code, so the stages covering it
+passed; the native check is owed once
+an NDK stands again.
+UNVERIFIED-ON-DEVICE.

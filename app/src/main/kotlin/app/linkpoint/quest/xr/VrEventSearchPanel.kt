@@ -62,7 +62,14 @@ data class EventSearchRow(
     val displayName: String,
     val date: String,
     val ownerId: java.util.UUID,
-)
+) {
+    // The event name and date never ride
+    // a toString (M6 step 525); ids stay.
+    override fun toString(): String =
+        "EventSearchRow(eventId=$eventId, " +
+            "displayName=<redacted>, " +
+            "date=<redacted>, ownerId=$ownerId)"
+}
 
 /** One event's detail, as the panel draws it: the name, the grid's date string, the host's resolved name, and the maturity word (null when unknown). */
 data class EventSearchDetail(
@@ -70,7 +77,16 @@ data class EventSearchDetail(
     val date: String,
     val hostName: String,
     val maturity: String?,
-)
+) {
+    // The event name, date and host never
+    // ride a toString (M6 step 525); the
+    // maturity word stays.
+    override fun toString(): String =
+        "EventSearchDetail(name=<redacted>, " +
+            "date=<redacted>, " +
+            "hostName=<redacted>, " +
+            "maturity=$maturity)"
+}
 
 /** One snapshot of the event-search view, as the panel draws it. */
 data class EventSearchPanelState(

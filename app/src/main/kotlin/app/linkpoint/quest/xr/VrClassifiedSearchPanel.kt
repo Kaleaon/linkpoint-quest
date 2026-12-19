@@ -36,7 +36,16 @@ data class ClassifiedSearchRow(
     val displayName: String,
     val priceForListing: Int,
     val expirationDate: Long,
-)
+) {
+    // The listing name never rides a
+    // toString (M6 step 525); id, price
+    // and expiration stay.
+    override fun toString(): String =
+        "ClassifiedSearchRow(id=$id, " +
+            "displayName=<redacted>, " +
+            "priceForListing=$priceForListing, " +
+            "expirationDate=$expirationDate)"
+}
 
 /** One snapshot of the classifieds-search view, as the panel draws it. */
 data class ClassifiedSearchPanelState(

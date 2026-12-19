@@ -135,7 +135,15 @@ data class PlaceTeleportTarget(
     val x: Float,
     val y: Float,
     val z: Float,
-)
+) {
+    // The teleport destination never
+    // rides a toString (M6 step 525).
+    override fun toString(): String =
+        "PlaceTeleportTarget(" +
+            "regionHandle=<redacted>, " +
+            "x=<redacted>, y=<redacted>, " +
+            "z=<redacted>)"
+}
 
 /**
  * The teleport target for a parcel-info reply's global position,

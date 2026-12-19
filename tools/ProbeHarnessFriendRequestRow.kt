@@ -403,4 +403,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     chatImPanelSecretToStringChecks(seed)
     settingsCapturePanelSecretToStringChecks(seed)
     objectInteractionCoarseSecretToStringChecks(seed)
+    searchEventPanelSecretToStringChecks(seed)
 }

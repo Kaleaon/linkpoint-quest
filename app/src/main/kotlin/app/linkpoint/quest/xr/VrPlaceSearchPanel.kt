@@ -63,7 +63,14 @@ data class PlaceSearchRow(
     val parcelId: java.util.UUID,
     val displayName: String,
     val dwell: Float,
-)
+) {
+    // The place name never rides a
+    // toString (M6 step 525); id and
+    // dwell stay.
+    override fun toString(): String =
+        "PlaceSearchRow(parcelId=$parcelId, " +
+            "displayName=<redacted>, dwell=$dwell)"
+}
 
 /** One place's detail, as the panel draws it: the name, for sale / auction, and the dwell. */
 data class PlaceSearchDetail(
@@ -71,7 +78,15 @@ data class PlaceSearchDetail(
     val forSale: Boolean,
     val auction: Boolean,
     val dwell: Float,
-)
+) {
+    // The place name never rides a
+    // toString (M6 step 525); flags and
+    // dwell stay.
+    override fun toString(): String =
+        "PlaceSearchDetail(name=<redacted>, " +
+            "forSale=$forSale, auction=$auction, " +
+            "dwell=$dwell)"
+}
 
 /** One snapshot of the place-search view, as the panel draws it. */
 data class PlaceSearchPanelState(

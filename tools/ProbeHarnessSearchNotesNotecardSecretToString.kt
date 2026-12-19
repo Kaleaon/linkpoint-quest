@@ -295,9 +295,9 @@ internal fun searchNotesNotecardSecretToStringChecks(seed: File) {
         overrides("VrPeopleSearch.kt") == 2 &&
             overrides("VrPeopleSearchPanel.kt") == 2 &&
             overrides("VrPlaceSearch.kt") == 2 &&
-            overrides("VrPlaceSearchPanel.kt") == 1 &&
+            overrides("VrPlaceSearchPanel.kt") == 3 &&
             overrides("VrEventSearch.kt") == 2 &&
-            overrides("VrEventSearchPanel.kt") == 1 &&
+            overrides("VrEventSearchPanel.kt") == 3 &&
             overrides("VrAreaSearch.kt") == 2 &&
             overrides("VrAreaSearchPanel.kt") == 2 &&
             overrides("VrAvatarNotes.kt") == 1 &&

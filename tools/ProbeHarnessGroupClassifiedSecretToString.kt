@@ -312,7 +312,7 @@ internal fun groupClassifiedSecretToStringChecks(seed: File) {
             overrides("VrGroupRoles.kt") == 2 &&
             overrides("VrGroupRolesPanel.kt") == 1 &&
             overrides("VrClassifiedSearch.kt") == 2 &&
-            overrides("VrClassifiedSearchPanel.kt") == 1 &&
+            overrides("VrClassifiedSearchPanel.kt") == 2 &&
             overrides("VrClassifiedDetailPanel.kt") == 1 &&
             overrides("VrClassifiedEdit.kt") == 1
     }

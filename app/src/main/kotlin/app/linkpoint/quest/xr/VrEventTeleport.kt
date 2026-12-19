@@ -115,7 +115,15 @@ data class EventTeleportTarget(
     val x: Float,
     val y: Float,
     val z: Float,
-)
+) {
+    // The teleport destination never
+    // rides a toString (M6 step 525).
+    override fun toString(): String =
+        "EventTeleportTarget(" +
+            "regionHandle=<redacted>, " +
+            "x=<redacted>, y=<redacted>, " +
+            "z=<redacted>)"
+}
 
 /**
  * The teleport target for an event-info reply's global position,

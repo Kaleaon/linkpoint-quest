@@ -271,7 +271,54 @@ data class GroupRolesPanelState(
     val descriptionFilterQuery: String = "",
     /** The description page standing (step 246) — clamped in the renderer and written back by the activity. */
     val descriptionPage: Int = 0,
-)
+) {
+    // The status can embed a typed query, the
+    // create name is an unsent draft, and both
+    // filter queries are text the wearer typed:
+    // none ride a toString (M6 step 508). The
+    // listed roles and power lines stand as counts;
+    // the open role redacts through its own
+    // override; names, counts, pages, masks and
+    // flags stay.
+    override fun toString(): String =
+        "GroupRolesPanelState(mode=$mode, " +
+            "roles=<redacted:${roles.size}>, " +
+            "role=$role, groupName=$groupName, " +
+            "listedCount=$listedCount, " +
+            "totalCount=$totalCount, " +
+            "hasList=$hasList, page=$page, " +
+            "pageCount=$pageCount, " +
+            "powerLines=<redacted:${powerLines.size}>, " +
+            "powerLineCount=$powerLineCount, " +
+            "powerPage=$powerPage, " +
+            "powerPageCount=$powerPageCount, " +
+            "hover=$hover, status=<redacted>, " +
+            "statusError=$statusError, " +
+            "roleIsEveryone=$roleIsEveryone, " +
+            "deleteLabel=$deleteLabel, " +
+            "deleteLit=$deleteLit, " +
+            "renameLit=$renameLit, " +
+            "descriptionLit=$descriptionLit, " +
+            "titleLit=$titleLit, " +
+            "createName=<redacted>, " +
+            "createCursor=$createCursor, " +
+            "createPowersMask=$createPowersMask, " +
+            "createLit=$createLit, " +
+            "pickLines=<redacted:${pickLines.size}>, " +
+            "pickLineCount=$pickLineCount, " +
+            "pickPage=$pickPage, " +
+            "pickPageCount=$pickPageCount, " +
+            "editPowersMask=$editPowersMask, " +
+            "editPowersLines=<redacted:${editPowersLines.size}>, " +
+            "editPowersLineCount=$editPowersLineCount, " +
+            "editPowersPage=$editPowersPage, " +
+            "editPowersPageCount=$editPowersPageCount, " +
+            "editPowersLit=$editPowersLit, " +
+            "filterQuery=<redacted>, " +
+            "matchedCount=$matchedCount, " +
+            "descriptionFilterQuery=<redacted>, " +
+            "descriptionPage=$descriptionPage)"
+}
 
 /** One hit of the roles list — a role row (by visible index), a footer button, or CREATE ROLE. */
 sealed interface GroupRolesPanelHit {

@@ -349,7 +349,39 @@ data class GroupMembersPanelState(
     val detailFilterQuery: String = "",
     /** The detail page showing (step 254) — clamped against the matched lines when drawn. */
     val detailPage: Int = 0,
-)
+) {
+    // The status can embed a typed query and all
+    // three filter queries are text the wearer
+    // typed: none ride a toString (M6 step 508).
+    // The listed members and roles stand as counts;
+    // the open member redacts through its own
+    // override; names, counts, pages and flags stay.
+    override fun toString(): String =
+        "GroupMembersPanelState(mode=$mode, " +
+            "members=<redacted:${members.size}>, " +
+            "member=$member, groupName=$groupName, " +
+            "listedCount=$listedCount, " +
+            "totalCount=$totalCount, " +
+            "hasList=$hasList, page=$page, " +
+            "pageCount=$pageCount, hover=$hover, " +
+            "status=<redacted>, " +
+            "statusError=$statusError, " +
+            "ejectLabel=$ejectLabel, " +
+            "ejectLit=$ejectLit, " +
+            "inviteLit=$inviteLit, " +
+            "filterQuery=<redacted>, " +
+            "matchedCount=$matchedCount, " +
+            "roles=<redacted:${roles.size}>, " +
+            "assignedRoleIds=$assignedRoleIds, " +
+            "rolesForName=$rolesForName, " +
+            "rolesPage=$rolesPage, " +
+            "rolesPageCount=$rolesPageCount, " +
+            "rolesHasList=$rolesHasList, " +
+            "rolesFilterQuery=<redacted>, " +
+            "rolesMatchedCount=$rolesMatchedCount, " +
+            "detailFilterQuery=<redacted>, " +
+            "detailPage=$detailPage)"
+}
 
 /** One hit of the members list — a member row (by visible index), INVITE, or a footer button. */
 sealed interface GroupMembersPanelHit {

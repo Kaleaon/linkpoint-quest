@@ -56,6 +56,14 @@ data class VrGroupProfiles(
     val names: Map<UUID, String> = emptyMap(),
     val requested: Set<UUID> = emptySet(),
 ) {
+    // The cached names say which groups invited the
+    // wearer: the map stands as a count, never its
+    // entries, in a toString (M6 step 508). The
+    // requested ids stay.
+    override fun toString(): String =
+        "VrGroupProfiles(names=<redacted:${names.size}>, " +
+            "requested=$requested)"
+
     companion object {
         val EMPTY = VrGroupProfiles()
     }

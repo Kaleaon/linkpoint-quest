@@ -68,7 +68,14 @@ data class ClassifiedEditDraft(
     val classifiedId: UUID,
     val name: String,
     val description: String,
-)
+) {
+    // Both fields are the wearer's unsent draft:
+    // neither rides a toString (M6 step 508).
+    override fun toString(): String =
+        "ClassifiedEditDraft(" +
+            "classifiedId=$classifiedId, " +
+            "name=<redacted>, description=<redacted>)"
+}
 
 /**
  * Why editing must refuse, or null when it may

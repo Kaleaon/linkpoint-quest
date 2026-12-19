@@ -78,13 +78,26 @@ data class ClassifiedSearchSearch(
     val queryId: UUID,
     val text: String,
     val sentAtMs: Long,
-)
+) {
+    // The text is what the wearer typed to search:
+    // it never rides a toString (M6 step 508).
+    override fun toString(): String =
+        "ClassifiedSearchSearch(queryId=$queryId, " +
+            "text=<redacted>, sentAtMs=$sentAtMs)"
+}
 
 /** One classifieds-search reply, as the grid sent it: the query id it answers under and the rows, in the grid's order. */
 data class ClassifiedSearchReply(
     val queryId: UUID,
     val results: List<DirClassifiedResult>,
-)
+) {
+    // The results hold trunk rows whose generated
+    // word prints each ad's name: they stand as a
+    // count (M6 step 508).
+    override fun toString(): String =
+        "ClassifiedSearchReply(queryId=$queryId, " +
+            "results=<redacted:${results.size}>)"
+}
 
 /** True once a search has gone unanswered past the timeout; no search never times out. */
 fun classifiedSearchTimedOut(search: ClassifiedSearchSearch?, nowMs: Long): Boolean =

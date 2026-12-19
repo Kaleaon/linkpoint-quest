@@ -42,7 +42,25 @@ data class ClassifiedDetailPanelState(
     val editAvailable: Boolean = false,
     /** An edit draft stands for the standing record (step 372) — EDIT draws lit, its tap sends. */
     val editDraftStanding: Boolean = false,
-)
+) {
+    // The lines are the ad's whole record,
+    // description included, and the status can
+    // name it: neither rides a toString (M6 step
+    // 508). The lines stand as a count; pages and
+    // flags stay.
+    override fun toString(): String =
+        "ClassifiedDetailPanelState(" +
+            "lines=<redacted:${lines.size}>, page=$page, " +
+            "pageCount=$pageCount, hover=$hover, " +
+            "status=<redacted>, " +
+            "statusError=$statusError, " +
+            "loading=$loading, " +
+            "teleporting=$teleporting, " +
+            "deleteArmed=$deleteArmed, " +
+            "deleteAvailable=$deleteAvailable, " +
+            "editAvailable=$editAvailable, " +
+            "editDraftStanding=$editDraftStanding)"
+}
 
 /** One hit of the classified detail view — a footer button. The lines carry no hit: read-only. */
 sealed interface ClassifiedDetailPanelHit {

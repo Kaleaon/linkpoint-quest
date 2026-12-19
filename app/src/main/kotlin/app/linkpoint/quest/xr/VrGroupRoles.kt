@@ -97,6 +97,15 @@ data class GroupRoleRow(
     val memberCount: Int = 0,
     val powers: Long = 0L,
 ) {
+    // The description is the role's charter text,
+    // written for the group's members: it never
+    // rides a toString (M6 step 508). Id, name,
+    // title, count and powers stay.
+    override fun toString(): String =
+        "GroupRoleRow(id=$id, name=$name, " +
+            "title=$title, description=<redacted>, " +
+            "memberCount=$memberCount, powers=$powers)"
+
     /**
      * One list row: the name, the title when the grid gave
      * one, and the member count — all ASCII, so the panel
@@ -260,6 +269,15 @@ data class VrGroupRoles(
     val roles: Map<UUID, List<GroupRole>> = emptyMap(),
     val counts: Map<UUID, Int> = emptyMap(),
 ) {
+    // The lists hold trunk roles whose generated
+    // word prints each description: they stand as
+    // a count (M6 step 508). The counts map is ids
+    // and totals only.
+    override fun toString(): String =
+        "VrGroupRoles(" +
+            "roles=<redacted:${roles.values.sumOf { it.size }}>, " +
+            "counts=$counts)"
+
     /** True when this group has a list — the reply landed at least once. */
     fun hasList(groupId: UUID): Boolean = roles.containsKey(groupId)
 

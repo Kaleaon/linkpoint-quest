@@ -386,4 +386,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     teleportSecretToStringChecks(seed)
     offerSecretToStringChecks(seed)
     groupNoticeInviteSecretToStringChecks(seed)
+    groupClassifiedSecretToStringChecks(seed)
 }

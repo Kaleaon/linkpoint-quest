@@ -98,6 +98,17 @@ data class GroupMemberRow(
     val contribution: Int = 0,
     val lastLogin: String = "",
 ) {
+    // The title and last-login date are the member's
+    // own standing in the group: neither rides a
+    // toString into a log or bug report (M6 step
+    // 508). Id, name and flags stay.
+    override fun toString(): String =
+        "GroupMemberRow(id=$id, " +
+            "displayName=$displayName, online=$online, " +
+            "title=<redacted>, isOwner=$isOwner, " +
+            "contribution=$contribution, " +
+            "lastLogin=<redacted>)"
+
     /**
      * The online mark: "Online" for a member the grid
      * named online, "last seen <date>" for a caps-path
@@ -329,6 +340,15 @@ data class VrGroupMembers(
     val members: Map<UUID, List<GroupMember>> = emptyMap(),
     val counts: Map<UUID, Int> = emptyMap(),
 ) {
+    // The lists hold trunk members whose generated
+    // word prints title and online status: they
+    // stand as a count (M6 step 508). The counts
+    // map is ids and totals only.
+    override fun toString(): String =
+        "VrGroupMembers(" +
+            "members=<redacted:${members.values.sumOf { it.size }}>, " +
+            "counts=$counts)"
+
     /** True when this group has a list — the reply landed at least once. */
     fun hasList(groupId: UUID): Boolean = members.containsKey(groupId)
 

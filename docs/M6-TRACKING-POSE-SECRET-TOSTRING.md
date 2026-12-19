@@ -88,3 +88,21 @@ checked public); all seven overrides
 stand in source. Fields intact
 throughout. No check claims a capture
 ran on a headset.
+
+## Landing
+
+Step landed Dec 19, 2026: remote
+a5c949faf584ce9d13c0bfe80a20255d6c4bbdd8,
+tree 85865c69396b3d284663061a3025c02f4955e2dc
+verified local = remote, sync gate
+OK, standing 422 on ref-create,
+patch_ref 200, head re-read
+separately. Verify: first two fixed
+verify.sh runs passed section 587 but
+failed the async texture-fetcher
+connect check under load (load ~7 on
+the shared cell; unrelated to this
+change); the third run passed the
+harness all PASS (section 587
+included) + Android compile, native
+exit 127 (NDK gone).

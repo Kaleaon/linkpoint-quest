@@ -123,3 +123,30 @@ the friendship and login sections were
 updated to the tightened words. No
 check claims a login or a friend
 action ran on a headset.
+
+## Landing
+
+Step landed Dec 19, 2026: remote
+0a547337e161f422043663833242dd5ae025c75d,
+tree 59a7b66cfb1756563ecbaac0591c79aa245571bd
+verified local = remote, sync gate OK,
+standing 422 on ref-create, patch_ref
+200, head re-read separately. Verify:
+the first fixed verify.sh run stopped
+at harness compile — the new section
+file was not yet in the script's file
+list (added, contents only); the second
+run passed section 574's 9 checks with
+one stale step-504 friend-log check
+expecting the old nested word
+(updated); the third run passed the
+harness whole (6889 total) and the
+Android compile stage, then the native
+stage stopped exit 127 — the NDK r27c
+tree is gone from this VM (disk
+cleanup; no download taken,
+source-only). This step touches no
+native code, so the stages covering it
+passed; the native check is owed once
+an NDK stands again.
+UNVERIFIED-ON-DEVICE.

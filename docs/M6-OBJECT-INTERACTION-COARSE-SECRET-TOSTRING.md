@@ -104,4 +104,19 @@ object interaction ran on a headset.
 
 ## Landing
 
-Pending.
+Step landed Dec 19, 2026: remote
+3cc7ba9787d5f48b7c502857ab3a670585d085cd,
+tree 3fe83af0d9ef2f695a84abf11ee681e7fbaca7d4
+verified local = remote, sync gate
+OK, standing 422 on ref-create,
+patch_ref 200, head re-read
+separately. Verify: first fixed
+verify.sh run passed section 578 with
+two unrelated timing flakes (connect
+re-enter, Teleport listeners) and one
+stale TouchLocomotion override-count
+check (updated); second harness all
+PASS (6922 checks) + Android compile
+passed, native exit 127 (NDK gone).
+This step touches no native code.
+UNVERIFIED-ON-DEVICE.

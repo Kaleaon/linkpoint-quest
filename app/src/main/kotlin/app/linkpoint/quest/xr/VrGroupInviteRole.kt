@@ -62,7 +62,14 @@ data class GroupInviteRolePending(
     val groupId: UUID,
     val inviteeId: UUID,
     val inviteeName: String,
-)
+) {
+    // The invitee name can be the typed name verbatim: it
+    // never rides a toString (M6 step 507).
+    override fun toString(): String =
+        "GroupInviteRolePending(groupId=$groupId, " +
+            "inviteeId=$inviteeId, " +
+            "inviteeName=<redacted>)"
+}
 
 /**
  * One invite-picker row: the role's own row line

@@ -89,6 +89,20 @@ data class GroupNoticeEntry(
     /** True once a push or an answer has carried this notice's body. */
     val hasBody: Boolean get() = body != null
 
+    // The subject and body are the notice's text, addressed
+    // to the group's members: neither rides a toString into
+    // a log or bug report (M6 step 507).
+    override fun toString(): String =
+        "GroupNoticeEntry(groupId=$groupId, " +
+            "noticeId=$noticeId, " +
+            "timestampSec=$timestampSec, " +
+            "fromName=$fromName, " +
+            "subject=<redacted>, " +
+            "body=" + (if (body == null) "null" else "<redacted>") + ", " +
+            "hasAttachment=$hasAttachment, " +
+            "attachmentAssetType=$attachmentAssetType, " +
+            "attachmentName=$attachmentName)"
+
     /** "2026-12-07" — the grid's UTC timestamp as a plain date. */
     fun dateLine(): String = noticeDate(timestampSec)
 
@@ -167,6 +181,18 @@ data class VrGroupNotices(
     val latest: GroupNoticeEntry? = null,
     val answeredAttachments: Map<UUID, Boolean> = emptyMap(),
 ) {
+    // The lists hold trunk summaries whose generated word
+    // prints each subject, and the full map holds whole
+    // notices: both stand as counts (M6 step 507). The
+    // latest notice redacts through its own override; the
+    // attachment answers are ids and flags only.
+    override fun toString(): String =
+        "VrGroupNotices(" +
+            "lists=<redacted:${lists.values.sumOf { it.size }}>, " +
+            "full=<redacted:${full.size}>, " +
+            "latest=$latest, " +
+            "answeredAttachments=$answeredAttachments)"
+
     /** True when this group has a list — the reply landed at least once. */
     fun hasList(groupId: UUID): Boolean = lists.containsKey(groupId)
 

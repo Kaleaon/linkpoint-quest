@@ -338,7 +338,26 @@ data class GroupNoticesPanelState(
     val bodyFilterQuery: String = "",
     /** The body page standing (step 244) — clamped in the renderer and written back by the activity. */
     val bodyPage: Int = 0,
-)
+) {
+    // The status can embed a notice's subject and both
+    // filter queries are text the wearer typed: none of
+    // them ride a toString (M6 step 507). The listed
+    // notices stand as a count; the open notice redacts
+    // through its own override.
+    override fun toString(): String =
+        "GroupNoticesPanelState(mode=$mode, " +
+            "notices=<redacted:${notices.size}>, " +
+            "notice=$notice, groupName=$groupName, " +
+            "page=$page, pageCount=$pageCount, " +
+            "hover=$hover, status=<redacted>, " +
+            "statusError=$statusError, " +
+            "attachmentAnswer=$attachmentAnswer, " +
+            "filterQuery=<redacted>, " +
+            "listedCount=$listedCount, " +
+            "totalCount=$totalCount, " +
+            "bodyFilterQuery=<redacted>, " +
+            "bodyPage=$bodyPage)"
+}
 
 /** One hit of the notices list — a notice row (by visible index) or a footer button. */
 sealed interface GroupNoticesPanelHit {

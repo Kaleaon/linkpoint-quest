@@ -385,4 +385,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     friendshipSecretToStringChecks(seed)
     teleportSecretToStringChecks(seed)
     offerSecretToStringChecks(seed)
+    groupNoticeInviteSecretToStringChecks(seed)
 }

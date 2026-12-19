@@ -207,6 +207,18 @@ data class GroupInviteEntry(
 
     /** True once the invitation has been accepted or declined. */
     val isAnswered: Boolean get() = answer != GroupInviteAnswerState.PENDING
+
+    // The invitation's text is private text addressed to
+    // the wearer: it never rides a toString into a log or
+    // bug report (M6 step 507).
+    override fun toString(): String =
+        "GroupInviteEntry(sessionId=$sessionId, " +
+            "groupId=$groupId, fromName=$fromName, " +
+            "text=<redacted>, fee=$fee, " +
+            "roleId=$roleId, " +
+            "transactionId=$transactionId, " +
+            "offline=$offline, answer=$answer, " +
+            "atEpochMs=$atEpochMs)"
 }
 
 /**

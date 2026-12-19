@@ -282,7 +282,27 @@ data class GroupInvitePanelState(
     val messageFilterQuery: String = "",
     /** The message page standing (step 248) — clamped in the renderer and written back by the activity. */
     val messagePage: Int = 0,
-)
+) {
+    // The status can embed an invitation's text and both
+    // filter queries are text the wearer typed: none of
+    // them ride a toString (M6 step 507). The listed
+    // invitations stand as a count; the open invitation
+    // redacts through its own override.
+    override fun toString(): String =
+        "GroupInvitePanelState(mode=$mode, " +
+            "invites=<redacted:${invites.size}>, " +
+            "invite=$invite, groupNames=$groupNames, " +
+            "answering=$answering, hover=$hover, " +
+            "status=<redacted>, " +
+            "statusError=$statusError, " +
+            "filterQuery=<redacted>, " +
+            "listedCount=$listedCount, " +
+            "totalCount=$totalCount, " +
+            "listPage=$listPage, " +
+            "listPageCount=$listPageCount, " +
+            "messageFilterQuery=<redacted>, " +
+            "messagePage=$messagePage)"
+}
 
 /**
  * The group invitations in list order: the invitation that

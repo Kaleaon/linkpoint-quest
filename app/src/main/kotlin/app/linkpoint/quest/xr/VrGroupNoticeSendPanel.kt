@@ -90,7 +90,23 @@ data class GroupNoticeSendPanelState(
     val previewFilterQuery: String = "",
     /** The preview page standing (step 251) — clamped in the renderer and written back by the activity. */
     val previewPage: Int = 0,
-)
+) {
+    // The subject and body are the wearer's unsent draft,
+    // the status can embed them, and the preview filter
+    // query is text the wearer typed: none of them ride a
+    // toString (M6 step 507).
+    override fun toString(): String =
+        "GroupNoticeSendPanelState(" +
+            "subject=<redacted>, " +
+            "subjectCursor=$subjectCursor, " +
+            "body=<redacted>, bodyCursor=$bodyCursor, " +
+            "groupName=$groupName, " +
+            "attachmentName=$attachmentName, " +
+            "hover=$hover, status=<redacted>, " +
+            "statusError=$statusError, " +
+            "previewFilterQuery=<redacted>, " +
+            "previewPage=$previewPage)"
+}
 
 /** One hit of the notice composer — a field box, SEND, BACK, the ATTACH band, or FILTER, PREV or NEXT (step 251). */
 sealed interface GroupNoticeSendHit {

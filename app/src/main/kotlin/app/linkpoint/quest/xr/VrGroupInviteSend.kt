@@ -127,7 +127,14 @@ data class GroupInviteSearch(
     val groupId: UUID,
     val name: String,
     val sentAtMs: Long,
-)
+) {
+    // The name is text the wearer typed: it never rides a
+    // toString (M6 step 507).
+    override fun toString(): String =
+        "GroupInviteSearch(queryId=$queryId, " +
+            "groupId=$groupId, name=<redacted>, " +
+            "sentAtMs=$sentAtMs)"
+}
 
 /**
  * One people-search reply, resolved for a group invite: the
@@ -146,7 +153,14 @@ data class GroupInviteReply(
     val name: String,
     val matchId: UUID?,
     val matchHasNoId: Boolean = false,
-)
+) {
+    // The name is the typed name the reply answers: it
+    // never rides a toString (M6 step 507).
+    override fun toString(): String =
+        "GroupInviteReply(groupId=$groupId, " +
+            "name=<redacted>, matchId=$matchId, " +
+            "matchHasNoId=$matchHasNoId)"
+}
 
 /**
  * One group invite in flight: the group and the invitee the

@@ -414,6 +414,10 @@ val HIGHLIGHT_HELD_APPEARANCE =
 fun highlightAppearanceFor(held: Boolean): FaceAppearance =
     if (held) HIGHLIGHT_HELD_APPEARANCE else HIGHLIGHT_APPEARANCE
 
+/** The laser appearance for one frame: the held outline's amber while a grab is held, the panel teal otherwise (docs/M6-OBJECT-LASER-HELD.md) — beam and outline say grabbed together; a panel laser never reads held, the highlight clears while a panel is up. */
+fun laserAppearanceFor(held: Boolean): FaceAppearance =
+    if (held) HIGHLIGHT_HELD_APPEARANCE else LASER_APPEARANCE
+
 /** The capture indicator's eye dot (teal — the laser's colour, docs/M5-CAPTURE-INDICATOR.md). */
 val INDICATOR_EYE_APPEARANCE =
     FaceAppearance(FaceAppearance.NULL_ID, floatArrayOf(0.2f, 0.8f, 0.8f, 1f), 1f, 1f, 0f)

@@ -616,6 +616,10 @@ class SyncedWorldScene(
     /** Whether the laser beam is currently drawn. */
     val laserDrawn: Boolean get() = laserEntity != null
 
+    /** Whether the drawn laser wears the held amber rather than the panel teal (docs/M6-OBJECT-LASER-HELD.md). */
+    var laserHeld: Boolean = false
+        private set
+
     /** The capture indicator's eye-dot entity — null while the eye dot is not drawn. */
     private var indicatorEyeEntity: Int? = null
 
@@ -1752,18 +1756,24 @@ class SyncedWorldScene(
         }
         if (avatarCube == null) avatarCube = Geometry.upload(engine, AvatarKinematics.unitCubeFace())
         val cube = avatarCube!!
+        // Held amber, hover/panel teal (docs/M6-OBJECT-LASER-HELD.md):
+        // the highlight plan carries the grab state; while a panel
+        // is up the plan clears, so a panel laser never reads held.
+        val held = highlightProvider?.invoke()?.held == true
+        if (laserEntity != null && laserHeld != held) clearLaser()
         var entity = laserEntity
         if (entity == null) {
             val created = EntityManager.get().create()
             tm.create(created)
             RenderableManager.Builder(1)
                 .geometry(0, RenderableManager.PrimitiveType.TRIANGLES, cube.vb, cube.ib, 0, cube.indexCount)
-                .material(0, materials.face(LASER_APPEARANCE, null, false, lighting))
+                .material(0, materials.face(laserAppearanceFor(held), null, false, lighting))
                 .boundingBox(Box(0f, 0f, 0f, 0.5f, 0.5f, 0.5f))
                 .culling(true).castShadows(false).receiveShadows(false)
                 .build(engine, created)
             scene.addEntity(created)
             laserEntity = created
+            laserHeld = held
             entity = created
         }
         tm.setTransform(
@@ -1783,6 +1793,7 @@ class SyncedWorldScene(
         engine.destroyEntity(entity)
         EntityManager.get().destroy(entity)
         laserEntity = null
+        laserHeld = false
     }
 
     /**

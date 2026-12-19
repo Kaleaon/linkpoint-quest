@@ -144,8 +144,11 @@ const val PANEL_LASER_MAX_LENGTH_M: Float = 3f
 /** The laser beam's thickness in metres (5 mm — visible, not a rope). */
 const val PANEL_LASER_THICKNESS_M: Float = 0.005f
 
-/** The hit marker's size in metres (2 cm — a dot the eye finds at the strike, M6 step 536). */
+/** The hit marker's size in metres at 1 m (2 cm — a dot the eye finds at the strike, M6 step 536). */
 const val LASER_HIT_MARKER_SIZE_M: Float = 0.02f
+
+/** The hit marker's largest size in metres (25 cm — a far strike stays findable without swallowing it, M6 step 537). */
+const val LASER_HIT_MARKER_MAX_SIZE_M: Float = 0.25f
 
 /**
  * The ray–quad intersection for one aim pose against the panel:
@@ -231,12 +234,34 @@ fun planPanelLaser(laser: PanelLaser, thicknessM: Float = PANEL_LASER_THICKNESS_
 }
 
 /**
+ * The hit marker's size for a strike [distanceM] metres away
+ * (M6 step 537): [baseSizeM] at 1 m, growing in proportion so
+ * the dot keeps its apparent size on a far object instead of
+ * shrinking to nothing, never below the base on a near panel
+ * and never past [LASER_HIT_MARKER_MAX_SIZE_M], where a bigger
+ * cube would swallow the strike it marks. Null for a
+ * non-finite or non-positive distance or base.
+ */
+fun laserHitMarkerSizeFor(
+    distanceM: Float,
+    baseSizeM: Float = LASER_HIT_MARKER_SIZE_M,
+): Float? {
+    if (!distanceM.isFinite() || distanceM <= 0f) return null
+    if (!baseSizeM.isFinite() || baseSizeM <= 0f) return null
+    return (baseSizeM * distanceM)
+        .coerceAtLeast(baseSizeM)
+        .coerceAtMost(LASER_HIT_MARKER_MAX_SIZE_M)
+}
+
+/**
  * The hit marker as a scene plan (M6 step 536): a small cube
  * centred on the strike point, so where the beam lands reads
- * at a glance instead of only where it ends. Null when the
- * beam struck nothing (step 535's dim-grey beam gets no dot —
- * a marker would claim a strike that never happened), when
- * the strike point is not finite, or for a non-positive size.
+ * at a glance instead of only where it ends, sized by
+ * [laserHitMarkerSizeFor] from the beam's length (step 537).
+ * Null when the beam struck nothing (step 535's dim-grey
+ * beam gets no dot — a marker would claim a strike that
+ * never happened), when either endpoint is not finite, for
+ * a degenerate beam, or for a non-positive size.
  * Axis-aligned on purpose: the dot marks a point, not a face.
  */
 fun planLaserHitMarker(
@@ -244,13 +269,17 @@ fun planLaserHitMarker(
     sizeM: Float = LASER_HIT_MARKER_SIZE_M,
 ): PanelLaserPlan? {
     if (!laser.hit) return null
-    if (!sizeM.isFinite() || sizeM <= 0f) return null
+    val start = laser.start
     val end = laser.end
+    if (!start.x.isFinite() || !start.y.isFinite() || !start.z.isFinite()) return null
     if (!end.x.isFinite() || !end.y.isFinite() || !end.z.isFinite()) return null
+    val distanceM = (end - start).length()
+    if (distanceM < 1e-4f) return null
+    val size = laserHitMarkerSizeFor(distanceM, sizeM) ?: return null
     return PanelLaserPlan(
         center = end,
         rotation = Quat(0f, 0f, 0f, 1f),
-        scale = Vec3(sizeM, sizeM, sizeM),
+        scale = Vec3(size, size, size),
     )
 }
 

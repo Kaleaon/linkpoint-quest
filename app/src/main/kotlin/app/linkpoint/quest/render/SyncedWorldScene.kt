@@ -634,6 +634,10 @@ class SyncedWorldScene(
     /** Whether the hit marker is currently drawn. */
     val laserHitMarkerDrawn: Boolean get() = laserHitMarkerEntity != null
 
+    /** The drawn hit marker's size in metres, 0 while none draws (docs/M6-LASER-HIT-MARKER-SCALE.md). */
+    var laserHitMarkerSizeM: Float = 0f
+        private set
+
     /** The capture indicator's eye-dot entity — null while the eye dot is not drawn. */
     private var indicatorEyeEntity: Int? = null
 
@@ -1811,8 +1815,9 @@ class SyncedWorldScene(
             ),
         )
         // The hit marker (docs/M6-LASER-HIT-MARKER.md): a small
-        // cube on the strike point in the beam's own colour, so
-        // where the beam lands reads at a glance. No strike, no
+        // cube on the strike point in the beam's own colour,
+        // scaled with the beam's length so a far strike keeps
+        // its dot (docs/M6-LASER-HIT-MARKER-SCALE.md). No strike, no
         // marker — the dim-grey beam claims nothing. A colour
         // flip clears the beam above, which clears the marker
         // with it, so the dot never lags the beam's colour.
@@ -1834,6 +1839,7 @@ class SyncedWorldScene(
                 laserHitMarkerEntity = created
                 marker = created
             }
+            laserHitMarkerSizeM = markerPlan.scale.x
             tm.setTransform(
                 tm.getInstance(marker),
                 Geometry.transform(
@@ -1847,6 +1853,7 @@ class SyncedWorldScene(
 
     /** Removes the hit marker's entity, if one is drawn. */
     private fun clearLaserHitMarker() {
+        laserHitMarkerSizeM = 0f
         val entity = laserHitMarkerEntity ?: return
         scene.remove(entity)
         engine.destroyEntity(entity)

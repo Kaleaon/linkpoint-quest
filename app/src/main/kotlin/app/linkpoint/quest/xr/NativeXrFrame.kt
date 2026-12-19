@@ -159,7 +159,18 @@ data class XrFrameQuadLayer(
     val orientation: DoubleArray,
     val widthM: Double,
     val heightM: Double,
-)
+) {
+    // The panel pose never rides a toString
+    // (M6 step 532) — it is placed in front
+    // of the wearer's head, so it carries
+    // the head pose; image index and size
+    // stay.
+    override fun toString(): String =
+        "XrFrameQuadLayer(imageIndex=$imageIndex, " +
+            "position=<redacted>, " +
+            "orientation=<redacted>, " +
+            "widthM=$widthM, heightM=$heightM)"
+}
 
 /** The frame-loop surface the JNI bridge implements. */
 interface XrFrameBridge {

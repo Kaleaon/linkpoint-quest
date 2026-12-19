@@ -348,10 +348,10 @@ internal fun nativeSessionSecretToStringChecks(
             overrides(
                 xr + "NativeXrFilamentPlatform.kt",
             ) == 2 &&
-            overrides(xr + "NativeXrFrame.kt") == 5 &&
+            overrides(xr + "NativeXrFrame.kt") == 6 &&
             overrides(xr + "NativeXrProbe.kt") == 1 &&
             overrides(xr + "NativeXrQuad.kt") == 2 &&
-            overrides(xr + "NativeXrSample.kt") == 5 &&
+            overrides(xr + "NativeXrSample.kt") == 8 &&
             overrides(xr + "NativeXrSession.kt") == 2 &&
             overrides(
                 xr + "NativeXrSwapchain.kt",

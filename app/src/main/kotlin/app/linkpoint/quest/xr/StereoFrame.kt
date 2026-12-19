@@ -83,7 +83,15 @@ enum class SwapchainLayout {
 data class StereoViewport(val x: Int, val y: Int, val width: Int, val height: Int)
 
 /** One eye's runtime pose from `xrLocateViews` (position + orientation). */
-data class StereoEyePose(val position: DoubleArray, val orientation: DoubleArray)
+data class StereoEyePose(val position: DoubleArray, val orientation: DoubleArray) {
+    // The eye pose never rides a toString
+    // (M6 step 532) — step 518 redacted the
+    // head pose whole but left this leaf
+    // word generated.
+    override fun toString(): String =
+        "StereoEyePose(position=<redacted>, " +
+            "orientation=<redacted>)"
+}
 
 /**
  * The head pose for one frame, as the runtime reports it.
@@ -125,7 +133,17 @@ data class StereoEyeFrame(
     /** Row-major 4x4, OpenGL clip convention, from the rig. */
     val projection: DoubleArray,
     val viewport: StereoViewport,
-)
+) {
+    // The lookAt view and projection never
+    // ride a toString (M6 step 532) — they
+    // carry where the wearer's head stands;
+    // the eye and viewport stay.
+    override fun toString(): String =
+        "StereoEyeFrame(eye=$eye, " +
+            "view=<redacted>, " +
+            "projection=<redacted>, " +
+            "viewport=$viewport)"
+}
 
 /** Both eyes of one frame, ready for the renderer. */
 data class StereoFrame(
@@ -133,7 +151,17 @@ data class StereoFrame(
     val right: StereoEyeFrame,
     val predictedDisplayTimeNs: Long,
     val renderScale: Double,
-)
+) {
+    // The eye frames whole never ride a
+    // toString (M6 step 532); the display
+    // time and render scale stay.
+    override fun toString(): String =
+        "StereoFrame(left=<redacted>, " +
+            "right=<redacted>, " +
+            "predictedDisplayTimeNs=" +
+            "$predictedDisplayTimeNs, " +
+            "renderScale=$renderScale)"
+}
 
 /**
  * The Filament plug point: renders one eye of a frame. The

@@ -42,6 +42,16 @@ data class XrSamplePose(
     val orientation: DoubleArray,
     val valid: Boolean,
 ) {
+    // The sampled pose never rides a
+    // toString (M6 step 532) — this is the
+    // gaze pose and each controller's grip /
+    // aim pose; step 518 redacted the parents
+    // whole but left the leaf word generated.
+    // Validity stays.
+    override fun toString(): String =
+        "XrSamplePose(position=<redacted>, " +
+            "orientation=<redacted>, valid=$valid)"
+
     companion object {
         /** An invalid pose: zeros, never a stale pose. */
         val INVALID = XrSamplePose(
@@ -95,7 +105,14 @@ data class XrHandJointSample(
     val position: DoubleArray,
     val positionValid: Boolean,
     val orientationValid: Boolean,
-)
+) {
+    // The joint position never rides a
+    // toString (M6 step 532); validity stays.
+    override fun toString(): String =
+        "XrHandJointSample(position=<redacted>, " +
+            "positionValid=$positionValid, " +
+            "orientationValid=$orientationValid)"
+}
 
 /** One hand's 26-joint sample (XR_EXT_hand_tracking order). */
 data class XrHandSample(
@@ -129,7 +146,13 @@ data class XrBodyJointSample(
     val position: DoubleArray,
     val orientation: DoubleArray,
     val valid: Boolean,
-)
+) {
+    // The joint pose never rides a toString
+    // (M6 step 532); validity stays.
+    override fun toString(): String =
+        "XrBodyJointSample(position=<redacted>, " +
+            "orientation=<redacted>, valid=$valid)"
+}
 
 /** The body sample: the 13 joints the wire carries, by [JointId]. */
 data class XrBodySample(

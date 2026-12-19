@@ -77,3 +77,21 @@ kept; quad layer hides the panel pose
 with image index and size kept; all
 seven overrides stand in source. No
 check claims a capture ran on a headset.
+
+## Landing
+
+Step landed Dec 19, 2026: remote
+995ba6d5fe7736c1abc44c6107398dff14c1248c,
+tree 5886b2dd9c53f448aad1bb4aaf6c5b214cffa172
+verified local = remote, sync gate
+OK, standing 422 on ref-create,
+patch_ref 200, head re-read
+separately. Verify: first fixed
+verify.sh run failed harness compile
+on a quoting slip in the new
+compile-list entry (fixed); the
+rerun was interrupted by a runtime
+restart with no result; the clean
+rerun passed the harness all PASS
+(section 586 included) + Android
+compile, native exit 127 (NDK gone).

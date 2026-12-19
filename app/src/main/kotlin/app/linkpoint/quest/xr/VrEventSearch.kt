@@ -249,7 +249,15 @@ data class EventSearchSearch(
     val text: String,
     val sentAtMs: Long,
     val browse: Boolean = false,
-)
+) {
+    // The typed text is the wearer's own
+    // search text: it never rides a
+    // toString (M6 step 510).
+    override fun toString(): String =
+        "EventSearchSearch(queryId=$queryId, " +
+            "text=<redacted>, sentAtMs=$sentAtMs, " +
+            "browse=$browse)"
+}
 
 /**
  * One event-search reply, as the grid sent it: the query
@@ -268,7 +276,14 @@ data class EventSearchReply(
     val queryId: UUID,
     val results: List<DirEventResult>,
     val status: Int,
-)
+) {
+    // The trunk results stand as a count
+    // (M6 step 510); status stays.
+    override fun toString(): String =
+        "EventSearchReply(queryId=$queryId, " +
+            "results=<redacted:${results.size}>, " +
+            "status=$status)"
+}
 
 /**
  * True once a search has gone unanswered past the

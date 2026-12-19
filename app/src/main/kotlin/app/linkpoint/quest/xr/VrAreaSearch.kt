@@ -126,6 +126,15 @@ data class AreaSearchQuery(
      */
     val includeAttachments: Boolean = false,
 ) {
+    // The typed name / owner / description
+    // are the wearer's own search text:
+    // none ride a toString (M6 step 510).
+    override fun toString(): String =
+        "AreaSearchQuery(name=<redacted>, " +
+            "ownerName=<redacted>, " +
+            "description=<redacted>, " +
+            "rootOnly=$rootOnly, " +
+            "includeAttachments=$includeAttachments)"
     companion object {
         /** The query the drafts carry — each trimmed, blank reading as no filter on that field. */
         fun fromDrafts(
@@ -181,7 +190,16 @@ data class AreaSearchHit(
     val hoverText: String?,
     val distanceM: Float?,
     val hidden: Boolean = false,
-)
+) {
+    // The object's name and hover text
+    // never ride a toString (M6 step
+    // 510); ids, kind and flags stay.
+    override fun toString(): String =
+        "AreaSearchHit(localId=$localId, " +
+            "fullId=$fullId, name=<redacted>, " +
+            "kind=$kind, hoverText=<redacted>, " +
+            "distanceM=$distanceM, hidden=$hidden)"
+}
 
 /**
  * Whether [obj] is an attachment — parented to an avatar in

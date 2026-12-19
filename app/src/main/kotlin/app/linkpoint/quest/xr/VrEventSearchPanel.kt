@@ -103,7 +103,28 @@ data class EventSearchPanelState(
     val detailFilterQuery: String = "",
     /** The detail page showing (step 252) — clamped against the matched lines when drawn. */
     val detailPage: Int = 0,
-)
+) {
+    // The status and typed filter queries
+    // never ride a toString (M6 step
+    // 510); rows stand as a count and the
+    // open detail as presence.
+    override fun toString(): String =
+        "EventSearchPanelState(" +
+            "rows=<redacted:${rows.size}>, " +
+            "page=$page, pageCount=$pageCount, " +
+            "hover=$hover, status=<redacted>, " +
+            "statusError=$statusError, " +
+            "searching=$searching, " +
+            "browsing=$browsing, " +
+            "detail=" +
+            (if (detail == null) "null" else "<redacted>") +
+            ", findingEvent=$findingEvent, " +
+            "filterQuery=<redacted>, " +
+            "matchedCount=$matchedCount, " +
+            "listedCount=$listedCount, " +
+            "detailFilterQuery=<redacted>, " +
+            "detailPage=$detailPage)"
+}
 
 /** One hit of the event-search list — a result row (by visible index) or a footer button. */
 sealed interface EventSearchPanelHit {

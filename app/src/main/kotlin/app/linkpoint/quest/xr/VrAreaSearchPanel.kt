@@ -168,7 +168,21 @@ data class AreaSearchFormState(
     val statusError: Boolean = false,
     /** The search's scope — the SCOPE button's state, ROOTS until the wearer taps it. */
     val scope: AreaSearchScope = AreaSearchScope.ROOTS,
-)
+) {
+    // The typed fields and status never
+    // ride a toString (M6 step 510);
+    // cursors, focus and scope stay.
+    override fun toString(): String =
+        "AreaSearchFormState(name=<redacted>, " +
+            "nameCursor=$nameCursor, " +
+            "owner=<redacted>, " +
+            "ownerCursor=$ownerCursor, " +
+            "description=<redacted>, " +
+            "descriptionCursor=$descriptionCursor, " +
+            "focused=$focused, hover=$hover, " +
+            "status=<redacted>, " +
+            "statusError=$statusError, scope=$scope)"
+}
 
 /**
  * One snapshot of the search results, as the panel draws
@@ -205,7 +219,22 @@ data class AreaSearchResultsState(
     val totalCount: Int = rows.size,
     /** The matches' count (step 242) — [rows] is one page of them; the whole result unfiltered. */
     val matchedCount: Int = totalCount,
-)
+) {
+    // The header, status and typed filter
+    // query never ride a toString (M6
+    // step 510); rows stand as a count.
+    override fun toString(): String =
+        "AreaSearchResultsState(" +
+            "rows=<redacted:${rows.size}>, " +
+            "page=$page, pageCount=$pageCount, " +
+            "header=<redacted>, " +
+            "searching=$searching, hover=$hover, " +
+            "status=<redacted>, " +
+            "statusError=$statusError, " +
+            "filterQuery=<redacted>, " +
+            "totalCount=$totalCount, " +
+            "matchedCount=$matchedCount)"
+}
 
 /**
  * The results title (step 242): "AREA SEARCH", with

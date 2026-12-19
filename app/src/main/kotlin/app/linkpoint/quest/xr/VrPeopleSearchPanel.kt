@@ -52,7 +52,16 @@ data class PeopleSearchRow(
     val online: Boolean = false,
     /** True when the resident is already on the friends list — the row reads " (FRIEND)" and still opens the profile. */
     val isFriend: Boolean = false,
-)
+) {
+    // The name beside the friend flag is
+    // the wearer's standing with that
+    // resident: it never rides a toString
+    // (M6 step 510). Id and flags stay.
+    override fun toString(): String =
+        "PeopleSearchRow(id=$id, " +
+            "displayName=<redacted>, " +
+            "online=$online, isFriend=$isFriend)"
+}
 
 /** One snapshot of the people-search view, as the panel draws it. */
 data class PeopleSearchPanelState(
@@ -70,7 +79,21 @@ data class PeopleSearchPanelState(
     val matchedCount: Int = 0,
     /** How many results the grid answered (step 237) — the title's count denominator. */
     val listedCount: Int = 0,
-)
+) {
+    // The status and typed filter query
+    // never ride a toString (M6 step
+    // 510); rows stand as a count.
+    override fun toString(): String =
+        "PeopleSearchPanelState(" +
+            "rows=<redacted:${rows.size}>, " +
+            "page=$page, pageCount=$pageCount, " +
+            "hover=$hover, status=<redacted>, " +
+            "statusError=$statusError, " +
+            "searching=$searching, " +
+            "filterQuery=<redacted>, " +
+            "matchedCount=$matchedCount, " +
+            "listedCount=$listedCount)"
+}
 
 /** One hit of the people-search list — a result row (by visible index) or a footer button. */
 sealed interface PeopleSearchPanelHit {

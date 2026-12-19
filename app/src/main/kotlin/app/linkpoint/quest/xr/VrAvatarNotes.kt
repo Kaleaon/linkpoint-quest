@@ -63,6 +63,13 @@ data class VrAvatarNotes(
     val loading: Set<UUID> = emptySet(),
     val failed: Set<UUID> = emptySet(),
 ) {
+    // The entries are the wearer's private
+    // notes on residents: they stand as a
+    // count (M6 step 510). Id sets stay.
+    override fun toString(): String =
+        "VrAvatarNotes(" +
+            "entries=<redacted:${entries.size}>, " +
+            "loading=$loading, failed=$failed)"
     companion object {
         val EMPTY = VrAvatarNotes()
     }

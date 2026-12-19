@@ -126,7 +126,14 @@ data class PeopleSearchSearch(
     val queryId: UUID,
     val name: String,
     val sentAtMs: Long,
-)
+) {
+    // The typed name is the wearer's own
+    // search text: it never rides a
+    // toString (M6 step 510).
+    override fun toString(): String =
+        "PeopleSearchSearch(queryId=$queryId, " +
+            "name=<redacted>, sentAtMs=$sentAtMs)"
+}
 
 /**
  * One people-search reply, as the grid sent it: the query
@@ -142,7 +149,13 @@ data class PeopleSearchSearch(
 data class PeopleSearchReply(
     val queryId: UUID,
     val results: List<DirPeopleResult>,
-)
+) {
+    // The trunk results name residents:
+    // they stand as a count (M6 step 510).
+    override fun toString(): String =
+        "PeopleSearchReply(queryId=$queryId, " +
+            "results=<redacted:${results.size}>)"
+}
 
 /**
  * True once a search has gone unanswered past the

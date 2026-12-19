@@ -63,7 +63,18 @@ data class NotecardPanelState(
     val statusError: Boolean = false,
     /** The standing filter query (step 238) — blank is no filter; lit FILTER while it stands. The renderer derives the match counts from the wrap it owns. */
     val filterQuery: String = "",
-)
+) {
+    // The notecard's title and text, the
+    // status and the typed filter query
+    // never ride a toString (M6 step 510).
+    override fun toString(): String =
+        "NotecardPanelState(title=<redacted>, " +
+            "text=<redacted>, page=$page, " +
+            "loading=$loading, failed=$failed, " +
+            "hover=$hover, status=<redacted>, " +
+            "statusError=$statusError, " +
+            "filterQuery=<redacted>)"
+}
 
 /** One hit of the notecard reader — PREV, NEXT, or BACK. The text itself is never a hit. */
 sealed interface NotecardPanelHit {

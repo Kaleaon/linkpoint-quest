@@ -90,7 +90,11 @@ picture or sound ran on a headset.
 ## Landing
 
 Step landed Dec 19, 2026: remote
-PENDING, tree PENDING verified local =
-remote, sync gate OK, standing 422 on
-ref-create, patch_ref 200, head re-read
-separately. Verify: PENDING.
+6b4357bf27aaa0da719146f8ab844893ec84e2df,
+tree 2e26166882112df3eba6172ec105534581406d2a
+verified local = remote, sync gate OK,
+standing 422 on ref-create, patch_ref
+200, head re-read separately. Verify:
+one fixed verify.sh run passed section
+581 + Android compile, native exit 127
+(NDK gone).

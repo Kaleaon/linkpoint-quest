@@ -106,7 +106,17 @@ data class StereoHeadPose(
     val leftEyePose: StereoEyePose? = null,
     val rightEyePose: StereoEyePose? = null,
     val predictedDisplayTimeNs: Long = 0L,
-)
+) {
+    // The head pose, FOV angles and eye poses
+    // never ride a toString (M6 step 518).
+    override fun toString(): String =
+        "StereoHeadPose(position=<redacted>, " +
+            "orientation=<redacted>, " +
+            "leftFov=<redacted>, rightFov=<redacted>, " +
+            "leftEyePose=<redacted:${leftEyePose != null}>, " +
+            "rightEyePose=<redacted:${rightEyePose != null}>, " +
+            "predictedDisplayTimeNs=$predictedDisplayTimeNs)"
+}
 
 /** One eye's render: `lookAt` triple + projection + viewport. */
 data class StereoEyeFrame(

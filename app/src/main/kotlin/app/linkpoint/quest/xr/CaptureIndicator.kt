@@ -45,12 +45,24 @@ data class CaptureIndicatorDot(
     val rotation: Quat,
     val scale: Vec3,
     val kind: CaptureIndicatorKind,
-)
+) {
+    // The dot's head-locked centre and rotation
+    // never ride a toString (M6 step 518).
+    override fun toString(): String =
+        "CaptureIndicatorDot(center=<redacted>, " +
+            "rotation=<redacted>, scale=<redacted>, " +
+            "kind=$kind)"
+}
 
 /** The indicator plan for one frame: the dots to draw, in eye-then-face order. Empty means nothing is live. */
 data class CaptureIndicatorPlan(
     val dots: List<CaptureIndicatorDot>,
 ) {
+    // The dots whole never ride a toString
+    // (M6 step 518).
+    override fun toString(): String =
+        "CaptureIndicatorPlan(dots=<redacted:${dots.size}>)"
+
     /** "Eye live", "Eye live · Face live", "Face live" — or "Capture off" when no dot is live. */
     fun describe(): String =
         if (dots.isEmpty()) {

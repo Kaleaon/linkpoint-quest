@@ -90,7 +90,15 @@ data class SolvedFrame(
     val pose: TrackedPose,
     val gaze: GazePose?,
     val sampledAtNs: Long,
-)
+) {
+    // The solved pose and gaze never ride a
+    // toString (M6 step 518).
+    override fun toString(): String =
+        "SolvedFrame(" +
+            "pose=<redacted:${pose.joints.size}>, " +
+            "gaze=<redacted:${gaze != null}>, " +
+            "sampledAtNs=$sampledAtNs)"
+}
 
 /**
  * OpenXR LOCAL position (Y-up, -Z forward) → avatar-local (z-up,

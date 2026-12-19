@@ -79,7 +79,15 @@ data class XrFrameView(
     val fov: XrCameraRig.XrFov,
     val positionValid: Boolean,
     val orientationValid: Boolean,
-)
+) {
+    // The located pose and FOV angles never
+    // ride a toString (M6 step 518).
+    override fun toString(): String =
+        "XrFrameView(position=<redacted>, " +
+            "orientation=<redacted>, fov=<redacted>, " +
+            "positionValid=$positionValid, " +
+            "orientationValid=$orientationValid)"
+}
 
 /** One native `xrLocateViews` (+ head pose) call. */
 data class XrFrameViewsFacts(
@@ -92,7 +100,18 @@ data class XrFrameViewsFacts(
     val views: List<XrFrameView>,
     val reason: String,
     val xrResult: Int?,
-)
+) {
+    // The head pose, located views whole and
+    // reason never ride a toString (M6 step 518).
+    override fun toString(): String =
+        "XrFrameViewsFacts(kind=$kind, " +
+            "headPosition=<redacted>, " +
+            "headOrientation=<redacted>, " +
+            "headPositionValid=$headPositionValid, " +
+            "headOrientationValid=$headOrientationValid, " +
+            "views=<redacted:${views.size}>, " +
+            "reason=<redacted>, xrResult=$xrResult)"
+}
 
 /** One native `xrPollEvent` drain: the latest session state seen, if any. */
 data class XrFrameEventsFacts(

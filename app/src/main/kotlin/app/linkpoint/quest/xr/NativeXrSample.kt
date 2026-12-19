@@ -65,6 +65,15 @@ data class XrControllerSample(
     /** M4 face-button bitmask: [TOUCH_BUTTON_PRIMARY] / [TOUCH_BUTTON_SECONDARY] / [TOUCH_BUTTON_MENU]. */
     val buttons: Int = 0,
 ) {
+    // The poses, trigger / grip floats and stick
+    // axes never ride a toString (M6 step 518).
+    override fun toString(): String =
+        "XrControllerSample(grip=<redacted>, " +
+            "aim=<redacted>, trigger=<redacted>, " +
+            "gripValue=<redacted>, " +
+            "thumbstickX=<redacted>, " +
+            "thumbstickY=<redacted>, buttons=$buttons)"
+
     companion object {
         val INVALID = XrControllerSample(
             XrSamplePose.INVALID, XrSamplePose.INVALID, 0f, 0f,
@@ -95,6 +104,14 @@ data class XrHandSample(
     val wristOrientation: DoubleArray,
     val wristOrientationValid: Boolean,
 ) {
+    // The joint sample whole never rides a
+    // toString (M6 step 518).
+    override fun toString(): String =
+        "XrHandSample(valid=$valid, " +
+            "joints=<redacted:${joints.size}>, " +
+            "wristOrientation=<redacted>, " +
+            "wristOrientationValid=$wristOrientationValid)"
+
     companion object {
         val INVALID = XrHandSample(
             valid = false,
@@ -119,6 +136,12 @@ data class XrBodySample(
     val valid: Boolean,
     val joints: Map<JointId, XrBodyJointSample>,
 ) {
+    // The body joints whole never ride a
+    // toString (M6 step 518).
+    override fun toString(): String =
+        "XrBodySample(valid=$valid, " +
+            "joints=<redacted:${joints.size}>)"
+
     companion object {
         val INVALID = XrBodySample(false, emptyMap())
     }
@@ -136,7 +159,19 @@ data class XrSampleFacts(
     val leftHand: XrHandSample,
     val rightHand: XrHandSample,
     val body: XrBodySample,
-)
+) {
+    // The reason and the gaze / controller /
+    // hand / body sample whole never ride a
+    // toString (M6 step 518).
+    override fun toString(): String =
+        "XrSampleFacts(kind=$kind, " +
+            "reason=<redacted>, xrResult=$xrResult, " +
+            "timestampNs=$timestampNs, " +
+            "gaze=<redacted>, leftController=<redacted>, " +
+            "rightController=<redacted>, " +
+            "leftHand=<redacted>, rightHand=<redacted>, " +
+            "body=<redacted>)"
+}
 
 /** One native capture-create call: which sources were set up. */
 data class XrSampleCreateFacts(

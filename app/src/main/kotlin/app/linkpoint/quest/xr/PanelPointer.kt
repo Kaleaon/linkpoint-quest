@@ -42,7 +42,13 @@ data class PanelRayHit(
     val v: Float,
     val distanceM: Float,
     val point: Vec3,
-)
+) {
+    // The hit UV and point never ride a
+    // toString (M6 step 518).
+    override fun toString(): String =
+        "PanelRayHit(u=<redacted>, v=<redacted>, " +
+            "distanceM=<redacted>, point=<redacted>)"
+}
 
 /** Which hand is pointing (the hand whose aim pose the ray comes from). */
 enum class PanelPointerHand {
@@ -56,13 +62,24 @@ data class PanelClick(
     val v: Float,
     val hand: PanelPointerHand,
     val sampledAtNs: Long,
-)
+) {
+    // The click UV never rides a toString
+    // (M6 step 518).
+    override fun toString(): String =
+        "PanelClick(u=<redacted>, v=<redacted>, " +
+            "hand=$hand, sampledAtNs=$sampledAtNs)"
+}
 
 /** The laser beam for the scene: from the controller to the hit (or to max length). */
 data class PanelLaser(
     val start: Vec3,
     val end: Vec3,
-)
+) {
+    // The laser endpoints never ride a
+    // toString (M6 step 518).
+    override fun toString(): String =
+        "PanelLaser(start=<redacted>, end=<redacted>)"
+}
 
 /**
  * The pointer's state for one frame: whether a hand hovers the
@@ -80,14 +97,30 @@ data class PanelPointerState(
     val lastClick: PanelClick?,
     val clicks: Int,
     val sampledAtNs: Long,
-)
+) {
+    // The hit, laser and last click whole never
+    // ride a toString (M6 step 518).
+    override fun toString(): String =
+        "PanelPointerState(hovering=$hovering, " +
+            "hand=$hand, " +
+            "hit=<redacted:${hit != null}>, " +
+            "laser=<redacted:${laser != null}>, " +
+            "lastClick=<redacted:${lastClick != null}>, " +
+            "clicks=$clicks, sampledAtNs=$sampledAtNs)"
+}
 
 /** The laser beam as a scene plan: centre + rotation + scale for the shared unit cube. */
 data class PanelLaserPlan(
     val center: Vec3,
     val rotation: Quat,
     val scale: Vec3,
-)
+) {
+    // The laser plan's centre and rotation never
+    // ride a toString (M6 step 518).
+    override fun toString(): String =
+        "PanelLaserPlan(center=<redacted>, " +
+            "rotation=<redacted>, scale=<redacted>)"
+}
 
 /** The trigger must pass this float to count as a press (0..1). */
 const val PANEL_TRIGGER_PRESS: Float = 0.75f

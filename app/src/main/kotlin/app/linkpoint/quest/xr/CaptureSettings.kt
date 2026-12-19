@@ -135,7 +135,18 @@ data class CaptureSettingsState(
     val hover: LoginFormHover? = null,
     val status: String = "",
     val statusError: Boolean = false,
-)
+) {
+    // The calibration yaw, hover and status
+    // never ride a toString (M6 step 518).
+    override fun toString(): String =
+        "CaptureSettingsState(toggles=$toggles, " +
+            "eyeCapability=$eyeCapability, " +
+            "faceCapability=$faceCapability, " +
+            "calibration=<redacted>, " +
+            "hover=<redacted:${hover != null}>, " +
+            "status=<redacted>, " +
+            "statusError=$statusError)"
+}
 
 /**
  * One toggle press becomes the wearer's new stored toggles — or

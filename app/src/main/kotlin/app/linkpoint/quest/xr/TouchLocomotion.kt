@@ -54,7 +54,13 @@ data class TouchHand(
     val thumbstickX: Float,
     val thumbstickY: Float,
     val buttons: Int,
-)
+) {
+    // The stick axes never ride a toString
+    // (M6 step 518).
+    override fun toString(): String =
+        "TouchHand(thumbstickX=<redacted>, " +
+            "thumbstickY=<redacted>, buttons=$buttons)"
+}
 
 /** Both hands' Touch state for one frame, stamped with the sample time. */
 data class TouchState(
@@ -85,7 +91,16 @@ data class LocomotionIntent(
     val jumpPressed: Boolean,
     val moveMagnitude: Float,
     val sampledAtNs: Long,
-)
+) {
+    // The yaw offset and move magnitude never
+    // ride a toString (M6 step 518).
+    override fun toString(): String =
+        "LocomotionIntent(controlFlags=$controlFlags, " +
+            "yawOffsetRadians=<redacted>, " +
+            "flying=$flying, jumpPressed=$jumpPressed, " +
+            "moveMagnitude=<redacted>, " +
+            "sampledAtNs=$sampledAtNs)"
+}
 
 /** The thumbstick dead zone: smaller deflections are stick noise, never movement. */
 const val LOCOMOTION_DEAD_ZONE: Float = 0.15f

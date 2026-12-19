@@ -396,4 +396,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     wearOutfitAnimationGestureSecretToStringChecks(seed)
     wornMeshAttachmentTextureSecretToStringChecks(seed)
     renderPlanSecretToStringChecks(seed)
+    xrSceneSecretToStringChecks(seed)
 }

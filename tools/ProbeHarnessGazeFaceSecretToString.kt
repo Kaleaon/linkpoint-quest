@@ -51,7 +51,7 @@ internal fun gazeFaceSecretToStringChecks(seed: File) {
             1_000_000_000L,
         )
         !frame.toString().contains("0.31415") &&
-            frame.toString().contains("yaw=<redacted>")
+            frame.toString().contains("gaze=<redacted:true>")
     }
     val face = FaceExpressionState(
         browRaise = 0.11111f,

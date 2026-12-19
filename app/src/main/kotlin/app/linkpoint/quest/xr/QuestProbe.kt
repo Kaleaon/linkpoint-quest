@@ -28,7 +28,16 @@ data class QuestProbeReport(
     val eyeTracking: EyeTrackingCapability,
     /** The user-facing reason for [eyeTracking] — shown verbatim in the UI. */
     val eyeTrackingDetail: String,
-)
+) {
+    // The headset identity, runtime word and
+    // detail never ride a toString (M6 step 518).
+    override fun toString(): String =
+        "QuestProbeReport(headsetModel=<redacted>, " +
+            "manufacturer=<redacted>, " +
+            "runtime=<redacted>, " +
+            "eyeTracking=$eyeTracking, " +
+            "eyeTrackingDetail=<redacted>)"
+}
 
 /**
  * The probe surface the platform half implements: given the runtime

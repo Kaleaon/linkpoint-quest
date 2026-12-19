@@ -66,7 +66,13 @@ import app.linkpoint.core.tracking.yawQuat
 data class RigPlacement(
     val avatarPosition: Vec3,
     val frameOffsetRadians: Float,
-)
+) {
+    // The avatar's region position and frame
+    // offset never ride a toString (M6 step 518).
+    override fun toString(): String =
+        "RigPlacement(avatarPosition=<redacted>, " +
+            "frameOffsetRadians=<redacted>)"
+}
 
 /** The LOCAL → avatar-local basis change, as a [Vec3] (the same mapping as [xrPositionToAvatarLocal]). */
 private fun localPointToAvatarLocal(point: Vec3): Vec3 =

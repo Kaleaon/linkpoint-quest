@@ -89,7 +89,12 @@ headset.
 ## Landing
 
 Step landed Dec 19, 2026: remote
-PENDING, tree PENDING verified local =
-remote, sync gate OK, standing 422 on
-ref-create, patch_ref 200, head re-read
-separately. Verify: PENDING.
+cbfb881e337851ff0e3d98da73f2a38db7120328,
+tree e868463d58711ddb060ac7ac584b7dab42f7f875
+verified local = remote, sync gate OK,
+standing 422 on ref-create, patch_ref
+200, head re-read separately. Verify:
+one fixed verify.sh run passed section
+580 (8 checks, 6938 total) and the
+Android compile stage, native exit 127
+(NDK gone).

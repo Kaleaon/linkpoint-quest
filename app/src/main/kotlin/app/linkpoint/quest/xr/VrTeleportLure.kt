@@ -144,6 +144,17 @@ data class VrLureLog(
     /** The session id of the most recently appended lure, or null when the log is empty. */
     val latestSessionId: UUID? = null,
 ) {
+    // The entries never ride a toString
+    // (M6 step 534): the log word nested
+    // every lure whole, sender names
+    // included, though the entry word
+    // hides its text. Count, latest id
+    // and unanswered stay.
+    override fun toString(): String =
+        "VrLureLog(entries=<redacted:${entries.size}>, " +
+            "latestSessionId=$latestSessionId, " +
+            "totalUnanswered=$totalUnanswered)"
+
     /** Lures still waiting for an answer. */
     val totalUnanswered: Int get() = entries.values.count { !it.isAnswered }
 

@@ -226,7 +226,9 @@ internal fun settingsCapturePanelSecretToStringChecks(
             overrides(
                 xr + "VrScriptQuestionPanel.kt",
             ) == 1 &&
-            overrides(xr + "VrSit.kt") == 1 &&
+            // Step 534 added the sit-state word
+            // beside step 523's sit camera.
+            overrides(xr + "VrSit.kt") == 2 &&
             overrides(xr + "VrSitPanel.kt") == 1 &&
             overrides(xr + "VrWalkToSit.kt") == 1 &&
             overrides(

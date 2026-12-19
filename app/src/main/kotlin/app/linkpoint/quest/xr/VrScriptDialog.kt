@@ -108,6 +108,15 @@ data class ScriptDialogAnswer(
 data class VrScriptDialogs(
     val entries: List<ScriptDialogEntry> = emptyList(),
 ) {
+    // The entries never ride a toString
+    // (M6 step 534): the queue word nested
+    // every dialog whole, object and
+    // owner names included, though the
+    // entry word hides its message.
+    // The count stays.
+    override fun toString(): String =
+        "VrScriptDialogs(entries=<redacted:${entries.size}>)"
+
     companion object {
         val EMPTY = VrScriptDialogs()
     }

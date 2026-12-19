@@ -90,6 +90,21 @@ data class VrSitState(
     /** Camera offsets from the grid's sit approval (step 353), or null before/without one. */
     val sitCamera: SitCamera? = null,
 ) {
+    // The full object ids and the nested
+    // sit camera never ride a toString
+    // (M6 step 534); poses, local ids,
+    // confirmation time and presence
+    // stay for diagnosis.
+    override fun toString(): String =
+        "VrSitState(pose=$pose, " +
+            "sittingObjectId=<redacted:${sittingObjectId != null}>, " +
+            "sittingObjectLocalId=$sittingObjectLocalId, " +
+            "touchedObjectId=<redacted:${touchedObjectId != null}>, " +
+            "touchedObjectLocalId=$touchedObjectLocalId, " +
+            "confirmedPose=$confirmedPose, " +
+            "confirmedAtMs=$confirmedAtMs, " +
+            "sitCamera=<redacted:${sitCamera != null}>)"
+
     companion object {
         val EMPTY = VrSitState()
     }

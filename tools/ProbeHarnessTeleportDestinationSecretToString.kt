@@ -136,6 +136,7 @@ internal fun teleportDestinationSecretToStringChecks(
         // retry location).
         overrides("VrTeleport.kt") == 2 &&
             overrides("VrTeleportPanel.kt") == 1 &&
-            overrides("VrTeleportRetry.kt") == 1
+            // Step 534 added the retry-state word.
+            overrides("VrTeleportRetry.kt") == 2
     }
 }

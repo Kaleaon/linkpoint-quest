@@ -67,8 +67,10 @@ internal fun teleportSecretToStringChecks(seed: File) {
         val logWord = VrLureLog(
             mapOf(sessionId to lure), sessionId,
         ).toString()
+        // Step 534: the log word count-
+        // redacts its entries.
         !logWord.contains("secret") &&
-            logWord.contains("<redacted>") &&
+            logWord.contains("entries=<redacted:1>") &&
             !LureSend(lure, accept = true)
                 .toString().contains("secret")
     }
@@ -128,8 +130,10 @@ internal fun teleportSecretToStringChecks(seed: File) {
         val word = VrTeleportRequestLog(
             mapOf(fromId to request), fromId,
         ).toString()
+        // Step 534: the log word count-
+        // redacts its entries.
         !word.contains("secret") &&
-            word.contains("<redacted>")
+            word.contains("entries=<redacted:1>")
     }
     val send = TeleportRequestSend(
         toId = fromId,
@@ -198,12 +202,13 @@ internal fun teleportSecretToStringChecks(seed: File) {
         val requestPanel = File(
             seed, xr + "VrTeleportRequestPanel.kt",
         ).readText()
-        lureSrc.split("override fun toString").size - 1 == 1 &&
+        // Step 534 added both log words.
+        lureSrc.split("override fun toString").size - 1 == 2 &&
             lureSrc.contains("text=<redacted>") &&
             lurePanel.contains("LurePanelState(mode=") &&
             lurePanel.contains("status=<redacted>") &&
             requestSrc.split("override fun toString")
-                .size - 1 == 2 &&
+                .size - 1 == 3 &&
             requestSrc.contains("text=<redacted>") &&
             requestSrc.contains("message=<redacted>") &&
             requestPanel.contains(

@@ -120,6 +120,19 @@ data class TeleportRetryState(
      */
     val awaitingRetryStart: Boolean = false,
 ) {
+    // The stored request never rides a
+    // toString (M6 step 534): the state
+    // word nested it whole, landmark /
+    // lure ids included, though the
+    // location word hides its spot.
+    // Presence, retries and window stay.
+    override fun toString(): String =
+        "TeleportRetryState(" +
+            "lastRequest=<redacted:${lastRequest != null}>, " +
+            "retriesLeft=$retriesLeft, " +
+            "retriedAtMs=$retriedAtMs, " +
+            "awaitingRetryStart=$awaitingRetryStart)"
+
     companion object {
         /** No request stands, no retry left, no window open. */
         val EMPTY = TeleportRetryState()

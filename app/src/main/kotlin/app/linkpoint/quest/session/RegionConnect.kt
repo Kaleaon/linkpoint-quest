@@ -291,7 +291,14 @@ enum class RegionConnectState {
 /** What a [RegionConnect.connect] call came back with. Carries no token. */
 sealed interface RegionConnectResult {
     data class Connected(val region: RegionInfo) : RegionConnectResult
-    data class Failed(val reason: String) : RegionConnectResult
+    data class Failed(val reason: String) : RegionConnectResult {
+        // The reason never rides a toString
+        // (M6 step 534): it can carry grid /
+        // simulator text (a kick reason);
+        // its length stays for diagnosis.
+        override fun toString(): String =
+            "Failed(reason=<redacted:${reason.length}>)"
+    }
 }
 
 /**
@@ -305,7 +312,13 @@ sealed interface RegionChange {
     /** The re-enter landed on the neighbour. */
     data class Crossed(val region: RegionInfo, val crossingCount: Int) : RegionChange
     /** The re-enter failed; [reason] is [RegionConnect.lastCrossingError]. */
-    data class Failed(val reason: String) : RegionChange
+    data class Failed(val reason: String) : RegionChange {
+        // The reason never rides a toString
+        // (M6 step 534), as on the connect
+        // result; its length stays.
+        override fun toString(): String =
+            "Failed(reason=<redacted:${reason.length}>)"
+    }
 }
 
 /**

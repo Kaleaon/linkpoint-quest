@@ -139,6 +139,18 @@ data class VrTeleportRequestLog(
     /** The agent id of the most recently appended request, or null when the log is empty. */
     val latestFromId: UUID? = null,
 ) {
+    // The entries never ride a toString
+    // (M6 step 534): the log word nested
+    // every request whole, sender names
+    // included, though the entry word
+    // hides its text. Count, latest id
+    // and unanswered stay.
+    override fun toString(): String =
+        "VrTeleportRequestLog(" +
+            "entries=<redacted:${entries.size}>, " +
+            "latestFromId=$latestFromId, " +
+            "totalUnanswered=$totalUnanswered)"
+
     /** Requests still waiting for an answer. */
     val totalUnanswered: Int get() = entries.values.count { !it.isAnswered }
 

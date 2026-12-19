@@ -62,7 +62,10 @@ internal fun scriptDialogSecretToStringChecks(seed: File) {
     }
     check("the queue word hides every dialog text") {
         val word = VrScriptDialogs(listOf(entry)).toString()
-        !word.contains("secret") && word.contains("<redacted>")
+        // Step 534: the queue word count-
+        // redacts its entries.
+        !word.contains("secret") &&
+            word.contains("entries=<redacted:1>")
     }
     val answer = VrScriptDialogs(listOf(entry)).answerFor(entry, 1)
     check("dialog answer word hides the label") {
@@ -119,7 +122,8 @@ internal fun scriptDialogSecretToStringChecks(seed: File) {
             "app/src/main/kotlin/app/linkpoint/quest/xr/" +
                 "VrScriptDialogPanel.kt",
         ).readText()
-        dialog.split("override fun toString").size - 1 == 2 &&
+        // Step 534 added the queue word.
+        dialog.split("override fun toString").size - 1 == 3 &&
             dialog.contains("message=<redacted>") &&
             dialog.contains("label=<redacted>") &&
             panel.contains("ScriptDialogPanelState(entry=") &&

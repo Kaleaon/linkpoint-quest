@@ -99,8 +99,9 @@ internal fun regionSecretToStringChecks(seed: File) {
             "app/src/main/kotlin/app/linkpoint/quest/session/RegionConnect.kt",
         ).readText()
         // CrossedRegionFacts (492) + RegionFacts
-        // + QueuedReenter (493) + RegionInfo (531).
-        src.split("override fun toString()").size == 5 &&
+        // + QueuedReenter (493) + RegionInfo (531)
+        // + the two Failed words (534).
+        src.split("override fun toString()").size == 7 &&
             src.contains("RegionFacts(simIp=") &&
             src.contains("QueuedReenter(facts=")
     }

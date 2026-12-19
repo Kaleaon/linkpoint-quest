@@ -151,6 +151,29 @@ data class PbrLitPlan(
     val minimumAlpha: Float
         get() = if (variant == PbrLitVariant.MASKED) alphaCutoff else -1.0f
 
+    // The colours, KHR transforms and slot
+    // texture ids never ride a toString
+    // (M6 step 517).
+    override fun toString(): String =
+        "PbrLitPlan(variant=$variant, " +
+            "color=<redacted:${color.size}>, " +
+            "roughness=$roughness, " +
+            "metallic=$metallic, " +
+            "emissive=<redacted:${emissive.size}>, " +
+            "alphaCutoff=$alphaCutoff, " +
+            "doubleSided=$doubleSided, " +
+            "khr=<redacted>, " +
+            "normalTextureId=" +
+            "<redacted:${normalTextureId != null}>, " +
+            "metallicRoughnessTextureId=" +
+            "<redacted:${metallicRoughnessTextureId != null}>, " +
+            "emissiveTextureId=" +
+            "<redacted:${emissiveTextureId != null}>, " +
+            "normalKhr=<redacted>, " +
+            "metallicRoughnessKhr=<redacted>, " +
+            "emissiveKhr=<redacted>, " +
+            "legacy=$legacy)"
+
     override fun equals(other: Any?): Boolean =
         other is PbrLitPlan && variant == other.variant &&
             color.contentEquals(other.color) &&

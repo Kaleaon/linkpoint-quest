@@ -112,7 +112,20 @@ data class ResolvedFace(
      * textures never pick one up).
      */
     val baseTextureFromMaterial: Boolean = false,
-)
+) {
+    // The appearance, resolved PBR values and
+    // raw colour never ride a toString
+    // (M6 step 517).
+    override fun toString(): String =
+        "ResolvedFace(" +
+            "appearance=<redacted:${appearance != null}>, " +
+            "blend=$blend, " +
+            "textureAlphaBlends=$textureAlphaBlends, " +
+            "pbr=<redacted:${pbr != null}>, " +
+            "rawColor=<redacted:${rawColor != null}>, " +
+            "baseTextureFromMaterial=" +
+            "$baseTextureFromMaterial)"
+}
 
 /**
  * The appearance one face of [obj] draws with, given

@@ -44,7 +44,13 @@ data class PbrSlotBinding(
     val slot: PbrSlot,
     val textureId: UUID,
     val khr: TextureTransform,
-)
+) {
+    // The slot texture id and KHR transform
+    // never ride a toString (M6 step 517).
+    override fun toString(): String =
+        "PbrSlotBinding(slot=$slot, " +
+            "textureId=<redacted>, khr=<redacted>)"
+}
 
 /**
  * The feedable slots of one lit [plan], in slot

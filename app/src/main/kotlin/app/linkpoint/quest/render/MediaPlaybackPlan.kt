@@ -87,7 +87,15 @@ data class MediaFrameUpload(
     val frame: ObjectMediaPlayback.MediaFrame,
     val backgroundColorArgb: Int,
     val clearFirst: Boolean,
-)
+) {
+    // The media texture id and decoded frame
+    // never ride a toString (M6 step 517).
+    override fun toString(): String =
+        "MediaFrameUpload(mediaTextureId=<redacted>, " +
+            "frame=<redacted>, " +
+            "backgroundColorArgb=$backgroundColorArgb, " +
+            "clearFirst=$clearFirst)"
+}
 
 /** One media impl's key: the object (full id) and the face index. */
 data class MediaFaceKey(val objectId: UUID, val faceIndex: Int)
@@ -110,7 +118,13 @@ data class MediaSelfNavigation(
     val url: String,
     /** The entry's effective URL when the navigation was made. */
     val entryUrl: String,
-)
+) {
+    // The navigated and entry addresses never
+    // ride a toString (M6 step 517).
+    override fun toString(): String =
+        "MediaSelfNavigation(url=<redacted>, " +
+            "entryUrl=<redacted>)"
+}
 
 /**
  * The registry after one plan step: the impls
@@ -132,6 +146,15 @@ data class MediaPlaybackPlan(
     /** Impls actually playing (a frame has arrived). */
     val playingCount: Int
         get() = impls.values.count { it.state == MediaPlaybackState.PLAYING }
+
+    // The impls (addresses inside) and playing
+    // faces never ride a toString (M6 step 517).
+    override fun toString(): String =
+        "MediaPlaybackPlan(" +
+            "impls=<redacted:${impls.size}>, " +
+            "playingFaces=" +
+            "<redacted:${playingFaces.size}>, " +
+            "refusedEntries=$refusedEntries)"
 }
 
 /**

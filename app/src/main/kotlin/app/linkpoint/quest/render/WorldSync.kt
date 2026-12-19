@@ -284,7 +284,27 @@ data class WorldSnapshot(
      * folds it so a media-id move rebuilds.
      */
     val parcelMediaTextureId: UUID? = null,
-)
+) {
+    // The objects, environment, overrides,
+    // materials, media faces / frames and
+    // parcel media id never ride a toString
+    // (M6 step 517).
+    override fun toString(): String =
+        "WorldSnapshot(" +
+            "objects=<redacted:${objects.size}>, " +
+            "environment=" +
+            "<redacted:${environment != null}>, " +
+            "version=$version, " +
+            "overrides=<redacted:${overrides.size}>, " +
+            "baseMaterials=" +
+            "<redacted:${baseMaterials.size}>, " +
+            "mediaPlayingFaces=" +
+            "<redacted:${mediaPlayingFaces.size}>, " +
+            "mediaFrames=" +
+            "<redacted:${mediaFrames.size}>, " +
+            "parcelMediaTextureId=" +
+            "<redacted:${parcelMediaTextureId != null}>)"
+}
 
 /** What the world sync reports, mirroring the trunk's `WorldStats`. */
 data class WorldStats(
@@ -319,7 +339,23 @@ data class SyncCreate(
     val mediaPlayingFaceIndices: Set<Int> = emptySet(),
     /** The switched parcel media texture id (M6 step 412), null when none stands. */
     val parcelMediaTextureId: UUID? = null,
-)
+) {
+    // The object, faces, transform, overrides,
+    // materials and parcel media id never ride
+    // a toString (M6 step 517).
+    override fun toString(): String =
+        "SyncCreate(obj=<redacted>, " +
+            "faces=<redacted>, " +
+            "transform=<redacted:${transform.size}>, " +
+            "signature=$signature, " +
+            "overrides=<redacted:${overrides.size}>, " +
+            "baseMaterials=" +
+            "<redacted:${baseMaterials.size}>, " +
+            "mediaPlayingFaceIndices=" +
+            "<redacted:${mediaPlayingFaceIndices.size}>, " +
+            "parcelMediaTextureId=" +
+            "<redacted:${parcelMediaTextureId != null}>)"
+}
 
 /** One object whose transform changed without a rebuild. */
 data class SyncUpdate(val localId: Long, val transform: FloatArray)
@@ -338,7 +374,21 @@ data class SyncPlan(
     val environment: WorldEnvironment?,
     val environmentChanged: Boolean,
     val synced: Boolean,
-)
+) {
+    // The creates, updates, destroys and
+    // environment never ride a toString
+    // (M6 step 517).
+    override fun toString(): String =
+        "SyncPlan(" +
+            "creates=<redacted:${creates.size}>, " +
+            "updates=<redacted:${updates.size}>, " +
+            "destroys=<redacted:${destroys.size}>, " +
+            "stats=$stats, " +
+            "environment=" +
+            "<redacted:${environment != null}>, " +
+            "environmentChanged=$environmentChanged, " +
+            "synced=$synced)"
+}
 
 /** The trunk's white fallback appearance (no texture, opaque white). */
 val WHITE_APPEARANCE =

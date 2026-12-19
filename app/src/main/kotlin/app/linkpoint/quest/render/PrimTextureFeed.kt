@@ -52,10 +52,20 @@ sealed interface PrimTextureFeed {
     data object None : PrimTextureFeed
 
     /** An asset texture (TextureEntry or material BASE_COLOR): fetch + upload. */
-    data class Asset(val textureId: UUID) : PrimTextureFeed
+    data class Asset(val textureId: UUID) : PrimTextureFeed {
+        // The asset texture id never rides a
+        // toString (M6 step 517).
+        override fun toString(): String =
+            "Asset(textureId=<redacted>)"
+    }
 
     /** A viewer-local media texture: resident-only, never fetched as an asset. */
-    data class Media(val textureId: UUID) : PrimTextureFeed
+    data class Media(val textureId: UUID) : PrimTextureFeed {
+        // The media texture id never rides a
+        // toString (M6 step 517).
+        override fun toString(): String =
+            "Media(textureId=<redacted>)"
+    }
 }
 
 /**

@@ -103,7 +103,13 @@ enum class MediaControlOutcome {
 data class MediaControlDecision(
     val impl: MediaImplState,
     val outcome: MediaControlOutcome,
-)
+) {
+    // The impl's addresses never ride a toString
+    // (M6 step 514).
+    override fun toString(): String =
+        "MediaControlDecision(impl=<redacted>, " +
+            "outcome=$outcome)"
+}
 
 /**
  * One owed decoder command (the session's
@@ -147,7 +153,14 @@ data class MediaDecoderPosition(
     val positionSeconds: Float,
     /** Null when the decoder does not know it (a live stream). */
     val durationSeconds: Float?,
-)
+) {
+    // The decoder's address never rides a toString
+    // (M6 step 514).
+    override fun toString(): String =
+        "MediaDecoderPosition(url=<redacted>, " +
+            "positionSeconds=$positionSeconds, " +
+            "durationSeconds=$durationSeconds)"
+}
 
 /**
  * Sanitize one platform position report
@@ -389,7 +402,13 @@ enum class MediaClickOutcome {
 data class MediaClickDecision(
     val impl: MediaImplState,
     val outcome: MediaClickOutcome,
-)
+) {
+    // The impl's addresses never ride a toString
+    // (M6 step 514).
+    override fun toString(): String =
+        "MediaClickDecision(impl=<redacted>, " +
+            "outcome=$outcome)"
+}
 
 /**
  * Decide one wearer click on [impl]'s face
@@ -457,7 +476,19 @@ data class MediaFaceControls(
      * its can-go words.
      */
     val history: MediaDecoderHistory? = null,
-)
+) {
+    // The position and history addresses never
+    // ride a toString (M6 step 514).
+    override fun toString(): String =
+        "MediaFaceControls(faceIndex=$faceIndex, " +
+            "state=$state, style=$style, " +
+            "volume=$volume, focused=$focused, " +
+            "failed=$failed, " +
+            "position=" +
+            "${if (position == null) null else "<redacted>"}, " +
+            "history=" +
+            "${if (history == null) null else "<redacted>"})"
+}
 
 /**
  * The control rows for one object (M6 step

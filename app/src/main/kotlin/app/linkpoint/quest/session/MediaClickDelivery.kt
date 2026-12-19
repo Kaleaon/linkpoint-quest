@@ -90,7 +90,14 @@ data class MediaClickDelivery(
      * unified gesture in `MediaDragScroll`.
      */
     val phase: MediaTouchPhase = MediaTouchPhase.DOWN,
-)
+) {
+    // The page address never rides a toString
+    // (M6 step 514).
+    override fun toString(): String =
+        "MediaClickDelivery(key=$key, " +
+            "url=<redacted>, point=$point, " +
+            "phase=$phase)"
+}
 
 /**
  * The page point for a face hit at

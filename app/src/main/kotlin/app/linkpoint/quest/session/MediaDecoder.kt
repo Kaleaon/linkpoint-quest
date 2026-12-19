@@ -138,7 +138,18 @@ sealed interface MediaDecoderCommand {
         val volume: Float,
         val seekSeconds: Float,
         val startPaused: Boolean,
-    ) : MediaDecoderCommand
+    ) : MediaDecoderCommand {
+        // The start address never rides a toString
+        // (M6 step 514).
+        override fun toString(): String =
+            "Start(key=$key, url=<redacted>, " +
+                "plugin=$plugin, " +
+                "textureWidth=$textureWidth, " +
+                "textureHeight=$textureHeight, " +
+                "autoLoop=$autoLoop, volume=$volume, " +
+                "seekSeconds=$seekSeconds, " +
+                "startPaused=$startPaused)"
+    }
 
     /** Stop and release [key]'s decoder. */
     data class Stop(
@@ -266,7 +277,17 @@ data class MediaDecoderReconcile(
     val pendingOverCap: Int,
     /** Desired impls waiting out a failure retry. */
     val pendingRetry: Int,
-)
+) {
+    // The ordered commands (their start addresses
+    // inside) never ride a toString (M6 step 514);
+    // both lists stand as counts.
+    override fun toString(): String =
+        "MediaDecoderReconcile(" +
+            "commands=<redacted:${commands.size}>, " +
+            "exhausted=<redacted:${exhausted.size}>, " +
+            "pendingOverCap=$pendingOverCap, " +
+            "pendingRetry=$pendingRetry)"
+}
 
 /** One decoder failure's bookkeeping answer. */
 data class MediaDecoderFailure(
@@ -300,14 +321,30 @@ class MediaDecoderManager {
         var volume: Float,
         val autoLoop: Boolean,
         var lastFrameMs: Long? = null,
-    )
+    ) {
+        // The live address never rides a toString
+        // (M6 step 514).
+        override fun toString(): String =
+            "Live(url=<redacted>, plugin=$plugin, " +
+                "textureWidth=$textureWidth, " +
+                "textureHeight=$textureHeight, " +
+                "paused=$paused, volume=$volume, " +
+                "autoLoop=$autoLoop, " +
+                "lastFrameMs=$lastFrameMs)"
+    }
 
     /** Consecutive failures on one URL. */
     private data class Failures(
         val url: String,
         val count: Int,
         val retryAfterMs: Long,
-    )
+    ) {
+        // The failing address never rides a toString
+        // (M6 step 514).
+        override fun toString(): String =
+            "Failures(url=<redacted>, count=$count, " +
+                "retryAfterMs=$retryAfterMs)"
+    }
 
     private val live = LinkedHashMap<MediaFaceKey, Live>()
     private val failures = HashMap<MediaFaceKey, Failures>()

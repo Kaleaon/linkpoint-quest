@@ -94,7 +94,17 @@ data class MediaControlsPanelState(
     val hover: LoginFormHover? = null,
     val status: String = "",
     val statusError: Boolean = false,
-)
+) {
+    // The object name, rows and status never ride
+    // a toString (M6 step 514); rows stand as a
+    // count.
+    override fun toString(): String =
+        "MediaControlsPanelState(" +
+            "objectName=<redacted>, " +
+            "rows=<redacted:${rows.size}>, " +
+            "hover=$hover, status=<redacted>, " +
+            "statusError=$statusError)"
+}
 
 /** What a tap on the view hit. */
 sealed interface MediaControlsPanelHit {

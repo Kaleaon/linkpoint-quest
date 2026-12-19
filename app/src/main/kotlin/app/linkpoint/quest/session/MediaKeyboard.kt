@@ -131,7 +131,12 @@ fun mediaFieldKind(probe: String?): MediaFieldKind? {
 /** One key action owed to a focused page field. */
 sealed interface MediaKeyAction {
     /** Type this character into the field. */
-    data class Char(val ch: kotlin.Char) : MediaKeyAction
+    data class Char(val ch: kotlin.Char) : MediaKeyAction {
+        // The typed character never rides a toString
+        // (M6 step 514).
+        override fun toString(): String =
+            "Char(ch=<redacted>)"
+    }
 
     /** Delete the character before the field's caret. */
     data object Backspace : MediaKeyAction
@@ -176,13 +181,25 @@ data class MediaKeyDelivery(
     val key: MediaFaceKey,
     val url: String,
     val action: MediaKeyAction,
-)
+) {
+    // The page address and typed key never ride a
+    // toString (M6 step 514).
+    override fun toString(): String =
+        "MediaKeyDelivery(key=$key, " +
+            "url=<redacted>, action=<redacted>)"
+}
 
 /** The focused live page a key would land on: its key + pinned URL. */
 data class MediaKeyTarget(
     val key: MediaFaceKey,
     val url: String,
-)
+) {
+    // The page address never rides a toString
+    // (M6 step 514).
+    override fun toString(): String =
+        "MediaKeyTarget(key=$key, " +
+            "url=<redacted>)"
+}
 
 /**
  * Whether a field-focus probe may open

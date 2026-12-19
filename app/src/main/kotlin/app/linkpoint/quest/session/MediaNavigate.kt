@@ -92,7 +92,17 @@ data class MediaNavigateDecision(
     val postUrl: String?,
     /** The URL bounced back to, else null. */
     val bounceUrl: String?,
-)
+) {
+    // The impl and candidate addresses never ride
+    // a toString (M6 step 514).
+    override fun toString(): String =
+        "MediaNavigateDecision(impl=<redacted>, " +
+            "outcome=$outcome, " +
+            "postUrl=" +
+            "${if (postUrl == null) null else "<redacted>"}, " +
+            "bounceUrl=" +
+            "${if (bounceUrl == null) null else "<redacted>"})"
+}
 
 /**
  * Decide one user navigation of [impl] to
@@ -185,7 +195,13 @@ data class MediaNavigateRequest(
     val key: MediaFaceKey,
     /** The accepted candidate URL, verbatim (user content — never logged). */
     val url: String,
-)
+) {
+    // The candidate address never rides a toString
+    // (M6 step 514).
+    override fun toString(): String =
+        "MediaNavigateRequest(key=$key, " +
+            "url=<redacted>)"
+}
 
 /**
  * The POST bookkeeping, mirroring steps
@@ -4946,6 +4962,17 @@ data class MediaDecoderHistory(
     /** The next entry's URL, null when the list names none. */
     val forwardUrl: String?,
 ) {
+    // The history addresses never ride a toString
+    // (M6 step 514).
+    override fun toString(): String =
+        "MediaDecoderHistory(url=<redacted>, " +
+            "canGoBack=$canGoBack, " +
+            "canGoForward=$canGoForward, " +
+            "backUrl=" +
+            "${if (backUrl == null) null else "<redacted>"}, " +
+            "forwardUrl=" +
+            "${if (forwardUrl == null) null else "<redacted>"})"
+
     /** Whether the platform says [direction] can move at all. */
     fun canGo(direction: MediaHistoryDirection): Boolean =
         when (direction) {
@@ -5042,7 +5069,15 @@ data class MediaHistoryDecision(
     val targetUrl: String? = null,
     /** The session outcome, set only for [MediaHistoryMove.REPORT_TO_SESSION]. */
     val outcome: MediaNavigateOutcome? = null,
-)
+) {
+    // The target address never rides a toString
+    // (M6 step 514).
+    override fun toString(): String =
+        "MediaHistoryDecision(move=$move, " +
+            "targetUrl=" +
+            "${if (targetUrl == null) null else "<redacted>"}, " +
+            "outcome=$outcome)"
+}
 
 /**
  * Classify one history [direction] move

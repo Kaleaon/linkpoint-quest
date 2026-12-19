@@ -78,7 +78,13 @@ data class MediaHeadProbeRequest(
     val key: MediaFaceKey,
     /** The impl's current URL, verbatim (user content — never logged). */
     val url: String,
-)
+) {
+    // The probed address never rides a toString
+    // (M6 step 514).
+    override fun toString(): String =
+        "MediaHeadProbeRequest(key=$key, " +
+            "url=<redacted>)"
+}
 
 /**
  * Which impls owe a HEAD probe, and the

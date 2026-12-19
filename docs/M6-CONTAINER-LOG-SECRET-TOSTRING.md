@@ -95,7 +95,20 @@ claims a session ran on a headset.
 
 ## Landing
 
-Step landed Dec 19, 2026: remote and
-tree are named in the docs follow-up
-commit. Verify details are recorded
-there and in the goal STATE.md.
+Step landed Dec 19, 2026: remote
+5060934f3caf086520b297b3da800a4f1cceb8a2,
+tree 4fe26d0d04c482fd0d8291a04bf609d1f0a1d135
+(remote = local, verified). Sync
+gate OK on head 869a6be822; standing
+422 on ref-create; patch_ref 200;
+head re-read separately. Verify run
+1 exposed stale older-harness checks
+(count-form container words and
+override counts in the script-dialog
+and teleport harnesses) plus one
+unrelated kick timing flake; those
+checks were updated and run 2 passed
+the harness whole (section 588, 8
+checks; 7002 total) and the Android
+compile, native exit 127 (NDK gone,
+expected). UNVERIFIED-ON-DEVICE.

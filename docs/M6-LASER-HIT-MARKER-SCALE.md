@@ -62,6 +62,15 @@ headset.
 
 ## Landing
 
-Step landed Dec 19, 2026: remote and
-tree recorded in the follow-up docs
-commit. UNVERIFIED-ON-DEVICE.
+Step landed Dec 19, 2026: remote
+d31ac1de0058ab7d062fb5776ba9e873eb35cf34,
+tree 3b57314dc5b321799524512d3fb2af7f4880f34b
+(remote = local, verified). Sync
+gate OK on head 9e1372cabb; standing
+422 on ref-create; patch_ref 200;
+head re-read separately. Verify:
+one fixed verify.sh run harness all
+PASS (section 591, 8 checks; 7026
+total) and the Android compile,
+native exit 127 (NDK gone,
+expected). UNVERIFIED-ON-DEVICE.

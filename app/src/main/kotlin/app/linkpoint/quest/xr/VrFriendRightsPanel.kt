@@ -55,7 +55,18 @@ data class FriendRightsPanelState(
     val hover: LoginFormHover? = null,
     val status: String = "",
     val statusError: Boolean = false,
-)
+) {
+    // M6 step 520: the friend's name and
+    // the status stand as redacted
+    // presence; draft / hover / flag stay
+    // (docs/M6-BUILD-FRIENDS-SECRET-TOSTRING.md).
+    override fun toString(): String =
+        "FriendRightsPanelState(" +
+            "name=<redacted:${name.isNotBlank()}>, " +
+            "draft=$draft, hover=$hover, " +
+            "status=<redacted:${status.isNotBlank()}>, " +
+            "statusError=$statusError)"
+}
 
 /** One hit of the friend-rights editor — a toggle row (by right bit), APPLY, or BACK. */
 sealed interface FriendRightsPanelHit {

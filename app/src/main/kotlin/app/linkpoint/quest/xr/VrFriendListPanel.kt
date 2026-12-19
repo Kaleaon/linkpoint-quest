@@ -243,7 +243,30 @@ data class FriendListPanelState(
     val page: Int = 0,
     /** How many pages the (filtered) list runs to (step 208) — at least one. */
     val pageCount: Int = 1,
-)
+) {
+    // M6 step 520: the generated toString
+    // printed the rows whole plus the
+    // status and typed filter query; rows
+    // stand as a redacted count, status /
+    // query as redacted presence, hover /
+    // flags / counts / page stay
+    // (docs/M6-BUILD-FRIENDS-SECRET-TOSTRING.md).
+    override fun toString(): String =
+        "FriendListPanelState(" +
+            "rows=<redacted:${rows.size}>, " +
+            "hover=$hover, " +
+            "status=<redacted:${status.isNotBlank()}>, " +
+            "statusError=$statusError, " +
+            "removeArmed=$removeArmed, " +
+            "removePendingId=$removePendingId, " +
+            "rightsArmed=$rightsArmed, " +
+            "addArmed=$addArmed, " +
+            "searchArmed=$searchArmed, " +
+            "filterQuery=<redacted:${filterQuery.isNotBlank()}>, " +
+            "listedCount=$listedCount, " +
+            "totalCount=$totalCount, page=$page, " +
+            "pageCount=$pageCount)"
+}
 
 /** One hit of the friends list — a friend row (by visible index), ADD, SEARCH, FILTER, PREV, NEXT, REMOVE, RIGHTS, or BACK. */
 sealed interface FriendListPanelHit {

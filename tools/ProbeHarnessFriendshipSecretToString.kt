@@ -52,7 +52,7 @@ internal fun friendshipSecretToStringChecks(seed: File) {
     check("friend entry word stands redacted, ids stay") {
         entry.toString() ==
             "FriendshipOfferEntry(sessionId=$sessionId, " +
-            "fromId=$fromId, fromName=Pyn, " +
+            "fromId=$fromId, fromName=<redacted:true>, " +
             "text=<redacted>, answer=PENDING, " +
             "atEpochMs=123)"
     }
@@ -66,7 +66,7 @@ internal fun friendshipSecretToStringChecks(seed: File) {
             mapOf(sessionId to entry), sessionId,
         ).toString()
         !word.contains("secret") &&
-            word.contains("<redacted>")
+            word.contains("entries=<redacted:1>")
     }
     val send = FriendRequestSend(
         toId = fromId,
@@ -79,7 +79,7 @@ internal fun friendshipSecretToStringChecks(seed: File) {
     check("friend request word stands redacted, id stays") {
         send.toString() ==
             "FriendRequestSend(toId=$fromId, " +
-            "message=<redacted>, fromName=Kal)"
+            "message=<redacted>, fromName=<redacted:true>)"
     }
     check("friend request field still carries the message") {
         send.message == "friend-request-secret" &&
@@ -135,7 +135,7 @@ internal fun friendshipSecretToStringChecks(seed: File) {
             "app/src/main/kotlin/app/linkpoint/quest/xr/" +
                 "VrFriendPanel.kt",
         ).readText()
-        offer.split("override fun toString").size - 1 == 2 &&
+        offer.split("override fun toString").size - 1 == 5 &&
             offer.contains("text=<redacted>") &&
             offer.contains("message=<redacted>") &&
             panel.contains("FriendPanelState(mode=") &&

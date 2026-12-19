@@ -398,4 +398,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     renderPlanSecretToStringChecks(seed)
     xrSceneSecretToStringChecks(seed)
     nativeSessionSecretToStringChecks(seed)
+    buildFriendsSecretToStringChecks(seed)
 }

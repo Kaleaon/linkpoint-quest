@@ -192,7 +192,16 @@ data class FriendAddSearch(
     val queryId: UUID,
     val name: String,
     val sentAtMs: Long,
-)
+) {
+    // M6 step 520: the typed name stands
+    // as redacted presence; query id and
+    // timestamp stay
+    // (docs/M6-BUILD-FRIENDS-SECRET-TOSTRING.md).
+    override fun toString(): String =
+        "FriendAddSearch(queryId=$queryId, " +
+            "name=<redacted:${name.isNotBlank()}>, " +
+            "sentAtMs=$sentAtMs)"
+}
 
 /**
  * One people-search reply, resolved: the typed name it
@@ -210,7 +219,17 @@ data class FriendAddReply(
     val name: String,
     val matchId: UUID?,
     val matchHasNoId: Boolean = false,
-)
+) {
+    // M6 step 520: the typed name stands
+    // as redacted presence; match id and
+    // flag stay
+    // (docs/M6-BUILD-FRIENDS-SECRET-TOSTRING.md).
+    override fun toString(): String =
+        "FriendAddReply(" +
+            "name=<redacted:${name.isNotBlank()}>, " +
+            "matchId=$matchId, " +
+            "matchHasNoId=$matchHasNoId)"
+}
 
 /**
  * True once a search has gone unanswered past the

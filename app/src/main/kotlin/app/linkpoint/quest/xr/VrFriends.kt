@@ -75,7 +75,17 @@ data class FriendRow(
     val online: Boolean,
     /** The rights we grant this friend — the row renders them as words (M6 step 103). */
     val rightsGiven: Int,
-)
+) {
+    // M6 step 520: the generated toString
+    // printed the friend's name; it stands
+    // as redacted presence, id / online /
+    // rights stay
+    // (docs/M6-BUILD-FRIENDS-SECRET-TOSTRING.md).
+    override fun toString(): String =
+        "FriendRow(id=$id, " +
+            "name=<redacted:${name.isNotBlank()}>, " +
+            "online=$online, rightsGiven=$rightsGiven)"
+}
 
 /**
  * The friends list: one entry per buddy from the login
@@ -91,6 +101,15 @@ data class VrFriends(
 
     /** All buddy ids, for the display-name lookup the view drives. */
     val ids: Set<UUID> get() = entries.keys
+
+    // M6 step 520: the generated toString
+    // printed the friend map whole; it
+    // stands as a redacted count, the
+    // online count stays
+    // (docs/M6-BUILD-FRIENDS-SECRET-TOSTRING.md).
+    override fun toString(): String =
+        "VrFriends(entries=<redacted:${entries.size}>, " +
+            "onlineCount=$onlineCount)"
 
     /**
      * The list from a login reply's buddies: one entry per

@@ -106,9 +106,26 @@ sealed interface CoreLoginResult {
                 "inventorySkeleton=${inventorySkeleton.size} folders, " +
                 "buddies=${buddies.size})"
     }
-    data class Refused(val code: String, val message: String, val mfaRequired: Boolean) : CoreLoginResult
+    // M6 step 520: the generated toStrings
+    // printed the grid's free-text message
+    // whole; it stands as redacted
+    // presence, the code and flag stay
+    // (docs/M6-BUILD-FRIENDS-SECRET-TOSTRING.md).
+    data class Refused(
+        val code: String,
+        val message: String,
+        val mfaRequired: Boolean,
+    ) : CoreLoginResult {
+        override fun toString(): String =
+            "Refused(code=$code, " +
+                "message=<redacted:${message.isNotBlank()}>, " +
+                "mfaRequired=$mfaRequired)"
+    }
     data object NotLinked : CoreLoginResult
-    data class Failed(val message: String) : CoreLoginResult
+    data class Failed(val message: String) : CoreLoginResult {
+        override fun toString(): String =
+            "Failed(message=<redacted:${message.isNotBlank()}>)"
+    }
 }
 
 /**

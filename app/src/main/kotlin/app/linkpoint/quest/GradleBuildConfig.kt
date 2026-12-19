@@ -79,4 +79,17 @@ data class GradleDaemonConfig(val jvmArgs: String) {
                 else -> null
             }
         }
+
+    // M6 step 520: the generated toString
+    // printed the daemon's JVM flags whole
+    // — config words that can carry -D
+    // paths and properties — so the flags
+    // stand as redacted presence; the
+    // derived facts stay
+    // (docs/M6-BUILD-FRIENDS-SECRET-TOSTRING.md).
+    override fun toString(): String =
+        "GradleDaemonConfig(" +
+            "jvmArgs=<redacted:${jvmArgs.isNotBlank()}>, " +
+            "prefersIPv4=$prefersIPv4, " +
+            "maxHeapMb=$maxHeapMb)"
 }

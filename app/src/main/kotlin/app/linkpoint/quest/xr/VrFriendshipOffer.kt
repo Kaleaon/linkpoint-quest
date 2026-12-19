@@ -155,10 +155,13 @@ data class FriendshipOfferEntry(
 
     // The offer's message is private text addressed to the
     // wearer: it never rides a toString into a log or bug
-    // report (M6 step 504).
+    // report (M6 step 504); step 520 stands the sender's
+    // name as redacted presence too
+    // (docs/M6-BUILD-FRIENDS-SECRET-TOSTRING.md).
     override fun toString(): String =
         "FriendshipOfferEntry(sessionId=$sessionId, " +
-            "fromId=$fromId, fromName=$fromName, " +
+            "fromId=$fromId, " +
+            "fromName=<redacted:${fromName.isNotBlank()}>, " +
             "text=<redacted>, answer=$answer, " +
             "atEpochMs=$atEpochMs)"
 }
@@ -178,6 +181,16 @@ data class VrFriendLog(
 ) {
     /** Offers still waiting for an answer. */
     val totalUnanswered: Int get() = entries.values.count { !it.isAnswered }
+
+    // M6 step 520: the generated toString
+    // printed the offer map whole; it
+    // stands as a redacted count, latest
+    // session id and unanswered count stay
+    // (docs/M6-BUILD-FRIENDS-SECRET-TOSTRING.md).
+    override fun toString(): String =
+        "VrFriendLog(entries=<redacted:${entries.size}>, " +
+            "latestSessionId=$latestSessionId, " +
+            "totalUnanswered=$totalUnanswered)"
 
     /** The latest offer, or null when the log is empty. */
     val latestEntry: FriendshipOfferEntry? get() = latestSessionId?.let { entries[it] }
@@ -294,6 +307,14 @@ data class FriendSend(
             Messages.declineFriendship(agentId, sessionId, offer.sessionId)
         }
     }
+
+    // M6 step 520: the nested offer stands
+    // through its own redacted word; the
+    // accept flag and folder id stay
+    // (docs/M6-BUILD-FRIENDS-SECRET-TOSTRING.md).
+    override fun toString(): String =
+        "FriendSend(offer=$offer, accept=$accept, " +
+            "callingCardFolder=$callingCardFolder)"
 }
 
 /**
@@ -407,10 +428,13 @@ data class FriendRequestSend(
     }
 
     // The unsent offer message never rides a toString
-    // (M6 step 504).
+    // (M6 step 504); step 520 stands the sender's name
+    // as redacted presence too
+    // (docs/M6-BUILD-FRIENDS-SECRET-TOSTRING.md).
     override fun toString(): String =
         "FriendRequestSend(toId=$toId, " +
-            "message=<redacted>, fromName=$fromName)"
+            "message=<redacted>, " +
+            "fromName=<redacted:${fromName.isNotBlank()}>)"
 }
 
 /**
@@ -433,7 +457,16 @@ data class FriendshipAnswer(
     val fromName: String,
     /** True when they accepted (dialog 39), false when they declined (dialog 40). */
     val accepted: Boolean,
-)
+) {
+    // M6 step 520: the answerer's name
+    // stands as redacted presence; id and
+    // accepted flag stay
+    // (docs/M6-BUILD-FRIENDS-SECRET-TOSTRING.md).
+    override fun toString(): String =
+        "FriendshipAnswer(fromId=$fromId, " +
+            "fromName=<redacted:${fromName.isNotBlank()}>, " +
+            "accepted=$accepted)"
+}
 
 /**
  * The friendship answer in a decoded [Incoming

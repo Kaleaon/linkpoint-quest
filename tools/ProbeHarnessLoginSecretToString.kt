@@ -84,6 +84,6 @@ internal fun loginSecretToStringChecks(seed: File) {
             "app/src/main/kotlin/app/linkpoint/quest/login/" +
                 "CoreLogin.kt",
         ).readText()
-        source.split("override fun toString()").size == 4
+        source.split("override fun toString()").size == 6
     }
 }

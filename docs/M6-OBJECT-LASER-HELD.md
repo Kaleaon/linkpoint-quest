@@ -54,11 +54,17 @@ headset.
 
 ## Landing
 
-Step landed Dec 19, 2026; remote
-sha and verify result recorded in
-the follow-up docs commit. The
-step-528 clean verify also stands
-now: harness all PASS and the
-Android compile passed in the
-fixed verify.sh run before this
-step; native exit 127 (NDK gone).
+Step landed Dec 19, 2026: remote
+a389f0f9a9a0baf426a4266a8462a2caab2de534,
+tree d16bfb67ca20e13a36d89b45044d3fb0ae204628
+verified local = remote, sync gate
+OK, standing 422 on ref-create,
+patch_ref 200. Verify: first fixed
+verify.sh run passed section 583
+with the known GetMesh-fallback
+timing flake; rerun harness all
+PASS + Android compile passed,
+native exit 127 (NDK gone). The
+step-528 clean verify also stands:
+harness all PASS + Android compile
+in the fixed run before this step.

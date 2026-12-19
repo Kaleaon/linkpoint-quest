@@ -46,6 +46,22 @@ import kotlin.math.roundToInt
  */
 data class PoseCalibration(val yawOffsetRadians: Float) {
 
+    /**
+     * Pose data is never logged or reported
+     * (docs/TRACKING.md, treated like
+     * credentials), so the generated
+     * toString — which printed the offset
+     * verbatim, and the offset is the
+     * wearer's facing at the CALIBRATE tap
+     * — is overridden. The value stands
+     * redacted; whether a calibration is
+     * set, which is not pose data, stays.
+     * The field itself is untouched.
+     */
+    override fun toString(): String =
+        "PoseCalibration(yawOffsetRadians=<redacted>, " +
+            "isSet=$isSet)"
+
     /** True once a calibration has been taken (a zero offset is "not set"). */
     val isSet: Boolean get() = yawOffsetRadians != 0f
 

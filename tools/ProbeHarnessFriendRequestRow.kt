@@ -411,4 +411,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     groundDragColourChecks(seed)
     regionInfoSecretToStringChecks(seed)
     leafPoseSecretToStringChecks(seed)
+    trackingPoseSecretToStringChecks(seed)
 }

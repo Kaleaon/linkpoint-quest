@@ -61,12 +61,12 @@ internal fun poseSecretToStringChecks(seed: File) {
             mapOf(JointId.HEAD to joint),
         )
         !pose.toString().contains("0.31415") &&
-            pose.toString().contains("position=<redacted>")
+            pose.toString().contains("joints=1")
     }
     check("hand pose word hides the nested wrist") {
         val hand = HandPose(HandSide.LEFT, joint, emptyMap())
         !hand.toString().contains("1.41421") &&
-            hand.toString().contains("rotation=<redacted>")
+            hand.toString().contains("wrist=<redacted>")
     }
     val bone = BoneDrive(
         Quat(0.16180f, 0.57721f, 0.70710f, 0.99999f),

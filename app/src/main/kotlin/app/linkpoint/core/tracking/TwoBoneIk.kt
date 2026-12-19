@@ -29,7 +29,26 @@ data class TwoBoneResult(
     val reachedTarget: Boolean,
     /** Distance from root to the clamped end (≤ len1 + len2). */
     val clampedDistance: Float,
-)
+) {
+    /**
+     * Pose data is never logged or reported
+     * (docs/TRACKING.md, treated like
+     * credentials), so the generated
+     * toString — which printed the root,
+     * the solved middle joint and the
+     * clamped end verbatim through the
+     * vendored Vec3 word — is overridden.
+     * The positions stand redacted; the
+     * reach flag and clamped distance,
+     * which are not pose data, stay. The
+     * fields themselves are untouched.
+     */
+    override fun toString(): String =
+        "TwoBoneResult(root=<redacted>, " +
+            "middle=<redacted>, end=<redacted>, " +
+            "reachedTarget=$reachedTarget, " +
+            "clampedDistance=$clampedDistance)"
+}
 
 object TwoBoneIk {
 
@@ -89,7 +108,24 @@ data class ArmPose(
     val elbow: JointPose,
     val wrist: JointPose,
     val reachedTarget: Boolean,
-)
+) {
+    /**
+     * Pose data is never logged or reported
+     * (docs/TRACKING.md, treated like
+     * credentials), so the generated
+     * toString — which nested the three
+     * joint words whole — is overridden,
+     * the parent-redaction pattern the
+     * capture parents already follow. The
+     * joints stand redacted; the reach
+     * flag, which is not pose data, stays.
+     * The fields themselves are untouched.
+     */
+    override fun toString(): String =
+        "ArmPose(shoulder=<redacted>, " +
+            "elbow=<redacted>, wrist=<redacted>, " +
+            "reachedTarget=$reachedTarget)"
+}
 
 /**
  * Arm IK over [TwoBoneIk]: the shoulder is placed by the torso

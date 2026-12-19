@@ -55,6 +55,21 @@ data class HandPose(
     /** Fingertip poses (position + last segment's bend), same provenance as the fingers. */
     val tips: Map<Finger, JointPose> = emptyMap(),
 ) {
+    /**
+     * Pose data is never logged or reported
+     * (docs/TRACKING.md, treated like
+     * credentials), so the generated
+     * toString — which nested the wrist
+     * and every finger and tip word whole
+     * — is overridden. The joints stand
+     * redacted behind their counts; the
+     * side, which is not pose data, stays.
+     * The fields themselves are untouched.
+     */
+    override fun toString(): String =
+        "HandPose(side=$side, wrist=<redacted>, " +
+            "fingers=${fingers.size}, tips=${tips.size})"
+
     fun finger(finger: Finger, segment: Int): JointPose? = fingers[FingerBone(finger, segment)]
     fun tip(finger: Finger): JointPose? = tips[finger]
 }

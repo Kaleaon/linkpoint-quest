@@ -154,7 +154,27 @@ object AvatarKinematics {
         val rotation: Quat,
         val scale: Vec3,
         val kind: ProxyPartKind,
-    )
+    ) {
+        /**
+         * Pose data is never logged or
+         * reported (docs/TRACKING.md,
+         * treated like credentials), so
+         * the generated toString — which
+         * printed the part's centre,
+         * rotation and scale verbatim
+         * through the vendored Vec3 / Quat
+         * words, and a limb's scale carries
+         * its solved length — is
+         * overridden. The transform stands
+         * redacted; the kind, which is not
+         * pose data, stays. The fields
+         * themselves are untouched.
+         */
+        override fun toString(): String =
+            "ProxyPart(center=<redacted>, " +
+                "rotation=<redacted>, scale=<redacted>, " +
+                "kind=$kind)"
+    }
 
     /** Proxy radii (metres) — mannequin sizing, not anatomy. */
     private fun jointRadius(id: JointId): Float = when (id) {

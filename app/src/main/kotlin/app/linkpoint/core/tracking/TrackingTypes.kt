@@ -221,6 +221,24 @@ data class TrackedPose(
     val leftHand: HandPose? = null,
     val rightHand: HandPose? = null,
 ) {
+    /**
+     * Pose data is never logged or reported
+     * (docs/TRACKING.md, treated like
+     * credentials), so the generated
+     * toString — which nested every joint
+     * and both hand words whole — is
+     * overridden. The joints stand
+     * redacted behind their count and the
+     * hands behind their presence; the
+     * timestamp, which is not pose data,
+     * stays. The fields are untouched.
+     */
+    override fun toString(): String =
+        "TrackedPose(timestampNanos=$timestampNanos, " +
+            "joints=${joints.size}, " +
+            "leftHand=${leftHand != null}, " +
+            "rightHand=${rightHand != null})"
+
     fun joint(id: JointId): JointPose? = joints[id]
 
     /**

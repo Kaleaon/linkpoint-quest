@@ -47,7 +47,26 @@ class TorsoEstimator(private val shape: AvatarShape) {
         val head: JointPose,
         val bodyYaw: Float,
         val crouch: Float,
-    )
+    ) {
+        /**
+         * Pose data is never logged or
+         * reported (docs/TRACKING.md,
+         * treated like credentials), so
+         * the generated toString — which
+         * nested the five joint words
+         * whole and printed the wearer's
+         * body yaw and crouch verbatim —
+         * is overridden. Everything here
+         * is pose, so everything stands
+         * redacted. The fields themselves
+         * are untouched.
+         */
+        override fun toString(): String =
+            "TorsoPose(pelvis=<redacted>, " +
+                "torso=<redacted>, chest=<redacted>, " +
+                "neck=<redacted>, head=<redacted>, " +
+                "bodyYaw=<redacted>, crouch=<redacted>)"
+    }
 
     /**
      * Estimate one frame. [headPosition] / [headRotation] are the

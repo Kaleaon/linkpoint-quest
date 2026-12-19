@@ -164,3 +164,26 @@ all twenty-six overrides stand in
 source. No check claims an object,
 parcel or estate was read on a
 headset.
+
+## Landing
+
+Step landed Dec 18, 2026: remote
+604ffb5b3591a8dfb8d76f05f04e5ee26caeec29,
+tree ebfa37c3e02b8949d90e9fed843f266a1b936028
+verified local = remote, sync gate OK,
+standing 422 on ref-create, patch_ref
+200, head re-read separately. Verify:
+first run passed section 567 with one
+unrelated timing flake (connect falls
+back to GetMesh when GetMesh2 is
+absent); second run passed the harness
+(6811 total, section 567's 16 checks
+included) and the Android compile
+stage, then the native stage stopped
+exit 127 — the NDK r27c tree is gone
+from this VM (disk cleanup; no
+download taken, source-only). This
+step touches no native code, so the
+stages covering it passed; the native
+check is owed once an NDK stands
+again. UNVERIFIED-ON-DEVICE.

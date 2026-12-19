@@ -94,4 +94,15 @@ claims a beam drew on a headset.
 
 ## Landing
 
-Pending.
+Step landed Dec 19, 2026: remote
+653fe01826a08634b6b1796b068c37bdcd021bd1,
+tree 4d3573e8a80ded2d1ef5bd184c1873c3037148b3
+(remote = local, verified). Sync
+gate OK on head 564fdaad80; standing
+422 on ref-create; patch_ref 200;
+head re-read separately. Verify:
+one fixed verify.sh run passed the
+harness whole (section 589, 8
+checks; 7010 total) and the Android
+compile, native exit 127 (NDK gone,
+expected). UNVERIFIED-ON-DEVICE.

@@ -229,6 +229,22 @@ data class RegionInfo(
     /** Region grid coordinates from the handle (the core model's derivation). */
     val gridX: Int get() = regionGridX(regionHandle)
     val gridY: Int get() = regionGridY(regionHandle)
+
+    // The region name, handle and the wearer's
+    // position / look direction never ride a
+    // toString (M6 step 531) — where the wearer
+    // stands is theirs, like the coarse feed's
+    // positions (step 524) and a teleport
+    // destination (step 526). Access level,
+    // water height and terrain presence stay.
+    override fun toString(): String =
+        "RegionInfo(name=<redacted>, " +
+            "simAccess=$simAccess, " +
+            "waterHeight=$waterHeight, " +
+            "regionHandle=<redacted>, " +
+            "position=<redacted>, " +
+            "lookAt=<redacted>, " +
+            "terrain=${if (terrain != null) "<present>" else "null"})"
 }
 
 /** A region crossing the simulator announced (CrossedRegion). */

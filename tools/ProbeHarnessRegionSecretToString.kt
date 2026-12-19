@@ -89,7 +89,7 @@ internal fun regionSecretToStringChecks(seed: File) {
                 floatArrayOf(0f, 1f, 0f),
             ),
         )
-        result.toString().contains("Test Region") &&
+        !result.toString().contains("Test Region") &&
             !result.toString().contains("seed-493") &&
             !result.toString().contains("424243")
     }
@@ -99,8 +99,8 @@ internal fun regionSecretToStringChecks(seed: File) {
             "app/src/main/kotlin/app/linkpoint/quest/session/RegionConnect.kt",
         ).readText()
         // CrossedRegionFacts (492) + RegionFacts
-        // + QueuedReenter (493).
-        src.split("override fun toString()").size == 4 &&
+        // + QueuedReenter (493) + RegionInfo (531).
+        src.split("override fun toString()").size == 5 &&
             src.contains("RegionFacts(simIp=") &&
             src.contains("QueuedReenter(facts=")
     }

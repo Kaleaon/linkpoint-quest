@@ -90,10 +90,11 @@ internal fun crossingSecretToStringChecks(seed: File) {
     check("all three words are overridden in source") {
         // RegionConnect.kt gained two more
         // overrides at step 493 (RegionFacts,
-        // QueuedReenter), so its count is 3.
+        // QueuedReenter) and one at step 531
+        // (RegionInfo), so its count is 4.
         listOf(
             "app/src/main/kotlin/app/linkpoint/core/net/Messages.kt" to 1,
-            "app/src/main/kotlin/app/linkpoint/quest/session/RegionConnect.kt" to 3,
+            "app/src/main/kotlin/app/linkpoint/quest/session/RegionConnect.kt" to 4,
             "app/src/main/kotlin/app/linkpoint/quest/xr/VrEventQueue.kt" to 1,
         ).all { (path, count) ->
             File(seed, path).readText()

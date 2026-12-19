@@ -409,4 +409,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     objectHighlightHeldChecks(seed)
     objectLaserHeldChecks(seed)
     groundDragColourChecks(seed)
+    regionInfoSecretToStringChecks(seed)
 }

@@ -66,3 +66,18 @@ recorded and reset. The step-528/529
 harness string checks were updated for
 the two-argument scene calls. No check
 claims a beam drew on a headset.
+
+
+## Landing
+
+Step landed Dec 19, 2026: remote
+381bc8f019c59ed95314ba7d6860a2c1b75b9198,
+tree 9b8696b6c29c747ba3f6c5186723d3b9d209054a
+verified local = remote, sync gate
+OK, standing 422 on ref-create,
+patch_ref 200. Verify: first fixed
+verify.sh run passed section 584 with
+three stale string checks in sections
+582-584 (updated); rerun harness all
+PASS + Android compile passed, native
+exit 127 (NDK gone).

@@ -87,7 +87,16 @@ data class FirstLifePicturePick(
     val itemId: UUID,
     val assetId: UUID,
     val itemName: String,
-)
+) {
+    // The picked texture's name never
+    // rides a toString (M6 step 527);
+    // the ids stay, and the tap word
+    // inherits this.
+    override fun toString(): String =
+        "FirstLifePicturePick(itemId=$itemId, " +
+            "assetId=$assetId, " +
+            "itemName=<redacted>)"
+}
 
 /**
  * The picture picker's rows for [folderId]: the open

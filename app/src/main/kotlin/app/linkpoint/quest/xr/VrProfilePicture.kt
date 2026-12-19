@@ -61,6 +61,14 @@ data class VrProfilePictures(
     val pictures: Map<UUID, TextureData> = emptyMap(),
     val failed: Set<UUID> = emptySet(),
 ) {
+    // The decoded pictures never ride a
+    // toString whole (M6 step 527); the
+    // count and the failed ids stay.
+    override fun toString(): String =
+        "VrProfilePictures(" +
+            "pictures=<redacted:${pictures.size}>, " +
+            "failed=$failed)"
+
     companion object {
         val EMPTY = VrProfilePictures()
     }
@@ -296,7 +304,16 @@ data class ProfilePicturePick(
     val itemId: UUID,
     val assetId: UUID,
     val itemName: String,
-)
+) {
+    // The picked texture's name never
+    // rides a toString (M6 step 527);
+    // the ids stay, and the tap word
+    // inherits this.
+    override fun toString(): String =
+        "ProfilePicturePick(itemId=$itemId, " +
+            "assetId=$assetId, " +
+            "itemName=<redacted>)"
+}
 
 /**
  * The profile picture picker's rows for [folderId]: the open

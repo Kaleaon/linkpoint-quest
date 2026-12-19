@@ -160,6 +160,13 @@ data class SoundPreviewState(
         SoundPreviewPhase.FAILED -> "COULD NOT LOAD"
     }
 
+    // The previewing sound's name never
+    // rides a toString (M6 step 527);
+    // the id and phase stay.
+    override fun toString(): String =
+        "SoundPreviewState(itemId=$itemId, " +
+            "name=<redacted>, phase=$phase)"
+
     companion object {
         val IDLE = SoundPreviewState()
     }
@@ -168,7 +175,15 @@ data class SoundPreviewState(
 /** What a tap on a sound row does to the preview. */
 sealed class SoundPreviewTap {
     /** Start loading [item] — stopping any preview already playing first, the channel is one. */
-    data class Start(val item: InventoryItem) : SoundPreviewTap()
+    data class Start(val item: InventoryItem) : SoundPreviewTap() {
+        // The item (its name and
+        // description whole) never rides
+        // a toString (M6 step 527); its
+        // id stays.
+        override fun toString(): String =
+            "Start(itemId=${item.id}, " +
+                "item=<redacted>)"
+    }
 
     /** Stop the preview that is playing this item — the tap toggles it off. */
     object Stop : SoundPreviewTap()

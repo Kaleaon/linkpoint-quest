@@ -147,6 +147,16 @@ data class TeleportForm(
         if (z !in 0f..TELEPORT_COORD_MAX_Z) return "Z MUST BE 0-4096"
         return null
     }
+
+    // The typed destination never rides
+    // a toString (M6 step 526); the
+    // carets stay.
+    override fun toString(): String =
+        "TeleportForm(region=<redacted>, " +
+            "regionCursor=$regionCursor, " +
+            "x=<redacted>, xCursor=$xCursor, " +
+            "y=<redacted>, yCursor=$yCursor, " +
+            "z=<redacted>, zCursor=$zCursor)"
 }
 
 /** A parsed teleport destination: the region name as typed + the coordinates in it. */
@@ -155,7 +165,15 @@ data class TeleportDestination(
     val x: Float,
     val y: Float,
     val z: Float,
-)
+) {
+    // The destination never rides a
+    // toString (M6 step 526).
+    override fun toString(): String =
+        "TeleportDestination(" +
+            "region=<redacted>, " +
+            "x=<redacted>, y=<redacted>, " +
+            "z=<redacted>)"
+}
 
 /**
  * The region handle for a region name, from the simulator's map

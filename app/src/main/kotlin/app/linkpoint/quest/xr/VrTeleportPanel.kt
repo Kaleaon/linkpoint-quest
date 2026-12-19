@@ -324,7 +324,26 @@ data class TeleportPanelState(
     val placeSearchArmed: Boolean = false,
     /** True while the classifieds-search arm is live, so the CLASSIFIEDS button draws lit (M6 step 358). */
     val classifiedSearchArmed: Boolean = false,
-)
+) {
+    // The form and the status (which can
+    // name the destination) never ride a
+    // toString whole (M6 step 526); the
+    // form stands through its own
+    // redacted override, counts and
+    // flags stay.
+    override fun toString(): String =
+        "TeleportPanelState(form=$form, " +
+            "hover=$hover, status=<redacted>, " +
+            "statusError=$statusError, " +
+            "arrivalHandled=$arrivalHandled, " +
+            "lureCount=$lureCount, " +
+            "requestCount=$requestCount, " +
+            "historyCount=$historyCount, " +
+            "eventSearchArmed=$eventSearchArmed, " +
+            "placeSearchArmed=$placeSearchArmed, " +
+            "classifiedSearchArmed=" +
+            "$classifiedSearchArmed)"
+}
 
 /**
  * Renders the teleport view into RGBA8 pixels, top row first —

@@ -74,7 +74,15 @@ const val TELEPORT_RETRY_COUNT: Int = 1
  */
 sealed interface TeleportRetryRequest {
     /** Teleport to coordinates in a region (TeleportLocationRequest). */
-    data class Location(val regionHandle: Long, val x: Float, val y: Float, val z: Float) : TeleportRetryRequest
+    data class Location(val regionHandle: Long, val x: Float, val y: Float, val z: Float) : TeleportRetryRequest {
+        // The stored destination never
+        // rides a toString (M6 step 526);
+        // the retry state inherits this.
+        override fun toString(): String =
+            "Location(regionHandle=<redacted>, " +
+                "x=<redacted>, y=<redacted>, " +
+                "z=<redacted>)"
+    }
 
     /** Teleport home (TeleportLandmarkRequest with the null landmark). */
     data object Home : TeleportRetryRequest

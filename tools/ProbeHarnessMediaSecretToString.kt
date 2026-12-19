@@ -266,7 +266,7 @@ internal fun mediaSecretToStringChecks(
         fun overrides(path: String): Int =
             File(seed, path).readText()
                 .split("override fun toString").size - 1
-        overrides(session + "MediaClickDelivery.kt") == 1 &&
+        overrides(session + "MediaClickDelivery.kt") == 2 &&
             overrides(session + "MediaControls.kt") == 4 &&
             overrides(session + "MediaDecoder.kt") == 4 &&
             overrides(session + "MediaHeadProbe.kt") == 1 &&

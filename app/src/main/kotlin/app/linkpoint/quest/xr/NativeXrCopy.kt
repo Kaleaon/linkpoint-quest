@@ -49,7 +49,13 @@ data class XrCopyFacts(
     val kind: XrCopyKind,
     val reason: String,
     val vkResult: Int?,
-)
+) {
+    // The native reason word never rides a
+    // toString (M6 step 519).
+    override fun toString(): String =
+        "XrCopyFacts(ok=$ok, kind=$kind, " +
+            "reason=<redacted>, vkResult=$vkResult)"
+}
 
 /** The copy surface the JNI bridge implements. */
 interface XrCopyBridge {

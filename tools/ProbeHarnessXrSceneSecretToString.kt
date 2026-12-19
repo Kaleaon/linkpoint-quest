@@ -343,9 +343,9 @@ internal fun xrSceneSecretToStringChecks(
             overrides(base + "CaptureSettings.kt") == 1 &&
             overrides(base + "CaptureIndicator.kt") == 2 &&
             overrides(base + "PanelPointer.kt") == 5 &&
-            overrides(base + "NativeXrSample.kt") == 4 &&
+            overrides(base + "NativeXrSample.kt") == 5 &&
             overrides(base + "StereoFrame.kt") == 1 &&
-            overrides(base + "NativeXrFrame.kt") == 2 &&
+            overrides(base + "NativeXrFrame.kt") == 5 &&
             overrides(base + "TouchLocomotion.kt") == 2 &&
             overrides(base + "VrRigPlacement.kt") == 1 &&
             overrides(base + "QuestProbe.kt") == 1

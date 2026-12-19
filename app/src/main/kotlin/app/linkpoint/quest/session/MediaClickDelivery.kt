@@ -66,7 +66,13 @@ import kotlin.math.floor
 data class MediaClickPoint(
     val xPx: Float,
     val yPx: Float,
-)
+) {
+    // The wearer's click point never rides a
+    // toString (M6 step 519).
+    override fun toString(): String =
+        "MediaClickPoint(xPx=<redacted>, " +
+            "yPx=<redacted>)"
+}
 
 /**
  * One owed click delivery for the platform

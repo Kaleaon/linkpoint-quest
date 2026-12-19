@@ -63,7 +63,14 @@ data class XrSwapchainFacts(
     val views: List<XrSwapchainView>,
     val reason: String,
     val xrResult: Int?,
-)
+) {
+    // The views whole and native reason word
+    // never ride a toString (M6 step 519).
+    override fun toString(): String =
+        "XrSwapchainFacts(kind=$kind, " +
+            "views=<redacted:${views.size}>, " +
+            "reason=<redacted>, xrResult=$xrResult)"
+}
 
 /** One acquired swapchain image: which view it belongs to, which image index. */
 data class XrSwapchainImage(
@@ -77,7 +84,14 @@ data class XrSwapchainCallFacts(
     val reason: String,
     val imageIndex: Int?,
     val xrResult: Int?,
-)
+) {
+    // The native reason word never rides a
+    // toString (M6 step 519).
+    override fun toString(): String =
+        "XrSwapchainCallFacts(ok=$ok, " +
+            "reason=<redacted>, imageIndex=$imageIndex, " +
+            "xrResult=$xrResult)"
+}
 
 /** The swapchain surface the JNI bridge implements. */
 interface XrSwapchainBridge {

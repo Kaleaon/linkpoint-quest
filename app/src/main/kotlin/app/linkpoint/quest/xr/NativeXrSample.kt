@@ -188,7 +188,18 @@ data class XrSampleCreateFacts(
     val controllersCreated: Boolean?,
     /** The body-tracker's joint set ("default" / "full_body_meta"), null when none was created. */
     val bodyJointSet: String?,
-)
+) {
+    // The native reason and joint-set words
+    // never ride a toString (M6 step 519).
+    override fun toString(): String =
+        "XrSampleCreateFacts(kind=$kind, " +
+            "reason=<redacted>, xrResult=$xrResult, " +
+            "eyeCreated=$eyeCreated, " +
+            "handCreated=$handCreated, " +
+            "bodyCreated=$bodyCreated, " +
+            "controllersCreated=$controllersCreated, " +
+            "bodyJointSet=<redacted:${bodyJointSet != null}>)"
+}
 
 /** The hand-tracking joint count (XR_HAND_JOINT_COUNT_EXT, spec). */
 const val HAND_JOINT_COUNT: Int = 26

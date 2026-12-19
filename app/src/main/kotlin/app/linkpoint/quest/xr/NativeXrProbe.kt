@@ -59,7 +59,18 @@ data class XrLoaderFacts(
     val extensionsKnown: Boolean,
     val reason: String,
     val xrResult: Int?,
-)
+) {
+    // The runtime / system names, extension
+    // list whole and native reason word never
+    // ride a toString (M6 step 519).
+    override fun toString(): String =
+        "XrLoaderFacts(kind=$kind, " +
+            "runtimeName=<redacted:${runtimeName != null}>, " +
+            "systemName=<redacted:${systemName != null}>, " +
+            "extensions=<redacted:${extensions.size}>, " +
+            "extensionsKnown=$extensionsKnown, " +
+            "reason=<redacted>, xrResult=$xrResult)"
+}
 
 /** The probe surface the JNI bridge implements (`nativeProbeRaw`). */
 fun interface XrLoaderBridge {

@@ -65,7 +65,25 @@ data class XrSessionAttachFacts(
     val bodyTrackingSupported: Boolean? = null,
     val faceTrackingEnabled: Boolean? = null,
     val faceTrackingSupported: Boolean? = null,
-)
+) {
+    // The runtime / system names, native reason
+    // and view-config words never ride a
+    // toString (M6 step 519).
+    override fun toString(): String =
+        "XrSessionAttachFacts(kind=$kind, " +
+            "runtimeName=<redacted:${runtimeName != null}>, " +
+            "systemName=<redacted:${systemName != null}>, " +
+            "reason=<redacted>, xrResult=$xrResult, " +
+            "vkResult=$vkResult, viewConfig=<redacted>, " +
+            "eyeGazeEnabled=$eyeGazeEnabled, " +
+            "handTrackingEnabled=$handTrackingEnabled, " +
+            "bodyTrackingEnabled=$bodyTrackingEnabled, " +
+            "eyeGazeSupported=$eyeGazeSupported, " +
+            "handTrackingSupported=$handTrackingSupported, " +
+            "bodyTrackingSupported=$bodyTrackingSupported, " +
+            "faceTrackingEnabled=$faceTrackingEnabled, " +
+            "faceTrackingSupported=$faceTrackingSupported)"
+}
 
 /** One native begin / end / detach call: success or the honest failure. */
 data class XrSessionCallFacts(
@@ -73,7 +91,14 @@ data class XrSessionCallFacts(
     val reason: String,
     val xrResult: Int?,
     val vkResult: Int?,
-)
+) {
+    // The native reason word never rides a
+    // toString (M6 step 519).
+    override fun toString(): String =
+        "XrSessionCallFacts(ok=$ok, " +
+            "reason=<redacted>, xrResult=$xrResult, " +
+            "vkResult=$vkResult)"
+}
 
 /** The session-attach surface the JNI bridge implements. */
 interface XrSessionBridge {

@@ -67,7 +67,8 @@ data class XrFaceSampleFacts(
      * source and timestamp stay.
      */
     override fun toString(): String =
-        "XrFaceSampleFacts(kind=$kind, reason=$reason, " +
+        "XrFaceSampleFacts(kind=$kind, " +
+            "reason=<redacted>, " +
             "xrResult=$xrResult, timestampNs=$timestampNs, " +
             "valid=$valid, dataSource=$dataSource, " +
             "weights=<redacted>, confidences=<redacted>)"
@@ -103,7 +104,16 @@ data class XrFaceCreateFacts(
     val faceCreated: Boolean?,
     /** The requested data source ("visual"), null when no tracker was created. */
     val dataSource: String?,
-)
+) {
+    // The native reason and data-source words
+    // never ride a toString (M6 step 519).
+    override fun toString(): String =
+        "XrFaceCreateFacts(kind=$kind, " +
+            "reason=<redacted>, xrResult=$xrResult, " +
+            "faceEnabled=$faceEnabled, " +
+            "faceCreated=$faceCreated, " +
+            "dataSource=<redacted:${dataSource != null}>)"
+}
 
 /**
  * The face wire field count (see

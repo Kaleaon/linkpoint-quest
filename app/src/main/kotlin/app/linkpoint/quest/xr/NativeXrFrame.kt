@@ -60,7 +60,13 @@ data class XrFrameCallFacts(
     val ok: Boolean,
     val reason: String,
     val xrResult: Int?,
-)
+) {
+    // The native reason word never rides a
+    // toString (M6 step 519).
+    override fun toString(): String =
+        "XrFrameCallFacts(ok=$ok, " +
+            "reason=<redacted>, xrResult=$xrResult)"
+}
 
 /** One native `xrWaitFrame` call: whether to render, and the predicted display time. */
 data class XrFrameWaitFacts(
@@ -70,7 +76,16 @@ data class XrFrameWaitFacts(
     val predictedDisplayPeriodNs: Long,
     val reason: String,
     val xrResult: Int?,
-)
+) {
+    // The native reason word never rides a
+    // toString (M6 step 519).
+    override fun toString(): String =
+        "XrFrameWaitFacts(kind=$kind, " +
+            "shouldRender=$shouldRender, " +
+            "predictedDisplayTimeNs=$predictedDisplayTimeNs, " +
+            "predictedDisplayPeriodNs=$predictedDisplayPeriodNs, " +
+            "reason=<redacted>, xrResult=$xrResult)"
+}
 
 /** One located view: pose + FOV + validity, as the runtime reported it. */
 data class XrFrameView(
@@ -120,7 +135,14 @@ data class XrFrameEventsFacts(
     val stateChanged: Boolean,
     val reason: String,
     val xrResult: Int?,
-)
+) {
+    // The native reason word never rides a
+    // toString (M6 step 519).
+    override fun toString(): String =
+        "XrFrameEventsFacts(kind=$kind, state=$state, " +
+            "stateChanged=$stateChanged, " +
+            "reason=<redacted>, xrResult=$xrResult)"
+}
 
 /**
  * One quad layer for `endFrame`: the login panel's quad swapchain

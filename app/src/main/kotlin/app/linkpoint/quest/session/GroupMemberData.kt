@@ -65,7 +65,15 @@ data class GroupMemberDataResult(
     val groupId: UUID,
     val members: List<GroupMember>,
     val memberCount: Int,
-)
+) {
+    // The members whole (ids, titles, online /
+    // last-login words, powers) never ride a
+    // toString (M6 step 519).
+    override fun toString(): String =
+        "GroupMemberDataResult(groupId=$groupId, " +
+            "members=<redacted:${members.size}>, " +
+            "memberCount=$memberCount)"
+}
 
 object GroupMemberData {
     /**

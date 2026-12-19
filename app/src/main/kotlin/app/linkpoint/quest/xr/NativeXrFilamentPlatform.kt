@@ -45,13 +45,25 @@ data class XrFilamentPlatformFacts(
     val kind: XrFilamentPlatformKind,
     val reason: String,
     val xrResult: Int?,
-)
+) {
+    // The native reason word never rides a
+    // toString (M6 step 519).
+    override fun toString(): String =
+        "XrFilamentPlatformFacts(kind=$kind, " +
+            "reason=<redacted>, xrResult=$xrResult)"
+}
 
 /** One native platform destroy call: success or the honest failure. */
 data class XrFilamentPlatformCallFacts(
     val ok: Boolean,
     val reason: String,
-)
+) {
+    // The native reason word never rides a
+    // toString (M6 step 519).
+    override fun toString(): String =
+        "XrFilamentPlatformCallFacts(ok=$ok, " +
+            "reason=<redacted>)"
+}
 
 /** The platform surface the JNI bridge implements. */
 interface XrFilamentPlatformBridge {

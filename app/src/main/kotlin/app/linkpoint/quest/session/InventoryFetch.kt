@@ -203,4 +203,12 @@ data class FolderContents(
     val folderId: UUID,
     val folders: List<InventoryFolder> = emptyList(),
     val items: List<InventoryItem> = emptyList(),
-)
+) {
+    // The folders and items whole (names,
+    // descriptions, asset ids) never ride a
+    // toString (M6 step 519).
+    override fun toString(): String =
+        "FolderContents(folderId=$folderId, " +
+            "folders=<redacted:${folders.size}>, " +
+            "items=<redacted:${items.size}>)"
+}

@@ -63,7 +63,15 @@ data class XrQuadFacts(
     val imageCount: Int,
     val reason: String,
     val xrResult: Int?,
-)
+) {
+    // The native reason word never rides a
+    // toString (M6 step 519).
+    override fun toString(): String =
+        "XrQuadFacts(kind=$kind, width=$width, " +
+            "height=$height, format=$format, " +
+            "imageCount=$imageCount, " +
+            "reason=<redacted>, xrResult=$xrResult)"
+}
 
 /** One native acquire / destroy call: success or the honest failure. */
 data class XrQuadCallFacts(
@@ -72,7 +80,14 @@ data class XrQuadCallFacts(
     val imageIndex: Int?,
     val xrResult: Int?,
     val vkResult: Int?,
-)
+) {
+    // The native reason word never rides a
+    // toString (M6 step 519).
+    override fun toString(): String =
+        "XrQuadCallFacts(ok=$ok, " +
+            "reason=<redacted>, imageIndex=$imageIndex, " +
+            "xrResult=$xrResult, vkResult=$vkResult)"
+}
 
 /** The quad swapchain surface the JNI bridge implements. */
 interface XrQuadBridge {

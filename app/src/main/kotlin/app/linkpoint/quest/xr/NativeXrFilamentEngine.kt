@@ -59,13 +59,27 @@ data class XrFilamentEngineFacts(
     val reason: String,
     val xrResult: Int?,
     val enginePtr: Long,
-)
+) {
+    // The native reason word and raw engine
+    // pointer never ride a toString
+    // (M6 step 519).
+    override fun toString(): String =
+        "XrFilamentEngineFacts(kind=$kind, " +
+            "reason=<redacted>, xrResult=$xrResult, " +
+            "enginePtr=<redacted>)"
+}
 
 /** One native Engine destroy call: success or the honest failure. */
 data class XrFilamentEngineCallFacts(
     val ok: Boolean,
     val reason: String,
-)
+) {
+    // The native reason word never rides a
+    // toString (M6 step 519).
+    override fun toString(): String =
+        "XrFilamentEngineCallFacts(ok=$ok, " +
+            "reason=<redacted>)"
+}
 
 /**
  * One native Engine SwapChain create call: whether the SwapChain
@@ -78,7 +92,14 @@ data class XrFilamentEngineSwapchainFacts(
     val kind: XrFilamentEngineKind,
     val reason: String,
     val swapchainPtr: Long,
-)
+) {
+    // The native reason word and raw swapchain
+    // pointer never ride a toString
+    // (M6 step 519).
+    override fun toString(): String =
+        "XrFilamentEngineSwapchainFacts(kind=$kind, " +
+            "reason=<redacted>, swapchainPtr=<redacted>)"
+}
 
 /** The Engine surface the JNI bridge implements. */
 interface XrFilamentEngineBridge {

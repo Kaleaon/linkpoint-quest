@@ -418,6 +418,18 @@ fun highlightAppearanceFor(held: Boolean): FaceAppearance =
 fun laserAppearanceFor(held: Boolean): FaceAppearance =
     if (held) HIGHLIGHT_HELD_APPEARANCE else LASER_APPEARANCE
 
+/** Held on the ground plane (violet, opaque — docs/M6-GROUND-DRAG-COLOUR.md): grip-engaged drags read apart from viewer-plane held amber in-world, not only on the status line. */
+val HIGHLIGHT_GROUND_APPEARANCE =
+    FaceAppearance(FaceAppearance.NULL_ID, floatArrayOf(0.65f, 0.35f, 1f, 1f), 1f, 1f, 0f)
+
+/** Highlight colour by drag mode: violet only for a held ground-plane grab, else held amber / hover teal. */
+fun highlightAppearanceFor(held: Boolean, groundPlane: Boolean): FaceAppearance =
+    if (held && groundPlane) HIGHLIGHT_GROUND_APPEARANCE else highlightAppearanceFor(held)
+
+/** Laser colour by drag mode: the outline's violet on a held ground-plane grab, else held amber / panel teal. */
+fun laserAppearanceFor(held: Boolean, groundPlane: Boolean): FaceAppearance =
+    if (held && groundPlane) HIGHLIGHT_GROUND_APPEARANCE else laserAppearanceFor(held)
+
 /** The capture indicator's eye dot (teal — the laser's colour, docs/M5-CAPTURE-INDICATOR.md). */
 val INDICATOR_EYE_APPEARANCE =
     FaceAppearance(FaceAppearance.NULL_ID, floatArrayOf(0.2f, 0.8f, 0.8f, 1f), 1f, 1f, 0f)

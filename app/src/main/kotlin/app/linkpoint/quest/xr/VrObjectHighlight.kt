@@ -69,12 +69,15 @@ data class ObjectHighlightPlan(
     val localId: Long,
     val held: Boolean,
     val edges: List<HighlightEdge>,
+    /** True while a held grab rides the ground plane (grip squeezed, M6 step 530). */
+    val groundPlane: Boolean = false,
 ) {
     // The outline edges whole never ride a
     // toString (M6 step 524).
     override fun toString(): String =
         "ObjectHighlightPlan(localId=$localId, " +
-            "held=$held, edges=<redacted:${edges.size}>)"
+            "held=$held, edges=<redacted:${edges.size}>, " +
+            "groundPlane=$groundPlane)"
 }
 
 /**
@@ -138,5 +141,5 @@ fun planObjectHighlight(state: ObjectDragState, objects: List<SimObject>): Objec
     val hit = state.hit ?: return null
     val obj = objects.firstOrNull { it.localId == hit.localId } ?: return null
     val edges = highlightEdgesFor(obj) ?: return null
-    return ObjectHighlightPlan(localId = hit.localId, held = state.held, edges = edges)
+    return ObjectHighlightPlan(localId = hit.localId, held = state.held, edges = edges, groundPlane = state.held && state.groundPlane)
 }

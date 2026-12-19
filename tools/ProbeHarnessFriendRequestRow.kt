@@ -408,4 +408,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     pictureSoundSecretToStringChecks(seed)
     objectHighlightHeldChecks(seed)
     objectLaserHeldChecks(seed)
+    groundDragColourChecks(seed)
 }

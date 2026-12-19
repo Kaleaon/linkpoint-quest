@@ -56,14 +56,14 @@ internal fun objectLaserHeldChecks(
     ).readText()
     check("the beam reads held from the highlight plan") {
         scene.contains(
-            "highlightProvider?.invoke()?.held == true",
+            "highlightPlan?.held == true",
         )
     }
     check("a held flip rebuilds the beam") {
         scene.contains(
-            "laserHeld != held) clearLaser()",
+            "laserHeld != held || laserGroundPlane != groundPlane)) clearLaser()",
         ) && scene.contains(
-            "materials.face(laserAppearanceFor(held)",
+            "materials.face(laserAppearanceFor(held, groundPlane)",
         )
     }
     check("the drawn beam records its held state") {

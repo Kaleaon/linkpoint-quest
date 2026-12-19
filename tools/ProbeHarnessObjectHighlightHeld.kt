@@ -69,13 +69,13 @@ internal fun objectHighlightHeldChecks(
             "highlightHeld != plan.held",
         ) && scene.contains(
             "rebuildHighlightEntities(" +
-                "plan.edges.size, cube, plan.held)",
+                "plan.edges.size, cube, plan.held, plan.groundPlane)",
         )
     }
     check("the rebuild picks by held state") {
         scene.contains(
             "materials.face(" +
-                "highlightAppearanceFor(held)",
+                "highlightAppearanceFor(held, groundPlane)",
         )
     }
     check("clearing still drops the outline") {

@@ -620,6 +620,10 @@ class SyncedWorldScene(
     var laserHeld: Boolean = false
         private set
 
+    /** Whether the drawn laser wears the ground-plane violet (docs/M6-GROUND-DRAG-COLOUR.md). */
+    var laserGroundPlane: Boolean = false
+        private set
+
     /** The capture indicator's eye-dot entity — null while the eye dot is not drawn. */
     private var indicatorEyeEntity: Int? = null
 
@@ -635,6 +639,10 @@ class SyncedWorldScene(
 
     /** Whether the highlight outlines a held object (a grab) rather than a hover. */
     var highlightHeld: Boolean = false
+        private set
+
+    /** Whether the highlight outlines a held ground-plane grab (violet, docs/M6-GROUND-DRAG-COLOUR.md). */
+    var highlightGroundPlane: Boolean = false
         private set
 
     /** Highlight edges currently drawn (0 when nothing is outlined). */
@@ -1759,21 +1767,24 @@ class SyncedWorldScene(
         // Held amber, hover/panel teal (docs/M6-OBJECT-LASER-HELD.md):
         // the highlight plan carries the grab state; while a panel
         // is up the plan clears, so a panel laser never reads held.
-        val held = highlightProvider?.invoke()?.held == true
-        if (laserEntity != null && laserHeld != held) clearLaser()
+        val highlightPlan = highlightProvider?.invoke()
+        val held = highlightPlan?.held == true
+        val groundPlane = held && highlightPlan?.groundPlane == true
+        if (laserEntity != null && (laserHeld != held || laserGroundPlane != groundPlane)) clearLaser()
         var entity = laserEntity
         if (entity == null) {
             val created = EntityManager.get().create()
             tm.create(created)
             RenderableManager.Builder(1)
                 .geometry(0, RenderableManager.PrimitiveType.TRIANGLES, cube.vb, cube.ib, 0, cube.indexCount)
-                .material(0, materials.face(laserAppearanceFor(held), null, false, lighting))
+                .material(0, materials.face(laserAppearanceFor(held, groundPlane), null, false, lighting))
                 .boundingBox(Box(0f, 0f, 0f, 0.5f, 0.5f, 0.5f))
                 .culling(true).castShadows(false).receiveShadows(false)
                 .build(engine, created)
             scene.addEntity(created)
             laserEntity = created
             laserHeld = held
+            laserGroundPlane = groundPlane
             entity = created
         }
         tm.setTransform(
@@ -1794,6 +1805,7 @@ class SyncedWorldScene(
         EntityManager.get().destroy(entity)
         laserEntity = null
         laserHeld = false
+        laserGroundPlane = false
     }
 
     /**
@@ -1895,7 +1907,7 @@ class SyncedWorldScene(
         }
         if (avatarCube == null) avatarCube = Geometry.upload(engine, AvatarKinematics.unitCubeFace())
         val cube = avatarCube!!
-        if (highlightEntities.size != plan.edges.size || highlightHeld != plan.held) rebuildHighlightEntities(plan.edges.size, cube, plan.held)
+        if (highlightEntities.size != plan.edges.size || highlightHeld != plan.held || highlightGroundPlane != plan.groundPlane) rebuildHighlightEntities(plan.edges.size, cube, plan.held, plan.groundPlane)
         for ((i, edge) in plan.edges.withIndex()) {
             val entity = highlightEntities[i]
             tm.setTransform(
@@ -1909,12 +1921,13 @@ class SyncedWorldScene(
         }
         highlightLocalId = plan.localId
         highlightHeld = plan.held
+        highlightGroundPlane = plan.groundPlane
     }
 
     /** (Re)builds one entity per highlight edge, sharing the cube + material (amber while held, teal on hover). */
-    private fun rebuildHighlightEntities(count: Int, cube: GpuFace, held: Boolean) {
+    private fun rebuildHighlightEntities(count: Int, cube: GpuFace, held: Boolean, groundPlane: Boolean) {
         clearHighlight()
-        val mat = materials.face(highlightAppearanceFor(held), null, false, lighting)
+        val mat = materials.face(highlightAppearanceFor(held, groundPlane), null, false, lighting)
         repeat(count) {
             val entity = EntityManager.get().create()
             tm.create(entity)
@@ -1939,6 +1952,7 @@ class SyncedWorldScene(
         highlightEntities.clear()
         highlightLocalId = null
         highlightHeld = false
+        highlightGroundPlane = false
     }
 
     /**

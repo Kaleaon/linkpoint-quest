@@ -62,3 +62,19 @@ asserted the name visible now asserts it
 hidden, and its override count moves
 3 → 4 in that file. No check claims a
 connect ran on a headset.
+
+
+## Landing
+
+Step landed Dec 19, 2026: remote
+9deb72c93aa40729de1891a26c3b1426a9c655cf,
+tree 351db8eb1e30a9bba575d5a300ae496ce542f4fb
+verified local = remote, sync gate
+OK, standing 422 on ref-create,
+patch_ref 200. Verify: first fixed
+verify.sh run passed section 585 with
+one stale override-count check in the
+step-492 crossing harness (updated);
+rerun harness all PASS + Android
+compile passed, native exit 127
+(NDK gone).

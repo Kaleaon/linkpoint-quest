@@ -82,6 +82,16 @@ data class MembershipEntry(
      */
     val listInProfile: Boolean? = null,
 ) {
+    // The name names a group the wearer is in,
+    // listed in their profile or not: it never
+    // rides a toString (M6 step 509). Id and
+    // flags stay.
+    override fun toString(): String =
+        "MembershipEntry(id=$id, " +
+            "name=<redacted>, " +
+            "acceptNotices=$acceptNotices, " +
+            "listInProfile=$listInProfile)"
+
     /** The label the wearer sees: the group's real name, or the "Group chat" fallback while unnamed. */
     fun displayName(): String = name.ifBlank { GROUP_FALLBACK_NAME }
 }
@@ -95,6 +105,12 @@ data class MembershipEntry(
 data class VrMembership(
     val entries: Map<UUID, MembershipEntry> = emptyMap(),
 ) {
+    // The entries are every group the wearer is
+    // in: they stand as a count (M6 step 509).
+    override fun toString(): String =
+        "VrMembership(" +
+            "entries=<redacted:${entries.size}>)"
+
     /** How many groups the wearer is in. */
     val count: Int get() = entries.size
 

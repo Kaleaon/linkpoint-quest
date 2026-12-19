@@ -117,7 +117,13 @@ data class GroupSearchSearch(
     val queryId: UUID,
     val name: String,
     val sentAtMs: Long,
-)
+) {
+    // The name is what the wearer typed to search:
+    // it never rides a toString (M6 step 509).
+    override fun toString(): String =
+        "GroupSearchSearch(queryId=$queryId, " +
+            "name=<redacted>, sentAtMs=$sentAtMs)"
+}
 
 /**
  * One group-search reply, as the grid sent it: the query
@@ -133,7 +139,15 @@ data class GroupSearchSearch(
 data class GroupSearchReply(
     val queryId: UUID,
     val results: List<DirGroupResult>,
-)
+) {
+    // The results hold trunk rows whose generated
+    // word prints each group name the search
+    // matched: they stand as a count (M6 step
+    // 509).
+    override fun toString(): String =
+        "GroupSearchReply(queryId=$queryId, " +
+            "results=<redacted:${results.size}>)"
+}
 
 /**
  * True once a search has gone unanswered past the

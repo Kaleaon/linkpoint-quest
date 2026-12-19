@@ -76,7 +76,24 @@ data class GroupTitlePanelState(
     val listedCount: Int = rows.size,
     /** The matches' count (step 223) — [rows] is one page of them; the whole listed list unfiltered. */
     val matchedCount: Int = listedCount,
-)
+) {
+    // The status can name a title and the filter
+    // query is text the wearer typed: neither
+    // rides a toString (M6 step 509). The rows
+    // stand as a count; group name, counts,
+    // pages and flags stay.
+    override fun toString(): String =
+        "GroupTitlePanelState(" +
+            "groupName=$groupName, " +
+            "rows=<redacted:${rows.size}>, " +
+            "page=$page, pageCount=$pageCount, " +
+            "hover=$hover, status=<redacted>, " +
+            "statusError=$statusError, " +
+            "hasList=$hasList, " +
+            "filterQuery=<redacted>, " +
+            "listedCount=$listedCount, " +
+            "matchedCount=$matchedCount)"
+}
 
 /** One hit of the title picker — a title row (by visible index) or a footer button. */
 sealed interface GroupTitlePanelHit {

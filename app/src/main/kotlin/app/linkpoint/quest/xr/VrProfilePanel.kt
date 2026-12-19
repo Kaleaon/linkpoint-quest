@@ -292,7 +292,64 @@ data class ProfilePanelState(
     val classifiedDetailFailed: Boolean = false,
     /** True while a profile classified teleport's lookup/send is in flight (step 384) — TELEPORT draws dimmed and a second tap is inert. */
     val classifiedTeleporting: Boolean = false,
-)
+) {
+    // The status, the pay / about / URL /
+    // first-life drafts, the about filter query
+    // and the wearer's private notes are text
+    // typed or kept by the wearer, and the picks /
+    // classifieds names and open pick / classified
+    // records are another resident's lists: none
+    // ride a toString (M6 step 509). The names
+    // stand as counts, the records and picture as
+    // presence; the entry redacts through its own
+    // override; display / partner / creator names
+    // and flags stay.
+    override fun toString(): String =
+        "ProfilePanelState(" +
+            "displayName=$displayName, entry=$entry, " +
+            "partnerName=$partnerName, " +
+            "loading=$loading, failed=$failed, " +
+            "hover=$hover, status=<redacted>, " +
+            "statusError=$statusError, " +
+            "payArmed=$payArmed, payDraft=<redacted>, " +
+            "muted=$muted, lureArmed=$lureArmed, " +
+            "friendArmed=$friendArmed, " +
+            "isFriend=$isFriend, isOwn=$isOwn, " +
+            "editAboutArmed=$editAboutArmed, " +
+            "aboutDraft=<redacted>, " +
+            "editUrlArmed=$editUrlArmed, " +
+            "urlDraft=<redacted>, " +
+            "editFirstLifeArmed=$editFirstLifeArmed, " +
+            "firstLifeDraft=<redacted>, " +
+            "picture=${if (picture == null) "null" else "<redacted>"}, " +
+            "pictureFailed=$pictureFailed, " +
+            "showFirstLife=$showFirstLife, " +
+            "aboutFilterQuery=<redacted>, " +
+            "aboutPage=$aboutPage, " +
+            "showNotes=$showNotes, " +
+            "notesText=${if (notesText == null) "null" else "<redacted>"}, " +
+            "notesLoading=$notesLoading, " +
+            "notesFailed=$notesFailed, " +
+            "editNotesArmed=$editNotesArmed, " +
+            "listTab=$listTab, " +
+            "picksNames=${picksNames?.let { "<redacted:${it.size}>" }}, " +
+            "picksLoading=$picksLoading, " +
+            "picksFailed=$picksFailed, " +
+            "classifiedsNames=${classifiedsNames?.let { "<redacted:${it.size}>" }}, " +
+            "classifiedsLoading=$classifiedsLoading, " +
+            "classifiedsFailed=$classifiedsFailed, " +
+            "pickDetailOpen=$pickDetailOpen, " +
+            "pickDetail=${if (pickDetail == null) "null" else "<redacted>"}, " +
+            "pickDetailLoading=$pickDetailLoading, " +
+            "pickDetailFailed=$pickDetailFailed, " +
+            "pickTeleporting=$pickTeleporting, " +
+            "classifiedDetailOpen=$classifiedDetailOpen, " +
+            "classifiedDetail=${if (classifiedDetail == null) "null" else "<redacted>"}, " +
+            "classifiedDetailCreatorName=$classifiedDetailCreatorName, " +
+            "classifiedDetailLoading=$classifiedDetailLoading, " +
+            "classifiedDetailFailed=$classifiedDetailFailed, " +
+            "classifiedTeleporting=$classifiedTeleporting)"
+}
 
 /** One hit of the profile view — BACK, OFFER TELEPORT, MUTE, PAY, ADD FRIEND, EDIT ABOUT, EDIT URL, EDIT 1ST LIFE, RETRY, REFRESH, 1ST LIFE, PUBLISH, MATURE, PARTNER, FILTER, PREV, NEXT, NOTES, or EDIT NOTES. */
 sealed interface ProfilePanelHit {

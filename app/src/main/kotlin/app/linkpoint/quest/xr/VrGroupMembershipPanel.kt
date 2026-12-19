@@ -103,7 +103,17 @@ data class MembershipRow(
      * shows at once.
      */
     val acceptNotices: Boolean = true,
-)
+) {
+    // The display name names a group the wearer
+    // is in: it never rides a toString (M6 step
+    // 509). Id and flags stay.
+    override fun toString(): String =
+        "MembershipRow(id=$id, " +
+            "displayName=<redacted>, " +
+            "hasSession=$hasSession, " +
+            "isActive=$isActive, " +
+            "acceptNotices=$acceptNotices)"
+}
 
 /**
  * The longest membership-filter query the keyboard
@@ -322,7 +332,36 @@ data class MembershipPanelState(
     val listedCount: Int = rows.size,
     /** The whole membership list's count (step 209) — equal to [listedCount] unfiltered. */
     val totalCount: Int = listedCount,
-)
+) {
+    // The status can name a group, the pay draft
+    // and filter query are text the wearer typed,
+    // and the title label carries the title they
+    // show: none ride a toString (M6 step 509).
+    // The rows stand as a count; the open row
+    // redacts through its own override; constant
+    // button labels, counts, pages and flags stay.
+    override fun toString(): String =
+        "MembershipPanelState(mode=$mode, " +
+            "rows=<redacted:${rows.size}>, row=$row, " +
+            "page=$page, pageCount=$pageCount, " +
+            "hover=$hover, status=<redacted>, " +
+            "statusError=$statusError, " +
+            "leaveLabel=$leaveLabel, " +
+            "leaveArmed=$leaveArmed, " +
+            "activateLabel=$activateLabel, " +
+            "activateLit=$activateLit, " +
+            "noticesLabel=$noticesLabel, " +
+            "membersLabel=$membersLabel, " +
+            "rolesLabel=$rolesLabel, " +
+            "noticesToggleLabel=$noticesToggleLabel, " +
+            "noticesToggleOn=$noticesToggleOn, " +
+            "payArmed=$payArmed, payDraft=<redacted>, " +
+            "searchArmed=$searchArmed, " +
+            "titleLabel=<redacted>, " +
+            "filterQuery=<redacted>, " +
+            "listedCount=$listedCount, " +
+            "totalCount=$totalCount)"
+}
 
 /** One hit of the membership list — a membership row (by visible index), FILTER, SEARCH, or a footer button. */
 sealed interface MembershipPanelHit {

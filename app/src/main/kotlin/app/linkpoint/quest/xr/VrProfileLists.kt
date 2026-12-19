@@ -112,6 +112,19 @@ data class VrProfileLists(
     val classifiedsLoading: Set<UUID> = emptySet(),
     val classifiedsFailed: Set<UUID> = emptySet(),
 ) {
+    // The lists hold trunk summaries whose
+    // generated word prints each pick / ad name:
+    // they stand as counts (M6 step 509). The
+    // loading / failed id sets stay.
+    override fun toString(): String =
+        "VrProfileLists(" +
+            "picks=<redacted:${picks.values.sumOf { it.size }}>, " +
+            "classifieds=<redacted:${classifieds.values.sumOf { it.size }}>, " +
+            "picksLoading=$picksLoading, " +
+            "picksFailed=$picksFailed, " +
+            "classifiedsLoading=$classifiedsLoading, " +
+            "classifiedsFailed=$classifiedsFailed)"
+
     companion object {
         val EMPTY = VrProfileLists()
     }

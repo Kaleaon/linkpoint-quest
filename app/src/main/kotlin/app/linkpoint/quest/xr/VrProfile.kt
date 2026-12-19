@@ -97,7 +97,19 @@ data class ProfileEntry(
     val flImageId: UUID = UUID(0, 0),
     val flAboutText: String = "",
     val flags: Long = 0L,
-)
+) {
+    // The about / first-life text, birth date and
+    // profile URL are the resident's own words
+    // and facts: none ride a toString (M6 step
+    // 509). Ids and flags stay.
+    override fun toString(): String =
+        "ProfileEntry(avatarId=$avatarId, " +
+            "aboutText=<redacted>, " +
+            "bornOn=<redacted>, partnerId=$partnerId, " +
+            "profileUrl=<redacted>, imageId=$imageId, " +
+            "flImageId=$flImageId, " +
+            "flAboutText=<redacted>, flags=$flags)"
+}
 
 /**
  * The wire profile as the shell's record — the fields the
@@ -138,6 +150,14 @@ data class VrProfile(
     val loading: Set<UUID> = emptySet(),
     val failed: Set<UUID> = emptySet(),
 ) {
+    // The entries are the profiles the wearer has
+    // opened: they stand as a count (M6 step
+    // 509). The loading / failed id sets stay.
+    override fun toString(): String =
+        "VrProfile(" +
+            "entries=<redacted:${entries.size}>, " +
+            "loading=$loading, failed=$failed)"
+
     companion object {
         val EMPTY = VrProfile()
     }

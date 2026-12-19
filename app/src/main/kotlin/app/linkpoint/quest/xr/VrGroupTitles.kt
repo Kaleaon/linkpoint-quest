@@ -77,6 +77,13 @@ data class GroupTitleRow(
     val roleId: UUID,
     val selected: Boolean = false,
 ) {
+    // The title is the wearer's standing in the
+    // group: it never rides a toString (M6 step
+    // 509). Role id and the selected flag stay.
+    override fun toString(): String =
+        "GroupTitleRow(title=<redacted>, " +
+            "roleId=$roleId, selected=$selected)"
+
     /**
      * One picker row: the title, or "(NO TITLE)" when the
      * grid gave none — a blank title is a choice, not a
@@ -108,6 +115,13 @@ data class GroupTitleRow(
 data class VrGroupTitles(
     val titles: Map<UUID, List<GroupTitleChoice>> = emptyMap(),
 ) {
+    // The lists hold trunk choices whose generated
+    // word prints each title: they stand as a
+    // count (M6 step 509).
+    override fun toString(): String =
+        "VrGroupTitles(" +
+            "titles=<redacted:${titles.values.sumOf { it.size }}>)"
+
     /** True when this group has a list — the reply landed at least once. */
     fun hasList(groupId: UUID): Boolean = titles.containsKey(groupId)
 

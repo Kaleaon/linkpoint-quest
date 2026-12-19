@@ -81,7 +81,22 @@ data class GroupSearchPanelState(
     val matchedCount: Int = 0,
     /** How many results the grid answered (step 236) — the title's count denominator. */
     val listedCount: Int = 0,
-)
+) {
+    // The status can embed the typed filter query
+    // and the query itself is wearer-typed text:
+    // neither rides a toString (M6 step 509). The
+    // rows stand as a count; pages and flags stay.
+    override fun toString(): String =
+        "GroupSearchPanelState(" +
+            "rows=<redacted:${rows.size}>, page=$page, " +
+            "pageCount=$pageCount, hover=$hover, " +
+            "status=<redacted>, " +
+            "statusError=$statusError, " +
+            "searching=$searching, " +
+            "filterQuery=<redacted>, " +
+            "matchedCount=$matchedCount, " +
+            "listedCount=$listedCount)"
+}
 
 /** One hit of the group-search list — a result row (by visible index) or a footer button. */
 sealed interface GroupSearchPanelHit {

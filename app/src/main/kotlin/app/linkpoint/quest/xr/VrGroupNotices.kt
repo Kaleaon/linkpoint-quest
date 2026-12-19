@@ -96,12 +96,12 @@ data class GroupNoticeEntry(
         "GroupNoticeEntry(groupId=$groupId, " +
             "noticeId=$noticeId, " +
             "timestampSec=$timestampSec, " +
-            "fromName=$fromName, " +
+            "fromName=<redacted>, " +
             "subject=<redacted>, " +
             "body=" + (if (body == null) "null" else "<redacted>") + ", " +
             "hasAttachment=$hasAttachment, " +
             "attachmentAssetType=$attachmentAssetType, " +
-            "attachmentName=$attachmentName)"
+            "attachmentName=<redacted>)"
 
     /** "2026-12-07" — the grid's UTC timestamp as a plain date. */
     fun dateLine(): String = noticeDate(timestampSec)

@@ -85,7 +85,7 @@ internal fun groupClassifiedSecretToStringChecks(seed: File) {
     check("member row word hides title and login") {
         val word = member.toString()
         !word.contains("secret") &&
-            word.contains("displayName=Pyn") &&
+            word.contains("displayName=<redacted>") &&
             word.contains("title=<redacted>") &&
             word.contains("lastLogin=<redacted>") &&
             word.contains("contribution=512")
@@ -123,7 +123,7 @@ internal fun groupClassifiedSecretToStringChecks(seed: File) {
     check("role row word hides description") {
         val word = role.toString()
         !word.contains("secret") &&
-            word.contains("name=Officers") &&
+            word.contains("name=<redacted>") &&
             word.contains("description=<redacted>") &&
             word.contains("memberCount=3")
     }

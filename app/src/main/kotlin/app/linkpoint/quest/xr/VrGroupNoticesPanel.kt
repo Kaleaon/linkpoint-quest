@@ -347,7 +347,7 @@ data class GroupNoticesPanelState(
     override fun toString(): String =
         "GroupNoticesPanelState(mode=$mode, " +
             "notices=<redacted:${notices.size}>, " +
-            "notice=$notice, groupName=$groupName, " +
+            "notice=$notice, groupName=<redacted>, " +
             "page=$page, pageCount=$pageCount, " +
             "hover=$hover, status=<redacted>, " +
             "statusError=$statusError, " +

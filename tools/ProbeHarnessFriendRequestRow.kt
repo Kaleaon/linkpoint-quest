@@ -399,4 +399,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     xrSceneSecretToStringChecks(seed)
     nativeSessionSecretToStringChecks(seed)
     buildFriendsSecretToStringChecks(seed)
+    groupInventoryPanelSecretToStringChecks(seed)
 }

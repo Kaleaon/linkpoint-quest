@@ -53,7 +53,7 @@ internal fun offerSecretToStringChecks(seed: File) {
     check("offer entry word stands redacted, ids stay") {
         offer.toString() ==
             "InventoryOfferEntry(sessionId=$sessionId, " +
-            "fromId=$fromId, fromName=Pyn, " +
+            "fromId=$fromId, fromName=<redacted>, " +
             "text=<redacted>, assetType=6, " +
             "objectId=$objectId, isTaskOffer=true, " +
             "bucket=<redacted:3>, answer=PENDING, " +
@@ -71,7 +71,7 @@ internal fun offerSecretToStringChecks(seed: File) {
             mapOf(sessionId to offer), sessionId,
         ).toString()
         !logWord.contains("secret") &&
-            logWord.contains("<redacted>") &&
+            logWord.contains("<redacted:") &&
             !OfferSend(offer, accept = true)
                 .toString().contains("secret")
     }
@@ -121,7 +121,7 @@ internal fun offerSecretToStringChecks(seed: File) {
             seed, xr + "VrOfferPanel.kt",
         ).readText()
         offerSrc.split("override fun toString")
-            .size - 1 == 1 &&
+            .size - 1 == 3 &&
             offerSrc.contains("text=<redacted>") &&
             offerSrc.contains("bucket=<redacted:") &&
             panelSrc.split("override fun toString")

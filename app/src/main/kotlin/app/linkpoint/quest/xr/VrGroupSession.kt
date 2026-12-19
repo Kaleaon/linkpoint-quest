@@ -129,7 +129,7 @@ data class GroupLine(
     // into a log or bug report; sender, own flag,
     // timestamp and sender id stay.
     override fun toString(): String =
-        "GroupLine(senderName=$senderName, text=<redacted>, " +
+        "GroupLine(senderName=<redacted>, text=<redacted>, " +
             "own=$own, atEpochMs=$atEpochMs, senderId=$senderId)"
 }
 
@@ -180,6 +180,14 @@ data class GroupSession(
      */
     val joinState: ChatSessionJoinState = ChatSessionJoinState.JOINED,
 ) {
+    // M6 step 521: names / messages / status never
+    // ride a toString into a log or bug report.
+    override fun toString(): String =
+        "GroupSession(sessionId=$sessionId, groupId=$groupId, " +
+            "groupName=<redacted>, " +
+            "lines=<redacted:${lines.size}>, unread=$unread, " +
+            "joinState=$joinState)"
+
     /** The latest line, or null when the session is empty. */
     val lastLine: GroupLine? get() = lines.lastOrNull()
 
@@ -294,6 +302,13 @@ data class VrGroupLog(
     /** The session of the most recently appended line, or null when the log is empty. */
     val latestSessionId: UUID? = null,
 ) {
+    // M6 step 521: names / messages / status never
+    // ride a toString into a log or bug report.
+    override fun toString(): String =
+        "VrGroupLog(sessions=<redacted:${sessions.size}>, " +
+            "latestSessionId=$latestSessionId, " +
+            "totalUnread=$totalUnread)"
+
     /** Incoming lines across all sessions since the last read; own lines never count. */
     val totalUnread: Int get() = sessions.values.sumOf { it.unread }
 

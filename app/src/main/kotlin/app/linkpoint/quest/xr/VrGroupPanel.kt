@@ -346,10 +346,12 @@ data class GroupPanelState(
     // stay. Sessions and lines nest GroupLine, whose
     // own word stands redacted.
     override fun toString(): String =
-        "GroupPanelState(mode=$mode, sessions=$sessions, " +
-            "groupName=$groupName, lines=$lines, " +
+        "GroupPanelState(mode=$mode, " +
+            "sessions=<redacted:${sessions.size}>, " +
+            "groupName=<redacted>, " +
+            "lines=<redacted:${lines.size}>, " +
             "draft=<redacted>, cursor=$cursor, hover=$hover, " +
-            "status=$status, statusError=$statusError, " +
+            "status=<redacted>, statusError=$statusError, " +
             "inviteCount=$inviteCount, " +
             "chatInviteCount=$chatInviteCount, " +
             "chatInviteArmed=$chatInviteArmed, " +

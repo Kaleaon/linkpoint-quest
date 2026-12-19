@@ -81,7 +81,11 @@ sealed interface InventoryDeleteTap {
     /** Second tap on the pending item or folder — the activity sends the delete. */
     data class Confirm(val itemId: UUID) : InventoryDeleteTap
     /** The arm is on but this folder cannot be deleted — the reason goes on the status line (M6, step 347). */
-    data class Refused(val reason: String) : InventoryDeleteTap
+    data class Refused(val reason: String) : InventoryDeleteTap {
+        // M6 step 521: the status reason never rides a toString.
+        override fun toString(): String =
+            "Refused(reason=<redacted>)"
+    }
 }
 
 /** What the pending id names — an item row or a folder row (M6, step 347). */

@@ -45,7 +45,7 @@ internal fun groupSecretToStringChecks(seed: File) {
     }
     check("group line word stands redacted, sender stays") {
         line.toString() ==
-            "GroupLine(senderName=Pyn, text=<redacted>, " +
+            "GroupLine(senderName=<redacted>, text=<redacted>, " +
             "own=false, atEpochMs=42, senderId=$sender)"
     }
     check("group line text still reaches its field") {
@@ -119,7 +119,7 @@ internal fun groupSecretToStringChecks(seed: File) {
             sessionFile.contains("text=<redacted>") &&
             panel.contains("draft=<redacted>") &&
             panel.contains("wrappedRows=<redacted>") &&
-            sessionFile.split("override fun toString").size - 1 == 2 &&
+            sessionFile.split("override fun toString").size - 1 == 4 &&
             panel.split("override fun toString").size - 1 == 1
     }
 }

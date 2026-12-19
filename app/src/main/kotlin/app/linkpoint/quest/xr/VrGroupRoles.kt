@@ -102,8 +102,8 @@ data class GroupRoleRow(
     // rides a toString (M6 step 508). Id, name,
     // title, count and powers stay.
     override fun toString(): String =
-        "GroupRoleRow(id=$id, name=$name, " +
-            "title=$title, description=<redacted>, " +
+        "GroupRoleRow(id=$id, name=<redacted>, " +
+            "title=<redacted>, description=<redacted>, " +
             "memberCount=$memberCount, powers=$powers)"
 
     /**

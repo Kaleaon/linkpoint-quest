@@ -283,7 +283,7 @@ data class GroupRolesPanelState(
     override fun toString(): String =
         "GroupRolesPanelState(mode=$mode, " +
             "roles=<redacted:${roles.size}>, " +
-            "role=$role, groupName=$groupName, " +
+            "role=$role, groupName=<redacted>, " +
             "listedCount=$listedCount, " +
             "totalCount=$totalCount, " +
             "hasList=$hasList, page=$page, " +

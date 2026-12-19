@@ -69,11 +69,11 @@ internal fun groupNoticeInviteSecretToStringChecks(seed: File) {
         notice.toString() ==
             "GroupNoticeEntry(groupId=$groupId, " +
             "noticeId=$noticeId, " +
-            "timestampSec=1765000000, fromName=Pyn, " +
+            "timestampSec=1765000000, fromName=<redacted>, " +
             "subject=<redacted>, body=<redacted>, " +
             "hasAttachment=true, " +
             "attachmentAssetType=6, " +
-            "attachmentName=gift)"
+            "attachmentName=<redacted>)"
     }
     check("notice entry fields still carry the values") {
         notice.subject == "notice-subject-secret" &&
@@ -183,7 +183,7 @@ internal fun groupNoticeInviteSecretToStringChecks(seed: File) {
     check("invite entry word stands redacted, ids stay") {
         invite.toString() ==
             "GroupInviteEntry(sessionId=$sessionId, " +
-            "groupId=$groupId, fromName=Pyn, " +
+            "groupId=$groupId, fromName=<redacted>, " +
             "text=<redacted>, fee=300, " +
             "roleId=$roleId, " +
             "transactionId=$sessionId, " +
@@ -201,7 +201,7 @@ internal fun groupNoticeInviteSecretToStringChecks(seed: File) {
             mapOf(sessionId to invite), sessionId,
         ).toString()
         !logWord.contains("secret") &&
-            logWord.contains("<redacted>") &&
+            logWord.contains("<redacted:") &&
             !GroupInviteSend(invite, accept = true)
                 .toString().contains("secret")
     }
@@ -276,7 +276,7 @@ internal fun groupNoticeInviteSecretToStringChecks(seed: File) {
         overrides("VrGroupNotices.kt") == 2 &&
             overrides("VrGroupNoticesPanel.kt") == 1 &&
             overrides("VrGroupNoticeSendPanel.kt") == 1 &&
-            overrides("VrGroupInvite.kt") == 1 &&
+            overrides("VrGroupInvite.kt") == 3 &&
             overrides("VrGroupInvitePanel.kt") == 1 &&
             overrides("VrGroupInviteSend.kt") == 2 &&
             overrides("VrGroupInviteRole.kt") == 1

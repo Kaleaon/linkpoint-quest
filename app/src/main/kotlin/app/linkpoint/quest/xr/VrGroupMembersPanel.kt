@@ -359,7 +359,7 @@ data class GroupMembersPanelState(
     override fun toString(): String =
         "GroupMembersPanelState(mode=$mode, " +
             "members=<redacted:${members.size}>, " +
-            "member=$member, groupName=$groupName, " +
+            "member=$member, groupName=<redacted>, " +
             "listedCount=$listedCount, " +
             "totalCount=$totalCount, " +
             "hasList=$hasList, page=$page, " +
@@ -373,7 +373,7 @@ data class GroupMembersPanelState(
             "matchedCount=$matchedCount, " +
             "roles=<redacted:${roles.size}>, " +
             "assignedRoleIds=$assignedRoleIds, " +
-            "rolesForName=$rolesForName, " +
+            "rolesForName=<redacted>, " +
             "rolesPage=$rolesPage, " +
             "rolesPageCount=$rolesPageCount, " +
             "rolesHasList=$rolesHasList, " +

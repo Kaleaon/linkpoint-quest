@@ -291,7 +291,8 @@ data class GroupInvitePanelState(
     override fun toString(): String =
         "GroupInvitePanelState(mode=$mode, " +
             "invites=<redacted:${invites.size}>, " +
-            "invite=$invite, groupNames=$groupNames, " +
+            "invite=$invite, " +
+            "groupNames=<redacted:${groupNames.size}>, " +
             "answering=$answering, hover=$hover, " +
             "status=<redacted>, " +
             "statusError=$statusError, " +

@@ -213,7 +213,7 @@ data class GroupInviteEntry(
     // bug report (M6 step 507).
     override fun toString(): String =
         "GroupInviteEntry(sessionId=$sessionId, " +
-            "groupId=$groupId, fromName=$fromName, " +
+            "groupId=$groupId, fromName=<redacted>, " +
             "text=<redacted>, fee=$fee, " +
             "roleId=$roleId, " +
             "transactionId=$transactionId, " +
@@ -234,6 +234,13 @@ data class VrGroupInviteLog(
     /** The session id of the most recently appended invitation, or null when the log is empty. */
     val latestSessionId: UUID? = null,
 ) {
+    // M6 step 521: names / messages / status never
+    // ride a toString into a log or bug report.
+    override fun toString(): String =
+        "VrGroupInviteLog(entries=<redacted:${entries.size}>, " +
+            "latestSessionId=$latestSessionId, " +
+            "totalUnanswered=$totalUnanswered)"
+
     /** Invitations still waiting for an answer. */
     val totalUnanswered: Int get() = entries.values.count { !it.isAnswered }
 
@@ -334,6 +341,11 @@ data class GroupInviteSend(
     val invite: GroupInviteEntry,
     val accept: Boolean,
 ) {
+    // M6 step 521: names / messages / status never
+    // ride a toString into a log or bug report.
+    override fun toString(): String =
+        "GroupInviteSend(invite=$invite, accept=$accept)"
+
     /** The accept / decline IM for this answer (reliable), or null when the invitation arrived offline. */
     fun toOutgoing(agentId: UUID, sessionId: UUID): Outgoing? {
         val transactionId = invite.transactionId ?: return null

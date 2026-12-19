@@ -84,7 +84,7 @@ data class GroupTitlePanelState(
     // pages and flags stay.
     override fun toString(): String =
         "GroupTitlePanelState(" +
-            "groupName=$groupName, " +
+            "groupName=<redacted>, " +
             "rows=<redacted:${rows.size}>, " +
             "page=$page, pageCount=$pageCount, " +
             "hover=$hover, status=<redacted>, " +

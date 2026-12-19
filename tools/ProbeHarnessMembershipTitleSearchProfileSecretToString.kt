@@ -334,7 +334,7 @@ internal fun membershipTitleSearchProfileSecretToStringChecks(seed: File) {
             overrides("VrGroupTitles.kt") == 2 &&
             overrides("VrGroupTitlePanel.kt") == 1 &&
             overrides("VrGroupSearch.kt") == 2 &&
-            overrides("VrGroupSearchPanel.kt") == 1 &&
+            overrides("VrGroupSearchPanel.kt") == 2 &&
             overrides("VrProfileLists.kt") == 1 &&
             overrides("VrProfile.kt") == 2 &&
             overrides("VrProfilePanel.kt") == 1

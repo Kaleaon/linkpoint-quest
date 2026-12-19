@@ -104,7 +104,7 @@ data class GroupMemberRow(
     // 508). Id, name and flags stay.
     override fun toString(): String =
         "GroupMemberRow(id=$id, " +
-            "displayName=$displayName, online=$online, " +
+            "displayName=<redacted>, online=$online, " +
             "title=<redacted>, isOwner=$isOwner, " +
             "contribution=$contribution, " +
             "lastLogin=<redacted>)"

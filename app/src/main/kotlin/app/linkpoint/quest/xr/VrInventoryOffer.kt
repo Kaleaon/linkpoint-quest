@@ -157,7 +157,7 @@ data class InventoryOfferEntry(
     // bug report (M6 step 506).
     override fun toString(): String =
         "InventoryOfferEntry(sessionId=$sessionId, " +
-            "fromId=$fromId, fromName=$fromName, " +
+            "fromId=$fromId, fromName=<redacted>, " +
             "text=<redacted>, assetType=$assetType, " +
             "objectId=$objectId, " +
             "isTaskOffer=$isTaskOffer, " +
@@ -191,6 +191,13 @@ data class VrOfferLog(
     /** The session id of the most recently appended offer, or null when the log is empty. */
     val latestSessionId: UUID? = null,
 ) {
+    // M6 step 521: names / messages / status never
+    // ride a toString into a log or bug report.
+    override fun toString(): String =
+        "VrOfferLog(entries=<redacted:${entries.size}>, " +
+            "latestSessionId=$latestSessionId, " +
+            "totalUnanswered=$totalUnanswered)"
+
     /** Offers still waiting for an answer. */
     val totalUnanswered: Int get() = entries.values.count { !it.isAnswered }
 
@@ -301,6 +308,11 @@ data class OfferSend(
     val offer: InventoryOfferEntry,
     val accept: Boolean,
 ) {
+    // M6 step 521: names / messages / status never
+    // ride a toString into a log or bug report.
+    override fun toString(): String =
+        "OfferSend(offer=$offer, accept=$accept)"
+
     /** The ImprovedInstantMessage for this answer (reliable, dialog 5/6 or 10/11). */
     fun toOutgoing(agentId: UUID, sessionId: UUID, fromName: String): Outgoing {
         val dialog = when {

@@ -94,7 +94,11 @@ sealed interface InventoryRenameTap {
     /** The arm is on — the keyboard opens, prefilled with this item's or folder's name. */
     data class OpenKeyboard(val itemId: UUID) : InventoryRenameTap
     /** The arm is on but this target cannot be renamed — the reason goes on the status line. */
-    data class Refused(val reason: String) : InventoryRenameTap
+    data class Refused(val reason: String) : InventoryRenameTap {
+        // M6 step 521: the status reason never rides a toString.
+        override fun toString(): String =
+            "Refused(reason=<redacted>)"
+    }
 }
 
 /** What the pending id names — an item row or a folder row (M6, step 43). */

@@ -63,7 +63,14 @@ data class GroupSearchRow(
     val joinPending: Boolean = false,
     /** True when the grid's answer to joining this group is in flight — the row reads " (JOINING)". */
     val joining: Boolean = false,
-)
+) {
+    // M6 step 521: names / messages / status never
+    // ride a toString into a log or bug report.
+    override fun toString(): String =
+        "GroupSearchRow(id=$id, displayName=<redacted>, " +
+            "memberCount=$memberCount, isMember=$isMember, " +
+            "joinPending=$joinPending, joining=$joining)"
+}
 
 /** One snapshot of the group-search view, as the panel draws it. */
 data class GroupSearchPanelState(

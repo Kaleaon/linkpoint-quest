@@ -101,7 +101,11 @@ sealed interface InventoryLinkTap {
     /** First tap on this item or folder — it is now picked; the picker opens. */
     data class Picked(val targetId: UUID) : InventoryLinkTap
     /** The arm is on but this row cannot be linked — the reason goes on the status line. */
-    data class Refused(val reason: String) : InventoryLinkTap
+    data class Refused(val reason: String) : InventoryLinkTap {
+        // M6 step 521: the status reason never rides a toString.
+        override fun toString(): String =
+            "Refused(reason=<redacted>)"
+    }
 }
 
 /** What the pending id names — an item row or a folder row. */

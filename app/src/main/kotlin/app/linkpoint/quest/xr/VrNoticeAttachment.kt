@@ -68,6 +68,12 @@ data class NoticeAttachmentSend(
     val accept: Boolean,
     val destinationFolderId: UUID?,
 ) {
+    // M6 step 521: names / messages / status never
+    // ride a toString into a log or bug report.
+    override fun toString(): String =
+        "NoticeAttachmentSend(notice=$notice, accept=$accept, " +
+            "destinationFolderId=$destinationFolderId)"
+
     fun toOutgoing(agentId: UUID, sessionId: UUID, fromName: String): Outgoing {
         val dialog = if (accept) ImDialog.GROUP_NOTICE_INVENTORY_ACCEPTED
         else ImDialog.GROUP_NOTICE_INVENTORY_DECLINED

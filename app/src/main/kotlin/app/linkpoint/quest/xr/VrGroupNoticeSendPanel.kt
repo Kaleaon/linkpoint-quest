@@ -100,8 +100,8 @@ data class GroupNoticeSendPanelState(
             "subject=<redacted>, " +
             "subjectCursor=$subjectCursor, " +
             "body=<redacted>, bodyCursor=$bodyCursor, " +
-            "groupName=$groupName, " +
-            "attachmentName=$attachmentName, " +
+            "groupName=<redacted>, " +
+            "attachmentName=<redacted>, " +
             "hover=$hover, status=<redacted>, " +
             "statusError=$statusError, " +
             "previewFilterQuery=<redacted>, " +

@@ -321,7 +321,7 @@ internal fun inventoryLandmarkHistoryAccountsSecretToStringChecks(
             overrides("VrInventoryPanel.kt") == 3 &&
             overrides("VrInventoryGive.kt") == 2 &&
             overrides("VrInventoryGivePanel.kt") == 1 &&
-            overrides("VrInventoryMove.kt") == 1 &&
+            overrides("VrInventoryMove.kt") == 2 &&
             overrides("VrInventoryMovePanel.kt") == 1 &&
             overrides("VrLandmarks.kt") == 1 &&
             overrides("VrLandmarkPanel.kt") == 1 &&

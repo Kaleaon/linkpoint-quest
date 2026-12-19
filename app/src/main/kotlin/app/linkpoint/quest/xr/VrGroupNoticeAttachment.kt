@@ -91,7 +91,12 @@ const val NOTICE_ATTACH_PICKER_EMPTY_TEXT: String = "EMPTY FOLDER"
 data class NoticeAttachment(
     val itemId: UUID,
     val itemName: String,
-)
+) {
+    // M6 step 521: names / messages / status never
+    // ride a toString into a log or bug report.
+    override fun toString(): String =
+        "NoticeAttachment(itemId=$itemId, itemName=<redacted>)"
+}
 
 /**
  * The bucket for a notice carrying [itemId], owned by
@@ -131,7 +136,11 @@ sealed interface AttachmentTap {
     /** A folder row — open that folder (fetching on demand). */
     data class Folder(val folderId: UUID) : AttachmentTap
     /** An item row — attach that item, by id and name. */
-    data class Item(val itemId: UUID, val itemName: String) : AttachmentTap
+    data class Item(val itemId: UUID, val itemName: String) : AttachmentTap {
+        // M6 step 521: the item name never rides a toString.
+        override fun toString(): String =
+            "Item(itemId=$itemId, itemName=<redacted>)"
+    }
     /** Neither a folder nor an item of this folder — the row is stale, and the tap sends nothing. */
     object Unknown : AttachmentTap
 }

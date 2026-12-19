@@ -139,3 +139,25 @@ all twenty-six overrides stand in
 source. No check claims an inventory,
 landmark, history or account was read
 on a headset.
+
+## Landing
+
+Step landed Dec 18, 2026: remote
+1f07de2cc4ad788f2b942dc3fea4f549719c5de6,
+tree 2175173f18135639f52c52e4e03e0fbdc92482f5
+verified local = remote, sync gate OK,
+standing 422 on ref-create, patch_ref
+200, head re-read separately. Verify:
+first run passed section 565 with one
+unrelated connect timing flake (texture
+fetcher); second run passed the harness
+(6778 total, section 565's 16 checks
+included) and the Android compile stage,
+then the native stage stopped exit 127 —
+the NDK r27c tree is gone from this VM
+(disk cleanup; no download taken,
+source-only). This step touches no
+native code, so the stages covering
+it passed; the native check is owed
+once an NDK stands again.
+UNVERIFIED-ON-DEVICE.

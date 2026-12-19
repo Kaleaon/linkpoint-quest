@@ -77,7 +77,13 @@ data class AttachmentPointRow(
     val pointId: Int,
     /** The row's text: the point's name, or "DEFAULT (LAST POINT)" for point 0. */
     val label: String,
-)
+) {
+    // The row label never rides a
+    // toString (M6 step 515).
+    override fun toString(): String =
+        "AttachmentPointRow(pointId=$pointId, " +
+            "label=<redacted>)"
+}
 
 /**
  * The picker's rows, in order: DEFAULT first — the old
@@ -279,7 +285,21 @@ data class AttachmentPickerPanelState(
     val listedCount: Int = rows.size,
     /** The matches' count (step 224) — [rows] is one page of them; the whole listed list unfiltered. */
     val matchedCount: Int = listedCount,
-)
+) {
+    // The item title, rows, status and
+    // typed filter query never ride a
+    // toString (M6 step 515).
+    override fun toString(): String =
+        "AttachmentPickerPanelState(" +
+            "title=<redacted>, " +
+            "rows=<redacted:${rows.size}>, " +
+            "page=$page, pageCount=$pageCount, " +
+            "hover=$hover, status=<redacted>, " +
+            "statusError=$statusError, " +
+            "filterQuery=<redacted>, " +
+            "listedCount=$listedCount, " +
+            "matchedCount=$matchedCount)"
+}
 
 /** One hit of the point picker — a point row (by visible index) or a footer button. */
 sealed interface AttachmentPickerHit {

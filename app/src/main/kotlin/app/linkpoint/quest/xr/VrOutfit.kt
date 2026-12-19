@@ -98,6 +98,12 @@ const val ATTACHMENT_INV_TYPE: Int = 6
 data class VrOutfit(
     val wornAttachmentIds: Set<UUID> = emptySet(),
 ) {
+    // The worn attachment ids never ride
+    // a toString (M6 step 515).
+    override fun toString(): String =
+        "VrOutfit(wornAttachmentIds=" +
+            "<redacted:${wornAttachmentIds.size}>)"
+
     /** True when [itemId] is a worn attachment the COF links resolve to. */
     fun isWornAttachment(itemId: UUID): Boolean = itemId in wornAttachmentIds
 

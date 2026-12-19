@@ -86,6 +86,12 @@ data class AnimationEntry(
 ) {
     /** The row's text: the name, or "UNNAMED ANIMATION" when the grid sent none. */
     val label: String get() = name.ifBlank { "UNNAMED ANIMATION" }
+
+    // The animation name never rides a
+    // toString (M6 step 515).
+    override fun toString(): String =
+        "AnimationEntry(itemId=$itemId, " +
+            "assetId=$assetId, name=<redacted>)"
 }
 
 /**

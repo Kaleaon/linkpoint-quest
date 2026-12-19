@@ -393,4 +393,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     radarMuteInspectPayTransactionsSecretToStringChecks(seed)
     objectsParcelEstateSecretToStringChecks(seed)
     mediaSecretToStringChecks(seed)
+    wearOutfitAnimationGestureSecretToStringChecks(seed)
 }

@@ -105,6 +105,11 @@ fun wearDisplayName(item: InventoryItem): String =
 data class VrWear(
     val worn: Map<UUID, Int> = emptyMap(),
 ) {
+    // The worn item ids never ride a
+    // toString (M6 step 515).
+    override fun toString(): String =
+        "VrWear(worn=<redacted:${worn.size}>)"
+
     /** True when this login rezzed [itemId] and has not detached it since. */
     fun isWorn(itemId: UUID): Boolean = worn.containsKey(itemId)
 

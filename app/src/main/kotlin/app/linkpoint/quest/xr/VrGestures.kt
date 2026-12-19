@@ -100,6 +100,12 @@ data class GestureEntry(
 ) {
     /** The row's text: the name, or "UNNAMED GESTURE" when the grid sent none. */
     val label: String get() = name.ifBlank { "UNNAMED GESTURE" }
+
+    // The gesture name never rides a
+    // toString (M6 step 515).
+    override fun toString(): String =
+        "GestureEntry(itemId=$itemId, " +
+            "assetId=$assetId, name=<redacted>)"
 }
 
 /**

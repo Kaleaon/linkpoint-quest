@@ -66,6 +66,12 @@ data class VrWearables(
     val worn: Map<UUID, Int> = emptyMap(),
     val lastSerial: Long = -1,
 ) {
+    // The worn item ids never ride a
+    // toString (M6 step 515).
+    override fun toString(): String =
+        "VrWearables(worn=<redacted:${worn.size}>, " +
+            "lastSerial=$lastSerial)"
+
     /** True when the grid's set — or this login's optimistic toggle of it — has [itemId] worn. */
     fun isWorn(itemId: UUID): Boolean = worn.containsKey(itemId)
 

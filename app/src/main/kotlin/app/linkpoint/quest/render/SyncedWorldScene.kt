@@ -25,6 +25,7 @@ import app.linkpoint.quest.xr.ownPlateFor
 import app.linkpoint.quest.xr.PanelLaser
 import app.linkpoint.quest.xr.RigPlacement
 import app.linkpoint.quest.xr.placeLaserInRegion
+import app.linkpoint.quest.xr.planLaserHitMarker
 import app.linkpoint.quest.xr.planPanelLaser
 import app.linkpoint.quest.xr.ResidentPresence
 import app.linkpoint.quest.xr.nameplateFace
@@ -626,6 +627,12 @@ class SyncedWorldScene(
     /** Whether the drawn laser strikes its target (teal) rather than passing everything (dim grey, docs/M6-LASER-NO-HIT-COLOUR.md). */
     var laserHit: Boolean = false
         private set
+
+    /** The hit marker's entity (one small cube at the strike, docs/M6-LASER-HIT-MARKER.md) — null while no marker draws. */
+    private var laserHitMarkerEntity: Int? = null
+
+    /** Whether the hit marker is currently drawn. */
+    val laserHitMarkerDrawn: Boolean get() = laserHitMarkerEntity != null
 
     /** The capture indicator's eye-dot entity — null while the eye dot is not drawn. */
     private var indicatorEyeEntity: Int? = null
@@ -1803,10 +1810,53 @@ class SyncedWorldScene(
                 plan.scale.x, plan.scale.y, plan.scale.z,
             ),
         )
+        // The hit marker (docs/M6-LASER-HIT-MARKER.md): a small
+        // cube on the strike point in the beam's own colour, so
+        // where the beam lands reads at a glance. No strike, no
+        // marker — the dim-grey beam claims nothing. A colour
+        // flip clears the beam above, which clears the marker
+        // with it, so the dot never lags the beam's colour.
+        val markerPlan = laser?.let { planLaserHitMarker(it) }
+        if (markerPlan == null) {
+            clearLaserHitMarker()
+        } else {
+            var marker = laserHitMarkerEntity
+            if (marker == null) {
+                val created = EntityManager.get().create()
+                tm.create(created)
+                RenderableManager.Builder(1)
+                    .geometry(0, RenderableManager.PrimitiveType.TRIANGLES, cube.vb, cube.ib, 0, cube.indexCount)
+                    .material(0, materials.face(laserAppearanceFor(held, groundPlane, hit), null, false, lighting))
+                    .boundingBox(Box(0f, 0f, 0f, 0.5f, 0.5f, 0.5f))
+                    .culling(true).castShadows(false).receiveShadows(false)
+                    .build(engine, created)
+                scene.addEntity(created)
+                laserHitMarkerEntity = created
+                marker = created
+            }
+            tm.setTransform(
+                tm.getInstance(marker),
+                Geometry.transform(
+                    markerPlan.center.x, markerPlan.center.y, markerPlan.center.z,
+                    markerPlan.rotation.x, markerPlan.rotation.y, markerPlan.rotation.z, markerPlan.rotation.w,
+                    markerPlan.scale.x, markerPlan.scale.y, markerPlan.scale.z,
+                ),
+            )
+        }
+    }
+
+    /** Removes the hit marker's entity, if one is drawn. */
+    private fun clearLaserHitMarker() {
+        val entity = laserHitMarkerEntity ?: return
+        scene.remove(entity)
+        engine.destroyEntity(entity)
+        EntityManager.get().destroy(entity)
+        laserHitMarkerEntity = null
     }
 
     /** Removes the laser beam's entity, if one is drawn. */
     private fun clearLaser() {
+        clearLaserHitMarker()
         val entity = laserEntity ?: return
         scene.remove(entity)
         engine.destroyEntity(entity)

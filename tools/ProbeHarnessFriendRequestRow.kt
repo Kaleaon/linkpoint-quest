@@ -414,4 +414,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     trackingPoseSecretToStringChecks(seed)
     containerLogSecretToStringChecks(seed)
     laserNoHitColourChecks(seed)
+    laserHitMarkerChecks(seed)
 }

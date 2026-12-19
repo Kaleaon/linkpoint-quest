@@ -144,6 +144,9 @@ const val PANEL_LASER_MAX_LENGTH_M: Float = 3f
 /** The laser beam's thickness in metres (5 mm — visible, not a rope). */
 const val PANEL_LASER_THICKNESS_M: Float = 0.005f
 
+/** The hit marker's size in metres (2 cm — a dot the eye finds at the strike, M6 step 536). */
+const val LASER_HIT_MARKER_SIZE_M: Float = 0.02f
+
 /**
  * The ray–quad intersection for one aim pose against the panel:
  * the aim ray (origin = aim position, direction = aim orientation
@@ -224,6 +227,30 @@ fun planPanelLaser(laser: PanelLaser, thicknessM: Float = PANEL_LASER_THICKNESS_
         center = laser.start + delta * 0.5f,
         rotation = aimRotation(direction, Vec3(0f, 1f, 0f)),
         scale = Vec3(length, thicknessM, thicknessM),
+    )
+}
+
+/**
+ * The hit marker as a scene plan (M6 step 536): a small cube
+ * centred on the strike point, so where the beam lands reads
+ * at a glance instead of only where it ends. Null when the
+ * beam struck nothing (step 535's dim-grey beam gets no dot —
+ * a marker would claim a strike that never happened), when
+ * the strike point is not finite, or for a non-positive size.
+ * Axis-aligned on purpose: the dot marks a point, not a face.
+ */
+fun planLaserHitMarker(
+    laser: PanelLaser,
+    sizeM: Float = LASER_HIT_MARKER_SIZE_M,
+): PanelLaserPlan? {
+    if (!laser.hit) return null
+    if (!sizeM.isFinite() || sizeM <= 0f) return null
+    val end = laser.end
+    if (!end.x.isFinite() || !end.y.isFinite() || !end.z.isFinite()) return null
+    return PanelLaserPlan(
+        center = end,
+        rotation = Quat(0f, 0f, 0f, 1f),
+        scale = Vec3(sizeM, sizeM, sizeM),
     )
 }
 

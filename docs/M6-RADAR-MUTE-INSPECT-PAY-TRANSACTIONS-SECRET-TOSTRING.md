@@ -175,3 +175,26 @@ every text; all thirty overrides
 stand in source. No check claims a
 radar, mute list, object, payment or
 ledger was read on a headset.
+
+## Landing
+
+Step landed Dec 18, 2026: remote
+326b01beb8b0ba105129656e2f83e105e48d8378,
+tree 50a8b6a508ab59c351bd2cbf4674fbe8e02a3bea
+verified local = remote, sync gate OK,
+standing 422 on ref-create, patch_ref
+200, head re-read separately. Verify:
+first run passed section 566 with one
+unrelated timing flake (TeleportFinish
+event-queue re-enter); second run
+passed the harness (6795 total,
+section 566's 17 checks included) and
+the Android compile stage, then the
+native stage stopped exit 127 — the
+NDK r27c tree is gone from this VM
+(disk cleanup; no download taken,
+source-only). This step touches no
+native code, so the stages covering
+it passed; the native check is owed
+once an NDK stands again.
+UNVERIFIED-ON-DEVICE.

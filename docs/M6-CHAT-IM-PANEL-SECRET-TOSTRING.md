@@ -104,9 +104,22 @@ or IM action ran on a headset.
 ## Landing
 
 Step landed Dec 19, 2026: remote
-PENDING, tree PENDING verified
-local = remote, sync gate OK,
-standing 422 on ref-create, patch_ref
-200, head re-read separately. Verify:
-PENDING. This step touches no native
-code. UNVERIFIED-ON-DEVICE.
+e08b80e5872a769fb5967b6796755918fd252412,
+tree cef4bfae5286c02e169bbb7d39b1363769747f2e
+verified local = remote, sync gate
+OK, standing 422 on ref-create,
+patch_ref 200, head re-read
+separately. Verify: first fixed
+verify.sh run passed section 576 with
+eight stale name / override-count
+checks in the earlier chat / IM /
+stored-log sections (updated); the
+rerun was interrupted by a runtime
+restart during harness compile; the
+next passed the harness with one
+unrelated timing flake (kick
+mid-handshake); the last harness all
+PASS (6906 checks) + Android compile
+passed, native exit 127 (NDK gone).
+This step touches no native code.
+UNVERIFIED-ON-DEVICE.

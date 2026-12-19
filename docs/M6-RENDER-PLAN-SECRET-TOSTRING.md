@@ -120,4 +120,19 @@ a headset.
 ## Landing
 
 Step landed Dec 19, 2026: remote
-PENDING. UNVERIFIED-ON-DEVICE.
+84c9c7349e154180675afaec9b7ad208c27ec843,
+tree d6258afc6545a6ab09bfb58e0fe6596460efc3b4
+verified local = remote, sync gate OK,
+standing 422 on ref-create, patch_ref
+200, head re-read separately. Verify:
+the fixed verify.sh run passed the
+harness (6852 total, section 571's 12
+checks included) and the Android
+compile stage, then the native stage
+stopped exit 127 — the NDK r27c tree
+is gone from this VM (disk cleanup;
+no download taken, source-only). This
+step touches no native code, so the
+stages covering it passed; the native
+check is owed once an NDK stands
+again. UNVERIFIED-ON-DEVICE.

@@ -393,7 +393,26 @@ data class LurePanelState(
     val messageFilterQuery: String = "",
     /** The message page standing (step 247) — clamped in the renderer and written back by the activity. */
     val messagePage: Int = 0,
-)
+) {
+    // The status can embed a typed query and both filter
+    // queries are text the wearer typed: none of them ride
+    // a toString (M6 step 505). The listed entries stand
+    // as a count; the open entry redacts through its own
+    // override.
+    override fun toString(): String =
+        "LurePanelState(mode=$mode, " +
+            "lures=<redacted:${lures.size}>, " +
+            "lure=$lure, hover=$hover, " +
+            "status=<redacted>, " +
+            "statusError=$statusError, " +
+            "filterQuery=<redacted>, " +
+            "listedCount=$listedCount, " +
+            "totalCount=$totalCount, " +
+            "listPage=$listPage, " +
+            "listPageCount=$listPageCount, " +
+            "messageFilterQuery=<redacted>, " +
+            "messagePage=$messagePage)"
+}
 
 /** One hit of the lure list — a lure row (by visible index) or BACK. */
 sealed interface LurePanelHit {

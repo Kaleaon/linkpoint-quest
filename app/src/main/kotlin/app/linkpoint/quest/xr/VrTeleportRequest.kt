@@ -117,6 +117,14 @@ data class TeleportRequestEntry(
 
     /** True once the request has been answered yes or no. */
     val isAnswered: Boolean get() = answer != TeleportRequestAnswerState.PENDING
+
+    // The request's message is private text addressed to
+    // the wearer: it never rides a toString into a log or
+    // bug report (M6 step 505).
+    override fun toString(): String =
+        "TeleportRequestEntry(fromId=$fromId, " +
+            "fromName=$fromName, text=<redacted>, " +
+            "answer=$answer)"
 }
 
 /**
@@ -257,4 +265,10 @@ data class TeleportRequestSend(
             sessionIdForIm = UUID(0, 0),
         )
     }
+
+    // The unsent request message never rides a toString
+    // (M6 step 505).
+    override fun toString(): String =
+        "TeleportRequestSend(toId=$toId, " +
+            "message=<redacted>)"
 }

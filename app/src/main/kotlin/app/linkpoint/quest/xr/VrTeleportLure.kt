@@ -121,6 +121,14 @@ data class TeleportLureEntry(
 
     /** True once the lure has been accepted or declined. */
     val isAnswered: Boolean get() = answer != LureAnswerState.PENDING
+
+    // The lure's message is private text addressed to the
+    // wearer: it never rides a toString into a log or bug
+    // report (M6 step 505).
+    override fun toString(): String =
+        "TeleportLureEntry(sessionId=$sessionId, " +
+            "fromId=$fromId, fromName=$fromName, " +
+            "text=<redacted>, answer=$answer)"
 }
 
 /**

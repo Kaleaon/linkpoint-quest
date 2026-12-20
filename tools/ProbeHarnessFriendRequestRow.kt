@@ -417,4 +417,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     laserHitMarkerChecks(seed)
     laserHitMarkerScaleChecks(seed)
     laserThicknessScaleChecks(seed)
+    highlightThicknessScaleChecks(seed)
 }

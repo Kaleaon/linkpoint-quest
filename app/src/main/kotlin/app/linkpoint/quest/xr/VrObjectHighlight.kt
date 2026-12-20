@@ -42,8 +42,31 @@ import app.linkpoint.core.tracking.aimRotation
 /** The outline sits this far outside the object's faces, per side — past the faces, never z-fighting them. */
 const val OBJECT_HIGHLIGHT_MARGIN_M: Float = 0.015f
 
-/** One outline edge's thickness in metres (10 mm — visible, not a rope; a starting value to tune on-device). */
+/** One outline edge's base thickness in metres at 1 m (10 mm — visible, not a rope; a starting value to tune on-device). */
 const val OBJECT_HIGHLIGHT_THICKNESS_M: Float = 0.01f
+
+/** The thickest an outline edge grows on a far strike (5 cm — past it the outline would hide the object, step 539). */
+const val OBJECT_HIGHLIGHT_MAX_THICKNESS_M: Float = 0.05f
+
+/**
+ * The outline edge thickness for a strike [distanceM] away
+ * (step 539): the base thickness at and under 1 m, growing in
+ * proportion past it so a far object's outline keeps its
+ * apparent thickness — the beam (step 538) and its marker
+ * (step 537) already scale this way, the outline was the last
+ * fixed-size piece of the strike. Null for a non-finite or
+ * non-positive distance or base.
+ */
+fun highlightThicknessFor(
+    distanceM: Float,
+    baseThicknessM: Float = OBJECT_HIGHLIGHT_THICKNESS_M,
+): Float? {
+    if (!distanceM.isFinite() || distanceM <= 0f) return null
+    if (!baseThicknessM.isFinite() || baseThicknessM <= 0f) return null
+    return (baseThicknessM * distanceM)
+        .coerceAtLeast(baseThicknessM)
+        .coerceAtMost(OBJECT_HIGHLIGHT_MAX_THICKNESS_M)
+}
 
 /** One outline edge: a thin box, the same centre + rotation + scale shape the laser plan uses. */
 data class HighlightEdge(
@@ -71,13 +94,15 @@ data class ObjectHighlightPlan(
     val edges: List<HighlightEdge>,
     /** True while a held grab rides the ground plane (grip squeezed, M6 step 530). */
     val groundPlane: Boolean = false,
+    /** The edges' thickness in metres, scaled by strike distance (step 539). */
+    val thicknessM: Float = OBJECT_HIGHLIGHT_THICKNESS_M,
 ) {
     // The outline edges whole never ride a
     // toString (M6 step 524).
     override fun toString(): String =
         "ObjectHighlightPlan(localId=$localId, " +
             "held=$held, edges=<redacted:${edges.size}>, " +
-            "groundPlane=$groundPlane)"
+            "groundPlane=$groundPlane, thicknessM=<redacted>)"
 }
 
 /**
@@ -86,13 +111,18 @@ data class ObjectHighlightPlan(
  * outline (a zero scale component, or a non-finite transform:
  * no box is ever guessed). The edge's long axis is its scale's
  * X: [aimRotation] puts +X along the edge's direction, and the
- * cross-section is square ([OBJECT_HIGHLIGHT_THICKNESS_M] on
- * both sides), so the twist around the edge never shows.
+ * cross-section is square ([thicknessM] on both sides), so
+ * the twist around the edge never shows. A non-finite or
+ * non-positive thickness outlines nothing (step 539).
  */
-fun highlightEdgesFor(obj: SimObject): List<HighlightEdge>? {
+fun highlightEdgesFor(
+    obj: SimObject,
+    thicknessM: Float = OBJECT_HIGHLIGHT_THICKNESS_M,
+): List<HighlightEdge>? {
     val pos = obj.position
     val scale = obj.scale
     val rot = obj.rotation
+    if (!thicknessM.isFinite() || thicknessM <= 0f) return null
     if (!pos.isFiniteVec() || !scale.isFiniteVec() || !rot.isFiniteQuat()) return null
     if (scale.x <= 0f || scale.y <= 0f || scale.z <= 0f) return null
     val half = floatArrayOf(
@@ -116,7 +146,7 @@ fun highlightEdgesFor(obj: SimObject): List<HighlightEdge>? {
                 local[b] = sb * half[b]
                 local[c] = sc * half[c]
                 val center = pos + rot.rotate(Vec3(local[0], local[1], local[2]))
-                edges += HighlightEdge(center, rotation, Vec3(length, OBJECT_HIGHLIGHT_THICKNESS_M, OBJECT_HIGHLIGHT_THICKNESS_M))
+                edges += HighlightEdge(center, rotation, Vec3(length, thicknessM, thicknessM))
             }
         }
     }
@@ -140,6 +170,10 @@ private fun Quat.isFiniteQuat(): Boolean = x.isFinite() && y.isFinite() && z.isF
 fun planObjectHighlight(state: ObjectDragState, objects: List<SimObject>): ObjectHighlightPlan? {
     val hit = state.hit ?: return null
     val obj = objects.firstOrNull { it.localId == hit.localId } ?: return null
-    val edges = highlightEdgesFor(obj) ?: return null
-    return ObjectHighlightPlan(localId = hit.localId, held = state.held, edges = edges, groundPlane = state.held && state.groundPlane)
+    // The edge thickness scales with the strike distance
+    // (step 539); a hit with no sound distance outlines
+    // nothing rather than guessing a thickness.
+    val thickness = highlightThicknessFor(hit.distanceM) ?: return null
+    val edges = highlightEdgesFor(obj, thickness) ?: return null
+    return ObjectHighlightPlan(localId = hit.localId, held = state.held, edges = edges, groundPlane = state.held && state.groundPlane, thicknessM = thickness)
 }

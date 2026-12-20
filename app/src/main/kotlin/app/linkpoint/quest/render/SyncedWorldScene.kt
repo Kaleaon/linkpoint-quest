@@ -666,6 +666,10 @@ class SyncedWorldScene(
     /** Highlight edges currently drawn (0 when nothing is outlined). */
     val highlightDrawn: Int get() = highlightEntities.size
 
+    /** The drawn outline edges' thickness in metres, 0 while nothing is outlined (docs/M6-HIGHLIGHT-THICKNESS-SCALE.md). */
+    var highlightThicknessM: Float = 0f
+        private set
+
     /** Capture-indicator dots currently drawn (0, 1, or 2). */
     val captureIndicatorDrawn: Int
         get() = (if (indicatorEyeEntity != null) 1 else 0) +
@@ -1995,6 +1999,7 @@ class SyncedWorldScene(
         highlightLocalId = plan.localId
         highlightHeld = plan.held
         highlightGroundPlane = plan.groundPlane
+        highlightThicknessM = plan.thicknessM
     }
 
     /** (Re)builds one entity per highlight edge, sharing the cube + material (amber while held, teal on hover). */
@@ -2026,6 +2031,7 @@ class SyncedWorldScene(
         highlightLocalId = null
         highlightHeld = false
         highlightGroundPlane = false
+        highlightThicknessM = 0f
     }
 
     /**

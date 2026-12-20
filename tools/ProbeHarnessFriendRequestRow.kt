@@ -437,4 +437,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     nativeTimeIndexChecks(seed)
     nativeFlagMaskChecks(seed)
     nativeSwapchainCountChecks(seed)
+    mediaFramePackSizeChecks(seed)
 }

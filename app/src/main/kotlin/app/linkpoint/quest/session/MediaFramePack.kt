@@ -58,6 +58,29 @@ import kotlin.math.roundToInt
  * dimensions, a short pixel array, an image
  * larger than its texture).
  */
+/**
+ * The pixel count of a [width] x [height]
+ * image, or null when its RGBA8 byte
+ * count cannot stand in an Int (M6 step
+ * 559). The size arithmetic is Long: in
+ * Int, 65536 x 65536 wrapped to zero
+ * pixels — an empty array passed the
+ * short-array check and an empty rgba
+ * shipped under a huge dirty rect — and
+ * a count past Int.MAX_VALUE / 4 wrapped
+ * the byte count negative, throwing from
+ * a packer whose contract is to refuse
+ * with null.
+ */
+private fun mediaPixelCount(
+    width: Int,
+    height: Int,
+): Int? {
+    val count = width.toLong() * height.toLong()
+    if (count > Int.MAX_VALUE / 4) return null
+    return count.toInt()
+}
+
 fun packArgbMediaFrame(
     pixels: IntArray,
     width: Int,
@@ -69,10 +92,12 @@ fun packArgbMediaFrame(
     if (width > textureWidth || height > textureHeight) {
         return null
     }
-    if (pixels.size < width * height) return null
-    val rgba = ByteArray(width * height * 4)
+    val pixelCount = mediaPixelCount(width, height)
+        ?: return null
+    if (pixels.size < pixelCount) return null
+    val rgba = ByteArray(pixelCount * 4)
     var out = 0
-    for (i in 0 until width * height) {
+    for (i in 0 until pixelCount) {
         val argb = pixels[i]
         rgba[out++] = (argb shr 16).toByte()
         rgba[out++] = (argb shr 8).toByte()
@@ -120,11 +145,23 @@ private fun planeFits(
     width: Int,
     height: Int,
 ): Boolean {
-    if (plane.rowStride <= 0 || plane.pixelStride <= 0) {
+    if (width <= 0 || height <= 0 ||
+        plane.rowStride <= 0 || plane.pixelStride <= 0
+    ) {
         return false
     }
-    val last = (height - 1) * plane.rowStride +
-        (width - 1) * plane.pixelStride
+    // Long arithmetic (M6 step 559): in
+    // Int, a rowStride near Int.MAX_VALUE
+    // wrapped the last-sample offset
+    // negative, the fit check passed, and
+    // the packing loop then indexed past
+    // the plane — a crash where the
+    // contract is a null refusal. With
+    // the true offset inside the bytes,
+    // every row/column index the loop
+    // forms is bounded by it and fits Int.
+    val last = (height - 1).toLong() * plane.rowStride +
+        (width - 1).toLong() * plane.pixelStride
     return last < plane.bytes.size
 }
 
@@ -156,15 +193,20 @@ fun packYuv420MediaFrame(
     if (width > textureWidth || height > textureHeight) {
         return null
     }
-    val chromaWidth = (width + 1) / 2
-    val chromaHeight = (height + 1) / 2
+    val pixelCount = mediaPixelCount(width, height)
+        ?: return null
+    // Halving without the +1 (M6 step
+    // 559): (width + 1) wrapped negative
+    // at Int.MAX_VALUE.
+    val chromaWidth = width / 2 + width % 2
+    val chromaHeight = height / 2 + height % 2
     if (!planeFits(y, width, height) ||
         !planeFits(u, chromaWidth, chromaHeight) ||
         !planeFits(v, chromaWidth, chromaHeight)
     ) {
         return null
     }
-    val rgba = ByteArray(width * height * 4)
+    val rgba = ByteArray(pixelCount * 4)
     var out = 0
     for (row in 0 until height) {
         val yRow = row * y.rowStride

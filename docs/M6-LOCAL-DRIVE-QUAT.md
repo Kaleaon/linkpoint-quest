@@ -75,3 +75,12 @@ and an empty pose still drives only the eyes.
 
 First run on a Quest. HOME/reload and Asset Blacklist
 only if Joe wants them; DRM preparation not taken.
+
+## Landing
+
+Remote f665ce5b1340307690858380dc3979549de285b7 (tree
+1eea57e57385ba26514482c92f6ea94084e642b9, verified local =
+remote), sync gate OK, 422 standing, patch_ref 200.
+Harness section 601, 8 checks, 7106 total; fixed verify.sh
+run harness PASS (601 included, no FAIL) + Android compile
+passed, native exit 127 (NDK gone, standing).

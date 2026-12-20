@@ -69,3 +69,13 @@ passed, native exit 127 (NDK gone, standing).
 
 First run on a Quest. HOME/reload and Asset Blacklist
 only if Joe wants them; DRM preparation not taken.
+
+## Landing
+
+Remote e30b87836c5be9a9c1d80f34594d784185adb0b4 (tree
+3c9798578f33d4623628f5e94b2ee72fac48ebbd, verified local =
+remote), sync gate OK, 422 standing, patch_ref 200.
+Harness section 597, 8 checks, 7074 total; first verify
+run failed to compile the harness (the new section file
+was not yet in verify.sh's compile list), list updated,
+rerun PASS + Android compile, native exit 127.

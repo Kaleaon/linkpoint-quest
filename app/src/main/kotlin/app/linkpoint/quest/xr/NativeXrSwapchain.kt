@@ -187,7 +187,15 @@ fun parseNativeSwapchains(raw: Array<String>): XrSwapchainFacts {
         )
     }
     val viewCount = raw[3].toIntOrNull()
-    if (viewCount == null || viewCount < 0 || raw.size != 4 + 4 * viewCount) {
+    // The size match is Long arithmetic (M6 step 558): in Int,
+    // 4 + 4 * viewCount wraps — a count of 2^30 made it 4 again,
+    // so a 4-field array passed as a billion views and the
+    // ArrayList sizing / per-view reads below crashed a parser
+    // that promises never to throw. Ordinary counts are
+    // unchanged; an overflowing one now refuses here.
+    if (viewCount == null || viewCount < 0 ||
+        raw.size.toLong() != 4L + 4L * viewCount
+    ) {
         return XrSwapchainFacts(
             kind = XrSwapchainKind.LOADER_MISSING,
             views = emptyList(),

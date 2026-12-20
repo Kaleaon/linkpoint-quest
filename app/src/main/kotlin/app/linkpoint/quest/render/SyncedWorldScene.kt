@@ -719,6 +719,10 @@ class SyncedWorldScene(
     /** Nameplates currently drawn (0 when nobody is in range — the own plate counts when it draws). */
     val nameplatesDrawn: Int get() = nameplates.size
 
+    /** The largest distance scale among the drawn plates, 0 while none draw (docs/M6-NAMEPLATE-SCALE.md). */
+    var nameplateMaxScale: Float = 0f
+        private set
+
     /** True while the wearer's own plate is drawn above their avatar mesh. */
     val ownNameplateDrawn: Boolean
         get() = ownPlate != null && nameplates.containsKey(ownPlate!!.agentId)
@@ -2074,6 +2078,7 @@ class SyncedWorldScene(
             presence.nameplates.forEach { put(it.agentId, it) }
             ownPlate?.let { put(it.agentId, it) }
         }
+        nameplateMaxScale = wanted.values.maxOfOrNull { it.scale } ?: 0f
         val it = nameplates.entries.iterator()
         while (it.hasNext()) {
             val e = it.next()
@@ -2161,6 +2166,7 @@ class SyncedWorldScene(
         if (nameplates.isEmpty() && lastPresence == ResidentPresence.EMPTY) return
         for (drawn in nameplates.values) destroyNameplate(drawn)
         nameplates.clear()
+        nameplateMaxScale = 0f
         lastPresence = ResidentPresence.EMPTY
         if (lastPlateSignature.isNotEmpty()) {
             lastPlateSignature = emptySet()

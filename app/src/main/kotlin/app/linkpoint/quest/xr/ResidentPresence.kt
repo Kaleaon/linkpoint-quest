@@ -58,7 +58,15 @@ import kotlin.math.sin
  * instead of losing its tail to the old 15-character cut.
  * Only the nearest [NAMEPLATE_MAX_COUNT]
  * residents get plates (the count in [describe] still names
- * everyone in range).
+ * everyone in range). A resident's plate grows with distance
+ * past [NAMEPLATE_SCALE_REFERENCE_M], capped at
+ * [NAMEPLATE_MAX_SCALE] (M6 step 540,
+ * docs/M6-NAMEPLATE-SCALE.md): at the 32 m range edge a
+ * fixed 14 cm plate is unreadable, so the plate keeps a
+ * readable apparent size instead — the laser marker, beam
+ * and outline already scale this way (steps 537-539). The
+ * wearer's own plate is not scaled: it floats above the
+ * wearer's own head, always near.
  *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
@@ -69,8 +77,29 @@ const val NAMEPLATE_RANGE_M: Float = 32f
 /** How far above the avatar's snapshot position the plate's centre sits (the head top is ~+0.9 m). */
 const val NAMEPLATE_HEIGHT_ABOVE_M: Float = 1.15f
 
-/** One plate's height in metres (the width follows the text's aspect). */
+/** One plate's height in metres at and under the scale reference (the width follows the text's aspect). */
 const val NAMEPLATE_HEIGHT_M: Float = 0.14f
+
+/** A resident's plate holds its base size at and under this distance, then grows in proportion (step 540). */
+const val NAMEPLATE_SCALE_REFERENCE_M: Float = 6f
+
+/** The most a resident's plate grows on a far resident (3× — past it the plate would hide the resident, step 540). */
+const val NAMEPLATE_MAX_SCALE: Float = 3f
+
+/**
+ * The plate scale for a resident [distanceM] away (step 540):
+ * 1 at and under [NAMEPLATE_SCALE_REFERENCE_M], growing in
+ * proportion past it so a far plate keeps a readable apparent
+ * size, never past [NAMEPLATE_MAX_SCALE]. A non-finite or
+ * non-positive distance scales nothing — the base plate
+ * stands, never a guessed bigger one.
+ */
+fun nameplateScaleFor(distanceM: Float): Float {
+    if (!distanceM.isFinite() || distanceM <= 0f) return 1f
+    return (distanceM / NAMEPLATE_SCALE_REFERENCE_M)
+        .coerceAtLeast(1f)
+        .coerceAtMost(NAMEPLATE_MAX_SCALE)
+}
 
 /** At most this many plates draw (nearest first); the resident count is uncapped. */
 const val NAMEPLATE_MAX_COUNT: Int = 16
@@ -118,14 +147,18 @@ data class Nameplate(
      * plate, which carries one line only.
      */
     val subText: String? = null,
+    /** The distance scale the size carries (step 540); 1 on the own plate and on near residents. */
+    val scale: Float = 1f,
 ) {
     // The plate text never rides a toString (M6
-    // step 512).
+    // step 512); neither do the size or scale, which
+    // now encode the resident's distance (step 540).
     override fun toString(): String =
         "Nameplate(agentId=$agentId, text=<redacted>, " +
             "center=$center, rotation=$rotation, " +
-            "widthM=$widthM, heightM=$heightM, " +
-            "nameResolved=$nameResolved, subText=<redacted>)"
+            "widthM=<redacted>, heightM=<redacted>, " +
+            "nameResolved=$nameResolved, subText=<redacted>, " +
+            "scale=<redacted>)"
 }
 
 /** The presence for one snapshot: everyone in range, nearest first, and their plates. */
@@ -201,8 +234,19 @@ fun plateFor(resident: Resident, headPosition: Vec3): Nameplate {
     // exactly that direction (checked by the harness).
     val yaw = atan2(headPosition.x - center.x, headPosition.z - center.z)
     val rotation = Quat(0f, sin(yaw / 2).toFloat(), 0f, cos(yaw / 2).toFloat())
-    val (widthM, heightM) = nameplateWorldSize(text)
-    return Nameplate(resident.agentId, text, center, rotation, widthM, heightM, resident.nameResolved)
+    val (baseWidthM, baseHeightM) = nameplateWorldSize(text)
+    // The plate grows with the head-to-plate distance past
+    // the reference, capped (step 540); both dimensions
+    // scale together, so the raster aspect never stretches.
+    val dx = center.x - headPosition.x
+    val dy = center.y - headPosition.y
+    val dz = center.z - headPosition.z
+    val scale = nameplateScaleFor(kotlin.math.sqrt(dx * dx + dy * dy + dz * dz))
+    return Nameplate(
+        resident.agentId, text, center, rotation,
+        baseWidthM * scale, baseHeightM * scale,
+        resident.nameResolved, scale = scale,
+    )
 }
 
 /**

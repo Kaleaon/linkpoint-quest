@@ -37379,7 +37379,7 @@ fun main(args: Array<String>) {
             paySelfId, 1000L,
         )
         entry?.incoming == false && entry.counterpartId == payPeerId &&
-            entry.counterpartIsGroup == false && entry.signedAmount == -50 &&
+            entry.counterpartIsGroup == false && entry.signedAmount == -50L &&
             entry.balanceAfter == 1134 && entry.typeCode == PaymentValidator.TRANS_GIFT
     }
     check("ledgerEntryFor records nothing for a pure balance update or with no self id") {
@@ -37401,7 +37401,7 @@ fun main(args: Array<String>) {
             paySelfId, 1000L,
         )
         entry?.success == false && entry.balanceAfter == 1184 &&
-            entry.signedAmount == -100 && entry.typeCode == PaymentValidator.TRANS_GIFT
+            entry.signedAmount == -100L && entry.typeCode == PaymentValidator.TRANS_GIFT
     }
     check("ledgerEntryFor records a stranger-to-stranger transaction unsigned from the destination's side") {
         // Neither side is us: the record is still ours to
@@ -37413,7 +37413,7 @@ fun main(args: Array<String>) {
             paySelfId, 1000L,
         )
         entry?.incoming == false && entry.counterpartId == payOtherId &&
-            entry.signedAmount == 50
+            entry.signedAmount == 50L
     }
     check("ledgerEntryFor carries the group flags onto the counterpart") {
         val incoming = ledgerEntryFor(
@@ -37454,11 +37454,11 @@ fun main(args: Array<String>) {
             )
         ledger.query().size == 3 &&
             ledger.totals() == TransactionTotals(earned = 50, spent = 250, count = 2) &&
-            ledger.totals().net == -200 &&
+            ledger.totals().net == -200L &&
             ledger.totals(true) == TransactionTotals(earned = 50, spent = 0, count = 1) &&
-            ledger.totals(true).net == 50 &&
+            ledger.totals(true).net == 50L &&
             ledger.totals(false) == TransactionTotals(earned = 0, spent = 250, count = 1) &&
-            ledger.totals(false).net == -250
+            ledger.totals(false).net == -250L
     }
     check("ledger query filters by tab") {
         val ledger = TransactionLedger.EMPTY

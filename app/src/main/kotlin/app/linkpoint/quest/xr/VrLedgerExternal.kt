@@ -125,7 +125,7 @@ private fun parseLedgerEntry(line: String): TransactionLedgerEntry? {
         TransactionLedgerEntry(
             typeCode = fields[0].toInt(),
             incoming = fields[1].toBooleanStrictOrNull() ?: return null,
-            signedAmount = fields[2].toInt(),
+            signedAmount = fields[2].toLong(),
             balanceAfter = fields[3].ifEmpty { null }?.toInt(),
             atEpochMs = fields[4].toLong(),
             success = fields[5].toBooleanStrictOrNull() ?: return null,

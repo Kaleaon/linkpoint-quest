@@ -225,7 +225,16 @@ data class TransactionLedgerEntry(
     val incoming: Boolean,
     val counterpartId: UUID,
     val counterpartIsGroup: Boolean,
-    val signedAmount: Int,
+    // M6 step 572: Long, not Int — the
+    // wire amount is an Int, but negating
+    // Int.MIN_VALUE for an outgoing entry
+    // has no Int answer (it wrapped to
+    // itself), and totals over entries
+    // overflow Int outright. Long holds
+    // every signed wire amount and every
+    // reachable sum exactly
+    // (docs/M6-LEDGER-AMOUNT-OVERFLOW.md).
+    val signedAmount: Long,
     val balanceAfter: Int?,
     val atEpochMs: Long,
     val success: Boolean,
@@ -282,9 +291,9 @@ fun ledgerEntryFor(
         counterpartId = if (incoming) reply.sourceId else reply.destId,
         counterpartIsGroup = if (incoming) reply.isSourceGroup else reply.isDestGroup,
         signedAmount = when {
-            incoming -> reply.amount
-            reply.sourceId == selfId -> -reply.amount
-            else -> reply.amount
+            incoming -> reply.amount.toLong()
+            reply.sourceId == selfId -> -reply.amount.toLong()
+            else -> reply.amount.toLong()
         },
         balanceAfter = reply.balance,
         atEpochMs = atEpochMs,
@@ -302,14 +311,14 @@ fun ledgerEntryFor(
  * but never reach the totals (the base's
  * `TransactionHistoryTotals` rule).
  */
-data class TransactionTotals(val earned: Int, val spent: Int, val count: Int) {
+data class TransactionTotals(val earned: Long, val spent: Long, val count: Int) {
     // The earned / spent amounts never ride a
     // toString (M6 step 512).
     override fun toString(): String =
         "TransactionTotals(earned=<redacted>, " +
             "spent=<redacted>, count=$count)"
 
-    val net: Int get() = earned - spent
+    val net: Long get() = earned - spent
 }
 
 /**
@@ -393,8 +402,8 @@ data class TransactionLedger(
      * disagree about what they cover.
      */
     fun totals(incoming: Boolean? = null): TransactionTotals {
-        var earned = 0
-        var spent = 0
+        var earned = 0L
+        var spent = 0L
         var count = 0
         for (e in query(incoming)) {
             if (!e.success) continue

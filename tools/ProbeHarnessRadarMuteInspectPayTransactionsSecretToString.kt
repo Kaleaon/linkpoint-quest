@@ -319,7 +319,7 @@ internal fun radarMuteInspectPayTransactionsSecretToStringChecks(
             word.contains("description=<redacted>") &&
             word.contains("typeCode=5000") &&
             ledgerEntry.description == "memo-secret" &&
-            ledgerEntry.signedAmount == -987654
+            ledgerEntry.signedAmount == -987654L
     }
     val totals = TransactionTotals(987654, 987653, 3)
     val ledger = TransactionLedger(listOf(ledgerEntry))
@@ -334,7 +334,7 @@ internal fun radarMuteInspectPayTransactionsSecretToStringChecks(
             !ledgerRow.toString().contains("secret") &&
             ledgerRow.toString()
                 .contains("text=<redacted>") &&
-            totals.earned == 987654 &&
+            totals.earned == 987654L &&
             ledgerRow.text == "row-secret"
     }
     val transactionsState = TransactionsPanelState(

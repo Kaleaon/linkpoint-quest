@@ -150,7 +150,7 @@ internal fun ledgerAmountOverflowChecks(
             read(base + "VrTransactions.kt") &&
             "val signedAmount: Long" in
             read(base + "VrTransactions.kt") &&
-            "fields[2].toLong()" in
+            "parseStoredLongOrNull(fields[2])" in
             read(base + "VrLedgerExternal.kt")
     }
 }

@@ -127,11 +127,11 @@ private fun parseTeleportHistoryEntry(line: String): TeleportHistoryEntry? {
     return try {
         TeleportHistoryEntry(
             region = unbase64(fields[0]),
-            x = fields[1].toIntOrNull() ?: return null,
-            y = fields[2].toIntOrNull() ?: return null,
-            z = fields[3].toIntOrNull() ?: return null,
+            x = parseStoredIntOrNull(fields[1]) ?: return null,
+            y = parseStoredIntOrNull(fields[2]) ?: return null,
+            z = parseStoredIntOrNull(fields[3]) ?: return null,
             atEpochMs = if (fields.size == TELEPORT_HISTORY_ENTRY_FIELD_COUNT) {
-                fields[4].toLongOrNull() ?: return null
+                parseStoredLongOrNull(fields[4]) ?: return null
             } else {
                 0L
             },

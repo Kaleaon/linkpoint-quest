@@ -232,7 +232,7 @@ private fun parseOfferEntry(line: String): InventoryOfferEntry? {
     // store's legacy rule; a tenth field that is not a long
     // drops the line, like any malformed field.
     val atEpochMs = if (fields.size == OFFER_ENTRY_FIELD_COUNT) {
-        fields[9].toLongOrNull() ?: return null
+        parseStoredLongOrNull(fields[9]) ?: return null
     } else {
         0L
     }
@@ -242,7 +242,7 @@ private fun parseOfferEntry(line: String): InventoryOfferEntry? {
             fromId = parseStoredUuid(fields[1]),
             fromName = unbase64(fields[2]),
             text = unbase64(fields[3]),
-            assetType = fields[4].toIntOrNull() ?: return null,
+            assetType = parseStoredIntOrNull(fields[4]) ?: return null,
             objectId = parseNullableId(fields[5]),
             isTaskOffer = fields[6].toBooleanStrictOrNull() ?: return null,
             bucket = unbase64Bytes(fields[7]),
@@ -265,7 +265,7 @@ private fun parseFriendEntry(line: String): FriendshipOfferEntry? {
     // no arrival time — it reads with atEpochMs 0; a sixth
     // field that is not a long drops the line.
     val atEpochMs = if (fields.size == FRIEND_ENTRY_FIELD_COUNT) {
-        fields[5].toLongOrNull() ?: return null
+        parseStoredLongOrNull(fields[5]) ?: return null
     } else {
         0L
     }
@@ -294,7 +294,7 @@ private fun parseGroupInviteEntry(line: String): GroupInviteEntry? {
     // no arrival time — it reads with atEpochMs 0; a tenth
     // field that is not a long drops the line.
     val atEpochMs = if (fields.size == GROUP_INVITE_ENTRY_FIELD_COUNT) {
-        fields[9].toLongOrNull() ?: return null
+        parseStoredLongOrNull(fields[9]) ?: return null
     } else {
         0L
     }
@@ -304,7 +304,7 @@ private fun parseGroupInviteEntry(line: String): GroupInviteEntry? {
             groupId = parseStoredUuid(fields[1]),
             fromName = unbase64(fields[2]),
             text = unbase64(fields[3]),
-            fee = fields[4].toIntOrNull() ?: return null,
+            fee = parseStoredIntOrNull(fields[4]) ?: return null,
             roleId = parseNullableId(fields[5]),
             transactionId = parseNullableId(fields[6]),
             offline = fields[7].toBooleanStrictOrNull() ?: return null,

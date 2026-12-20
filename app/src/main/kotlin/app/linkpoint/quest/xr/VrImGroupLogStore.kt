@@ -259,7 +259,7 @@ private fun parseImLine(line: String): StoredImLine? {
         // 161: no arrival time was recorded, so the line
         // reads 0 and the export prints it "[unknown]".
         val atEpochMs = if (fields.size == IM_LOG_FIELD_COUNT) {
-            fields[5].toLongOrNull() ?: return null
+            parseStoredLongOrNull(fields[5]) ?: return null
         } else {
             0L
         }
@@ -291,7 +291,7 @@ private fun parseGroupLine(line: String): StoredGroupLine? {
         val atEpochMs = if (fields.size == GROUP_LOG_FIELD_COUNT_LEGACY_PRE161) {
             0L
         } else {
-            fields[6].toLongOrNull() ?: return null
+            parseStoredLongOrNull(fields[6]) ?: return null
         }
         // An eight-field line carries the speaker's id (M6
         // step 173): empty reads as no id, and a field that

@@ -141,6 +141,31 @@ internal fun decodeStoredText(field: String): String {
     }
 }
 
+/**
+ * One stored numeric field back into a number, exact
+ * or absent (M6 step 579 —
+ * docs/M6-STORED-NUMBER-CANONICAL.md): every store
+ * writes numbers with [Int.toString] / [Long.toString],
+ * the canonical decimal form (no sign on a positive,
+ * no leading zeros, "-0" never), but the plain parsers
+ * accept far more — "+5", "007", "-0", and even
+ * non-ASCII decimal digits ("\u0661\u0662\u0663" reads
+ * as 123) — so a torn or hand-edited field could alias
+ * a value the store never held, where every parser
+ * already drops a malformed line. A field that is not
+ * exactly the canonical form reads null, the absent
+ * form each parser drops the line for.
+ */
+internal fun parseStoredIntOrNull(field: String): Int? {
+    val value = field.toIntOrNull() ?: return null
+    return value.takeIf { it.toString() == field }
+}
+
+internal fun parseStoredLongOrNull(field: String): Long? {
+    val value = field.toLongOrNull() ?: return null
+    return value.takeIf { it.toString() == field }
+}
+
 /** The stored line's field separator — base64 sender / text never carry it. */
 private const val CHAT_LOG_FIELD_SEPARATOR: String = "|"
 
@@ -216,7 +241,7 @@ private fun parseChatLine(line: String): ChatLine? {
         val atEpochMs = if (fields.size == CHAT_LOG_FIELD_COUNT_LEGACY) {
             0L
         } else {
-            fields[4].toLongOrNull() ?: return null
+            parseStoredLongOrNull(fields[4]) ?: return null
         }
         // A five-field line is a store written before step
         // 172: no speaker id was recorded, so the line reads

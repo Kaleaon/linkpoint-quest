@@ -120,12 +120,17 @@ private fun parseLedgerEntry(line: String): TransactionLedgerEntry? {
     if (fields.size != LEDGER_FIELD_COUNT) return null
     return try {
         val description = decodeStoredText(fields[8])
+        val balanceAfter = if (fields[3].isEmpty()) {
+            null
+        } else {
+            parseStoredIntOrNull(fields[3]) ?: return null
+        }
         TransactionLedgerEntry(
-            typeCode = fields[0].toInt(),
+            typeCode = parseStoredIntOrNull(fields[0]) ?: return null,
             incoming = fields[1].toBooleanStrictOrNull() ?: return null,
-            signedAmount = fields[2].toLong(),
-            balanceAfter = fields[3].ifEmpty { null }?.toInt(),
-            atEpochMs = fields[4].toLong(),
+            signedAmount = parseStoredLongOrNull(fields[2]) ?: return null,
+            balanceAfter = balanceAfter,
+            atEpochMs = parseStoredLongOrNull(fields[4]) ?: return null,
             success = fields[5].toBooleanStrictOrNull() ?: return null,
             counterpartIsGroup = fields[6].toBooleanStrictOrNull() ?: return null,
             counterpartId = parseStoredUuid(fields[7]),

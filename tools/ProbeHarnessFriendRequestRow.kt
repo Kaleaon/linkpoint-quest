@@ -457,4 +457,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     exportTimestampRangeChecks(seed)
     storedUuidCanonicalChecks(seed)
     storedBase64CanonicalChecks(seed)
+    storedNumberCanonicalChecks(seed)
 }

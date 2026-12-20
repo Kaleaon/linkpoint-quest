@@ -46,9 +46,30 @@ data class VrViewerTime(
     /** Wall-clock ms when the message arrived, the dead-reckoning anchor. */
     val receivedAtMs: Long,
 ) {
-    /** The space-time counter at [nowMs], dead-reckoned from the last message. */
-    fun spaceTimeUsecAt(nowMs: Long): Long =
-        usecSinceStart + (nowMs - receivedAtMs) * 1000
+    /**
+     * The space-time counter at [nowMs], dead-reckoned
+     * from the last message, or null when no Long holds
+     * it (M6 step 575 — docs/M6-VIEWER-TIME-OVERFLOW.md).
+     * [usecSinceStart] is the grid's unbounded wire Long:
+     * a counter near Long.MAX_VALUE wrapped to a huge
+     * negative one millisecond after arrival, and the
+     * elapsed-millis scaling and the anchor subtraction
+     * wrapped the same way at their extremes — a guessed
+     * counter where the session reader already has an
+     * absent form (null before the first message). Exact
+     * or absent now; ordinary counters bit-for-bit.
+     */
+    fun spaceTimeUsecAt(nowMs: Long): Long? = try {
+        Math.addExact(
+            usecSinceStart,
+            Math.multiplyExact(
+                Math.subtractExact(nowMs, receivedAtMs),
+                1000L,
+            ),
+        )
+    } catch (_: ArithmeticException) {
+        null
+    }
 
     companion object {
         /**

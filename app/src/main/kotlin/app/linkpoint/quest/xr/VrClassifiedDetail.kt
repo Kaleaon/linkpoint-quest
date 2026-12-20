@@ -98,7 +98,24 @@ private fun classifiedDetailDateOrDash(epochSeconds: Long): String =
  */
 fun classifiedDetailPositionText(detail: AvatarClassifiedDetail): String {
     fun coord(value: Double): String =
-        if (value.isFinite()) value.roundToLong().toString() else "-"
+        // M6 step 573: a finite coordinate at
+        // or past 2^63 saturated roundToLong()
+        // to Long.MAX_VALUE (below -2^63 to
+        // Long.MIN_VALUE), so distinct wire
+        // positions read one guessed metre.
+        // Outside the Long range it reads "-",
+        // the non-finite absent form; -2^63
+        // itself is Long.MIN_VALUE exact and
+        // just below 2^63 rounds exact
+        // (docs/M6-POSITION-ROUND-SATURATION.md).
+        if (value.isFinite() &&
+            value >= -9223372036854775808.0 &&
+            value < 9223372036854775808.0
+        ) {
+            value.roundToLong().toString()
+        } else {
+            "-"
+        }
     return "${coord(detail.posGlobalX)}, ${coord(detail.posGlobalY)}, " +
         coord(detail.posGlobalZ)
 }

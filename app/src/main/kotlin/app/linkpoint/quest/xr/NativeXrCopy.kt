@@ -177,11 +177,19 @@ class NativeXrCopy(private val bridge: XrCopyBridge) {
                 reason = "Copy pixels must be a direct ByteBuffer",
                 vkResult = null,
             )
-            pixels.capacity() < width * height * 4 -> XrCopyFacts(
+            // Long, so a wrapping extent cannot read as a
+            // small one (M6 step 561,
+            // docs/M6-NATIVE-PIXEL-COUNT.md): in Int,
+            // 65536x65536x4 wrapped to zero and a short
+            // buffer passed to the native upload; the
+            // first extent past Int.MAX_VALUE bytes
+            // wrapped negative and passed too.
+            pixels.capacity().toLong() < width.toLong() * height * 4 -> XrCopyFacts(
                 ok = false,
                 kind = XrCopyKind.ERROR,
                 reason = "Copy pixels buffer is too small for the extent " +
-                    "(needs ${width * height * 4} bytes, has ${pixels.capacity()})",
+                    "(needs ${width.toLong() * height * 4} bytes, " +
+                    "has ${pixels.capacity()})",
                 vkResult = null,
             )
             else -> bridge.copy(viewIndex, imageIndex, pixels, width, height, dstFormat)

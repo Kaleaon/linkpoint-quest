@@ -405,8 +405,16 @@ class NativeXrQuad(private val bridge: XrQuadBridge) {
             lastCall = facts
             return facts
         }
-        val expected = width * height * 4
-        if (pixels.size != expected) {
+        // Long, so a wrapping extent cannot read as a
+        // small one (M6 step 561,
+        // docs/M6-NATIVE-PIXEL-COUNT.md): in Int, a
+        // created 65536x65536 quad expected zero bytes,
+        // so an empty buffer passed to the native
+        // upload; the first extent past Int.MAX_VALUE
+        // bytes wrapped negative and no buffer could
+        // ever match the true size.
+        val expected = width.toLong() * height * 4
+        if (pixels.size.toLong() != expected) {
             val facts = XrQuadCallFacts(
                 ok = false,
                 reason = "Panel pixel buffer is ${pixels.size} bytes, " +

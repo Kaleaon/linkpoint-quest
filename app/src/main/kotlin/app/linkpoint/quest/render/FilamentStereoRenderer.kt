@@ -241,9 +241,9 @@ class FilamentStereoRenderer(
     // handed to the copy pipeline by finishFrame after the Fence
     // wait, so it is free again by the next frame's readPixels.
     private val leftPixels: ByteBuffer? =
-        if (readbackEnabled) ByteBuffer.allocateDirect(eyeTargetSize.first * eyeTargetSize.second * 4) else null
+        if (readbackEnabled) eyeReadbackBuffer(eyeTargetSize.first, eyeTargetSize.second) else null
     private val rightPixels: ByteBuffer? =
-        if (readbackEnabled) ByteBuffer.allocateDirect(eyeTargetSize.first * eyeTargetSize.second * 4) else null
+        if (readbackEnabled) eyeReadbackBuffer(eyeTargetSize.first, eyeTargetSize.second) else null
 
     // Whether a read-back is still in flight for the eye (issued
     // by renderEye, cleared by the Fence wait in finishFrame).

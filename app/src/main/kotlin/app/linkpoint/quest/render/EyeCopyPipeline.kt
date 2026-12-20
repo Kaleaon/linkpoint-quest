@@ -27,6 +27,36 @@ fun interface EyeReadbackSource {
 }
 
 /**
+ * The RGBA8 byte capacity of one eye's read-back
+ * buffer (M6 step 563,
+ * docs/M6-EYE-READBACK-BUFFER.md). The renderer
+ * sized both buffers as
+ * `ByteBuffer.allocateDirect(width * height * 4)`
+ * in Int arithmetic over the native swapchain
+ * view's extents: a 65536x65536 extent wrapped to
+ * a zero-capacity buffer (40000x40000 to an
+ * undersized positive one) that `readPixels` then
+ * filled at the full extent, and the first extent
+ * past Int.MAX_VALUE bytes wrapped negative. The
+ * byte count is Long here and refuses on the
+ * require path before any allocation; ordinary
+ * extents size exactly what they did.
+ */
+internal fun eyeReadbackCapacity(width: Int, height: Int): Int {
+    require(width > 0) { "eye readback width must be positive, was $width" }
+    require(height > 0) { "eye readback height must be positive, was $height" }
+    val bytes = width.toLong() * height.toLong() * 4L
+    require(bytes <= Int.MAX_VALUE) {
+        "eye readback buffer too large: ${width}x$height needs $bytes bytes"
+    }
+    return bytes.toInt()
+}
+
+/** One eye's direct RGBA8 read-back buffer, sized by [eyeReadbackCapacity]. */
+internal fun eyeReadbackBuffer(width: Int, height: Int): ByteBuffer =
+    ByteBuffer.allocateDirect(eyeReadbackCapacity(width, height))
+
+/**
  * The per-frame copy from Filament's offscreen targets into the
  * acquired OpenXR swapchain images (M2 copy step), implementing the
  * stereo frame driver's [StereoFrameCopy] hook.

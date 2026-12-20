@@ -441,4 +441,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     blitTextureSizeChecks(seed)
     nativePixelCountChecks(seed)
     panelPixelAllocationChecks(seed)
+    eyeReadbackBufferChecks(seed)
 }

@@ -70,3 +70,12 @@ the rotation untouched.
 
 First run on a Quest. HOME/reload and Asset Blacklist
 only if Joe wants them; DRM preparation not taken.
+
+## Landing
+
+Remote f76d4bd08beba150b818fb0c1d925b8b72c91894 (tree
+37c29ca929ad5eb77e1f7be97a61db00f23a2762, verified local =
+remote), sync gate OK, 422 standing, patch_ref 200.
+Harness section 599, 8 checks, 7090 total; fixed verify.sh
+run harness PASS (599 included, no FAIL) + Android compile
+passed, native exit 127 (NDK gone, standing).

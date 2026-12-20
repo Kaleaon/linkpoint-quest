@@ -66,3 +66,14 @@ in its toString, and the scene
 records and resets the drawn
 thickness. No check claims an outline
 drew on a headset.
+
+## Landing
+
+Step landed Dec 19, 2026: remote
+18fec638ebfc0905696a9151b38f6e883f6a9955,
+tree 39a731179f8b8b983d25889fb358ca91d6b1a65d
+verified local = remote; harness
+section 593 PASS in the fixed
+verify.sh run, Android compile
+passed, native exit 127 (NDK gone).
+UNVERIFIED-ON-DEVICE.

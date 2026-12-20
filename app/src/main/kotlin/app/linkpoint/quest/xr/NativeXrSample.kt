@@ -431,13 +431,13 @@ fun parseNativeSample(raw: Array<String>): XrSampleFacts {
     // to Infinity rather than failing, so finiteness is the
     // whole check there.
     fun num(index: Int): Double? =
-        raw[index].toDoubleOrNull()?.takeIf {
+        parseNativeDoubleOrNull(raw[index])?.takeIf {
             it.isFinite() &&
                 it >= -Float.MAX_VALUE.toDouble() &&
                 it <= Float.MAX_VALUE.toDouble()
         }
     fun fnum(index: Int): Float? =
-        raw[index].toFloatOrNull()?.takeIf { it.isFinite() }
+        parseNativeFloatOrNull(raw[index])?.takeIf { it.isFinite() }
     fun flag(index: Int): Boolean = raw[index] == "1"
     // A negative timestamp is wire no honest native side sent
     // (M6 step 556): it echoes the frame's XrTime display time,

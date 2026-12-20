@@ -25,3 +25,43 @@ internal fun parseNativeLongOrNull(field: String): Long? {
     val value = field.toLongOrNull() ?: return null
     return value.takeIf { it.toString() == field }
 }
+
+/**
+ * Canonical float parsing for the native JNI wire (M6 step 581),
+ * the float twin of the integer rule above.
+ *
+ * Every float field the native side sends is also built with
+ * `std::to_string`, which for a float is the `%f` form: an
+ * optional minus, an integer part with no leading zeros ("0"
+ * itself excepted), a point, and exactly six fraction digits —
+ * "0.500000", "-0.032000", "-0.000000" for a negative zero or a
+ * tiny negative that rounds to it. The Kotlin parsers accept
+ * far more ("0.5", "1", "+1.000000", ".500000", "1e0", hex
+ * floats, "1.0f", surrounding whitespace, "NaN", "Infinity"),
+ * so a field in any of those spellings is wire no honest
+ * native side sent, and reads as absent — the same null every
+ * native float site already treats as malformed. The sites
+ * keep their finite / Float-range checks (steps 552–554): a
+ * canonical-shaped field with a huge integer part still parses
+ * to Infinity and is refused there. Canonical fields pass
+ * through bit-for-bit, negative zero included.
+ */
+private fun isNativeFloatForm(field: String): Boolean {
+    var i = 0
+    if (i < field.length && field[i] == '-') i++
+    val intStart = i
+    while (i < field.length && field[i] in '0'..'9') i++
+    if (i == intStart) return false
+    if (i - intStart > 1 && field[intStart] == '0') return false
+    if (i >= field.length || field[i] != '.') return false
+    i++
+    val fracStart = i
+    while (i < field.length && field[i] in '0'..'9') i++
+    return i == field.length && i - fracStart == 6
+}
+
+internal fun parseNativeDoubleOrNull(field: String): Double? =
+    if (isNativeFloatForm(field)) field.toDoubleOrNull() else null
+
+internal fun parseNativeFloatOrNull(field: String): Float? =
+    if (isNativeFloatForm(field)) field.toFloatOrNull() else null

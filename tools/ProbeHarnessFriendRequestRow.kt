@@ -459,4 +459,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     storedBase64CanonicalChecks(seed)
     storedNumberCanonicalChecks(seed)
     nativeNumberCanonicalChecks(seed)
+    nativeFloatCanonicalChecks(seed)
 }

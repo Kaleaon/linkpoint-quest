@@ -35,17 +35,17 @@ internal fun nativeFaceParserChecks(
     // numbers, step 554
     // (docs/M6-NATIVE-FACE-PARSER.md).
     fun goodRaw(): Array<String> {
-        val raw = Array(FACE_WIRE_FIELD_COUNT) { "0.0" }
+        val raw = Array(FACE_WIRE_FIELD_COUNT) { "0.000000" }
         raw[0] = "OK"
         raw[1] = ""
         raw[2] = ""
         raw[3] = "123456789"
         raw[4] = "1"
         raw[5] = "VISUAL"
-        raw[6] = "0.25"
-        raw[6 + FaceExpression.COUNT - 1] = "0.75"
-        raw[6 + FaceExpression.COUNT] = "0.9"
-        raw[6 + FaceExpression.COUNT + 1] = "0.8"
+        raw[6] = "0.250000"
+        raw[6 + FaceExpression.COUNT - 1] = "0.750000"
+        raw[6 + FaceExpression.COUNT] = "0.900000"
+        raw[6 + FaceExpression.COUNT + 1] = "0.800000"
         return raw
     }
     fun refused(index: Int, value: String): Boolean {
@@ -109,9 +109,9 @@ internal fun nativeFaceParserChecks(
     }
     check("finite out-of-range still parses for downstream clamp") {
         val raw = goodRaw()
-        raw[6] = "1.5"
-        raw[7] = "-0.5"
-        raw[6 + FaceExpression.COUNT] = "2.0"
+        raw[6] = "1.500000"
+        raw[7] = "-0.500000"
+        raw[6 + FaceExpression.COUNT] = "2.000000"
         val facts = parseNativeFaceSample(raw)
         facts.kind == XrFaceKind.OK &&
             facts.weights[0] == 1.5f &&
@@ -120,13 +120,16 @@ internal fun nativeFaceParserChecks(
     }
     check("Float-range boundary still parses exactly") {
         val raw = goodRaw()
-        raw[6] = "3.4028235E38"
-        raw[7] = "-3.4028235E38"
-        raw[8] = "1e-45"
+        // The wire's %f form (step 581);
+        // a subnormal-tiny weight prints
+        // as "0.000000" on that wire.
+        raw[6] = "340282346638528859811704183484516925440.000000"
+        raw[7] = "-340282346638528859811704183484516925440.000000"
+        raw[8] = "0.000000"
         val facts = parseNativeFaceSample(raw)
         facts.kind == XrFaceKind.OK &&
             facts.weights[0] == Float.MAX_VALUE &&
             facts.weights[1] == -Float.MAX_VALUE &&
-            facts.weights[2] == Float.MIN_VALUE
+            facts.weights[2] == 0f
     }
 }

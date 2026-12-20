@@ -40,13 +40,13 @@ internal fun nativeTimeIndexChecks(
     // numbers, step 556
     // (docs/M6-NATIVE-TIME-INDEX.md).
     fun goodSampleRaw(): Array<String> {
-        val raw = Array(SAMPLE_WIRE_FIELD_COUNT) { "0.0" }
+        val raw = Array(SAMPLE_WIRE_FIELD_COUNT) { "0.000000" }
         raw[0] = "OK"
         raw[1] = ""
         raw[2] = ""
         raw[3] = "123456789"
         raw[4] = "1"
-        raw[11] = "1.0"
+        raw[11] = "1.000000"
         raw[12] = "1"
         raw[20] = "1"
         raw[30] = "1"
@@ -63,7 +63,7 @@ internal fun nativeTimeIndexChecks(
         return raw
     }
     fun goodFaceRaw(): Array<String> {
-        val raw = Array(FACE_WIRE_FIELD_COUNT) { "0.0" }
+        val raw = Array(FACE_WIRE_FIELD_COUNT) { "0.000000" }
         raw[0] = "OK"
         raw[1] = ""
         raw[2] = ""

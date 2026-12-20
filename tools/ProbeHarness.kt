@@ -3662,9 +3662,9 @@ fun main(args: Array<String>) {
     // --- 10. Native frame loop: wire formats, guards, and the loop driver.
     val goodViewsRaw: Array<String> = run {
         val fields = mutableListOf("OK", "", "", "2")
-        fields += listOf("0.0", "0.0", "0.0", "0.0", "0.0", "0.0", "1.0", "3")
-        fields += listOf("-0.032", "0.0", "0.0", "0.0", "0.0", "0.0", "1.0", "-0.8", "0.8", "0.8", "-0.8", "3")
-        fields += listOf("0.032", "0.0", "0.0", "0.0", "0.0", "0.0", "1.0", "-0.8", "0.8", "0.8", "-0.8", "3")
+        fields += listOf("0.000000", "0.000000", "0.000000", "0.000000", "0.000000", "0.000000", "1.000000", "3")
+        fields += listOf("-0.032000", "0.000000", "0.000000", "0.000000", "0.000000", "0.000000", "1.000000", "-0.800000", "0.800000", "0.800000", "-0.800000", "3")
+        fields += listOf("0.032000", "0.000000", "0.000000", "0.000000", "0.000000", "0.000000", "1.000000", "-0.800000", "0.800000", "0.800000", "-0.800000", "3")
         fields.toTypedArray()
     }
     check("frame wait parse ok renders") {
@@ -56405,9 +56405,11 @@ private fun goodFaceWire(vararg set: Pair<FaceExpression, Float>): Array<String>
     fields += "VISUAL"
     val weights = FloatArray(FaceExpression.COUNT)
     for ((expr, v) in set) weights[expr.index] = v
-    for (w in weights) fields += w.toString()
-    fields += "0.9" // lower-face confidence
-    fields += "0.8" // upper-face confidence
+    // The native side prints weights with std::to_string (%f,
+    // six decimals — step 581); the fixture matches the wire.
+    for (w in weights) fields += String.format(java.util.Locale.US, "%f", w)
+    fields += "0.900000" // lower-face confidence
+    fields += "0.800000" // upper-face confidence
     return fields.toTypedArray()
 }
 
@@ -56440,31 +56442,31 @@ private fun goodSampleWire(): Array<String> {
     fields += ""
     fields += "123456789"
     fields += "1" // gaze valid
-    fields += listOf("0.0", "1.66", "0.0", "0.0", "0.0", "0.0", "1.0") // gaze pose
+    fields += listOf("0.000000", "1.660000", "0.000000", "0.000000", "0.000000", "0.000000", "1.000000") // gaze pose
     for (hand in 0..1) {
         fields += "1" // grip valid
-        fields += listOf("0.3", "1.2", "-0.3", "0.0", "0.0", "0.0", "1.0") // grip pose
+        fields += listOf("0.300000", "1.200000", "-0.300000", "0.000000", "0.000000", "0.000000", "1.000000") // grip pose
         fields += "1" // aim valid
-        fields += listOf("0.3", "1.2", "-0.3", "0.0", "0.0", "0.0", "1.0") // aim pose
-        fields += "0.5" // trigger
-        fields += "0.25" // grip
+        fields += listOf("0.300000", "1.200000", "-0.300000", "0.000000", "0.000000", "0.000000", "1.000000") // aim pose
+        fields += "0.500000" // trigger
+        fields += "0.250000" // grip
     }
     for (hand in 0..1) {
         fields += "1" // hand valid
         for (j in 0 until HAND_JOINT_COUNT) {
-            fields += listOf("0.3", "1.2", "-0.3") // joint position
+            fields += listOf("0.300000", "1.200000", "-0.300000") // joint position
             fields += "3" // flags: position + orientation valid
         }
-        fields += listOf("0.0", "0.0", "0.0", "1.0") // wrist orientation
+        fields += listOf("0.000000", "0.000000", "0.000000", "1.000000") // wrist orientation
     }
     fields += "1" // body valid
     for (i in 0 until SAMPLE_BODY_JOINTS.size) {
-        fields += listOf("0.0", "0.9", "0.0", "0.0", "0.0", "0.0", "1.0") // pos + quat
+        fields += listOf("0.000000", "0.900000", "0.000000", "0.000000", "0.000000", "0.000000", "1.000000") // pos + quat
         fields += "1" // valid
     }
     // M4 touch tail: left stick (0.5, -0.25) + primary + menu, right stick (-0.75, 0.25) + primary + secondary.
-    fields += listOf("0.5", "-0.25", "5")
-    fields += listOf("-0.75", "0.25", "3")
+    fields += listOf("0.500000", "-0.250000", "5")
+    fields += listOf("-0.750000", "0.250000", "3")
     return fields.toTypedArray()
 }
 

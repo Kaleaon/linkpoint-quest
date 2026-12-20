@@ -402,7 +402,7 @@ fun parseNativeFrameViews(raw: Array<String>): XrFrameViewsFacts {
     // non-finite or past Float range refuses the frame
     // (M6 step 552); ordinary values pass through untouched.
     fun num(index: Int): Double? =
-        raw[index].toDoubleOrNull()?.takeIf {
+        parseNativeDoubleOrNull(raw[index])?.takeIf {
             it.isFinite() &&
                 it >= -Float.MAX_VALUE.toDouble() &&
                 it <= Float.MAX_VALUE.toDouble()

@@ -35,27 +35,27 @@ internal fun nativeSampleParserChecks(
     // numbers, step 553
     // (docs/M6-NATIVE-SAMPLE-PARSER.md).
     fun goodRaw(): Array<String> {
-        val raw = Array(SAMPLE_WIRE_FIELD_COUNT) { "0.0" }
+        val raw = Array(SAMPLE_WIRE_FIELD_COUNT) { "0.000000" }
         raw[0] = "OK"
         raw[1] = ""
         raw[2] = ""
         raw[3] = "123456789"
         // Gaze: valid flag + pose.
         raw[4] = "1"
-        raw[5] = "0.1"
-        raw[6] = "1.6"
-        raw[7] = "-0.2"
-        raw[11] = "1.0"
+        raw[5] = "0.100000"
+        raw[6] = "1.600000"
+        raw[7] = "-0.200000"
+        raw[11] = "1.000000"
         // Controllers: grip/aim valid
         // flags, trigger, grip value.
         raw[12] = "1"
         raw[20] = "1"
-        raw[28] = "0.25"
-        raw[29] = "0.5"
+        raw[28] = "0.250000"
+        raw[29] = "0.500000"
         raw[30] = "1"
         raw[38] = "1"
-        raw[46] = "0.75"
-        raw[47] = "1.0"
+        raw[46] = "0.750000"
+        raw[47] = "1.000000"
         // Hands: valid flags; joint flag
         // fields are ints, not doubles.
         raw[48] = "1"
@@ -64,16 +64,16 @@ internal fun nativeSampleParserChecks(
             raw[52 + 4 * j] = "0"
             raw[161 + 4 * j] = "0"
         }
-        raw[49] = "0.2"
+        raw[49] = "0.200000"
         // Body: valid flag.
         raw[266] = "1"
-        raw[268] = "1.0"
+        raw[268] = "1.000000"
         // Touch tail: stick axes + buttons.
-        raw[371] = "-0.5"
-        raw[372] = "0.5"
+        raw[371] = "-0.500000"
+        raw[372] = "0.500000"
         raw[373] = "0"
-        raw[374] = "0.25"
-        raw[375] = "-0.25"
+        raw[374] = "0.250000"
+        raw[375] = "-0.250000"
         raw[376] = "0"
         return raw
     }
@@ -168,20 +168,22 @@ internal fun nativeSampleParserChecks(
     check("Float-range boundary still parses exactly") {
         // Exactly Float.MAX_VALUE (both
         // signs) in a Double field and a
-        // Float field, and a subnormal-tiny
-        // Double.
+        // Float field, in the wire's %f
+        // form (step 581); a
+        // subnormal-tiny float prints as
+        // "0.000000" on that wire.
         val raw = goodRaw()
-        raw[5] = "3.4028234663852886E38"
-        raw[6] = "-3.4028234663852886E38"
-        raw[7] = "1e-320"
-        raw[28] = "3.4028235E38"
+        raw[5] = "340282346638528859811704183484516925440.000000"
+        raw[6] = "-340282346638528859811704183484516925440.000000"
+        raw[7] = "0.000000"
+        raw[28] = "340282346638528859811704183484516925440.000000"
         val facts = parseNativeSample(raw)
         facts.kind == XrSampleKind.OK &&
             facts.gaze.position[0] ==
             Float.MAX_VALUE.toDouble() &&
             facts.gaze.position[1] ==
             -Float.MAX_VALUE.toDouble() &&
-            facts.gaze.position[2] == 1e-320 &&
+            facts.gaze.position[2] == 0.0 &&
             facts.leftController.trigger ==
             Float.MAX_VALUE
     }

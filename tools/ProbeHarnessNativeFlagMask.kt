@@ -37,27 +37,27 @@ internal fun nativeFlagMaskChecks(
     // numbers, step 557
     // (docs/M6-NATIVE-FLAG-MASK.md).
     fun goodViewsRaw(): Array<String> {
-        val raw = Array(36) { "0.0" }
+        val raw = Array(36) { "0.000000" }
         raw[0] = "OK"
         raw[1] = ""
         raw[2] = ""
         raw[3] = "2"
-        raw[10] = "1.0"
+        raw[10] = "1.000000"
         raw[11] = "3"
-        raw[18] = "1.0"
+        raw[18] = "1.000000"
         raw[23] = "1"
-        raw[30] = "1.0"
+        raw[30] = "1.000000"
         raw[35] = "2"
         return raw
     }
     fun goodSampleRaw(): Array<String> {
-        val raw = Array(SAMPLE_WIRE_FIELD_COUNT) { "0.0" }
+        val raw = Array(SAMPLE_WIRE_FIELD_COUNT) { "0.000000" }
         raw[0] = "OK"
         raw[1] = ""
         raw[2] = ""
         raw[3] = "123456789"
         raw[4] = "1"
-        raw[11] = "1.0"
+        raw[11] = "1.000000"
         raw[12] = "1"
         raw[20] = "1"
         raw[30] = "1"

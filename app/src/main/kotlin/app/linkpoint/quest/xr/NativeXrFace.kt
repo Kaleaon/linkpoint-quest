@@ -286,7 +286,7 @@ fun parseNativeFaceSample(raw: Array<String>): XrFaceSampleFacts {
     // ordinary values pass through untouched, finite
     // out-of-range values still clamp downstream.
     fun fnum(index: Int): Float? =
-        raw[index].toFloatOrNull()?.takeIf { it.isFinite() }
+        parseNativeFloatOrNull(raw[index])?.takeIf { it.isFinite() }
     val weights = FloatArray(FaceExpression.COUNT) { i ->
         fnum(6 + i)
             ?: return malformed("Malformed native face sample result (weight $i)")

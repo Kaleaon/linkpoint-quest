@@ -33,18 +33,18 @@ internal fun nativeFrameParserChecks(
     fun goodRaw(): Array<String> {
         val fields = mutableListOf("OK", "", "", "2")
         fields += listOf(
-            "0.0", "0.0", "0.0",
-            "0.0", "0.0", "0.0", "1.0", "3",
+            "0.000000", "0.000000", "0.000000",
+            "0.000000", "0.000000", "0.000000", "1.000000", "3",
         )
         fields += listOf(
-            "-0.032", "0.0", "0.0",
-            "0.0", "0.0", "0.0", "1.0",
-            "-0.8", "0.8", "0.8", "-0.8", "3",
+            "-0.032000", "0.000000", "0.000000",
+            "0.000000", "0.000000", "0.000000", "1.000000",
+            "-0.800000", "0.800000", "0.800000", "-0.800000", "3",
         )
         fields += listOf(
-            "0.032", "0.0", "0.0",
-            "0.0", "0.0", "0.0", "1.0",
-            "-0.8", "0.8", "0.8", "-0.8", "3",
+            "0.032000", "0.000000", "0.000000",
+            "0.000000", "0.000000", "0.000000", "1.000000",
+            "-0.800000", "0.800000", "0.800000", "-0.800000", "3",
         )
         return fields.toTypedArray()
     }
@@ -116,21 +116,25 @@ internal fun nativeFrameParserChecks(
     }
     check("Float-range boundary still parses exactly") {
         // Exactly Float.MAX_VALUE (both
-        // signs), a large ordinary value,
-        // and a subnormal-tiny one.
+        // signs) and a large ordinary
+        // value, in the wire's %f form
+        // (step 581); a subnormal-tiny
+        // float prints as "0.000000" on
+        // that wire, so zero is what
+        // arrives.
         val raw = goodRaw()
-        raw[4] = "3.4028234663852886E38"
-        raw[5] = "-3.4028234663852886E38"
-        raw[6] = "1e30"
-        raw[12] = "1e-320"
+        raw[4] = "340282346638528859811704183484516925440.000000"
+        raw[5] = "-340282346638528859811704183484516925440.000000"
+        raw[6] = "1000000015047466219876688855040.000000"
+        raw[12] = "0.000000"
         val facts = parseNativeFrameViews(raw)
         facts.kind == XrFrameKind.OK &&
             facts.headPosition[0] ==
             Float.MAX_VALUE.toDouble() &&
             facts.headPosition[1] ==
             -Float.MAX_VALUE.toDouble() &&
-            facts.headPosition[2] == 1e30 &&
-            facts.views[0].position[0] == 1e-320
+            facts.headPosition[2] == 1e30f.toDouble() &&
+            facts.views[0].position[0] == 0.0
     }
     check("one bad field refuses the whole frame, named") {
         // A bad second-view FOV returns no

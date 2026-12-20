@@ -3,9 +3,9 @@
 UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
-Landed as remote `<pending>`
-(local `<pending>`,
-tree `<pending>`
+Landed as remote `c7864c2d1049f49c030874a2324410210f46e4a2`
+(local `237cf118c220011924a35489ac82494ef10e16ce`,
+tree `500fc3da454527f329f00698bae72e3a429f5aad`
 verified local = remote).
 
 ## The gap

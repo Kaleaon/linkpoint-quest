@@ -7,7 +7,6 @@ import app.linkpoint.core.tracking.CaptureToggles
 import app.linkpoint.core.tracking.FaceDrive
 import app.linkpoint.core.tracking.JointId
 import app.linkpoint.core.tracking.Provenance
-import app.linkpoint.core.tracking.normalizedQuat
 import app.linkpoint.core.tracking.pitchQuat
 import app.linkpoint.core.tracking.weakestOf
 import app.linkpoint.core.tracking.yawQuat
@@ -67,6 +66,18 @@ import app.linkpoint.core.tracking.yawQuat
  * the face stays neutral, never guessed. The face bones flow
  * through [AvatarPoseBridge] onto the rig like any other bone,
  * so the skinned system body moves with them.
+ *
+ * A joint, parent, or finger rotation that names no rotation —
+ * zero or under the step-543 norm floor, or non-finite — omits
+ * its bone, exactly like an absent joint (M6 step 547,
+ * docs/M6-LOCAL-DRIVE-QUAT.md): the trunk's `normalizedQuat`
+ * mapped those to an invented identity (and a huge finite entry
+ * overflowed its Float norm to a zero quaternion), driven at the
+ * joint's own provenance. Non-unit rotations are normalised in
+ * Double through the shared step-543 normaliser. A non-finite
+ * gaze likewise drives no eye: identity, DEFAULT, not tracked —
+ * the head-gaze fallback, never a faked tracked eye. A
+ * non-finite pelvis position places no root.
  *
  * The toggles (docs/M5-CAPTURE-TOGGLE.md) gate the two capture
  * outputs here: the eye bones drive only when [CaptureToggles.eyeBones]
@@ -156,6 +167,21 @@ object LocalAvatarDrive {
     private val PARENT: Map<JointId, JointId> = AvatarKinematics.BENTO_PARENT
 
     /**
+     * [rotation] as a unit quaternion, or null when it names no
+     * rotation (zero / under-floor / non-finite — step 547).
+     * The shared step-543 normaliser works in Double, so a huge
+     * finite entry normalises instead of overflowing a Float
+     * norm to infinity and collapsing to a zero quaternion.
+     */
+    private fun usableRotation(rotation: Quat): Quat? =
+        normalizedPanelQuat(
+            doubleArrayOf(
+                rotation.x.toDouble(), rotation.y.toDouble(),
+                rotation.z.toDouble(), rotation.w.toDouble(),
+            ),
+        )
+
+    /**
      * Drive [frame] into Bento bones, plus the face frame's
      * facial bones when [face] is given (docs/M5-FACE-DRIVE.md)
      * and the toggles allow it (docs/M5-CAPTURE-TOGGLE.md).
@@ -172,14 +198,18 @@ object LocalAvatarDrive {
         val bones = mutableMapOf<String, BoneDrive>()
 
         val pelvis = joints[JointId.PELVIS]
-        if (pelvis != null) {
+        val pelvisRotation = pelvis?.let { usableRotation(it.rotation) }
+        if (pelvis != null && pelvisRotation != null) {
             bones[JointId.PELVIS.bentoName] =
-                BoneDrive(pelvis.rotation.normalizedQuat(), pelvis.provenance)
+                BoneDrive(pelvisRotation, pelvis.provenance)
         }
         for ((id, parentId) in PARENT) {
             val joint = joints[id] ?: continue
             val parent = joints[parentId] ?: continue
-            val relative = (parent.rotation.inverse() * joint.rotation).normalizedQuat()
+            val jointRotation = usableRotation(joint.rotation) ?: continue
+            val parentRotation = usableRotation(parent.rotation) ?: continue
+            val relative = usableRotation(parentRotation.inverse() * jointRotation)
+                ?: continue
             bones[id.bentoName] = BoneDrive(
                 relative,
                 weakestOf(joint.provenance, parent.provenance),
@@ -193,12 +223,12 @@ object LocalAvatarDrive {
         // opt into. The clamp still applies when on, so no caller
         // can over-rotate an eye even if a future feed skips the
         // sampler's clamp.
-        val gaze = frame.gaze
+        val gaze = frame.gaze?.takeIf { it.yaw.isFinite() && it.pitch.isFinite() }
         val eyesTracked = gaze != null && toggles.eyeBones
         val eyeRotation = if (gaze != null && toggles.eyeBones) {
             val yaw = gaze.yaw.coerceIn(-GAZE_MAX_YAW_RAD, GAZE_MAX_YAW_RAD)
             val pitch = gaze.pitch.coerceIn(-GAZE_MAX_PITCH_RAD, GAZE_MAX_PITCH_RAD)
-            (yawQuat(yaw) * pitchQuat(pitch)).normalizedQuat()
+            usableRotation(yawQuat(yaw) * pitchQuat(pitch)) ?: Quat.IDENTITY
         } else {
             Quat.IDENTITY
         }
@@ -208,8 +238,9 @@ object LocalAvatarDrive {
 
         for (hand in listOfNotNull(frame.pose.leftHand, frame.pose.rightHand)) {
             for ((fingerBone, pose) in hand.fingers) {
+                val bend = usableRotation(pose.rotation) ?: continue
                 bones[fingerBone.bentoName(hand.side)] =
-                    BoneDrive(pose.rotation.normalizedQuat(), pose.provenance)
+                    BoneDrive(bend, pose.provenance)
             }
         }
 
@@ -228,8 +259,10 @@ object LocalAvatarDrive {
 
         return LocalAvatarPose(
             bones = bones,
-            rootPosition = pelvis?.position,
-            rootRotation = pelvis?.rotation?.normalizedQuat(),
+            rootPosition = pelvis?.position?.takeIf {
+                it.x.isFinite() && it.y.isFinite() && it.z.isFinite()
+            },
+            rootRotation = pelvisRotation,
             eyesTracked = eyesTracked,
             faceDriven = faceBones.isNotEmpty(),
             drivenAtNs = frame.sampledAtNs,

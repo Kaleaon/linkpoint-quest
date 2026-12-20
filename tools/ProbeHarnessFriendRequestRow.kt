@@ -425,4 +425,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     panelPlacementQuatChecks(seed)
     rigPlacementQuatChecks(seed)
     touchRayQuatChecks(seed)
+    localDriveQuatChecks(seed)
 }

@@ -81,3 +81,13 @@ next named chunk (non-finite / past-Float-range
 positions still convert unchecked). HOME/reload
 and Asset Blacklist only if Joe wants them; DRM
 preparation not taken.
+
+## Landing
+
+Remote 4cefa5cf9dd3adbfba682a95c73cfc221e94750a (tree
+cef0af934586210c8006b42ba8df0571f579a904, verified local =
+remote), sync gate OK, 422 standing, patch_ref 200.
+Harness section 602, 8 checks, 7114 total; fixed verify.sh
+runs 1–2 hit only pre-existing timing flakes (section 602
+passing both), run 3 harness PASS + Android compile
+passed, native exit 127 (NDK gone, standing).

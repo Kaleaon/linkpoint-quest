@@ -3,6 +3,11 @@
 UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
+Landed as remote `c00942f3364a1c1a57291e096deebb74816cff8b`
+(local `146196dff39a6b3eec8874241aaabdd7e7c22308`,
+tree `cf0c78ab12e7d73186deb60a72f493e132510acf`
+verified local = remote).
+
 ## The gap
 
 Step 580 made the native JNI wire's

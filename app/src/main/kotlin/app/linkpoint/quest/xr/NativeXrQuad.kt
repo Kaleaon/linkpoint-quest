@@ -236,11 +236,28 @@ fun parseNativeQuadCall(raw: Array<String>): XrQuadCallFacts {
             vkResult = null,
         )
     }
+    // A negative image index on an OK call is wire no honest
+    // native side sent (M6 step 556): the JNI prints "" when
+    // there is no index and the runtime's index is uint32.
+    // Refused as a malformed failed call before it reaches the
+    // quad layer; ERROR facts and destroy's null index are
+    // unchanged.
+    val okImageIndex = raw[2].ifEmpty { null }?.toIntOrNull()
+    if (raw[0] == "OK" && okImageIndex != null && okImageIndex < 0) {
+        return XrQuadCallFacts(
+            ok = false,
+            reason = "Malformed native quad call result " +
+                "(negative image index)",
+            imageIndex = null,
+            xrResult = null,
+            vkResult = null,
+        )
+    }
     return when (raw[0]) {
         "OK" -> XrQuadCallFacts(
             ok = true,
             reason = "",
-            imageIndex = raw[2].ifEmpty { null }?.toIntOrNull(),
+            imageIndex = okImageIndex,
             xrResult = raw[3].ifEmpty { null }?.toIntOrNull(),
             vkResult = raw[4].ifEmpty { null }?.toIntOrNull(),
         )

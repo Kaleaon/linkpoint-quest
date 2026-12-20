@@ -258,7 +258,11 @@ fun parseNativeFaceSample(raw: Array<String>): XrFaceSampleFacts {
                 "(expected $FACE_WIRE_FIELD_COUNT fields, got ${raw.size})",
         )
     }
-    val timestamp = raw[3].toLongOrNull()
+    // A negative timestamp is wire no honest native side sent
+    // (M6 step 556): it echoes the frame's XrTime display time,
+    // and zero is the documented "none" value. Refused on the
+    // same malformed path as an unparsable timestamp.
+    val timestamp = raw[3].toLongOrNull()?.takeIf { it >= 0 }
         ?: return malformed("Malformed native face sample result (timestamp)")
     val valid = when (raw[4]) {
         "1" -> true

@@ -434,4 +434,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     nativeSampleParserChecks(seed)
     nativeFaceParserChecks(seed)
     nativeEnginePointerChecks(seed)
+    nativeTimeIndexChecks(seed)
 }

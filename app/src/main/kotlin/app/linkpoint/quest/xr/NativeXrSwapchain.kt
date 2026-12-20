@@ -245,11 +245,28 @@ fun parseNativeSwapchainCall(raw: Array<String>): XrSwapchainCallFacts {
             xrResult = null,
         )
     }
+    // A negative image index on an OK call is wire no honest
+    // native side sent (M6 step 556): the JNI prints "" when
+    // there is no index and the runtime's index is uint32, so a
+    // negative stands as no image at all. Refused as a malformed
+    // failed call before it reaches the copy/endFrame paths;
+    // ERROR facts and the null index of wait/release/destroy
+    // are unchanged.
+    val okImageIndex = raw[2].ifEmpty { null }?.toIntOrNull()
+    if (raw[0] == "OK" && okImageIndex != null && okImageIndex < 0) {
+        return XrSwapchainCallFacts(
+            ok = false,
+            reason = "Malformed native swapchain call result " +
+                "(negative image index)",
+            imageIndex = null,
+            xrResult = null,
+        )
+    }
     return when (raw[0]) {
         "OK" -> XrSwapchainCallFacts(
             ok = true,
             reason = "",
-            imageIndex = raw[2].ifEmpty { null }?.toIntOrNull(),
+            imageIndex = okImageIndex,
             xrResult = raw[3].ifEmpty { null }?.toIntOrNull(),
         )
         "ERROR" -> XrSwapchainCallFacts(

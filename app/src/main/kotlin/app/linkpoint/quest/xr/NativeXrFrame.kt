@@ -270,7 +270,16 @@ fun parseNativeFrameWait(raw: Array<String>): XrFrameWaitFacts {
     }
     val displayTime = raw[2].toLongOrNull()
     val displayPeriod = raw[3].toLongOrNull()
-    if (displayTime == null || displayPeriod == null) {
+    // A negative display time or period on an OK wait is wire no
+    // honest runtime sent (M6 step 556): XrTime is a monotonic
+    // nanosecond clock and the period is a duration; zero is the
+    // documented "none" value and stays legal. Refused on the
+    // same malformed path as unparsable numbers, before the
+    // negative time reaches locateViews / sampling / Filament
+    // (StereoFrame even requires it >= 0). Non-OK facts unchanged.
+    if (displayTime == null || displayPeriod == null ||
+        (kind == XrFrameKind.OK && (displayTime < 0 || displayPeriod < 0))
+    ) {
         return XrFrameWaitFacts(
             kind = XrFrameKind.LOADER_MISSING,
             shouldRender = false,

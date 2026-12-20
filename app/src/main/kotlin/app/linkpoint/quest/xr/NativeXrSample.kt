@@ -439,7 +439,11 @@ fun parseNativeSample(raw: Array<String>): XrSampleFacts {
     fun fnum(index: Int): Float? =
         raw[index].toFloatOrNull()?.takeIf { it.isFinite() }
     fun flag(index: Int): Boolean = raw[index] == "1"
-    val timestamp = raw[3].toLongOrNull()
+    // A negative timestamp is wire no honest native side sent
+    // (M6 step 556): it echoes the frame's XrTime display time,
+    // and zero is the documented "none" value. Refused on the
+    // same malformed path as an unparsable timestamp.
+    val timestamp = raw[3].toLongOrNull()?.takeIf { it >= 0 }
         ?: return malformed("Malformed native sample result (timestamp)")
     fun pose(base: Int, valid: Boolean): XrSamplePose? {
         val position = doubleArrayOf(

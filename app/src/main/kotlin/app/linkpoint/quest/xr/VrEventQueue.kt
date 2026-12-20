@@ -94,13 +94,60 @@ fun parseTeleportFinish(body: Map<String, Any?>, defaultCircuitCode: Int): Telep
         is String -> raw
         else -> return null
     }
-    val simPort = (info["SimPort"] as? Number)?.toInt() ?: return null
+    // M6 step 564 (docs/M6-TELEPORT-FINISH-PORT.md):
+    // SimPort / CircuitCode were read with
+    // Number.toInt(), which truncates: a Long
+    // 2^32+9001 aliased port 9001, a fractional
+    // real dropped its fraction, NaN became 0,
+    // and any Int outside 1..65535 stood as a
+    // port the re-enter loop then dialled.
+    // Both now require an exact Int (integral
+    // Long/real in range still reads as before);
+    // the port must also be a real UDP port.
+    // A malformed numeric circuit code refuses
+    // the whole arrival rather than aliasing
+    // another circuit; absent / non-numeric
+    // still defaults, as before.
+    val simPort = (info["SimPort"] as? Number)
+        ?.let(::exactIntOrNull)
+        ?.takeIf { it in 1..65535 } ?: return null
     val seedCapability = info["SeedCapability"]?.toString() ?: ""
-    val circuitCode = (info["CircuitCode"] as? Number)?.toInt() ?: defaultCircuitCode
+    val circuitCode = when (val raw = info["CircuitCode"]) {
+        is Number -> exactIntOrNull(raw) ?: return null
+        else -> defaultCircuitCode
+    }
     val regionHandle = (info["RegionHandle"] as? Number)?.toLong() ?: 0L
     val position = vec3OrNull(info["Location"]) ?: floatArrayOf(128f, 128f, 30f)
     val lookAt = vec3OrNull(info["LookAt"]) ?: floatArrayOf(0f, 1f, 0f)
     return TeleportFinishFacts(simIp, simPort, seedCapability, circuitCode, regionHandle, position, lookAt)
+}
+
+/**
+ * The exact [Int] a wire [Number] names, or null
+ * when it names none: a Long outside the Int
+ * range, a fractional or non-finite real, or a
+ * number type the LLSD wire never carries.
+ * (M6 step 564 — `Number.toInt()` truncated all
+ * of those into a plausible-looking Int.)
+ */
+private fun exactIntOrNull(value: Number): Int? = when (value) {
+    is Byte, is Short, is Int -> value.toInt()
+    is Long -> value.takeIf {
+        it in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong()
+    }?.toInt()
+    is Float -> value.takeIf {
+        it.isFinite() && it % 1f == 0f &&
+            it >= Int.MIN_VALUE.toFloat() &&
+            // Int.MAX_VALUE.toFloat() rounds up
+            // to 2^31, which toInt() saturates.
+            it < 2147483648f
+    }?.toInt()
+    is Double -> value.takeIf {
+        it.isFinite() && it % 1.0 == 0.0 &&
+            it >= Int.MIN_VALUE.toDouble() &&
+            it <= Int.MAX_VALUE.toDouble()
+    }?.toInt()
+    else -> null
 }
 
 /** Three numbers as a [FloatArray], or null when the value is not a 3-number list. */

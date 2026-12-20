@@ -484,7 +484,16 @@ fun parcelMusicPlan(
             mediaStreamStands, playback.timeSeconds, lastSeekSeconds, sameStream,
             parcelMediaStopRewind(lastPlaybackState, playback),
         )) {
-        (playback.timeSeconds * 1000).toInt()
+        // M6 step 569: a wire TIME naming
+        // milliseconds no Int can hold
+        // (infinite, or past ~24.8 days)
+        // refuses — Float.toInt() saturated
+        // it to Int.MAX_VALUE and the player
+        // seeked to a time never commanded,
+        // the clock still advancing past it
+        // (docs/M6-FLOAT-INT-SATURATION.md).
+        val ms = playback.timeSeconds * 1000f
+        if (ms.isFinite() && ms < 2147483648f) ms.toInt() else null
     } else {
         null
     }

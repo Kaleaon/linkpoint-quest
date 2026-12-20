@@ -155,7 +155,8 @@ internal fun audioStreamSeekToZeroChecks(seed: File) {
         ).readText()
         src.contains("timeSeconds == 0f ->") &&
             src.contains("sameStream && (lastSeekSeconds > 0f ||") &&
-            src.contains("(playback.timeSeconds * 1000).toInt()")
+            src.contains("playback.timeSeconds * 1000f") &&
+            src.contains("ms.toInt()")
     }
     check("player takes the zero seek through the held path") {
         val player = File(

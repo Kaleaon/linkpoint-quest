@@ -142,6 +142,15 @@ data class TeleportHistory(
         if (region.isBlank()) return this
         if (position.size != 3) return this
         if (!position.all { it.isFinite() }) return this
+        // M6 step 569: a component no Int
+        // can name records nothing —
+        // roundToInt() saturated it to
+        // Int.MAX_VALUE / MIN_VALUE, a
+        // destination the arrival never
+        // named that the picker then
+        // refilled the teleport form with
+        // (docs/M6-FLOAT-INT-SATURATION.md).
+        if (!position.all { it >= -2147483648f && it < 2147483648f }) return this
         val entry = TeleportHistoryEntry(
             region = region,
             x = position[0].roundToInt(),

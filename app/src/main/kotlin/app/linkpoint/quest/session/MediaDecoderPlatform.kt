@@ -106,12 +106,21 @@ fun mediaFrameDue(
  * and rounds. There is no upper clamp: the
  * duration is the player's to know, and a
  * seek past the end is its completion
- * semantics, not ours to invent.
+ * semantics, not ours to invent. The one
+ * refusal past zero (M6 step 569,
+ * docs/M6-FLOAT-INT-SATURATION.md): a seek
+ * whose milliseconds no Int can name —
+ * `roundToInt` saturated every such seek
+ * to Int.MAX_VALUE, aliasing distinct
+ * commanded times to one 24.8-day seek
+ * the player then acted on.
  */
 fun mediaSeekMs(seconds: Float): Int? {
     if (seconds.isNaN() || seconds.isInfinite()) return null
     if (seconds <= 0f) return 0
-    return (seconds * 1000f).roundToInt()
+    val ms = seconds * 1000f
+    if (ms >= 2147483648f) return null
+    return ms.roundToInt()
 }
 
 /**

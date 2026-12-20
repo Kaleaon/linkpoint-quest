@@ -164,9 +164,17 @@ data class VrAudioSettings(
          */
         fun fromPrefs(prefs: Map<String, Any?>): VrAudioSettings = VrAudioSettings(
             soundOn = prefs[PREFS_SOUND_ON] as? Boolean ?: true,
-            soundVolume = (prefs[PREFS_SOUND_VOLUME] as? Float ?: 0.8f).coerceIn(0f, 1f),
+            // M6 step 569: a stored NaN reads
+            // as the default, like a missing
+            // value — coerceIn passes NaN
+            // through, and the level bars'
+            // roundToInt() then threw on it
+            // (docs/M6-FLOAT-INT-SATURATION.md).
+            soundVolume = (prefs[PREFS_SOUND_VOLUME] as? Float)
+                ?.takeUnless { it.isNaN() }?.coerceIn(0f, 1f) ?: 0.8f,
             musicOn = prefs[PREFS_MUSIC_ON] as? Boolean ?: true,
-            musicVolume = (prefs[PREFS_MUSIC_VOLUME] as? Float ?: 0.6f).coerceIn(0f, 1f),
+            musicVolume = (prefs[PREFS_MUSIC_VOLUME] as? Float)
+                ?.takeUnless { it.isNaN() }?.coerceIn(0f, 1f) ?: 0.6f,
         )
     }
 }

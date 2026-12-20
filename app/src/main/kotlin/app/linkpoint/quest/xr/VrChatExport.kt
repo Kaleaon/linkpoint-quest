@@ -1,7 +1,9 @@
 package app.linkpoint.quest.xr
 
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
+import java.util.GregorianCalendar
 import java.util.Locale
 import java.util.TimeZone
 
@@ -70,6 +72,39 @@ const val CHAT_EXPORT_CHANNEL_LABEL: String = "Local Chat"
 const val CHAT_EXPORT_TIMESTAMP_UNKNOWN: String = "unknown"
 
 /**
+ * One export line's timestamp — the flat viewer's
+ * `yyyy-MM-dd HH:mm:ss`, or "unknown" when no such text
+ * names the recorded time honestly (M6 step 576 —
+ * docs/M6-EXPORT-TIMESTAMP-RANGE.md). [atEpochMs] is a
+ * stored Long read back unbounded, so a torn or hand-edited
+ * store can carry Long.MIN_VALUE / Long.MAX_VALUE: the
+ * bare formatter printed the BC extreme as a positive
+ * nine-digit year with no era (aliasing an AD date) and
+ * past-9999 years wider than the `yyyy` the format
+ * promises. A timestamp formats only when its year in
+ * the formatter's zone is AD 1..9999 — exactly what
+ * `yyyy` names — and reads "unknown" otherwise, the
+ * existing absent form; 0 (no recorded time) and every
+ * ordinary stamp, 1969 included, are bit-for-bit.
+ */
+internal fun exportTimestampText(
+    atEpochMs: Long,
+    fmt: SimpleDateFormat,
+): String {
+    if (atEpochMs == 0L) return CHAT_EXPORT_TIMESTAMP_UNKNOWN
+    val cal = fmt.calendar.clone() as Calendar
+    cal.timeInMillis = atEpochMs
+    val year = cal.get(Calendar.YEAR)
+    return if (cal.get(Calendar.ERA) == GregorianCalendar.AD &&
+        year in 1..9999
+    ) {
+        fmt.format(Date(atEpochMs))
+    } else {
+        CHAT_EXPORT_TIMESTAMP_UNKNOWN
+    }
+}
+
+/**
  * The lines the export carries, in arrival order: the live
  * log minus its local notices. The flat viewer never logs
  * system lines, so the export skips them too.
@@ -113,11 +148,7 @@ fun formatChatLogExport(
         appendLine("# Entries: ${exported.size}")
         appendLine()
         for (line in exported) {
-            val ts = if (line.atEpochMs == 0L) {
-                CHAT_EXPORT_TIMESTAMP_UNKNOWN
-            } else {
-                fmt.format(Date(line.atEpochMs))
-            }
+            val ts = exportTimestampText(line.atEpochMs, fmt)
             val dir = if (line.own) "You" else line.sender.ifBlank { "Unknown" }
             appendLine("[$ts] [$CHAT_EXPORT_CHANNEL_LABEL] $dir: ${line.text}")
         }
@@ -201,11 +232,7 @@ fun formatImLogExport(
         appendLine("# Entries: ${thread.lines.size}")
         appendLine()
         for (line in thread.lines) {
-            val ts = if (line.atEpochMs == 0L) {
-                CHAT_EXPORT_TIMESTAMP_UNKNOWN
-            } else {
-                fmt.format(Date(line.atEpochMs))
-            }
+            val ts = exportTimestampText(line.atEpochMs, fmt)
             val dir = if (line.own) "You" else line.senderName.ifBlank { "Unknown" }
             appendLine("[$ts] [$label] $dir: ${line.text}")
         }
@@ -239,11 +266,7 @@ fun formatGroupLogExport(
         appendLine("# Entries: ${session.lines.size}")
         appendLine()
         for (line in session.lines) {
-            val ts = if (line.atEpochMs == 0L) {
-                CHAT_EXPORT_TIMESTAMP_UNKNOWN
-            } else {
-                fmt.format(Date(line.atEpochMs))
-            }
+            val ts = exportTimestampText(line.atEpochMs, fmt)
             val dir = if (line.own) "You" else line.senderName.ifBlank { "Unknown" }
             appendLine("[$ts] [$label] $dir: ${line.text}")
         }

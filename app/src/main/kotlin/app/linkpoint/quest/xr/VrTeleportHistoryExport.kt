@@ -1,7 +1,6 @@
 package app.linkpoint.quest.xr
 
 import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 
@@ -88,11 +87,7 @@ fun formatTeleportHistoryExport(
         appendLine("# Entries: ${entries.size}")
         appendLine()
         for (entry in entries) {
-            val ts = if (entry.atEpochMs == 0L) {
-                CHAT_EXPORT_TIMESTAMP_UNKNOWN
-            } else {
-                fmt.format(Date(entry.atEpochMs))
-            }
+            val ts = exportTimestampText(entry.atEpochMs, fmt)
             appendLine("[$ts] ${entry.label}")
         }
     }

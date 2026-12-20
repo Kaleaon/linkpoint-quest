@@ -1,7 +1,6 @@
 package app.linkpoint.quest.xr
 
 import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
@@ -105,15 +104,6 @@ fun groupInviteExportFileName(accountLabel: String): String {
 }
 
 /**
- * One export line's timestamp — the flat viewer's
- * `yyyy-MM-dd HH:mm:ss`, or "unknown" for a line with no
- * recorded arrival time (the chat export's unknown word, the
- * one rule for all three logs).
- */
-private fun exportTimestamp(atEpochMs: Long, fmt: SimpleDateFormat): String =
-    if (atEpochMs == 0L) CHAT_EXPORT_TIMESTAMP_UNKNOWN else fmt.format(Date(atEpochMs))
-
-/**
  * The item segment of an inventory-offer export line: the
  * grid's item name with the asset-type label beside it —
  * "a gift (Texture)" — or the label alone when the grid sent
@@ -169,7 +159,7 @@ fun formatOfferLogExport(
         appendLine("# Entries: ${entries.size}")
         appendLine()
         for (entry in entries) {
-            val ts = exportTimestamp(entry.atEpochMs, fmt)
+            val ts = exportTimestampText(entry.atEpochMs, fmt)
             val task = if (entry.isTaskOffer) " — TASK" else ""
             appendLine("[$ts] ${entry.fromName}: ${offerExportItemText(entry)}$task — ${entry.answer.name}")
         }
@@ -196,7 +186,7 @@ fun formatFriendLogExport(
         appendLine("# Entries: ${entries.size}")
         appendLine()
         for (entry in entries) {
-            val ts = exportTimestamp(entry.atEpochMs, fmt)
+            val ts = exportTimestampText(entry.atEpochMs, fmt)
             appendLine("[$ts] ${entry.fromName}: ${friendExportMessageText(entry)} — ${entry.answer.name}")
         }
     }
@@ -223,7 +213,7 @@ fun formatGroupInviteLogExport(
         appendLine("# Entries: ${entries.size}")
         appendLine()
         for (entry in entries) {
-            val ts = exportTimestamp(entry.atEpochMs, fmt)
+            val ts = exportTimestampText(entry.atEpochMs, fmt)
             appendLine("[$ts] ${entry.fromName}: ${groupInviteExportGroupText(entry, groupNames)} — ${entry.feeLine()} — ${entry.answer.name}")
         }
     }

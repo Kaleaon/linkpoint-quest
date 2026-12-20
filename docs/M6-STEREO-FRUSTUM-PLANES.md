@@ -73,3 +73,12 @@ and an inverted or past-90° FOV reach the
 rig unchecked). HOME/reload and Asset
 Blacklist only if Joe wants them; DRM
 preparation not taken.
+
+## Landing
+
+Remote b3459e37837c4492f3a5a06c11fc8376be6d4ecb (tree
+69baae7599a4753cfefa5f551a99f5ad8235d9e2, verified local =
+remote), sync gate OK, 422 standing, patch_ref 200.
+Harness section 604, 8 checks, 7130 total; fixed verify.sh
+harness PASS + Android compile passed, native exit 127
+(NDK gone, standing).

@@ -63,6 +63,11 @@ beam drew on a headset.
 
 ## Landing
 
-Step landed Dec 19, 2026: remote and
-tree recorded in the follow-up docs
-commit. UNVERIFIED-ON-DEVICE.
+Step landed Dec 19, 2026: remote
+41069f72e82fe9da16414ad949246453948b0e08,
+tree d470bd2ebf92923024814fb2fc209fb2ef11c724
+verified local = remote; harness
+section 592 PASS in the fixed
+verify.sh run, Android compile
+passed, native exit 127 (NDK gone).
+UNVERIFIED-ON-DEVICE.

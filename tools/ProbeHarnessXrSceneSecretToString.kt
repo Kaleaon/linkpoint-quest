@@ -133,7 +133,8 @@ internal fun xrSceneSecretToStringChecks(
         !dot.toString().contains("518.25") &&
             dot.toString().contains("kind=EYE") &&
             indicator.toString() ==
-            "CaptureIndicatorPlan(dots=<redacted:1>)" &&
+            "CaptureIndicatorPlan(dots=<redacted:1>, " +
+            "headQuatNorm=<redacted>)" &&
             indicator.dots.single() == dot
     }
     val hit = PanelRayHit(0.51825f, 0.5185f, 1.518f, secret)

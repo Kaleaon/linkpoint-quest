@@ -57,11 +57,14 @@ data class CaptureIndicatorDot(
 /** The indicator plan for one frame: the dots to draw, in eye-then-face order. Empty means nothing is live. */
 data class CaptureIndicatorPlan(
     val dots: List<CaptureIndicatorDot>,
+    /** Norm of the head quaternion as reported, before normalising (M6 step 542). */
+    val headQuatNorm: Double = 1.0,
 ) {
     // The dots whole never ride a toString
-    // (M6 step 518).
+    // (M6 step 518); the norm neither (step 542).
     override fun toString(): String =
-        "CaptureIndicatorPlan(dots=<redacted:${dots.size}>)"
+        "CaptureIndicatorPlan(dots=<redacted:${dots.size}>, " +
+            "headQuatNorm=<redacted>)"
 
     /** "Eye live", "Eye live · Face live", "Face live" — or "Capture off" when no dot is live. */
     fun describe(): String =
@@ -93,15 +96,27 @@ const val CAPTURE_INDICATOR_DOT_SIZE_M: Float = 0.012f
 const val CAPTURE_INDICATOR_DOT_GAP_M: Float = 0.03f
 
 /**
+ * Smallest head-quaternion norm that still names a rotation
+ * (M6 step 542, docs/M6-CAPTURE-INDICATOR-QUAT.md). Below it
+ * the pose is degenerate — no direction stands — and the plan
+ * is null rather than dots collapsed onto the head.
+ */
+const val CAPTURE_INDICATOR_MIN_QUAT_NORM: Double = 1e-6
+
+/**
  * Plans the indicator for one frame from the located head pose.
  * [headPosition] is xyz, [headOrientation] xyzw, both in the
  * LOCAL reference space, as `locateViews` reports them. Returns
  * null for a malformed pose (wrong array sizes, a non-finite
- * entry) — never throws, because the frame loop must never die
- * on a bad pose; a frame with no plan draws nothing. An empty
- * plan (no live source) is a real plan, not a null — the scene
- * clears the dots, and the status line can still say "Capture
- * off".
+ * entry, a degenerate quaternion whose norm is under
+ * [CAPTURE_INDICATOR_MIN_QUAT_NORM]) — never throws, because
+ * the frame loop must never die on a bad pose; a frame with no
+ * plan draws nothing. A non-unit quaternion is normalised
+ * first (step 542), so the dot offsets are the stated metres
+ * whatever scale the runtime reported; the reported norm rides
+ * the plan. An empty plan (no live source) is a real plan, not
+ * a null — the scene clears the dots, and the status line can
+ * still say "Capture off".
  */
 fun planCaptureIndicator(
     headPosition: DoubleArray,
@@ -111,11 +126,19 @@ fun planCaptureIndicator(
 ): CaptureIndicatorPlan? {
     if (headPosition.size != 3 || headOrientation.size != 4) return null
     if (!headPosition.all { it.isFinite() } || !headOrientation.all { it.isFinite() }) return null
+    // Normalise by the largest component first, so a huge but
+    // finite quaternion cannot overflow its own norm (step 542).
+    val maxAbs = headOrientation.maxOf { kotlin.math.abs(it) }
+    if (maxAbs == 0.0) return null
+    val scaled = DoubleArray(4) { headOrientation[it] / maxAbs }
+    val scaledNorm = kotlin.math.sqrt(scaled.sumOf { it * it })
+    val headQuatNorm = maxAbs * scaledNorm
+    if (!headQuatNorm.isFinite() || headQuatNorm < CAPTURE_INDICATOR_MIN_QUAT_NORM) return null
     val headQuat = Quat(
-        headOrientation[0].toFloat(),
-        headOrientation[1].toFloat(),
-        headOrientation[2].toFloat(),
-        headOrientation[3].toFloat(),
+        (scaled[0] / scaledNorm).toFloat(),
+        (scaled[1] / scaledNorm).toFloat(),
+        (scaled[2] / scaledNorm).toFloat(),
+        (scaled[3] / scaledNorm).toFloat(),
     )
     val head = Vec3(
         headPosition[0].toFloat(),
@@ -144,5 +167,5 @@ fun planCaptureIndicator(
             headQuat, scale, CaptureIndicatorKind.FACE,
         )
     }
-    return CaptureIndicatorPlan(dots)
+    return CaptureIndicatorPlan(dots, headQuatNorm)
 }

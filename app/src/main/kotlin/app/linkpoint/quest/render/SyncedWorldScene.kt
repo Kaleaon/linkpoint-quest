@@ -674,6 +674,10 @@ class SyncedWorldScene(
     var highlightMarginM: Float = 0f
         private set
 
+    /** Norm of the head quaternion behind the drawn indicator plan, 0 while no plan stands (docs/M6-CAPTURE-INDICATOR-QUAT.md). */
+    var captureIndicatorHeadQuatNorm: Double = 0.0
+        private set
+
     /** Capture-indicator dots currently drawn (0, 1, or 2). */
     val captureIndicatorDrawn: Int
         get() = (if (indicatorEyeEntity != null) 1 else 0) +
@@ -1907,6 +1911,7 @@ class SyncedWorldScene(
      */
     private fun updateCaptureIndicator() {
         val plan = captureIndicatorProvider?.invoke()
+        captureIndicatorHeadQuatNorm = plan?.headQuatNorm ?: 0.0
         val eyeDot = plan?.dots?.firstOrNull { it.kind == CaptureIndicatorKind.EYE }
         val faceDot = plan?.dots?.firstOrNull { it.kind == CaptureIndicatorKind.FACE }
         indicatorEyeEntity =

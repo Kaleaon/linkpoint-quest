@@ -1,6 +1,5 @@
 package app.linkpoint.quest.xr
 
-import app.linkpoint.core.scene.Quat
 import app.linkpoint.core.scene.Vec3
 
 /**
@@ -113,7 +112,15 @@ data class VrPanelLayer(
  * in the LOCAL reference space, as `locateViews` reports them.
  * Requires arrays of exactly 3 / 4 entries — a programming error
  * throws, because a panel placed from a malformed pose would be
- * worse than no panel.
+ * worse than no panel. The same refusal covers a non-finite
+ * entry and a degenerate head quaternion (M6 step 544,
+ * docs/M6-PANEL-PLACEMENT-QUAT.md): the trunk's rotate maps a
+ * zero quaternion to identity, so placing from one would invent
+ * a forward-facing panel nobody reported, and the zero
+ * orientation would ride to the native quad layer as-is. A
+ * non-unit quaternion is normalised (the step-543 helper), so
+ * the placed orientation is always the unit rotation the
+ * runtime meant, whatever scale it reported.
  */
 fun placePanelInFrontOfHead(
     headPosition: DoubleArray,
@@ -126,25 +133,33 @@ fun placePanelInFrontOfHead(
     require(headOrientation.size == 4) {
         "head orientation must have 4 entries, got ${headOrientation.size}"
     }
-    // The vendored Quat is Float-based; the located pose is Double.
+    require(headPosition.all { it.isFinite() }) {
+        "head position must be finite"
+    }
+    // Normalised through the step-543 helper: a degenerate or
+    // non-finite head quaternion names no facing and throws
+    // (step 544); a non-unit one places as its unit form, and
+    // a huge finite one cannot overflow its own norm. The
+    // vendored Quat is Float-based; the located pose is Double.
     // A panel pose does not need double precision — the float
     // rounding (about 1e-7) is far below a pixel at 1.2 m.
-    val headQuat = Quat(
-        headOrientation[0].toFloat(),
-        headOrientation[1].toFloat(),
-        headOrientation[2].toFloat(),
-        headOrientation[3].toFloat(),
-    )
+    val headQuat = requireNotNull(normalizedPanelQuat(headOrientation)) {
+        "head orientation must name a rotation"
+    }
     val forward = headQuat.rotate(Vec3(0f, 0f, -1f))
-    val centre = Vec3(
-        headPosition[0].toFloat(),
-        headPosition[1].toFloat(),
-        headPosition[2].toFloat(),
-    ) + forward * geometry.distanceM
+    // The centre in Double: a finite head position past the
+    // Float range must not overflow to infinity on its way to
+    // the quad layer.
+    val centre = doubleArrayOf(
+        headPosition[0] + forward.x * geometry.distanceM,
+        headPosition[1] + forward.y * geometry.distanceM,
+        headPosition[2] + forward.z * geometry.distanceM,
+    )
+    require(centre.all { it.isFinite() }) {
+        "panel centre must be finite"
+    }
     return VrPanelPose(
-        position = doubleArrayOf(
-            centre.x.toDouble(), centre.y.toDouble(), centre.z.toDouble(),
-        ),
+        position = centre,
         // The panel orientation IS the head orientation: its +Z
         // front face points back at the wearer (see the file doc).
         orientation = doubleArrayOf(
@@ -233,6 +248,18 @@ class VrPanelController(
         headOrientation: DoubleArray,
     ): VrPanelLayer? {
         if (!visible) return null
+        // Place first (step 544): a malformed head pose — wrong
+        // size, non-finite, degenerate quaternion — submits no
+        // panel this frame and acquires no image, instead of
+        // throwing through the frame loop or submitting an
+        // invented facing. Counted with the acquire failures:
+        // the panel was visible and no layer stood.
+        val pose = try {
+            placePanelInFrontOfHead(headPosition, headOrientation, geometry)
+        } catch (e: IllegalArgumentException) {
+            framesPanelFailed++
+            return null
+        }
         val pixels = pixelsProvider?.invoke()
         val imageIndex = if (pixels != null) {
             // The live form's pixels; a failed pixel fill falls
@@ -249,7 +276,7 @@ class VrPanelController(
         }
         framesPanelShown++
         return VrPanelLayer(
-            pose = placePanelInFrontOfHead(headPosition, headOrientation, geometry),
+            pose = pose,
             widthM = geometry.widthM.toDouble(),
             heightM = geometry.heightM.toDouble(),
             imageIndex = imageIndex,

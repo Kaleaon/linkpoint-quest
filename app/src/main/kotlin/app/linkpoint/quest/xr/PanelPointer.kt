@@ -173,7 +173,7 @@ const val PANEL_POINTER_MIN_QUAT_NORM: Double = 1e-6
  * cannot overflow its own norm — the step-542 rule, for
  * the pointer's aim and panel poses.
  */
-private fun normalizedPanelQuat(orientation: DoubleArray): Quat? {
+internal fun normalizedPanelQuat(orientation: DoubleArray): Quat? {
     if (orientation.size != 4) return null
     if (!orientation.all { it.isFinite() }) return null
     val maxAbs = orientation.maxOf { abs(it) }

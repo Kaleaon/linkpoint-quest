@@ -3,6 +3,11 @@
 UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
+Landed as remote `43fc50c1b668e2bf7ec1e03b63b0058a2b0b0a26`
+(local `86f04914350c403a72053c1d50f10943441367d0`,
+tree `da83ef3d5b7279fc7e4122a4180b6c046a353ada`
+verified local = remote).
+
 ## The gap
 
 Step 584 made the login reply's

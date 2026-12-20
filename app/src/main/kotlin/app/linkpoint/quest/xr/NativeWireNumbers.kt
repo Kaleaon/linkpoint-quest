@@ -79,14 +79,40 @@ internal fun parseNativeFloatOrNull(field: String): Float? =
  * extension list, instead of the malformed result every other
  * garbage field produces (the face sample's valid flag already
  * refused this way). Null here is that malformed form; each
- * site routes it to its existing malformed path. The tri-state
- * capture flags ("1" / "0" / "" = unknown, session attach +
- * sample/face create) are a different documented shape and
- * keep reading anything else as unknown, never a guessed
- * boolean. Canonical "1" / "0" pass bit-for-bit.
+ * site routes it to its existing malformed path. Canonical
+ * "1" / "0" pass bit-for-bit.
  */
 internal fun parseNativeFlagOrNull(field: String): Boolean? = when (field) {
     "1" -> true
     "0" -> false
+    else -> null
+}
+
+/**
+ * Canonical tri-state flag parsing for the native JNI wire
+ * (M6 step 583), the tri-state twin of the flag rule above.
+ *
+ * The capture flags — session attach (eight fields), sample
+ * create (four), face create (two) — are exactly "1", "0", or
+ * "" (unknown / not attempted): the JNI `flag_string(known,
+ * value)`, `created_flag(enabled, created)`, and face-create
+ * forms emit nothing else. The parsers read anything else as
+ * null too, so "2", "true", " 1", or "01" silently aliased
+ * the documented unknown — wire no honest native side sent
+ * reading as an unreported capture capability instead of the
+ * malformed result every other garbage field produces. The
+ * wrapper keeps unknown (a real value, [value] null) distinct
+ * from malformed (this function returning null); each site
+ * routes malformed to its existing malformed path. Canonical
+ * "1" / "0" / "" pass bit-for-bit.
+ */
+internal class NativeTriStateFlag(val value: Boolean?)
+
+internal fun parseNativeTriStateFlagOrNull(
+    field: String,
+): NativeTriStateFlag? = when (field) {
+    "1" -> NativeTriStateFlag(true)
+    "0" -> NativeTriStateFlag(false)
+    "" -> NativeTriStateFlag(null)
     else -> null
 }

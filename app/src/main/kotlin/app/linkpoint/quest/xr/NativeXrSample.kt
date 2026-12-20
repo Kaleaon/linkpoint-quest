@@ -339,20 +339,26 @@ fun parseNativeSampleCreate(raw: Array<String>): XrSampleCreateFacts {
         "ERROR" -> XrSampleKind.ERROR
         else -> return malformed("Unknown native sample create kind '${raw[0]}'")
     }
-    fun createdFlag(field: String): Boolean? = when (field) {
-        "1" -> true
-        "0" -> false
-        "" -> null
-        else -> null
+    // A created flag outside "1" / "0" / "" is wire no honest
+    // native side sent (M6 step 583): it aliased the documented
+    // not-attempted unknown.
+    val createdFlags = (3..6).map {
+        parseNativeTriStateFlagOrNull(raw[it])
+    }
+    if (createdFlags.any { it == null }) {
+        return malformed(
+            "Malformed native sample create result " +
+                "(created flag)",
+        )
     }
     return XrSampleCreateFacts(
         kind = kind,
         reason = raw[1],
         xrResult = parseNativeIntOrNull(raw[2]),
-        eyeCreated = createdFlag(raw[3]),
-        handCreated = createdFlag(raw[4]),
-        bodyCreated = createdFlag(raw[5]),
-        controllersCreated = createdFlag(raw[6]),
+        eyeCreated = createdFlags[0]?.value,
+        handCreated = createdFlags[1]?.value,
+        bodyCreated = createdFlags[2]?.value,
+        controllersCreated = createdFlags[3]?.value,
         bodyJointSet = raw[7].ifEmpty { null },
     )
 }

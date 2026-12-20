@@ -143,8 +143,8 @@ object LoaderMissingXrSessionBridge : XrSessionBridge {
  * throws: a malformed array — wrong length, unknown kind, garbage
  * result code — degrades to loader-missing facts, never a crash
  * and never an invented capability. The capture flags are "1" /
- * "0" / "" — anything else reads as null (unknown), never as a
- * guessed boolean.
+ * "0" / "" (unknown) exactly (M6 step 583): anything else is
+ * malformed, never aliased to the documented unknown.
  */
 fun parseNativeAttach(raw: Array<String>): XrSessionAttachFacts {
     if (raw.size != 15) {
@@ -174,6 +174,25 @@ fun parseNativeAttach(raw: Array<String>): XrSessionAttachFacts {
             viewConfig = "",
         )
     }
+    // A capture flag outside "1" / "0" / "" is wire no honest
+    // native side sent (M6 step 583): it aliased the documented
+    // unknown. Refused on the malformed path, like a wrong
+    // field count.
+    val captureFlags = (7..14).map {
+        parseNativeTriStateFlagOrNull(raw[it])
+    }
+    if (captureFlags.any { it == null }) {
+        return XrSessionAttachFacts(
+            kind = XrSessionAttachKind.LOADER_MISSING,
+            runtimeName = null,
+            systemName = null,
+            reason = "Malformed native attach result " +
+                "(capture flag)",
+            xrResult = null,
+            vkResult = null,
+            viewConfig = "",
+        )
+    }
     val reason = raw[3].ifEmpty {
         if (kind == XrSessionAttachKind.ATTACHED) "" else "Native attach reported $kind with no reason"
     }
@@ -185,22 +204,15 @@ fun parseNativeAttach(raw: Array<String>): XrSessionAttachFacts {
         xrResult = parseNativeIntOrNull(raw[4]),
         vkResult = parseNativeIntOrNull(raw[5]),
         viewConfig = raw[6],
-        eyeGazeEnabled = parseFlag(raw[7]),
-        handTrackingEnabled = parseFlag(raw[8]),
-        bodyTrackingEnabled = parseFlag(raw[9]),
-        eyeGazeSupported = parseFlag(raw[10]),
-        handTrackingSupported = parseFlag(raw[11]),
-        bodyTrackingSupported = parseFlag(raw[12]),
-        faceTrackingEnabled = parseFlag(raw[13]),
-        faceTrackingSupported = parseFlag(raw[14]),
+        eyeGazeEnabled = captureFlags[0]?.value,
+        handTrackingEnabled = captureFlags[1]?.value,
+        bodyTrackingEnabled = captureFlags[2]?.value,
+        eyeGazeSupported = captureFlags[3]?.value,
+        handTrackingSupported = captureFlags[4]?.value,
+        bodyTrackingSupported = captureFlags[5]?.value,
+        faceTrackingEnabled = captureFlags[6]?.value,
+        faceTrackingSupported = captureFlags[7]?.value,
     )
-}
-
-/** "1" -> true, "0" -> false, anything else (incl. "") -> null (unknown). */
-private fun parseFlag(raw: String): Boolean? = when (raw) {
-    "1" -> true
-    "0" -> false
-    else -> null
 }
 
 /**

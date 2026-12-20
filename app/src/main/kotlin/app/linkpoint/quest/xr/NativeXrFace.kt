@@ -193,19 +193,30 @@ fun parseNativeFaceCreate(raw: Array<String>): XrFaceCreateFacts {
         "ERROR" -> XrFaceKind.ERROR
         else -> return malformed("Unknown native face create kind '${raw[0]}'")
     }
-    fun flag(field: String): Boolean? = when (field) {
-        "1" -> true
-        "0" -> false
-        "" -> null
-        else -> null
-    }
+    // A face flag outside "1" / "0" / "" is wire no honest
+    // native side sent (M6 step 583): it aliased the documented
+    // not-attempted unknown.
+    val faceEnabled = parseNativeTriStateFlagOrNull(raw[3])
+        ?: return malformed(
+            "Malformed native face create result " +
+                "(enabled flag)",
+        )
+    val faceCreated = parseNativeTriStateFlagOrNull(raw[4])
+        ?: return malformed(
+            "Malformed native face create result " +
+                "(created flag)",
+        )
     return XrFaceCreateFacts(
         kind = kind,
         reason = raw[1],
         xrResult = parseNativeIntOrNull(raw[2]),
-        faceEnabled = flag(raw[3]),
-        faceCreated = flag(raw[4]),
-        dataSource = if (flag(raw[4]) == true) "visual" else null,
+        faceEnabled = faceEnabled.value,
+        faceCreated = faceCreated.value,
+        dataSource = if (faceCreated.value == true) {
+            "visual"
+        } else {
+            null
+        },
     )
 }
 

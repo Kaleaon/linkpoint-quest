@@ -2263,7 +2263,7 @@ fun main(args: Array<String>) {
         f.kind == XrSessionAttachKind.ERROR && "BOGUS" in f.reason
     }
     check("attach parse garbage code is null not invented") {
-        val f = parseNativeAttach(arrayOf("ERROR", "", "", "boom", "not-a-number", "also-bad", "", "maybe", "yes", "", "", "", "", "", ""))
+        val f = parseNativeAttach(arrayOf("ERROR", "", "", "boom", "not-a-number", "also-bad", "", "", "", "", "", "", "", "", ""))
         f.xrResult == null && f.vkResult == null && f.kind == XrSessionAttachKind.ERROR &&
             f.eyeGazeEnabled == null && f.handTrackingEnabled == null &&
             f.faceTrackingEnabled == null
@@ -6078,9 +6078,9 @@ fun main(args: Array<String>) {
     check("sample create parser: wrong length is malformed") {
         parseNativeSampleCreate(arrayOf("OK", "")).kind == XrSampleKind.ERROR
     }
-    check("sample create parser: garbage flag is null, never a throw") {
+    check("sample create parser: empty flag is null, never a throw") {
         val facts = parseNativeSampleCreate(
-            arrayOf("OK", "", "", "yes", "0", "1", "0", ""),
+            arrayOf("OK", "", "", "", "0", "1", "0", ""),
         )
         facts.eyeCreated == null && facts.handCreated == false
     }

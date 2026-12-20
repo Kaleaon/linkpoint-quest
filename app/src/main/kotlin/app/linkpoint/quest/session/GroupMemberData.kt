@@ -6,6 +6,7 @@ import app.linkpoint.core.llsd.asLlsdList
 import app.linkpoint.core.llsd.asLlsdMap
 import app.linkpoint.core.model.GroupMember
 import app.linkpoint.core.net.Http
+import app.linkpoint.quest.xr.parseCapsUuidOrNull
 import app.linkpoint.quest.xr.wireIntOrNull
 import app.linkpoint.quest.xr.wireLongOrNull
 import kotlinx.coroutines.CancellationException
@@ -118,7 +119,7 @@ object GroupMemberData {
         val m = parsed.asLlsdMap() ?: return null
         val groupId = when (val raw = m["group_id"]) {
             is UUID -> raw
-            is String -> runCatching { UUID.fromString(raw) }.getOrNull() ?: return null
+            is String -> parseCapsUuidOrNull(raw) ?: return null
             else -> return null
         }
         val titles = m["titles"].asLlsdList().orEmpty().map { it?.toString() ?: "" }
@@ -133,7 +134,7 @@ object GroupMemberData {
         val membersMap = m["members"].asLlsdMap()
             ?: return GroupMemberDataResult(groupId, emptyList(), memberCountFromReply ?: 0)
         val members = membersMap.mapNotNull { (key, value) ->
-            val id = runCatching { UUID.fromString(key) }.getOrNull() ?: return@mapNotNull null
+            val id = parseCapsUuidOrNull(key) ?: return@mapNotNull null
             val mm = value.asLlsdMap() ?: return@mapNotNull null
             GroupMember(
                 id = id,

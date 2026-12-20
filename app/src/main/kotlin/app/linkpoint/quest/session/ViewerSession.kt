@@ -26,6 +26,7 @@ import app.linkpoint.quest.xr.ParcelVideoState
 import app.linkpoint.quest.xr.UserMediaControl
 import app.linkpoint.quest.xr.parcelMediaStopRewind
 import app.linkpoint.quest.xr.parcelVideoMedia
+import app.linkpoint.quest.xr.parseLoginUuidOrNull
 import java.util.UUID
 
 /** Lifecycle of the grid session behind the world feed. */
@@ -82,7 +83,7 @@ class ViewerSession(
         private set
 
     /** The agent id as a UUID, or null when the login reply's id does not parse. */
-    val agentUuid: UUID? = runCatching { UUID.fromString(agentId) }.getOrNull()
+    val agentUuid: UUID? = parseLoginUuidOrNull(agentId)
 
     /** The region environment sample, when one has been applied. */
     var environment: WorldEnvironment? = null

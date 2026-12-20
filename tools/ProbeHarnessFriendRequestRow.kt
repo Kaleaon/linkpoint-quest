@@ -463,4 +463,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     nativeFlagCanonicalChecks(seed)
     nativeTriStateFlagCanonicalChecks(seed)
     loginUuidCanonicalChecks(seed)
+    sessionCapsUuidCanonicalChecks(seed)
 }

@@ -106,6 +106,27 @@ internal fun parseLoginUuidOrNull(field: String): UUID? =
     runCatching { parseStoredUuid(field) }.getOrNull()
 
 /**
+ * One capability-reply id back into a UUID, exact
+ * or absent (M6 step 585 —
+ * docs/M6-SESSION-CAPS-UUID-CANONICAL.md): the grid
+ * sends ids in the canonical 36-char lowercase
+ * form (as LLSD `<uuid>` elements, which arrive
+ * already parsed, or as strings / map keys), but
+ * [UUID.fromString] accepts far more — short
+ * components ("1-1-1-1-1"), uppercase, and a first
+ * component wider than eight digits, which it
+ * truncates ("123456789-…" reads as
+ * "23456789-…"), so a malformed reply could alias
+ * a resident or a group the grid never named. A
+ * field that is not exactly the canonical form
+ * reads null, the absent form each caps parser
+ * already skips / falls back for. The login twin
+ * is step 584 ([parseLoginUuidOrNull]).
+ */
+internal fun parseCapsUuidOrNull(field: String): UUID? =
+    runCatching { parseStoredUuid(field) }.getOrNull()
+
+/**
  * One stored base64 field back into bytes, exact or
  * absent (M6 step 578 —
  * docs/M6-STORED-BASE64-CANONICAL.md): every store

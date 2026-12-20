@@ -68,6 +68,7 @@ import app.linkpoint.quest.xr.parseChatSessionInvitation
 import app.linkpoint.quest.xr.parseChatSessionEventReply
 import app.linkpoint.quest.xr.parseChatSessionStartReply
 import app.linkpoint.quest.xr.parseForceCloseChatSession
+import app.linkpoint.quest.xr.parseLoginUuidOrNull
 import app.linkpoint.quest.xr.InventoryOfferEntry
 import app.linkpoint.quest.xr.InventoryGiveSend
 import app.linkpoint.quest.xr.LANDMARK_ASSET_TYPE
@@ -186,8 +187,8 @@ data class RegionFacts(
          * with a made-up id.
          */
         fun fromLogin(region: LoginRegionFacts, agentId: String): RegionFacts? {
-            val session = runCatching { UUID.fromString(region.sessionId) }.getOrNull() ?: return null
-            val agent = runCatching { UUID.fromString(agentId) }.getOrNull() ?: return null
+            val session = parseLoginUuidOrNull(region.sessionId) ?: return null
+            val agent = parseLoginUuidOrNull(agentId) ?: return null
             return RegionFacts(
                 simIp = region.simIp,
                 simPort = region.simPort,

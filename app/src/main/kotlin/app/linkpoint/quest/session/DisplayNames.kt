@@ -4,6 +4,7 @@ import app.linkpoint.core.llsd.Llsd
 import app.linkpoint.core.llsd.asLlsdList
 import app.linkpoint.core.llsd.asLlsdMap
 import app.linkpoint.core.net.Http
+import app.linkpoint.quest.xr.parseCapsUuidOrNull
 import kotlinx.coroutines.CancellationException
 import java.util.UUID
 
@@ -80,11 +81,7 @@ object DisplayNames {
             val agent = entry.asLlsdMap() ?: continue
             val id = when (val raw = agent["id"]) {
                 is UUID -> raw
-                is String -> try {
-                    UUID.fromString(raw)
-                } catch (_: IllegalArgumentException) {
-                    continue
-                }
+                is String -> parseCapsUuidOrNull(raw) ?: continue
                 else -> continue
             }
             val name = agent["display_name"] as? String ?: continue

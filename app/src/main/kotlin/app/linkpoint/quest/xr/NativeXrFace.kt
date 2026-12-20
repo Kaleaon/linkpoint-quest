@@ -272,12 +272,23 @@ fun parseNativeFaceSample(raw: Array<String>): XrFaceSampleFacts {
             "Malformed native face sample result (data source '${raw[5]}')",
         )
     }
+    // toFloatOrNull alone accepts the "NaN" / "Infinity"
+    // spellings and overflowing exponents ("1e39" parses to
+    // Infinity). A NaN weight would survive the 0..1 clamp
+    // and poison the smoother for every later frame; an
+    // Infinity would clamp to an invented maximum weight /
+    // confidence. The native fields are OpenXR floats, so
+    // anything non-finite refuses the sample (M6 step 554);
+    // ordinary values pass through untouched, finite
+    // out-of-range values still clamp downstream.
+    fun fnum(index: Int): Float? =
+        raw[index].toFloatOrNull()?.takeIf { it.isFinite() }
     val weights = FloatArray(FaceExpression.COUNT) { i ->
-        raw[6 + i].toFloatOrNull()
+        fnum(6 + i)
             ?: return malformed("Malformed native face sample result (weight $i)")
     }
     val confidences = FloatArray(FaceSample.CONFIDENCE_COUNT) { i ->
-        raw[6 + FaceExpression.COUNT + i].toFloatOrNull()
+        fnum(6 + FaceExpression.COUNT + i)
             ?: return malformed("Malformed native face sample result (confidence $i)")
     }
     return XrFaceSampleFacts(

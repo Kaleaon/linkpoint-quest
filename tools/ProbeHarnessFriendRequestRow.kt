@@ -428,4 +428,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     localDriveQuatChecks(seed)
     captureSamplerQuatChecks(seed)
     captureSamplerPositionChecks(seed)
+    stereoFrustumPlanesChecks(seed)
 }

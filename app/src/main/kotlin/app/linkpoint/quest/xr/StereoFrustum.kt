@@ -23,6 +23,18 @@ package app.linkpoint.quest.xr
  * approximation. A matrix that is not a rig frustum (wrong size,
  * non-finite, non-positive `m[0]` / `m[5]`, empty frustum) throws
  * `IllegalArgumentException` — the renderer never guesses planes.
+ * The recovered values are checked too (M6 step 550): every input
+ * can be finite and positive while the recovery overflows — a tiny
+ * `m[0]` / `m[5]` makes the width / height infinite, a huge centre
+ * term (`m[2]` / `m[6]`) makes the centre infinite, and the old
+ * empty-frustum check passed `-Infinity < Infinity` planes straight
+ * to Filament. Width, height, centres and planes must all be
+ * finite, the planes (and `near` / `far`, which ride the same
+ * Filament call) must lie inside Float range — Filament narrows
+ * them, and a finite Double past that range would arrive as
+ * Infinity — and a width / height that underflows to zero names
+ * no frustum either. An ordinary recovery is bit-for-bit the old
+ * arithmetic.
  *
  * Pure Kotlin, no Android imports, no Filament imports: the
  * harness checks the round-trip against the rig.
@@ -55,8 +67,12 @@ object StereoFrustum {
         require(projection.all { it.isFinite() }) {
             "non-finite projection matrix"
         }
-        require(near > 0.0 && near.isFinite() && far > near && far.isFinite()) {
-            "need 0 < near < far"
+        require(
+            near > 0.0 && near.isFinite() && far > near && far.isFinite() &&
+                near <= Float.MAX_VALUE.toDouble() &&
+                far <= Float.MAX_VALUE.toDouble(),
+        ) {
+            "need 0 < near < far inside Float range"
         }
         val m0 = projection[0]
         val m5 = projection[5]
@@ -65,12 +81,27 @@ object StereoFrustum {
         }
         val width = 2.0 * near / m0
         val height = 2.0 * near / m5
+        require(width > 0.0 && width.isFinite() && height > 0.0 && height.isFinite()) {
+            "projection matrix recovers a non-finite frustum size"
+        }
         val horizontalCenter = projection[2] * width
         val verticalCenter = projection[6] * height
+        require(horizontalCenter.isFinite() && verticalCenter.isFinite()) {
+            "projection matrix recovers a non-finite frustum centre"
+        }
         val left = (horizontalCenter - width) / 2.0
         val right = (horizontalCenter + width) / 2.0
         val bottom = (verticalCenter - height) / 2.0
         val top = (verticalCenter + height) / 2.0
+        val floatMax = Float.MAX_VALUE.toDouble()
+        require(
+            left.isFinite() && right.isFinite() &&
+                bottom.isFinite() && top.isFinite() &&
+                left >= -floatMax && right <= floatMax &&
+                bottom >= -floatMax && top <= floatMax,
+        ) {
+            "projection matrix recovers frustum planes outside Float range"
+        }
         require(right > left && top > bottom) {
             "projection matrix spans an empty frustum"
         }

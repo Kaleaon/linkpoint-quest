@@ -61,3 +61,12 @@ harness PASS, Android compile passed, native exit 127
 First run on a Quest (Pro for the eye/face dots to light
 at all). HOME/reload and Asset Blacklist only if Joe
 wants them; DRM preparation not taken.
+
+## Landing
+
+Remote bd0fea100728730264a1897d23381c6ab3764b5f (tree
+cc5b74851eac32eac58eb35e6a4b34f201e0844e, verified local =
+remote), sync gate OK, 422 standing, patch_ref 200.
+Harness section 596, 8 checks, 7066 total; first verify
+run failed one older exact-toString check (step 518's),
+updated for the new redacted field, rerun PASS.

@@ -435,4 +435,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     nativeFaceParserChecks(seed)
     nativeEnginePointerChecks(seed)
     nativeTimeIndexChecks(seed)
+    nativeFlagMaskChecks(seed)
 }

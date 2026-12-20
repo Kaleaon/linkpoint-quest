@@ -483,7 +483,12 @@ fun parseNativeSample(raw: Array<String>): XrSampleFacts {
                 num(jb + 1) ?: return null,
                 num(jb + 2) ?: return null,
             )
-            val flags = raw[jb + 3].toIntOrNull() ?: return null
+            // Two booleans packed by the JNI (bit0 position
+            // valid, bit1 orientation valid): honest values
+            // are 0..3, and -1 would invent a valid joint
+            // (M6 step 557).
+            val flags = raw[jb + 3].toIntOrNull()
+                ?.takeIf { it in 0..3 } ?: return null
             joints += XrHandJointSample(
                 position = position,
                 positionValid = (flags and 1) != 0,
@@ -535,7 +540,12 @@ fun parseNativeSample(raw: Array<String>): XrSampleFacts {
     fun touch(base: Int): Triple<Float, Float, Int>? {
         val x = fnum(base) ?: return null
         val y = fnum(base + 1) ?: return null
-        val buttons = raw[base + 2].toIntOrNull() ?: return null
+        // Three button bits packed natively (primary /
+        // secondary / menu): honest values are 0..7, and
+        // -1 would invent every button pressed at once
+        // (M6 step 557).
+        val buttons = raw[base + 2].toIntOrNull()
+            ?.takeIf { it in 0..7 } ?: return null
         return Triple(x, y, buttons)
     }
     val leftTouch = touch(SAMPLE_TOUCH_TAIL_BASE)

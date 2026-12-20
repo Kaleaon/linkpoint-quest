@@ -418,7 +418,13 @@ fun parseNativeFrameViews(raw: Array<String>): XrFrameViewsFacts {
         num(9) ?: return malformed("Malformed native frame views result (head orientation)"),
         num(10) ?: return malformed("Malformed native frame views result (head orientation)"),
     )
-    val headFlags = raw[11].toIntOrNull()
+    // The JNI builds the flag fields from two booleans
+    // (bit0 position valid, bit1 orientation valid), so an
+    // honest value is 0..3. Outside that range is wire no
+    // native side sent — and a negative like -1 has every
+    // bit set, which would invent a valid pose nobody
+    // stood behind (M6 step 557).
+    val headFlags = raw[11].toIntOrNull()?.takeIf { it in 0..3 }
         ?: return malformed("Malformed native frame views result (head flags)")
     val views = ArrayList<XrFrameView>(2)
     for (i in 0 until 2) {
@@ -440,7 +446,7 @@ fun parseNativeFrameViews(raw: Array<String>): XrFrameViewsFacts {
             angleUp = num(base + 9) ?: return malformed("Malformed native frame views result (view $i fov)"),
             angleDown = num(base + 10) ?: return malformed("Malformed native frame views result (view $i fov)"),
         )
-        val flags = raw[base + 11].toIntOrNull()
+        val flags = raw[base + 11].toIntOrNull()?.takeIf { it in 0..3 }
             ?: return malformed("Malformed native frame views result (view $i flags)")
         views += XrFrameView(
             position = position,

@@ -2,7 +2,6 @@ package app.linkpoint.quest.xr
 
 import app.linkpoint.core.net.Incoming
 import java.util.UUID
-import kotlin.math.abs
 import kotlin.math.max
 
 /**
@@ -231,9 +230,11 @@ data class TransactionLedgerEntry(
     // has no Int answer (it wrapped to
     // itself), and totals over entries
     // overflow Int outright. Long holds
-    // every signed wire amount and every
-    // reachable sum exactly
-    // (docs/M6-LEDGER-AMOUNT-OVERFLOW.md).
+    // every signed wire amount exactly;
+    // a stored amount can still stand at
+    // Long width, so the totals refuse
+    // sums no Long holds (step 574,
+    // docs/M6-LEDGER-TOTAL-OVERFLOW.md).
     val signedAmount: Long,
     val balanceAfter: Int?,
     val atEpochMs: Long,
@@ -311,14 +312,31 @@ fun ledgerEntryFor(
  * but never reach the totals (the base's
  * `TransactionHistoryTotals` rule).
  */
-data class TransactionTotals(val earned: Long, val spent: Long, val count: Int) {
+data class TransactionTotals(val earned: Long?, val spent: Long?, val count: Int) {
     // The earned / spent amounts never ride a
     // toString (M6 step 512).
     override fun toString(): String =
         "TransactionTotals(earned=<redacted>, " +
             "spent=<redacted>, count=$count)"
 
-    val net: Long get() = earned - spent
+    // M6 step 574: exact or absent — a
+    // stored amount stands at Long width
+    // (the step-572 parser), so earned
+    // minus spent can overflow Long and
+    // wrap to the opposite sign. Null
+    // when either side is absent or the
+    // difference does not fit, never a
+    // wrapped net.
+    val net: Long?
+        get() {
+            val e = earned ?: return null
+            val s = spent ?: return null
+            return try {
+                Math.subtractExact(e, s)
+            } catch (overflow: ArithmeticException) {
+                null
+            }
+        }
 }
 
 /**
@@ -402,13 +420,44 @@ data class TransactionLedger(
      * disagree about what they cover.
      */
     fun totals(incoming: Boolean? = null): TransactionTotals {
-        var earned = 0L
-        var spent = 0L
+        // M6 step 574: exact or absent. A
+        // stored amount stands at Long
+        // width (the step-572 parser
+        // round-trips past-Int amounts), so
+        // two large settled entries wrapped
+        // the Long sum to the opposite
+        // sign, and negating Long.MIN_VALUE
+        // for the spent side wrapped to
+        // itself — spent read negative. A
+        // side no Long holds is null (the
+        // summary reads "-"), the other
+        // side and the count still stand;
+        // ordinary sums are bit-for-bit.
+        var earned: Long? = 0L
+        var spent: Long? = 0L
         var count = 0
         for (e in query(incoming)) {
             if (!e.success) continue
             count++
-            if (e.signedAmount >= 0) earned += e.signedAmount else spent += -e.signedAmount
+            if (e.signedAmount >= 0) {
+                earned = earned?.let {
+                    try {
+                        Math.addExact(it, e.signedAmount)
+                    } catch (overflow: ArithmeticException) {
+                        null
+                    }
+                }
+            } else if (e.signedAmount == Long.MIN_VALUE) {
+                spent = null
+            } else {
+                spent = spent?.let {
+                    try {
+                        Math.addExact(it, -e.signedAmount)
+                    } catch (overflow: ArithmeticException) {
+                        null
+                    }
+                }
+            }
         }
         return TransactionTotals(earned, spent, count)
     }
@@ -441,7 +490,13 @@ data class LedgerRow(val text: String, val failed: Boolean) {
  */
 fun ledgerRowText(entry: TransactionLedgerEntry, counterpartName: String): String {
     val sign = if (entry.signedAmount >= 0) "+" else "-"
-    val base = "$sign" + "L\$ ${abs(entry.signedAmount)} ${entry.kindName} $counterpartName"
+    // M6 step 574: the magnitude as text —
+    // abs(Long.MIN_VALUE) stays negative,
+    // so the row read "-L$ -9223..." for
+    // a stored amount at Long width. The
+    // digits are exact for every amount.
+    val magnitude = entry.signedAmount.toString().removePrefix("-")
+    val base = "$sign" + "L\$ $magnitude ${entry.kindName} $counterpartName"
     val withDescription = if (entry.description.isBlank()) base else "$base - ${entry.description}"
     return if (entry.success) withDescription else "$withDescription FAILED"
 }
@@ -454,7 +509,7 @@ fun ledgerRowText(entry: TransactionLedgerEntry, counterpartName: String): Strin
  * "-" (it has no em-dash — the step-105 note).
  */
 fun ledgerSummaryLine(totals: TransactionTotals): String =
-    "EARNED L\$ ${totals.earned} - SPENT L\$ ${totals.spent} - ${totals.count} TRANSACTIONS"
+    "EARNED L\$ ${totals.earned ?: "-"} - SPENT L\$ ${totals.spent ?: "-"} - ${totals.count} TRANSACTIONS"
 
 /** How many pages [rowCount] rows fill at [TRANSACTIONS_LIST_ROWS] a page — one, never zero. */
 fun ledgerPageCount(rowCount: Int): Int =

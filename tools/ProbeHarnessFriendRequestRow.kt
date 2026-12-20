@@ -452,4 +452,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     tenthsSaturationChecks(seed)
     ledgerAmountOverflowChecks(seed)
     positionRoundSaturationChecks(seed)
+    ledgerTotalOverflowChecks(seed)
 }

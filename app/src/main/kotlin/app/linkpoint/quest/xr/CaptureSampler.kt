@@ -10,7 +10,6 @@ import app.linkpoint.core.tracking.JointId
 import app.linkpoint.core.tracking.JointPose
 import app.linkpoint.core.tracking.OneEuroFilter
 import app.linkpoint.core.tracking.Provenance
-import app.linkpoint.core.tracking.normalizedQuat
 import app.linkpoint.core.tracking.TorsoEstimator
 import app.linkpoint.core.tracking.TrackedPose
 import app.linkpoint.core.tracking.pitchOf
@@ -113,15 +112,15 @@ fun xrPositionToAvatarLocal(position: DoubleArray): Vec3 =
  * (-Z) and up (+Y) axes through the same basis change as the
  * positions, so a head that faces -Z with +Y up becomes a head
  * that faces +X with +Z up — and an identity orientation stays
- * identity.
+ * identity. Null when the quaternion
+ * names no rotation (step 548).
  */
-fun xrOrientationToAvatarLocal(orientation: DoubleArray): Quat {
-    val q = Quat(
-        orientation[0].toFloat(),
-        orientation[1].toFloat(),
-        orientation[2].toFloat(),
-        orientation[3].toFloat(),
-    ).normalizedQuat()
+fun xrOrientationToAvatarLocal(orientation: DoubleArray): Quat? {
+    // M6 step 548: degenerate / non-finite /
+    // wrong-size names no rotation — null,
+    // never invented identity. Non-unit
+    // normalised in Double (step-543 helper).
+    val q = normalizedPanelQuat(orientation) ?: return null
     val forward = q.rotate(Vec3(0f, 0f, -1f))
     val up = q.rotate(Vec3(0f, 1f, 0f))
     return aimRotationLocal(forward, up)
@@ -282,6 +281,7 @@ class CaptureSampler(
             }
             val headPos = xrPositionToAvatarLocal(headPosition)
             val headRot = xrOrientationToAvatarLocal(headOrientation)
+                ?: return failed("degenerate head orientation")
             val prevTs = previousTimestampNs
             val dt = if (prevTs == null || displayTimeNs <= prevTs) {
                 1f / 72f
@@ -366,9 +366,11 @@ class CaptureSampler(
             fun bodyJoint(id: JointId): JointPose? {
                 val sample = body.joints[id] ?: return null
                 if (!body.valid || !sample.valid) return null
+                val rotation = xrOrientationToAvatarLocal(sample.orientation)
+                    ?: return null
                 return JointPose(
                     xrPositionToAvatarLocal(sample.position),
-                    xrOrientationToAvatarLocal(sample.orientation),
+                    rotation,
                     Provenance.TRACKED,
                 )
             }
@@ -499,20 +501,26 @@ class CaptureSampler(
     /** A tracked wrist target for the arm solver, or null when neither source has one. */
     private fun wristTarget(facts: XrSampleFacts, side: ArmSide): JointPose? {
         val hand = if (side.hand == HandSide.LEFT) facts.leftHand else facts.rightHand
-        if (hand.valid && hand.joints.all { it.positionValid }) {
-            return JointPose(
-                xrPositionToAvatarLocal(hand.joints[1].position),
-                xrOrientationToAvatarLocal(hand.wristOrientation),
-                Provenance.TRACKED,
-            )
+        if (hand.valid && hand.wristOrientationValid &&
+            hand.joints.all { it.positionValid }
+        ) {
+            xrOrientationToAvatarLocal(hand.wristOrientation)?.let { rotation ->
+                return JointPose(
+                    xrPositionToAvatarLocal(hand.joints[1].position),
+                    rotation,
+                    Provenance.TRACKED,
+                )
+            }
         }
         val controller = if (side.hand == HandSide.LEFT) facts.leftController else facts.rightController
         if (controller.grip.valid) {
-            return JointPose(
-                xrPositionToAvatarLocal(controller.grip.position),
-                xrOrientationToAvatarLocal(controller.grip.orientation),
-                Provenance.TRACKED,
-            )
+            xrOrientationToAvatarLocal(controller.grip.orientation)?.let { rotation ->
+                return JointPose(
+                    xrPositionToAvatarLocal(controller.grip.position),
+                    rotation,
+                    Provenance.TRACKED,
+                )
+            }
         }
         return null
     }
@@ -520,20 +528,26 @@ class CaptureSampler(
     /** One hand's solved pose, or null when neither source has a hand this frame. */
     private fun handPose(facts: XrSampleFacts, side: HandSide): app.linkpoint.core.tracking.HandPose? {
         val hand = if (side == HandSide.LEFT) facts.leftHand else facts.rightHand
-        if (hand.valid && hand.joints.all { it.positionValid }) {
-            return HandMapper.fromHandTracking(
-                side = side,
-                jointPositions = hand.joints.map { xrPositionToAvatarLocal(it.position) },
-                wristRotation = xrOrientationToAvatarLocal(hand.wristOrientation),
-            )
+        if (hand.valid && hand.wristOrientationValid &&
+            hand.joints.all { it.positionValid }
+        ) {
+            xrOrientationToAvatarLocal(hand.wristOrientation)?.let { rotation ->
+                return HandMapper.fromHandTracking(
+                    side = side,
+                    jointPositions = hand.joints.map { xrPositionToAvatarLocal(it.position) },
+                    wristRotation = rotation,
+                )
+            }
         }
         val controller = if (side == HandSide.LEFT) facts.leftController else facts.rightController
         if (controller.grip.valid) {
+            val rotation = xrOrientationToAvatarLocal(controller.grip.orientation)
+                ?: return null
             return HandMapper.fromControllerCurl(
                 side = side,
                 wrist = JointPose(
                     xrPositionToAvatarLocal(controller.grip.position),
-                    xrOrientationToAvatarLocal(controller.grip.orientation),
+                    rotation,
                     Provenance.TRACKED,
                 ),
                 trigger = controller.trigger,
@@ -549,7 +563,7 @@ class CaptureSampler(
         if (!gaze.valid) return null
         // The gaze pose looks down -Z like a view pose; its
         // direction in avatar space, then into head space.
-        val gazeQuat = xrOrientationToAvatarLocal(gaze.orientation)
+        val gazeQuat = xrOrientationToAvatarLocal(gaze.orientation) ?: return null
         val gazeDir = gazeQuat.rotate(Vec3(1f, 0f, 0f))
         val headDir = headRotation.inverse().rotate(gazeDir)
         val yaw = atan2(headDir.y, headDir.x).coerceIn(-GAZE_MAX_YAW_RAD, GAZE_MAX_YAW_RAD)

@@ -6116,12 +6116,12 @@ fun main(args: Array<String>) {
         v.x == -3.0f && v.y == -1.0f && v.z == 2.0f
     }
     check("xr→avatar: identity orientation stays identity") {
-        val q = xrOrientationToAvatarLocal(doubleArrayOf(0.0, 0.0, 0.0, 1.0))
+        val q = xrOrientationToAvatarLocal(doubleArrayOf(0.0, 0.0, 0.0, 1.0))!!
         kotlin.math.abs(yawOf(q)) < 1e-6f && kotlin.math.abs(pitchOf(q)) < 1e-6f
     }
     check("xr→avatar: a 90-degree yaw left becomes avatar yaw +90") {
         // Rotation about XR +Y by +90°: the head turns left.
-        val q = xrOrientationToAvatarLocal(doubleArrayOf(0.0, 0.7071067811865476, 0.0, 0.7071067811865476))
+        val q = xrOrientationToAvatarLocal(doubleArrayOf(0.0, 0.7071067811865476, 0.0, 0.7071067811865476))!!
         kotlin.math.abs(yawOf(q) - (Math.PI / 2).toFloat()) < 1e-4f
     }
     val standingHead = doubleArrayOf(0.0, 1.66, 0.0)

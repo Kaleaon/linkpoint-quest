@@ -116,7 +116,14 @@ fun parseTeleportFinish(body: Map<String, Any?>, defaultCircuitCode: Int): Telep
         is Number -> exactIntOrNull(raw) ?: return null
         else -> defaultCircuitCode
     }
-    val regionHandle = (info["RegionHandle"] as? Number)?.toLong() ?: 0L
+    // M6 step 566 (docs/M6-WIRE-LONG-PARSERS.md):
+    // RegionHandle was read with Number.toLong(),
+    // which saturates a real past the Long range
+    // to Long.MAX_VALUE, drops a fraction, and
+    // reads NaN as 0 — a handle naming no region
+    // the event sent. It now requires an exact
+    // Long; malformed takes the absent default 0.
+    val regionHandle = info["RegionHandle"].wireLongOrNull() ?: 0L
     val position = vec3OrNull(info["Location"]) ?: floatArrayOf(128f, 128f, 30f)
     val lookAt = vec3OrNull(info["LookAt"]) ?: floatArrayOf(0f, 1f, 0f)
     return TeleportFinishFacts(simIp, simPort, seedCapability, circuitCode, regionHandle, position, lookAt)
@@ -137,6 +144,37 @@ fun parseTeleportFinish(body: Map<String, Any?>, defaultCircuitCode: Int): Telep
 /** The exact [Int] a wire value names, or null when it is not a number naming one. */
 internal fun Any?.wireIntOrNull(): Int? =
     (this as? Number)?.let(::exactIntOrNull)
+
+/** The exact [Long] a wire value names, or null when it is not a number naming one. */
+internal fun Any?.wireLongOrNull(): Long? =
+    (this as? Number)?.let(::exactLongOrNull)
+
+/**
+ * The exact [Long] a wire [Number] names, or null
+ * when it names none: a fractional or non-finite
+ * real, a real past the Long range (which
+ * `Number.toLong()` saturated to Long.MAX_VALUE
+ * / Long.MIN_VALUE), or a number type the LLSD
+ * wire never carries. Integral types read as
+ * before, sign and all — a group powers mask or
+ * region handle with the high bit set is a real
+ * bit pattern, not an error. (M6 step 566.)
+ */
+internal fun exactLongOrNull(value: Number): Long? = when (value) {
+    is Byte, is Short, is Int, is Long -> value.toLong()
+    is Float -> value.takeIf {
+        it.isFinite() && it % 1f == 0f &&
+            it >= -9223372036854775808f &&
+            // 2^63 itself saturates to Long.MAX_VALUE.
+            it < 9223372036854775808f
+    }?.toLong()
+    is Double -> value.takeIf {
+        it.isFinite() && it % 1.0 == 0.0 &&
+            it >= -9223372036854775808.0 &&
+            it < 9223372036854775808.0
+    }?.toLong()
+    else -> null
+}
 
 internal fun exactIntOrNull(value: Number): Int? = when (value) {
     is Byte, is Short, is Int -> value.toInt()

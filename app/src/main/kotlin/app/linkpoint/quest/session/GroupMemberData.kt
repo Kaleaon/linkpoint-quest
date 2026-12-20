@@ -7,6 +7,7 @@ import app.linkpoint.core.llsd.asLlsdMap
 import app.linkpoint.core.model.GroupMember
 import app.linkpoint.core.net.Http
 import app.linkpoint.quest.xr.wireIntOrNull
+import app.linkpoint.quest.xr.wireLongOrNull
 import kotlinx.coroutines.CancellationException
 import java.util.UUID
 
@@ -121,7 +122,13 @@ object GroupMemberData {
             else -> return null
         }
         val titles = m["titles"].asLlsdList().orEmpty().map { it?.toString() ?: "" }
-        val defaultPowers = (m["defaults"].asLlsdMap()?.get("default_powers") as? Number)?.toLong() ?: 0L
+        // M6 step 566: powers read through
+        // wireLongOrNull — Number.toLong()
+        // saturated a real past the Long range
+        // to every power bit set, dropped
+        // fractions, read NaN as 0. Malformed
+        // takes the absent default.
+        val defaultPowers = m["defaults"].asLlsdMap()?.get("default_powers").wireLongOrNull() ?: 0L
         val memberCountFromReply = m["member_count"].wireIntOrNull()
         val membersMap = m["members"].asLlsdMap()
             ?: return GroupMemberDataResult(groupId, emptyList(), memberCountFromReply ?: 0)
@@ -132,7 +139,7 @@ object GroupMemberData {
                 id = id,
                 contribution = mm["donated_square_meters"].wireIntOrNull() ?: 0,
                 onlineStatus = lastLoginOf(mm["last_login"]),
-                powers = (mm["powers"] as? Number)?.toLong() ?: defaultPowers,
+                powers = mm["powers"].wireLongOrNull() ?: defaultPowers,
                 title = titles.getOrNull(mm["title"].wireIntOrNull() ?: -1) ?: "",
                 isOwner = mm["owner"]?.toString() == "Y",
             )

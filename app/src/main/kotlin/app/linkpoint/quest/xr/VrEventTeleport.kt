@@ -144,6 +144,13 @@ data class EventTeleportTarget(
 fun eventTeleportTarget(globalX: Double, globalY: Double, globalZ: Double): EventTeleportTarget? {
     if (!globalX.isFinite() || !globalY.isFinite() || !globalZ.isFinite()) return null
     if (globalX < 0.0 || globalY < 0.0 || globalZ < 0.0) return null
+    // M6 step 566: a global at or past 2^32 m
+    // packs region meters that no longer fit
+    // the handle's 32-bit half — the shift/OR
+    // aliased another region, and far past it
+    // Double.toLong() saturated outright.
+    // Refuse on the same malformed path.
+    if (globalX >= 4294967296.0 || globalY >= 4294967296.0) return null
     val regionMetersX = (globalX / 256.0).toLong() * 256L
     val regionMetersY = (globalY / 256.0).toLong() * 256L
     val handle = (regionMetersX shl 32) or regionMetersY

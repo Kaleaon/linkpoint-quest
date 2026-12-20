@@ -161,6 +161,13 @@ data class PlaceTeleportTarget(
 fun placeTeleportTarget(globalX: Float, globalY: Float, globalZ: Float): PlaceTeleportTarget? {
     if (!globalX.isFinite() || !globalY.isFinite() || !globalZ.isFinite()) return null
     if (globalX < 0f || globalY < 0f || globalZ < 0f) return null
+    // M6 step 566: a global at or past 2^32 m
+    // packs region meters that no longer fit
+    // the handle's 32-bit half — the shift/OR
+    // aliased another region, and far past it
+    // Float.toInt() saturated outright.
+    // Refuse on the same malformed path.
+    if (globalX >= 4294967296f || globalY >= 4294967296f) return null
     val regionMetersX = (globalX / 256f).toInt().toLong() * 256L
     val regionMetersY = (globalY / 256f).toInt().toLong() * 256L
     val handle = (regionMetersX shl 32) or regionMetersY

@@ -444,4 +444,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     eyeReadbackBufferChecks(seed)
     teleportFinishPortChecks(seed)
     wireIntParsersChecks(seed)
+    wireLongParsersChecks(seed)
 }

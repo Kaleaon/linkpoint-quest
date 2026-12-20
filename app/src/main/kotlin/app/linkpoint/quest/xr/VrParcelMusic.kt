@@ -72,7 +72,7 @@ private val ZERO_UUID = UUID(0L, 0L)
 fun parcelInfoOfEvent(body: Map<String, Any?>): ParcelInfo? {
     val d = body["ParcelData"].asLlsdList()?.firstOrNull().asLlsdMap() ?: return null
     val extra = body["MediaData"].asLlsdList()?.firstOrNull().asLlsdMap()
-    fun int(k: String) = (d[k] as? Number)?.toInt()
+    fun int(k: String) = d[k].wireIntOrNull()
     fun str(k: String) = d[k]?.toString() ?: ""
     return ParcelInfo(
         localId = int("LocalID") ?: -1,
@@ -99,10 +99,10 @@ fun parcelInfoOfEvent(body: Map<String, Any?>): ParcelInfo? {
  */
 fun parcelMediaOf(d: Map<String, Any?>, extra: Map<String, Any?>?): ParcelMedia? {
     fun str(k: String) = (extra?.get(k) ?: d[k])?.toString().orEmpty()
-    fun int(k: String) = ((extra?.get(k) ?: d[k]) as? Number)?.toInt() ?: 0
+    fun int(k: String) = (extra?.get(k) ?: d[k]).wireIntOrNull() ?: 0
     fun bool(k: String) = when (val v = extra?.get(k) ?: d[k]) {
         is Boolean -> v
-        is Number -> v.toInt() != 0
+        is Number -> v.toDouble().let { it.isFinite() && it != 0.0 }
         else -> false
     }
     val url = d["MediaURL"]?.toString().orEmpty()

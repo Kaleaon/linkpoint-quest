@@ -6,6 +6,7 @@ import app.linkpoint.core.llsd.asLlsdList
 import app.linkpoint.core.llsd.asLlsdMap
 import app.linkpoint.core.model.GroupMember
 import app.linkpoint.core.net.Http
+import app.linkpoint.quest.xr.wireIntOrNull
 import kotlinx.coroutines.CancellationException
 import java.util.UUID
 
@@ -121,7 +122,7 @@ object GroupMemberData {
         }
         val titles = m["titles"].asLlsdList().orEmpty().map { it?.toString() ?: "" }
         val defaultPowers = (m["defaults"].asLlsdMap()?.get("default_powers") as? Number)?.toLong() ?: 0L
-        val memberCountFromReply = (m["member_count"] as? Number)?.toInt()
+        val memberCountFromReply = m["member_count"].wireIntOrNull()
         val membersMap = m["members"].asLlsdMap()
             ?: return GroupMemberDataResult(groupId, emptyList(), memberCountFromReply ?: 0)
         val members = membersMap.mapNotNull { (key, value) ->
@@ -129,10 +130,10 @@ object GroupMemberData {
             val mm = value.asLlsdMap() ?: return@mapNotNull null
             GroupMember(
                 id = id,
-                contribution = (mm["donated_square_meters"] as? Number)?.toInt() ?: 0,
+                contribution = mm["donated_square_meters"].wireIntOrNull() ?: 0,
                 onlineStatus = lastLoginOf(mm["last_login"]),
                 powers = (mm["powers"] as? Number)?.toLong() ?: defaultPowers,
-                title = titles.getOrNull((mm["title"] as? Number)?.toInt() ?: -1) ?: "",
+                title = titles.getOrNull(mm["title"].wireIntOrNull() ?: -1) ?: "",
                 isOwner = mm["owner"]?.toString() == "Y",
             )
         }

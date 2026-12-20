@@ -443,4 +443,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     panelPixelAllocationChecks(seed)
     eyeReadbackBufferChecks(seed)
     teleportFinishPortChecks(seed)
+    wireIntParsersChecks(seed)
 }

@@ -6,6 +6,7 @@ import app.linkpoint.core.llsd.asLlsdMap
 import app.linkpoint.core.model.InventoryFolder
 import app.linkpoint.core.model.InventoryItem
 import app.linkpoint.core.net.Http
+import app.linkpoint.quest.xr.wireIntOrNull
 import kotlinx.coroutines.CancellationException
 import java.io.IOException
 import java.util.UUID
@@ -106,8 +107,8 @@ object InventoryFetch {
                     cm["category_id"] as? UUID ?: return@mapNotNull null,
                     (cm["parent_id"] as? UUID) ?: fid,
                     cm["name"]?.toString() ?: "",
-                    (cm["type_default"] as? Number)?.toInt() ?: -1,
-                    (cm["version"] as? Number)?.toInt() ?: 0,
+                    cm["type_default"].wireIntOrNull() ?: -1,
+                    cm["version"].wireIntOrNull() ?: 0,
                 )
             }
             val items = fm["items"].asLlsdList().orEmpty().mapNotNull { i ->
@@ -135,31 +136,31 @@ object InventoryFetch {
             (im["item_id"] as? UUID) ?: return null,
             (im["parent_id"] as? UUID) ?: fallbackParent,
             im["name"]?.toString() ?: "",
-            (im["type"] as? Number)?.toInt() ?: -1,
-            (im["inv_type"] as? Number)?.toInt() ?: -1,
+            im["type"].wireIntOrNull() ?: -1,
+            im["inv_type"].wireIntOrNull() ?: -1,
             im["desc"]?.toString() ?: "",
             (im["asset_id"] as? UUID)?.takeIf { it.mostSignificantBits != 0L || it.leastSignificantBits != 0L },
             creatorId = (perms?.get("creator_id") as? UUID) ?: UUID(0, 0),
             ownerId = (perms?.get("owner_id") as? UUID) ?: UUID(0, 0),
             groupId = (perms?.get("group_id") as? UUID) ?: UUID(0, 0),
-            baseMask = (perms?.get("base_mask") as? Number)?.toInt() ?: 0,
-            ownerMask = (perms?.get("owner_mask") as? Number)?.toInt() ?: 0,
-            groupMask = (perms?.get("group_mask") as? Number)?.toInt() ?: 0,
-            everyoneMask = (perms?.get("everyone_mask") as? Number)?.toInt() ?: 0,
-            nextOwnerMask = (perms?.get("next_owner_mask") as? Number)?.toInt() ?: 0,
+            baseMask = perms?.get("base_mask").wireIntOrNull() ?: 0,
+            ownerMask = perms?.get("owner_mask").wireIntOrNull() ?: 0,
+            groupMask = perms?.get("group_mask").wireIntOrNull() ?: 0,
+            everyoneMask = perms?.get("everyone_mask").wireIntOrNull() ?: 0,
+            nextOwnerMask = perms?.get("next_owner_mask").wireIntOrNull() ?: 0,
             groupOwned = (perms?.get("is_owner_group") as? Boolean) ?: false,
             flags = when (val f = im["flags"]) {
-                is Number -> f.toInt()
+                is Number -> f.wireIntOrNull() ?: 0
                 is ByteArray -> f.fold(0) { acc, b -> (acc shl 8) or (b.toInt() and 0xFF) }
                 else -> 0
             },
             saleType = when (val s = sale?.get("sale_type")) {
-                is Number -> s.toInt()
+                is Number -> s.wireIntOrNull() ?: 0
                 is String -> SALE_TYPE_NAMES.indexOf(s).takeIf { it >= 0 } ?: 0
                 else -> 0
             },
-            salePrice = (sale?.get("sale_price") as? Number)?.toInt() ?: 0,
-            creationDate = (im["created_at"] as? Number)?.toInt() ?: 0,
+            salePrice = sale?.get("sale_price").wireIntOrNull() ?: 0,
+            creationDate = im["created_at"].wireIntOrNull() ?: 0,
         )
     }
 

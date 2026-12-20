@@ -128,9 +128,17 @@ fun parseTeleportFinish(body: Map<String, Any?>, defaultCircuitCode: Int): Telep
  * range, a fractional or non-finite real, or a
  * number type the LLSD wire never carries.
  * (M6 step 564 — `Number.toInt()` truncated all
- * of those into a plausible-looking Int.)
+ * of those into a plausible-looking Int.
+ * Step 565 shares it with the other shell
+ * LLSD parsers — inventory, group members,
+ * parcel — through [wireIntOrNull].)
  */
-private fun exactIntOrNull(value: Number): Int? = when (value) {
+
+/** The exact [Int] a wire value names, or null when it is not a number naming one. */
+internal fun Any?.wireIntOrNull(): Int? =
+    (this as? Number)?.let(::exactIntOrNull)
+
+internal fun exactIntOrNull(value: Number): Int? = when (value) {
     is Byte, is Short, is Int -> value.toInt()
     is Long -> value.takeIf {
         it in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong()

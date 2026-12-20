@@ -118,7 +118,7 @@ fun parseNativeFilamentPlatform(raw: Array<String>): XrFilamentPlatformFacts {
     return XrFilamentPlatformFacts(
         kind = kind,
         reason = reason,
-        xrResult = raw[2].ifEmpty { null }?.toIntOrNull(),
+        xrResult = parseNativeIntOrNull(raw[2]),
     )
 }
 

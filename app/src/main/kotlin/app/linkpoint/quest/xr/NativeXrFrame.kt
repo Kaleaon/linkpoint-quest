@@ -268,8 +268,8 @@ fun parseNativeFrameWait(raw: Array<String>): XrFrameWaitFacts {
             xrResult = null,
         )
     }
-    val displayTime = raw[2].toLongOrNull()
-    val displayPeriod = raw[3].toLongOrNull()
+    val displayTime = parseNativeLongOrNull(raw[2])
+    val displayPeriod = parseNativeLongOrNull(raw[3])
     // A negative display time or period on an OK wait is wire no
     // honest runtime sent (M6 step 556): XrTime is a monotonic
     // nanosecond clock and the period is a duration; zero is the
@@ -299,7 +299,7 @@ fun parseNativeFrameWait(raw: Array<String>): XrFrameWaitFacts {
         predictedDisplayTimeNs = displayTime,
         predictedDisplayPeriodNs = displayPeriod,
         reason = reason,
-        xrResult = raw[5].ifEmpty { null }?.toIntOrNull(),
+        xrResult = parseNativeIntOrNull(raw[5]),
     )
 }
 
@@ -323,12 +323,12 @@ fun parseNativeFrameCall(raw: Array<String>): XrFrameCallFacts {
         "OK" -> XrFrameCallFacts(
             ok = true,
             reason = "",
-            xrResult = raw[2].ifEmpty { null }?.toIntOrNull(),
+            xrResult = parseNativeIntOrNull(raw[2]),
         )
         "ERROR", "LOADER_MISSING" -> XrFrameCallFacts(
             ok = false,
             reason = raw[1].ifEmpty { "Native frame call failed with no reason" },
-            xrResult = raw[2].ifEmpty { null }?.toIntOrNull(),
+            xrResult = parseNativeIntOrNull(raw[2]),
         )
         else -> XrFrameCallFacts(
             ok = false,
@@ -384,10 +384,10 @@ fun parseNativeFrameViews(raw: Array<String>): XrFrameViewsFacts {
             headOrientationValid = false,
             views = emptyList(),
             reason = raw[1].ifEmpty { "Native frame views reported $kind with no reason" },
-            xrResult = raw[2].ifEmpty { null }?.toIntOrNull(),
+            xrResult = parseNativeIntOrNull(raw[2]),
         )
     }
-    val viewCount = raw[3].toIntOrNull()
+    val viewCount = parseNativeIntOrNull(raw[3])
     if (viewCount != 2 || raw.size != 12 + 12 * 2) {
         return malformed(
             "Malformed native frame views result " +
@@ -424,7 +424,7 @@ fun parseNativeFrameViews(raw: Array<String>): XrFrameViewsFacts {
     // native side sent — and a negative like -1 has every
     // bit set, which would invent a valid pose nobody
     // stood behind (M6 step 557).
-    val headFlags = raw[11].toIntOrNull()?.takeIf { it in 0..3 }
+    val headFlags = parseNativeIntOrNull(raw[11])?.takeIf { it in 0..3 }
         ?: return malformed("Malformed native frame views result (head flags)")
     val views = ArrayList<XrFrameView>(2)
     for (i in 0 until 2) {
@@ -446,7 +446,7 @@ fun parseNativeFrameViews(raw: Array<String>): XrFrameViewsFacts {
             angleUp = num(base + 9) ?: return malformed("Malformed native frame views result (view $i fov)"),
             angleDown = num(base + 10) ?: return malformed("Malformed native frame views result (view $i fov)"),
         )
-        val flags = raw[base + 11].toIntOrNull()?.takeIf { it in 0..3 }
+        val flags = parseNativeIntOrNull(raw[base + 11])?.takeIf { it in 0..3 }
             ?: return malformed("Malformed native frame views result (view $i flags)")
         views += XrFrameView(
             position = position,
@@ -464,7 +464,7 @@ fun parseNativeFrameViews(raw: Array<String>): XrFrameViewsFacts {
         headOrientationValid = (headFlags and 2) != 0,
         views = views,
         reason = raw[1],
-        xrResult = raw[2].ifEmpty { null }?.toIntOrNull(),
+        xrResult = parseNativeIntOrNull(raw[2]),
     )
 }
 
@@ -505,7 +505,7 @@ fun parseNativeFrameEvents(raw: Array<String>): XrFrameEventsFacts {
             state = XrFrameSessionState.NONE,
             stateChanged = false,
             reason = raw[2].ifEmpty { "Native frame events reported $kind with no reason" },
-            xrResult = raw[3].ifEmpty { null }?.toIntOrNull(),
+            xrResult = parseNativeIntOrNull(raw[3]),
         )
     }
     val state = when (raw[1]) {
@@ -531,7 +531,7 @@ fun parseNativeFrameEvents(raw: Array<String>): XrFrameEventsFacts {
         state = state,
         stateChanged = state != XrFrameSessionState.NONE,
         reason = raw[2],
-        xrResult = raw[3].ifEmpty { null }?.toIntOrNull(),
+        xrResult = parseNativeIntOrNull(raw[3]),
     )
 }
 

@@ -128,7 +128,7 @@ fun parseNativeCopy(raw: Array<String>): XrCopyFacts {
         ok = kind == XrCopyKind.COPIED,
         kind = kind,
         reason = reason,
-        vkResult = raw[2].ifEmpty { null }?.toIntOrNull(),
+        vkResult = parseNativeIntOrNull(raw[2]),
     )
 }
 

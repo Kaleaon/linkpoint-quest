@@ -348,7 +348,7 @@ fun parseNativeSampleCreate(raw: Array<String>): XrSampleCreateFacts {
     return XrSampleCreateFacts(
         kind = kind,
         reason = raw[1],
-        xrResult = raw[2].ifEmpty { null }?.toIntOrNull(),
+        xrResult = parseNativeIntOrNull(raw[2]),
         eyeCreated = createdFlag(raw[3]),
         handCreated = createdFlag(raw[4]),
         bodyCreated = createdFlag(raw[5]),
@@ -402,7 +402,7 @@ fun parseNativeSample(raw: Array<String>): XrSampleFacts {
         return XrSampleFacts(
             kind = kind,
             reason = raw[1].ifEmpty { "Native sample reported $kind with no reason" },
-            xrResult = raw[2].ifEmpty { null }?.toIntOrNull(),
+            xrResult = parseNativeIntOrNull(raw[2]),
             timestampNs = 0L,
             gaze = XrSamplePose.INVALID,
             leftController = XrControllerSample.INVALID,
@@ -443,7 +443,7 @@ fun parseNativeSample(raw: Array<String>): XrSampleFacts {
     // (M6 step 556): it echoes the frame's XrTime display time,
     // and zero is the documented "none" value. Refused on the
     // same malformed path as an unparsable timestamp.
-    val timestamp = raw[3].toLongOrNull()?.takeIf { it >= 0 }
+    val timestamp = parseNativeLongOrNull(raw[3])?.takeIf { it >= 0 }
         ?: return malformed("Malformed native sample result (timestamp)")
     fun pose(base: Int, valid: Boolean): XrSamplePose? {
         val position = doubleArrayOf(
@@ -487,7 +487,7 @@ fun parseNativeSample(raw: Array<String>): XrSampleFacts {
             // valid, bit1 orientation valid): honest values
             // are 0..3, and -1 would invent a valid joint
             // (M6 step 557).
-            val flags = raw[jb + 3].toIntOrNull()
+            val flags = parseNativeIntOrNull(raw[jb + 3])
                 ?.takeIf { it in 0..3 } ?: return null
             joints += XrHandJointSample(
                 position = position,
@@ -544,7 +544,7 @@ fun parseNativeSample(raw: Array<String>): XrSampleFacts {
         // secondary / menu): honest values are 0..7, and
         // -1 would invent every button pressed at once
         // (M6 step 557).
-        val buttons = raw[base + 2].toIntOrNull()
+        val buttons = parseNativeIntOrNull(raw[base + 2])
             ?.takeIf { it in 0..7 } ?: return null
         return Triple(x, y, buttons)
     }
@@ -555,7 +555,7 @@ fun parseNativeSample(raw: Array<String>): XrSampleFacts {
     return XrSampleFacts(
         kind = kind,
         reason = raw[1],
-        xrResult = raw[2].ifEmpty { null }?.toIntOrNull(),
+        xrResult = parseNativeIntOrNull(raw[2]),
         timestampNs = timestamp,
         gaze = gaze,
         leftController = leftController.copy(

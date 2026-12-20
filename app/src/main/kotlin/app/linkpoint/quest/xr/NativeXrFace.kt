@@ -202,7 +202,7 @@ fun parseNativeFaceCreate(raw: Array<String>): XrFaceCreateFacts {
     return XrFaceCreateFacts(
         kind = kind,
         reason = raw[1],
-        xrResult = raw[2].ifEmpty { null }?.toIntOrNull(),
+        xrResult = parseNativeIntOrNull(raw[2]),
         faceEnabled = flag(raw[3]),
         faceCreated = flag(raw[4]),
         dataSource = if (flag(raw[4]) == true) "visual" else null,
@@ -244,7 +244,7 @@ fun parseNativeFaceSample(raw: Array<String>): XrFaceSampleFacts {
         return XrFaceSampleFacts(
             kind = kind,
             reason = raw[1].ifEmpty { "Native face sample reported $kind with no reason" },
-            xrResult = raw[2].ifEmpty { null }?.toIntOrNull(),
+            xrResult = parseNativeIntOrNull(raw[2]),
             timestampNs = 0L,
             valid = false,
             dataSource = FaceDataSource.VISUAL,
@@ -262,7 +262,7 @@ fun parseNativeFaceSample(raw: Array<String>): XrFaceSampleFacts {
     // (M6 step 556): it echoes the frame's XrTime display time,
     // and zero is the documented "none" value. Refused on the
     // same malformed path as an unparsable timestamp.
-    val timestamp = raw[3].toLongOrNull()?.takeIf { it >= 0 }
+    val timestamp = parseNativeLongOrNull(raw[3])?.takeIf { it >= 0 }
         ?: return malformed("Malformed native face sample result (timestamp)")
     val valid = when (raw[4]) {
         "1" -> true
@@ -298,7 +298,7 @@ fun parseNativeFaceSample(raw: Array<String>): XrFaceSampleFacts {
     return XrFaceSampleFacts(
         kind = kind,
         reason = raw[1],
-        xrResult = raw[2].ifEmpty { null }?.toIntOrNull(),
+        xrResult = parseNativeIntOrNull(raw[2]),
         timestampNs = timestamp,
         valid = valid,
         dataSource = dataSource,

@@ -135,7 +135,7 @@ fun parseNativeProbe(raw: Array<String>): XrLoaderFacts {
         extensions = raw[3].split(",").filter { it.isNotEmpty() }.toSet(),
         extensionsKnown = raw[4] == "1",
         reason = reason,
-        xrResult = raw[6].ifEmpty { null }?.toIntOrNull(),
+        xrResult = parseNativeIntOrNull(raw[6]),
     )
 }
 

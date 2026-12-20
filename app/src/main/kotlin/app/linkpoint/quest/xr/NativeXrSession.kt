@@ -182,8 +182,8 @@ fun parseNativeAttach(raw: Array<String>): XrSessionAttachFacts {
         runtimeName = raw[1].ifEmpty { null },
         systemName = raw[2].ifEmpty { null },
         reason = reason,
-        xrResult = raw[4].ifEmpty { null }?.toIntOrNull(),
-        vkResult = raw[5].ifEmpty { null }?.toIntOrNull(),
+        xrResult = parseNativeIntOrNull(raw[4]),
+        vkResult = parseNativeIntOrNull(raw[5]),
         viewConfig = raw[6],
         eyeGazeEnabled = parseFlag(raw[7]),
         handTrackingEnabled = parseFlag(raw[8]),
@@ -223,14 +223,14 @@ fun parseNativeSessionCall(raw: Array<String>): XrSessionCallFacts {
         "OK" -> XrSessionCallFacts(
             ok = true,
             reason = "",
-            xrResult = raw[2].ifEmpty { null }?.toIntOrNull(),
-            vkResult = raw[3].ifEmpty { null }?.toIntOrNull(),
+            xrResult = parseNativeIntOrNull(raw[2]),
+            vkResult = parseNativeIntOrNull(raw[3]),
         )
         "ERROR" -> XrSessionCallFacts(
             ok = false,
             reason = raw[1].ifEmpty { "Native session call failed with no reason" },
-            xrResult = raw[2].ifEmpty { null }?.toIntOrNull(),
-            vkResult = raw[3].ifEmpty { null }?.toIntOrNull(),
+            xrResult = parseNativeIntOrNull(raw[2]),
+            vkResult = parseNativeIntOrNull(raw[3]),
         )
         else -> XrSessionCallFacts(
             ok = false,

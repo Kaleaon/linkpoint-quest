@@ -186,7 +186,7 @@ fun parseNativeSwapchains(raw: Array<String>): XrSwapchainFacts {
             xrResult = null,
         )
     }
-    val viewCount = raw[3].toIntOrNull()
+    val viewCount = parseNativeIntOrNull(raw[3])
     // The size match is Long arithmetic (M6 step 558): in Int,
     // 4 + 4 * viewCount wraps — a count of 2^30 made it 4 again,
     // so a 4-field array passed as a billion views and the
@@ -207,10 +207,10 @@ fun parseNativeSwapchains(raw: Array<String>): XrSwapchainFacts {
     val views = ArrayList<XrSwapchainView>(viewCount)
     for (i in 0 until viewCount) {
         val base = 4 + 4 * i
-        val width = raw[base].toIntOrNull()
-        val height = raw[base + 1].toIntOrNull()
-        val format = raw[base + 2].toLongOrNull()
-        val imageCount = raw[base + 3].toIntOrNull()
+        val width = parseNativeIntOrNull(raw[base])
+        val height = parseNativeIntOrNull(raw[base + 1])
+        val format = parseNativeLongOrNull(raw[base + 2])
+        val imageCount = parseNativeIntOrNull(raw[base + 3])
         if (width == null || height == null || format == null || imageCount == null ||
             width <= 0 || height <= 0 || format <= 0 || imageCount <= 0
         ) {
@@ -231,7 +231,7 @@ fun parseNativeSwapchains(raw: Array<String>): XrSwapchainFacts {
         kind = kind,
         views = views,
         reason = reason,
-        xrResult = raw[2].ifEmpty { null }?.toIntOrNull(),
+        xrResult = parseNativeIntOrNull(raw[2]),
     )
 }
 
@@ -260,7 +260,7 @@ fun parseNativeSwapchainCall(raw: Array<String>): XrSwapchainCallFacts {
     // failed call before it reaches the copy/endFrame paths;
     // ERROR facts and the null index of wait/release/destroy
     // are unchanged.
-    val okImageIndex = raw[2].ifEmpty { null }?.toIntOrNull()
+    val okImageIndex = parseNativeIntOrNull(raw[2])
     if (raw[0] == "OK" && okImageIndex != null && okImageIndex < 0) {
         return XrSwapchainCallFacts(
             ok = false,
@@ -275,13 +275,13 @@ fun parseNativeSwapchainCall(raw: Array<String>): XrSwapchainCallFacts {
             ok = true,
             reason = "",
             imageIndex = okImageIndex,
-            xrResult = raw[3].ifEmpty { null }?.toIntOrNull(),
+            xrResult = parseNativeIntOrNull(raw[3]),
         )
         "ERROR" -> XrSwapchainCallFacts(
             ok = false,
             reason = raw[1].ifEmpty { "Native swapchain call failed with no reason" },
-            imageIndex = raw[2].ifEmpty { null }?.toIntOrNull(),
-            xrResult = raw[3].ifEmpty { null }?.toIntOrNull(),
+            imageIndex = parseNativeIntOrNull(raw[2]),
+            xrResult = parseNativeIntOrNull(raw[3]),
         )
         else -> XrSwapchainCallFacts(
             ok = false,

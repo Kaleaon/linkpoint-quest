@@ -165,7 +165,7 @@ fun parseNativeFilamentEngine(raw: Array<String>): XrFilamentEngineFacts {
     val reason = raw[1].ifEmpty {
         if (kind == XrFilamentEngineKind.READY) "" else "Native Filament Engine reported $kind with no reason"
     }
-    val enginePtr = raw[3].toLongOrNull()
+    val enginePtr = parseNativeLongOrNull(raw[3])
     // The native side prints the pointer as an
     // unsigned decimal (std::to_string of the
     // uint64_t handle), so a negative value is a
@@ -185,7 +185,7 @@ fun parseNativeFilamentEngine(raw: Array<String>): XrFilamentEngineFacts {
     return XrFilamentEngineFacts(
         kind = kind,
         reason = reason,
-        xrResult = raw[2].ifEmpty { null }?.toIntOrNull(),
+        xrResult = parseNativeIntOrNull(raw[2]),
         enginePtr = enginePtr ?: 0L,
     )
 }
@@ -246,7 +246,7 @@ fun parseNativeFilamentEngineSwapchain(raw: Array<String>): XrFilamentEngineSwap
     val reason = raw[1].ifEmpty {
         if (kind == XrFilamentEngineKind.READY) "" else "Native Filament Engine SwapChain reported $kind with no reason"
     }
-    val swapchainPtr = raw[3].toLongOrNull()
+    val swapchainPtr = parseNativeLongOrNull(raw[3])
     // Same unsigned-decimal wire as the Engine
     // pointer above (M6 step 555): a negative
     // SwapChain pointer is malformed, never a

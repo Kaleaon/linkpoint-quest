@@ -184,10 +184,10 @@ fun parseNativeQuad(raw: Array<String>): XrQuadFacts {
             xrResult = null,
         )
     }
-    val width = raw[3].toIntOrNull()
-    val height = raw[4].toIntOrNull()
-    val format = raw[5].toLongOrNull()
-    val imageCount = raw[6].toIntOrNull()
+    val width = parseNativeIntOrNull(raw[3])
+    val height = parseNativeIntOrNull(raw[4])
+    val format = parseNativeLongOrNull(raw[5])
+    val imageCount = parseNativeIntOrNull(raw[6])
     if (kind == XrQuadKind.CREATED &&
         (width == null || height == null || format == null || imageCount == null ||
             width <= 0 || height <= 0 || format <= 0 || imageCount <= 0)
@@ -213,7 +213,7 @@ fun parseNativeQuad(raw: Array<String>): XrQuadFacts {
         format = format ?: 0L,
         imageCount = imageCount ?: 0,
         reason = reason,
-        xrResult = raw[2].ifEmpty { null }?.toIntOrNull(),
+        xrResult = parseNativeIntOrNull(raw[2]),
     )
 }
 
@@ -242,7 +242,7 @@ fun parseNativeQuadCall(raw: Array<String>): XrQuadCallFacts {
     // Refused as a malformed failed call before it reaches the
     // quad layer; ERROR facts and destroy's null index are
     // unchanged.
-    val okImageIndex = raw[2].ifEmpty { null }?.toIntOrNull()
+    val okImageIndex = parseNativeIntOrNull(raw[2])
     if (raw[0] == "OK" && okImageIndex != null && okImageIndex < 0) {
         return XrQuadCallFacts(
             ok = false,
@@ -258,15 +258,15 @@ fun parseNativeQuadCall(raw: Array<String>): XrQuadCallFacts {
             ok = true,
             reason = "",
             imageIndex = okImageIndex,
-            xrResult = raw[3].ifEmpty { null }?.toIntOrNull(),
-            vkResult = raw[4].ifEmpty { null }?.toIntOrNull(),
+            xrResult = parseNativeIntOrNull(raw[3]),
+            vkResult = parseNativeIntOrNull(raw[4]),
         )
         "ERROR" -> XrQuadCallFacts(
             ok = false,
             reason = raw[1].ifEmpty { "Native quad call failed with no reason" },
-            imageIndex = raw[2].ifEmpty { null }?.toIntOrNull(),
-            xrResult = raw[3].ifEmpty { null }?.toIntOrNull(),
-            vkResult = raw[4].ifEmpty { null }?.toIntOrNull(),
+            imageIndex = parseNativeIntOrNull(raw[2]),
+            xrResult = parseNativeIntOrNull(raw[3]),
+            vkResult = parseNativeIntOrNull(raw[4]),
         )
         else -> XrQuadCallFacts(
             ok = false,

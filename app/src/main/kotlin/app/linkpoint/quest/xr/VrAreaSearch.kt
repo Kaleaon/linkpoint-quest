@@ -3,7 +3,6 @@ package app.linkpoint.quest.xr
 import app.linkpoint.core.scene.SimObject
 import java.util.UUID
 import kotlin.math.min
-import kotlin.math.sqrt
 
 /**
  * M6 parity, step 143 — the name-filtered Area Search from
@@ -256,12 +255,7 @@ fun areaSearchCandidates(
     }
     rows.sortWith(
         compareBy<SimObject> {
-            if (self == null) Float.MAX_VALUE else {
-                val dx = it.position.x - self[0]
-                val dy = it.position.y - self[1]
-                val dz = it.position.z - self[2]
-                sqrt(dx * dx + dy * dy + dz * dz)
-            }
+            objectDistanceM(it.position, self) ?: Float.MAX_VALUE
         }.thenBy { it.localId },
     )
     return if (rows.size > OBJECTS_MAX_ROWS) rows.subList(0, OBJECTS_MAX_ROWS) else rows
@@ -343,14 +337,7 @@ fun areaSearchHits(
             if (ownerName?.lowercase()?.contains(ownerNeedle) != true) continue
         }
         if (descNeedle != null && (props?.description?.lowercase()?.contains(descNeedle) != true)) continue
-        val distance = if (self != null) {
-            val dx = obj.position.x - self[0]
-            val dy = obj.position.y - self[1]
-            val dz = obj.position.z - self[2]
-            sqrt(dx * dx + dy * dy + dz * dz)
-        } else {
-            null
-        }
+        val distance = objectDistanceM(obj.position, self)
         out += AreaSearchHit(
             localId = obj.localId,
             fullId = id,
@@ -386,7 +373,7 @@ fun areaSearchRowText(hit: AreaSearchHit): String {
     }
     val sb = StringBuilder()
     sb.append("\"").append(name).append("\" - ").append(hit.kind).append(" #").append(hit.localId)
-    hit.distanceM?.let { sb.append(" - ").append(it.toInt()).append(" m") }
+    distanceMetresText(hit.distanceM)?.let { sb.append(" - ").append(it) }
     if (hit.hidden) sb.append(" (HIDDEN)")
     return sb.toString()
 }
@@ -521,7 +508,7 @@ fun areaSearchFilter(
         (hit.name?.contains(needle, ignoreCase = true) ?: false) ||
             hit.kind.contains(needle, ignoreCase = true) ||
             (hit.hoverText?.contains(needle, ignoreCase = true) ?: false) ||
-            (hit.distanceM?.let { "${it.toInt()} m".contains(needle, ignoreCase = true) } ?: false) ||
+            (distanceMetresText(hit.distanceM)?.contains(needle, ignoreCase = true) ?: false) ||
             (hit.hidden && "(HIDDEN)".contains(needle, ignoreCase = true))
     }
 }

@@ -3,6 +3,7 @@ package app.linkpoint.quest.xr
 import app.linkpoint.core.scene.PCode
 import app.linkpoint.core.scene.SculptKind
 import app.linkpoint.core.scene.SimObject
+import app.linkpoint.core.scene.Vec3
 import java.util.UUID
 import kotlin.math.min
 import kotlin.math.sqrt
@@ -74,6 +75,40 @@ data class ObjectRow(
     val inspectable: Boolean get() = fullId != null
 }
 
+/**
+ * The 3D distance from [selfPosition] to [position], or
+ * null when there is no usable distance (step 570 —
+ * docs/M6-OBJECT-DISTANCE.md): no self position yet, a
+ * non-finite component on either side, or a separation
+ * so large the squared sum overflows to infinity. A
+ * missing distance reads as absent — the row's own rule
+ * — never as the guessed "0 m" a NaN's toInt() gave, nor
+ * the saturated metres an infinite one gave. Ordinary
+ * separations are bit-for-bit the old sqrt.
+ */
+fun objectDistanceM(position: Vec3, selfPosition: FloatArray?): Float? {
+    val self = selfPosition?.takeIf { it.size >= 3 } ?: return null
+    val dx = position.x - self[0]
+    val dy = position.y - self[1]
+    val dz = position.z - self[2]
+    if (!dx.isFinite() || !dy.isFinite() || !dz.isFinite()) return null
+    val distance = sqrt(dx * dx + dy * dy + dz * dz)
+    return distance.takeIf { it.isFinite() }
+}
+
+/**
+ * A distance as the row shows it ("12 m"), or null when
+ * the row shows none (step 570): no distance, a
+ * non-finite or negative one, or one at/past 2^31 m,
+ * where toInt() would saturate and name a distance the
+ * object is not at. The distance itself still stands
+ * for sorting; only its text refuses.
+ */
+fun distanceMetresText(distanceM: Float?): String? =
+    distanceM
+        ?.takeIf { it.isFinite() && it >= 0f && it < 2147483648f }
+        ?.let { "${it.toInt()} m" }
+
 /** The flat screen's counts line, over the whole snapshot (avatars included, like the flat header). */
 data class ObjectsCounts(
     val objects: Int = 0,
@@ -143,18 +178,10 @@ fun objectRows(
     selfPosition: FloatArray?,
     derendered: Set<UUID> = emptySet(),
 ): List<ObjectRow> {
-    val self = selfPosition?.takeIf { it.size >= 3 }
     val rows = ArrayList<ObjectRow>(min(objects.size, OBJECTS_MAX_ROWS))
     for (obj in objects) {
         if (obj.isAvatar) continue
-        val distance = if (self != null) {
-            val dx = obj.position.x - self[0]
-            val dy = obj.position.y - self[1]
-            val dz = obj.position.z - self[2]
-            sqrt(dx * dx + dy * dy + dz * dz)
-        } else {
-            null
-        }
+        val distance = objectDistanceM(obj.position, selfPosition)
         rows += ObjectRow(
             localId = obj.localId,
             fullId = obj.fullId,
@@ -207,7 +234,7 @@ fun objectRowText(row: ObjectRow): String {
     val sb = StringBuilder()
     sb.append(row.kind).append(" #").append(row.localId)
     row.hoverText?.let { sb.append(" \"").append(it).append("\"") }
-    row.distanceM?.let { sb.append(" - ").append(it.toInt()).append(" m") }
+    distanceMetresText(row.distanceM)?.let { sb.append(" - ").append(it) }
     if (row.hidden) sb.append(" (HIDDEN)")
     return sb.toString()
 }
@@ -254,7 +281,7 @@ fun objectsFilter(
     return rows.filter { row ->
         row.kind.contains(needle, ignoreCase = true) ||
             (row.hoverText?.contains(needle, ignoreCase = true) ?: false) ||
-            (row.distanceM?.let { "${it.toInt()} m".contains(needle, ignoreCase = true) } ?: false) ||
+            (distanceMetresText(row.distanceM)?.contains(needle, ignoreCase = true) ?: false) ||
             (row.hidden && "(HIDDEN)".contains(needle, ignoreCase = true))
     }
 }

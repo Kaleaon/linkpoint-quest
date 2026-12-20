@@ -363,6 +363,14 @@ fun parseNativeSampleCreate(raw: Array<String>): XrSampleCreateFacts {
  * throws: a malformed array — wrong length, unknown kind, garbage
  * numbers — degrades to error facts with every source invalid,
  * never a crash and never an invented sample.
+ * Non-finite numbers are garbage here (M6 step 553, as step 552
+ * for the frame parser): the native fields are OpenXR floats
+ * widened to Double (trigger / grip / thumbstick stay Float), so
+ * a "NaN" / "Infinity" spelling, an overflowing exponent
+ * ("1e999"), or a finite value past Float range is a wire value
+ * no honest native side sent, and the whole sample is refused
+ * rather than parsed into OK facts carrying a pose or axis
+ * nobody stood behind.
  */
 fun parseNativeSample(raw: Array<String>): XrSampleFacts {
     fun malformed(reason: String) = XrSampleFacts(
@@ -410,7 +418,26 @@ fun parseNativeSample(raw: Array<String>): XrSampleFacts {
                 "(expected $SAMPLE_WIRE_FIELD_COUNT fields, got ${raw.size})",
         )
     }
-    fun num(index: Int): Double? = raw[index].toDoubleOrNull()
+    // toDoubleOrNull alone accepts the "NaN" / "Infinity"
+    // spellings and overflowing exponents ("1e999" parses to
+    // Infinity), and a huge finite value (1e39) would narrow
+    // to Infinity in the Float consumers downstream. The
+    // native fields start as OpenXR floats, so anything
+    // non-finite or past Float range refuses the sample
+    // (M6 step 553); ordinary values pass through untouched.
+    // The Float fields (trigger / grip / thumbstick) get the
+    // same treatment: toFloatOrNull accepts the same
+    // spellings, and a past-range exponent ("1e39") parses
+    // to Infinity rather than failing, so finiteness is the
+    // whole check there.
+    fun num(index: Int): Double? =
+        raw[index].toDoubleOrNull()?.takeIf {
+            it.isFinite() &&
+                it >= -Float.MAX_VALUE.toDouble() &&
+                it <= Float.MAX_VALUE.toDouble()
+        }
+    fun fnum(index: Int): Float? =
+        raw[index].toFloatOrNull()?.takeIf { it.isFinite() }
     fun flag(index: Int): Boolean = raw[index] == "1"
     val timestamp = raw[3].toLongOrNull()
         ?: return malformed("Malformed native sample result (timestamp)")
@@ -435,8 +462,8 @@ fun parseNativeSample(raw: Array<String>): XrSampleFacts {
     fun controller(base: Int): XrControllerSample? {
         val grip = pose(base + 1, flag(base)) ?: return null
         val aim = pose(base + 9, flag(base + 8)) ?: return null
-        val trigger = raw[base + 16].toFloatOrNull() ?: return null
-        val gripValue = raw[base + 17].toFloatOrNull() ?: return null
+        val trigger = fnum(base + 16) ?: return null
+        val gripValue = fnum(base + 17) ?: return null
         return XrControllerSample(grip, aim, trigger, gripValue)
     }
     val leftController = controller(12)
@@ -502,8 +529,8 @@ fun parseNativeSample(raw: Array<String>): XrSampleFacts {
     // tail field is malformed like any other garbage field — never
     // a half-read sample.
     fun touch(base: Int): Triple<Float, Float, Int>? {
-        val x = raw[base].toFloatOrNull() ?: return null
-        val y = raw[base + 1].toFloatOrNull() ?: return null
+        val x = fnum(base) ?: return null
+        val y = fnum(base + 1) ?: return null
         val buttons = raw[base + 2].toIntOrNull() ?: return null
         return Triple(x, y, buttons)
     }

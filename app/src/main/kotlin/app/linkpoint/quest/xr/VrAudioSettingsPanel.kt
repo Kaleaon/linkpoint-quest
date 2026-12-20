@@ -246,7 +246,7 @@ fun renderAudioSettingsPanelPixels(
 ): ByteArray {
     require(width > 0) { "panel pixel width must be positive, was $width" }
     require(height > 0) { "panel pixel height must be positive, was $height" }
-    val pixels = ByteArray(width * height * 4)
+    val pixels = panelPixelBuffer(width, height)
     val titleScale = pxScale(4, height)
     val labelScale = pxScale(2, height)
     val statusScale = pxScale(2, height)

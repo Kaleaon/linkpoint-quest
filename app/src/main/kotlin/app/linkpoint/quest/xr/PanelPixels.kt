@@ -243,6 +243,28 @@ fun centredTextScale(text: String, spanPx: Int, height: Int, baseScale: Int): In
     return scale
 }
 
+/**
+ * The one RGBA8 panel-buffer allocation (M6 step 562,
+ * docs/M6-PANEL-PIXEL-ALLOCATION.md). Every panel rasterizer
+ * sized its buffer as `panelPixelBuffer(width, height)` in Int
+ * arithmetic: a 65536x65536 extent wrapped to a zero-length
+ * array the drawing primitives then indexed past, and the
+ * first extent past Int.MAX_VALUE bytes wrapped negative.
+ * The byte count is Long here and refuses — on the same
+ * require path the rasterizers already used for non-positive
+ * extents — before any allocation; ordinary extents allocate
+ * exactly what they did.
+ */
+internal fun panelPixelBuffer(width: Int, height: Int): ByteArray {
+    require(width > 0) { "panel pixel width must be positive, was $width" }
+    require(height > 0) { "panel pixel height must be positive, was $height" }
+    val bytes = width.toLong() * height.toLong() * 4L
+    require(bytes <= Int.MAX_VALUE) {
+        "panel pixel buffer too large: ${width}x$height needs $bytes bytes"
+    }
+    return ByteArray(bytes.toInt())
+}
+
 internal fun setPixel(pixels: ByteArray, width: Int, x: Int, y: Int, r: Int, g: Int, b: Int) {
     val offset = (y * width + x) * 4
     pixels[offset] = r.toByte()

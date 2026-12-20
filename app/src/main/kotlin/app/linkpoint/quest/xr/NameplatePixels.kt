@@ -92,7 +92,7 @@ data class NameplatePixels(
  */
 fun renderNameplatePixels(text: String, subText: String? = null): NameplatePixels {
     val (width, height) = nameplatePixelSize(text, subText)
-    val pixels = ByteArray(width * height * 4)
+    val pixels = panelPixelBuffer(width, height)
     fillRect(pixels, width, height, 0, 0, width, height, GRADIENT_BOTTOM)
     drawTextCentred(
         pixels, width, height, text,

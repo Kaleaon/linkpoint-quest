@@ -440,4 +440,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaFramePackSizeChecks(seed)
     blitTextureSizeChecks(seed)
     nativePixelCountChecks(seed)
+    panelPixelAllocationChecks(seed)
 }

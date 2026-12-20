@@ -455,4 +455,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     ledgerTotalOverflowChecks(seed)
     viewerTimeOverflowChecks(seed)
     exportTimestampRangeChecks(seed)
+    storedUuidCanonicalChecks(seed)
 }

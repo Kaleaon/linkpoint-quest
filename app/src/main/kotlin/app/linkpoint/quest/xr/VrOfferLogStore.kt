@@ -122,7 +122,7 @@ private fun nullableId(id: UUID?): String = id?.toString() ?: ""
 
 /** A stored id field back into a UUID, or null when the field is empty. */
 private fun parseNullableId(field: String): UUID? =
-    if (field.isEmpty()) null else UUID.fromString(field)
+    if (field.isEmpty()) null else parseStoredUuid(field)
 
 /** One inventory-offer entry as one stored line — the ten fields in the file's order. */
 fun serializeOfferEntry(entry: InventoryOfferEntry): String = listOf(
@@ -238,8 +238,8 @@ private fun parseOfferEntry(line: String): InventoryOfferEntry? {
     }
     return try {
         InventoryOfferEntry(
-            sessionId = UUID.fromString(fields[0]),
-            fromId = UUID.fromString(fields[1]),
+            sessionId = parseStoredUuid(fields[0]),
+            fromId = parseStoredUuid(fields[1]),
             fromName = unbase64(fields[2]),
             text = unbase64(fields[3]),
             assetType = fields[4].toIntOrNull() ?: return null,
@@ -271,8 +271,8 @@ private fun parseFriendEntry(line: String): FriendshipOfferEntry? {
     }
     return try {
         FriendshipOfferEntry(
-            sessionId = UUID.fromString(fields[0]),
-            fromId = UUID.fromString(fields[1]),
+            sessionId = parseStoredUuid(fields[0]),
+            fromId = parseStoredUuid(fields[1]),
             fromName = unbase64(fields[2]),
             text = unbase64(fields[3]),
             answer = FriendAnswerState.valueOf(fields[4]),
@@ -300,8 +300,8 @@ private fun parseGroupInviteEntry(line: String): GroupInviteEntry? {
     }
     return try {
         GroupInviteEntry(
-            sessionId = UUID.fromString(fields[0]),
-            groupId = UUID.fromString(fields[1]),
+            sessionId = parseStoredUuid(fields[0]),
+            groupId = parseStoredUuid(fields[1]),
             fromName = unbase64(fields[2]),
             text = unbase64(fields[3]),
             fee = fields[4].toIntOrNull() ?: return null,

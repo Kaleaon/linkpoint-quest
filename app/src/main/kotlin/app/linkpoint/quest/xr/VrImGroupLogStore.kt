@@ -250,7 +250,7 @@ private fun parseImLine(line: String): StoredImLine? {
     val fields = line.split(IM_GROUP_LOG_FIELD_SEPARATOR)
     if (fields.size != IM_LOG_FIELD_COUNT && fields.size != IM_LOG_FIELD_COUNT_LEGACY) return null
     return try {
-        val peerId = UUID.fromString(fields[0])
+        val peerId = parseStoredUuid(fields[0])
         val peerName = unbase64(fields[1])
         val sender = unbase64(fields[2])
         val text = unbase64(fields[3])
@@ -279,8 +279,8 @@ private fun parseGroupLine(line: String): StoredGroupLine? {
         fields.size != GROUP_LOG_FIELD_COUNT_LEGACY_PRE161
     ) return null
     return try {
-        val sessionId = UUID.fromString(fields[0])
-        val groupId = UUID.fromString(fields[1])
+        val sessionId = parseStoredUuid(fields[0])
+        val groupId = parseStoredUuid(fields[1])
         val groupName = unbase64(fields[2])
         val sender = unbase64(fields[3])
         val text = unbase64(fields[4])
@@ -301,7 +301,7 @@ private fun parseGroupLine(line: String): StoredGroupLine? {
         // a null id — a tap on one is read-only.
         val senderId = if (fields.size == GROUP_LOG_FIELD_COUNT) {
             val raw = fields[7]
-            if (raw.isEmpty()) null else UUID.fromString(raw)
+            if (raw.isEmpty()) null else parseStoredUuid(raw)
         } else {
             null
         }

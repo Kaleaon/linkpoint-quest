@@ -1,6 +1,7 @@
 package app.linkpoint.quest.xr
 
 import java.util.Base64
+import java.util.UUID
 
 /**
  * M6 parity, step 153 — the nearby-chat log persists per
@@ -56,6 +57,32 @@ import java.util.Base64
 
 /** How many chat lines the on-device store keeps — the newest that many, per account. */
 const val CHAT_LOG_STORE_CAP: Int = CHAT_MAX_LINES
+
+/**
+ * One stored id field back into a UUID, exact or
+ * absent (M6 step 577 —
+ * docs/M6-STORED-UUID-CANONICAL.md): every store
+ * writes ids with [UUID.toString], the canonical
+ * 36-char lowercase form, but [UUID.fromString]
+ * accepts far more — short components
+ * ("1-1-1-1-1"), uppercase, and a first component
+ * wider than eight digits, which it truncates
+ * ("123456789-…" reads as "23456789-…"), so a
+ * torn or hand-edited field could alias an id
+ * the store never held. A field that is not
+ * exactly the canonical form throws
+ * [IllegalArgumentException], the failure every
+ * store parser already drops the line for.
+ */
+internal fun parseStoredUuid(field: String): UUID {
+    val id = UUID.fromString(field)
+    if (id.toString() != field) {
+        throw IllegalArgumentException(
+            "stored UUID is not canonical: $field",
+        )
+    }
+    return id
+}
 
 /** The stored line's field separator — base64 sender / text never carry it. */
 private const val CHAT_LOG_FIELD_SEPARATOR: String = "|"
@@ -147,7 +174,7 @@ private fun parseChatLine(line: String): ChatLine? {
         // nor a UUID drops the line, like any malformed field.
         val senderId = if (fields.size == CHAT_LOG_FIELD_COUNT) {
             val raw = fields[5]
-            if (raw.isEmpty()) null else java.util.UUID.fromString(raw)
+            if (raw.isEmpty()) null else parseStoredUuid(raw)
         } else {
             null
         }

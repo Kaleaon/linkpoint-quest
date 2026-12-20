@@ -130,7 +130,7 @@ private fun parseLedgerEntry(line: String): TransactionLedgerEntry? {
             atEpochMs = fields[4].toLong(),
             success = fields[5].toBooleanStrictOrNull() ?: return null,
             counterpartIsGroup = fields[6].toBooleanStrictOrNull() ?: return null,
-            counterpartId = UUID.fromString(fields[7]),
+            counterpartId = parseStoredUuid(fields[7]),
             description = description,
             source = TransactionLedgerSource.EXTERNAL,
         )

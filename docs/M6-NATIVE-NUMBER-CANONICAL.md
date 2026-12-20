@@ -3,6 +3,11 @@
 UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
+Landed as remote `37f462d123731ca3e53336f47411ab376bb25bf4`
+(local `8f3fe55878fb72d00c200202cee81bd0b824c92a`,
+tree `bd2d618f2974ae129fec5647997952aedb616690`
+verified local = remote).
+
 ## The gap
 
 Step 579 made the on-device stores'

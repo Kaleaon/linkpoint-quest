@@ -124,7 +124,7 @@ data class VrFriends(
         fun fromLogin(buddies: List<Buddy>): VrFriends {
             val entries = LinkedHashMap<UUID, FriendEntry>()
             for (buddy in buddies) {
-                val id = runCatching { UUID.fromString(buddy.id) }.getOrNull() ?: continue
+                val id = parseLoginUuidOrNull(buddy.id) ?: continue
                 if (id !in entries) {
                     entries[id] = FriendEntry(id, buddy.rightsGiven, buddy.rightsHas, online = false)
                 }

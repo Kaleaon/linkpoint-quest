@@ -325,7 +325,7 @@ data class VrInventory(
          * first entry in skeleton order.
          */
         fun fromLogin(rootId: String?, skeleton: List<InventoryFolder>): VrInventory {
-            val root = rootId?.let { runCatching { UUID.fromString(it) }.getOrNull() }
+            val root = rootId?.let { parseLoginUuidOrNull(it) }
             val folders = LinkedHashMap<UUID, InventoryFolder>()
             for (folder in skeleton) folders.putIfAbsent(folder.id, folder)
             return VrInventory(InventoryState(rootId = root, folders = folders))

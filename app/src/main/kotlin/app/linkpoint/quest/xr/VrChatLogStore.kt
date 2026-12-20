@@ -87,6 +87,25 @@ internal fun parseStoredUuid(field: String): UUID {
 }
 
 /**
+ * One login-reply id back into a UUID, exact or
+ * absent (M6 step 584 —
+ * docs/M6-LOGIN-UUID-CANONICAL.md): the grid sends
+ * ids in the canonical 36-char lowercase form, but
+ * [UUID.fromString] accepts far more — short
+ * components ("1-1-1-1-1"), uppercase, and a first
+ * component wider than eight digits, which it
+ * truncates ("123456789-…" reads as "23456789-…"),
+ * so a malformed reply could alias an inventory
+ * root or a buddy the grid never named. A field
+ * that is not exactly the canonical form reads
+ * null, the absent form both login parsers already
+ * drop / fall back for. The stored-field twin is
+ * step 577 ([parseStoredUuid]).
+ */
+internal fun parseLoginUuidOrNull(field: String): UUID? =
+    runCatching { parseStoredUuid(field) }.getOrNull()
+
+/**
  * One stored base64 field back into bytes, exact or
  * absent (M6 step 578 —
  * docs/M6-STORED-BASE64-CANONICAL.md): every store

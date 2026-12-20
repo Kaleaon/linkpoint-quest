@@ -101,10 +101,26 @@ data class SolvedFrame(
 
 /**
  * OpenXR LOCAL position (Y-up, -Z forward) → avatar-local (z-up,
- * +X facing): forward is -Z, left is -X, up is +Y.
+ * +X facing): forward is -Z, left is -X, up is +Y. Null when
+ * the position names no place (step 549).
  */
-fun xrPositionToAvatarLocal(position: DoubleArray): Vec3 =
-    Vec3(-position[2].toFloat(), -position[0].toFloat(), position[1].toFloat())
+fun xrPositionToAvatarLocal(position: DoubleArray): Vec3? {
+    // M6 step 549: wrong size / non-finite /
+    // past Float range names no place —
+    // null, never a NaN/Infinity Vec3 at
+    // TRACKED provenance (docs/M6-CAPTURE-
+    // SAMPLER-POSITION.md).
+    if (position.size != 3) return null
+    val limit = Float.MAX_VALUE.toDouble()
+    if (position.any { !it.isFinite() || it > limit || it < -limit }) {
+        return null
+    }
+    return Vec3(
+        -position[2].toFloat(),
+        -position[0].toFloat(),
+        position[1].toFloat(),
+    )
+}
 
 /**
  * OpenXR LOCAL orientation (Y-up, -Z forward) → avatar-local
@@ -280,6 +296,7 @@ class CaptureSampler(
                 return failed("non-finite head pose")
             }
             val headPos = xrPositionToAvatarLocal(headPosition)
+                ?: return failed("degenerate head position")
             val headRot = xrOrientationToAvatarLocal(headOrientation)
                 ?: return failed("degenerate head orientation")
             val prevTs = previousTimestampNs
@@ -368,8 +385,10 @@ class CaptureSampler(
                 if (!body.valid || !sample.valid) return null
                 val rotation = xrOrientationToAvatarLocal(sample.orientation)
                     ?: return null
+                val position = xrPositionToAvatarLocal(sample.position)
+                    ?: return null
                 return JointPose(
-                    xrPositionToAvatarLocal(sample.position),
+                    position,
                     rotation,
                     Provenance.TRACKED,
                 )
@@ -505,21 +524,25 @@ class CaptureSampler(
             hand.joints.all { it.positionValid }
         ) {
             xrOrientationToAvatarLocal(hand.wristOrientation)?.let { rotation ->
-                return JointPose(
-                    xrPositionToAvatarLocal(hand.joints[1].position),
-                    rotation,
-                    Provenance.TRACKED,
-                )
+                xrPositionToAvatarLocal(hand.joints[1].position)?.let { position ->
+                    return JointPose(
+                        position,
+                        rotation,
+                        Provenance.TRACKED,
+                    )
+                }
             }
         }
         val controller = if (side.hand == HandSide.LEFT) facts.leftController else facts.rightController
         if (controller.grip.valid) {
             xrOrientationToAvatarLocal(controller.grip.orientation)?.let { rotation ->
-                return JointPose(
-                    xrPositionToAvatarLocal(controller.grip.position),
-                    rotation,
-                    Provenance.TRACKED,
-                )
+                xrPositionToAvatarLocal(controller.grip.position)?.let { position ->
+                    return JointPose(
+                        position,
+                        rotation,
+                        Provenance.TRACKED,
+                    )
+                }
             }
         }
         return null
@@ -531,10 +554,18 @@ class CaptureSampler(
         if (hand.valid && hand.wristOrientationValid &&
             hand.joints.all { it.positionValid }
         ) {
-            xrOrientationToAvatarLocal(hand.wristOrientation)?.let { rotation ->
+            val rotation = xrOrientationToAvatarLocal(hand.wristOrientation)
+            // Every joint position must convert —
+            // a partial hand is never tracked
+            // (step 549); one degenerate joint
+            // falls back to the controller curl.
+            val positions = hand.joints.map {
+                xrPositionToAvatarLocal(it.position)
+            }
+            if (rotation != null && positions.all { it != null }) {
                 return HandMapper.fromHandTracking(
                     side = side,
-                    jointPositions = hand.joints.map { xrPositionToAvatarLocal(it.position) },
+                    jointPositions = positions.map { it!! },
                     wristRotation = rotation,
                 )
             }
@@ -543,10 +574,12 @@ class CaptureSampler(
         if (controller.grip.valid) {
             val rotation = xrOrientationToAvatarLocal(controller.grip.orientation)
                 ?: return null
+            val position = xrPositionToAvatarLocal(controller.grip.position)
+                ?: return null
             return HandMapper.fromControllerCurl(
                 side = side,
                 wrist = JointPose(
-                    xrPositionToAvatarLocal(controller.grip.position),
+                    position,
                     rotation,
                     Provenance.TRACKED,
                 ),

@@ -6112,7 +6112,7 @@ fun main(args: Array<String>) {
         kotlin.math.abs(out) > 3.0f
     }
     check("xr→avatar: position basis change") {
-        val v = xrPositionToAvatarLocal(doubleArrayOf(1.0, 2.0, 3.0))
+        val v = xrPositionToAvatarLocal(doubleArrayOf(1.0, 2.0, 3.0))!!
         v.x == -3.0f && v.y == -1.0f && v.z == 2.0f
     }
     check("xr→avatar: identity orientation stays identity") {

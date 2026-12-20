@@ -315,26 +315,35 @@ fun objectTouchLaser(
  * forward onto region +X, so the placed rotation is applied
  * to +X, never to -Z). Returns an invalid ray for a
  * malformed aim — the step then treats that hand as not
- * pointing, never as a crash.
+ * pointing, never as a crash. A degenerate aim quaternion
+ * (norm under the step-543 floor) is malformed the same way
+ * (M6 step 546, docs/M6-TOUCH-RAY-QUAT.md): a zero aim names
+ * no direction, and must not read as a valid forward ray
+ * (the trunk's rotate maps a zero quaternion to identity,
+ * and step 545 left a degenerate placed rotation verbatim).
+ * A non-unit aim quaternion is normalised in Double first —
+ * never `toFloat()` first, so a huge finite entry cannot
+ * overflow to infinity — and an aim position past the Float
+ * range the placement computes in, or a non-finite rig
+ * placement (which would leave the ray in LOCAL space while
+ * claiming region space), is invalid rather than a ray from
+ * an invented origin.
  */
 fun regionTouchRay(aim: XrSamplePose, rig: RigPlacement): ObjectTouchRay {
-    if (!aim.valid) return ObjectTouchRay(Vec3.ZERO, Vec3(0f, 0f, -1f), false)
-    if (aim.position.size != 3 || aim.orientation.size != 4) {
-        return ObjectTouchRay(Vec3.ZERO, Vec3(0f, 0f, -1f), false)
-    }
-    if (!aim.position.all { it.isFinite() } || !aim.orientation.all { it.isFinite() }) {
-        return ObjectTouchRay(Vec3.ZERO, Vec3(0f, 0f, -1f), false)
+    val invalid = ObjectTouchRay(Vec3.ZERO, Vec3(0f, 0f, -1f), false)
+    if (!aim.valid) return invalid
+    if (aim.position.size != 3) return invalid
+    if (!aim.position.all { it.isFinite() && it.toFloat().isFinite() }) return invalid
+    val aimQuat = normalizedPanelQuat(aim.orientation) ?: return invalid
+    if (!rig.avatarPosition.isFiniteVec() || !rig.frameOffsetRadians.isFinite()) {
+        return invalid
     }
     val origin = placePointInRegion(
         Vec3(aim.position[0].toFloat(), aim.position[1].toFloat(), aim.position[2].toFloat()),
         rig,
     )
-    val direction = placeRotationInRegion(
-        Quat(
-            aim.orientation[0].toFloat(), aim.orientation[1].toFloat(),
-            aim.orientation[2].toFloat(), aim.orientation[3].toFloat(),
-        ),
-        rig,
-    ).rotate(Vec3(1f, 0f, 0f)).normalized()
+    val direction = placeRotationInRegion(aimQuat, rig)
+        .rotate(Vec3(1f, 0f, 0f)).normalized()
+    if (!origin.isFiniteVec() || !direction.isFiniteVec()) return invalid
     return ObjectTouchRay(origin, direction, true)
 }

@@ -289,7 +289,24 @@ fun formatSitOffset(v: Vec3): String =
 
 private fun formatSitComponent(c: Float): String {
     if (!c.isFinite()) return "?"
-    val tenths = (c * 10f).roundToInt()
+    // M6 step 571: the offsets are the grid's
+    // wire floats, unbounded. Past ~2.1e8 m
+    // the tenths saturated roundToInt() to a
+    // guessed 214748364.7 (negative side:
+    // abs(Int.MIN_VALUE) stayed negative and
+    // the text broke), and past Float.MAX/10
+    // c * 10f overflowed to infinity, whose
+    // roundToInt() throws — a crash on the
+    // status line this formatter promises
+    // never to cause. A component whose
+    // tenths do not fit reads "?", the
+    // existing absent form
+    // (docs/M6-TENTHS-SATURATION.md).
+    val scaled = c * 10f
+    if (!scaled.isFinite() ||
+        scaled >= 2147483648f || scaled <= -2147483648f
+    ) return "?"
+    val tenths = scaled.roundToInt()
     if (tenths == 0) return "0.0"
     val sign = if (tenths < 0) "-" else ""
     val abs = kotlin.math.abs(tenths)

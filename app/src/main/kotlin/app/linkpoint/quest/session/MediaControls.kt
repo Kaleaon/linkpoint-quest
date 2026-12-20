@@ -543,8 +543,29 @@ const val MEDIA_VOLUME_STEP: Float = 0.1f
  */
 fun mediaVolumeStepped(current: Float, steps: Int): Float? {
     if (!current.isFinite()) return null
-    val tenths = kotlin.math.round(current * 10f).toInt() + steps
-    return clampMediaVolume(tenths / 10f)
+    // M6 step 571: the tenths rode Int —
+    // a finite current past ~2.1e8 saturated
+    // round().toInt() and a step up then
+    // wrapped past Int.MAX_VALUE to a huge
+    // negative, so stepping up silenced the
+    // face; a huge step count wrapped the
+    // same way from an ordinary current.
+    // Tenths count in Long (Double past the
+    // Float tenths range, where the landing
+    // clamps by sign), so the clamp decides
+    // the landing, never the wrap
+    // (docs/M6-TENTHS-SATURATION.md).
+    val scaled = current * 10f
+    if (!scaled.isFinite() ||
+        scaled >= 2147483648f || scaled <= -2147483648f
+    ) {
+        return clampMediaVolume(
+            ((kotlin.math.round(current.toDouble() * 10.0) +
+                steps) / 10.0).toFloat(),
+        )
+    }
+    val tenths = kotlin.math.round(scaled).toLong() + steps
+    return clampMediaVolume((tenths / 10.0).toFloat())
 }
 
 /**

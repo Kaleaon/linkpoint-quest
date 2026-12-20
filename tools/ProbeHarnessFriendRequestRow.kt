@@ -419,4 +419,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     laserThicknessScaleChecks(seed)
     highlightThicknessScaleChecks(seed)
     nameplateScaleChecks(seed)
+    highlightMarginScaleChecks(seed)
 }

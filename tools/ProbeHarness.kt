@@ -17921,9 +17921,10 @@ fun main(args: Array<String>) {
         val ray = ObjectTouchRay(touchOrigin, touchDir, true)
         val state = drag.step(ray, ray, 0f, 0f, listOf(touchBox1), 1_000_000L)
         val plan = planObjectHighlight(state, listOf(touchBox1))
-        // The unit box expanded by the margin: half 0.515, so
-        // each edge is 1.03 long and, the strike being 1.2 m
-        // out, 12 mm thick (step 539); the four
+        // The unit box expanded by the margin: the strike
+        // being 1.2 m out, edges are 12 mm thick (step 539)
+        // and the margin scales to 18 mm (step 541), so
+        // half is 0.518 and each edge is 1.036 long; the four
         // X-edges sit at the four (y, z) corners, and so on.
         val xEdges = plan?.edges?.filter {
             val d = it.rotation.rotate(Vec3(1f, 0f, 0f))
@@ -17938,13 +17939,13 @@ fun main(args: Array<String>) {
             kotlin.math.abs(d.z) > 0.999f
         } ?: emptyList()
         val xCorner = xEdges.any {
-            touchHitVec(it.center, 130f, 127.7f + 0.515f, 31.2f + 0.515f)
+            touchHitVec(it.center, 130f, 127.7f + 0.518f, 31.2f + 0.518f)
         }
         plan != null && plan.localId == 4242L && !plan.held &&
             plan.edges.size == 12 && xEdges.size == 4 &&
             yEdges.size == 4 && zEdges.size == 4 &&
             xEdges.all {
-                kotlin.math.abs(it.scale.x - 1.03f) < 1e-4f &&
+                kotlin.math.abs(it.scale.x - 1.036f) < 1e-4f &&
                     kotlin.math.abs(it.scale.y - 0.012f) < 1e-6f &&
                     kotlin.math.abs(it.scale.z - 0.012f) < 1e-6f
             } && xCorner

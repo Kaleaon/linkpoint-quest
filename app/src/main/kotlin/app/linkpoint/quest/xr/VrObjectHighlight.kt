@@ -39,8 +39,11 @@ import app.linkpoint.core.tracking.aimRotation
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
 
-/** The outline sits this far outside the object's faces, per side — past the faces, never z-fighting them. */
+/** The outline sits this far outside the object's faces at base thickness, per side — past the faces, never z-fighting them. */
 const val OBJECT_HIGHLIGHT_MARGIN_M: Float = 0.015f
+
+/** The farthest the outline stands off a far object's faces (7.5 cm at the thickness cap, step 541). */
+const val OBJECT_HIGHLIGHT_MAX_MARGIN_M: Float = 0.075f
 
 /** One outline edge's base thickness in metres at 1 m (10 mm — visible, not a rope; a starting value to tune on-device). */
 const val OBJECT_HIGHLIGHT_THICKNESS_M: Float = 0.01f
@@ -66,6 +69,24 @@ fun highlightThicknessFor(
     return (baseThicknessM * distanceM)
         .coerceAtLeast(baseThicknessM)
         .coerceAtMost(OBJECT_HIGHLIGHT_MAX_THICKNESS_M)
+}
+
+/**
+ * The outline margin for edges [thicknessM] thick
+ * (step 541): the base margin is 1.5× the base
+ * thickness, and the margin keeps that ratio as the
+ * edges thicken with distance (step 539), capped at
+ * [OBJECT_HIGHLIGHT_MAX_MARGIN_M]. A fixed 15 mm
+ * margin left a capped 5 cm edge centred 15 mm off
+ * the face, so the edge sank 10 mm into the object
+ * it outlined. Null for a non-finite or non-positive
+ * thickness.
+ */
+fun highlightMarginFor(thicknessM: Float): Float? {
+    if (!thicknessM.isFinite() || thicknessM <= 0f) return null
+    return (thicknessM * (OBJECT_HIGHLIGHT_MARGIN_M / OBJECT_HIGHLIGHT_THICKNESS_M))
+        .coerceAtLeast(OBJECT_HIGHLIGHT_MARGIN_M)
+        .coerceAtMost(OBJECT_HIGHLIGHT_MAX_MARGIN_M)
 }
 
 /** One outline edge: a thin box, the same centre + rotation + scale shape the laser plan uses. */
@@ -96,13 +117,16 @@ data class ObjectHighlightPlan(
     val groundPlane: Boolean = false,
     /** The edges' thickness in metres, scaled by strike distance (step 539). */
     val thicknessM: Float = OBJECT_HIGHLIGHT_THICKNESS_M,
+    /** How far the edges stand off the faces, scaled with the thickness (step 541). */
+    val marginM: Float = OBJECT_HIGHLIGHT_MARGIN_M,
 ) {
     // The outline edges whole never ride a
     // toString (M6 step 524).
     override fun toString(): String =
         "ObjectHighlightPlan(localId=$localId, " +
             "held=$held, edges=<redacted:${edges.size}>, " +
-            "groundPlane=$groundPlane, thicknessM=<redacted>)"
+            "groundPlane=$groundPlane, thicknessM=<redacted>, " +
+            "marginM=<redacted>)"
 }
 
 /**
@@ -114,21 +138,29 @@ data class ObjectHighlightPlan(
  * cross-section is square ([thicknessM] on both sides), so
  * the twist around the edge never shows. A non-finite or
  * non-positive thickness outlines nothing (step 539).
+ * The box expands by [marginM] per side — by default
+ * the margin scaled to the thickness (step 541), so
+ * a thickened far edge stands clear of the faces
+ * instead of sinking into them; a non-finite or
+ * non-positive margin outlines nothing.
  */
 fun highlightEdgesFor(
     obj: SimObject,
     thicknessM: Float = OBJECT_HIGHLIGHT_THICKNESS_M,
+    marginM: Float? = null,
 ): List<HighlightEdge>? {
     val pos = obj.position
     val scale = obj.scale
     val rot = obj.rotation
     if (!thicknessM.isFinite() || thicknessM <= 0f) return null
+    val margin = marginM ?: highlightMarginFor(thicknessM) ?: return null
+    if (!margin.isFinite() || margin <= 0f) return null
     if (!pos.isFiniteVec() || !scale.isFiniteVec() || !rot.isFiniteQuat()) return null
     if (scale.x <= 0f || scale.y <= 0f || scale.z <= 0f) return null
     val half = floatArrayOf(
-        scale.x * 0.5f + OBJECT_HIGHLIGHT_MARGIN_M,
-        scale.y * 0.5f + OBJECT_HIGHLIGHT_MARGIN_M,
-        scale.z * 0.5f + OBJECT_HIGHLIGHT_MARGIN_M,
+        scale.x * 0.5f + margin,
+        scale.y * 0.5f + margin,
+        scale.z * 0.5f + margin,
     )
     val axes = arrayOf(Vec3(1f, 0f, 0f), Vec3(0f, 1f, 0f), Vec3(0f, 0f, 1f))
     val up = Vec3(0f, 0f, 1f)
@@ -174,6 +206,9 @@ fun planObjectHighlight(state: ObjectDragState, objects: List<SimObject>): Objec
     // (step 539); a hit with no sound distance outlines
     // nothing rather than guessing a thickness.
     val thickness = highlightThicknessFor(hit.distanceM) ?: return null
-    val edges = highlightEdgesFor(obj, thickness) ?: return null
-    return ObjectHighlightPlan(localId = hit.localId, held = state.held, edges = edges, groundPlane = state.held && state.groundPlane, thicknessM = thickness)
+    // The margin scales with the thickness (step 541),
+    // so the thickened far edges clear the faces.
+    val margin = highlightMarginFor(thickness) ?: return null
+    val edges = highlightEdgesFor(obj, thickness, margin) ?: return null
+    return ObjectHighlightPlan(localId = hit.localId, held = state.held, edges = edges, groundPlane = state.held && state.groundPlane, thicknessM = thickness, marginM = margin)
 }

@@ -670,6 +670,10 @@ class SyncedWorldScene(
     var highlightThicknessM: Float = 0f
         private set
 
+    /** How far the drawn outline stands off the faces in metres, 0 while nothing is outlined (docs/M6-HIGHLIGHT-MARGIN-SCALE.md). */
+    var highlightMarginM: Float = 0f
+        private set
+
     /** Capture-indicator dots currently drawn (0, 1, or 2). */
     val captureIndicatorDrawn: Int
         get() = (if (indicatorEyeEntity != null) 1 else 0) +
@@ -2004,6 +2008,7 @@ class SyncedWorldScene(
         highlightHeld = plan.held
         highlightGroundPlane = plan.groundPlane
         highlightThicknessM = plan.thicknessM
+        highlightMarginM = plan.marginM
     }
 
     /** (Re)builds one entity per highlight edge, sharing the cube + material (amber while held, teal on hover). */
@@ -2036,6 +2041,7 @@ class SyncedWorldScene(
         highlightHeld = false
         highlightGroundPlane = false
         highlightThicknessM = 0f
+        highlightMarginM = 0f
     }
 
     /**

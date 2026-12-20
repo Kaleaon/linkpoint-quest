@@ -2,6 +2,7 @@ package app.linkpoint.quest.xr
 
 import app.linkpoint.core.xr.XrCameraRig
 import app.linkpoint.core.xr.XrSessionState
+import kotlin.math.abs
 import kotlin.math.max
 
 /**
@@ -37,7 +38,21 @@ import kotlin.math.max
  * - Frames render only while the session is SESSION_RUNNING. A
  *   frame that cannot be built (not running, non-finite pose, bad
  *   FOV) is SKIPPED and counted — never thrown, never faked with
- *   an invented pose.
+ *   an invented pose. Degenerate poses name no frame either
+ *   (M6 step 551, docs/M6-STEREO-FRAME-POSE.md): a head/eye
+ *   quaternion under the step-543 norm floor is refused (the
+ *   rig's rotate maps it to identity — an invented forward
+ *   frame), a huge finite one is normalised in Double by
+ *   max-component scaling before the rig can overflow its norm,
+ *   positions and the built view must lie inside Float range
+ *   (Filament narrows them), and each FOV must be ordered
+ *   (left < right, down < up) with every angle inside
+ *   (-90°, 90°) — past 90° the rig's tan() wraps, so a pair of
+ *   past-90° angles used to pass its non-empty check and build
+ *   a backwards frustum. The built projection must also recover
+ *   through [StereoFrustum] (step 550), so planes past Float
+ *   range are refused here, not in the renderer. Ordinary
+ *   inputs build bit-for-bit as before.
  * - Eyes render LEFT then RIGHT, every frame, in that order.
  * - Dynamic render scale protects the frame rate: a frame over
  *   budget steps the scale down one notch; 30 consecutive
@@ -487,20 +502,55 @@ class StereoFrameDriver(
         require(pose.position.all { it.isFinite() } && pose.orientation.all { it.isFinite() }) {
             "non-finite head pose"
         }
+        // Degenerate head orientation names no facing (step 551):
+        // refused even when per-eye poses stand, never identity.
+        val headOrientation = requireNotNull(unitOrientation(pose.orientation)) {
+            "degenerate head orientation"
+        }
+        require(pose.position.all { abs(it) <= Float.MAX_VALUE.toDouble() }) {
+            "head position past Float range"
+        }
         require(pose.predictedDisplayTimeNs >= 0L) { "predicted display time must be >= 0" }
         val leftPose = pose.leftEyePose
         val rightPose = pose.rightEyePose
         require((leftPose == null) == (rightPose == null)) {
             "per-eye poses must be both present or both absent"
         }
-        val left = eyeFrame(XrCameraRig.XrEye.LEFT, pose, leftPose)
-        val right = eyeFrame(XrCameraRig.XrEye.RIGHT, pose, rightPose)
+        val left = eyeFrame(XrCameraRig.XrEye.LEFT, pose, headOrientation, leftPose)
+        val right = eyeFrame(XrCameraRig.XrEye.RIGHT, pose, headOrientation, rightPose)
         return StereoFrame(left, right, pose.predictedDisplayTimeNs, renderScale)
+    }
+
+    /**
+     * [orientation] (xyzw) ready for the rig, or null when it
+     * names no rotation: wrong size, a non-finite entry, or a
+     * norm under the step-543 floor (1e-6, the capture
+     * indicator's / panel pointer's floor). The norm is taken
+     * by max-component scaling in Double (the step-543
+     * pattern), so a huge finite quaternion (1e200) neither
+     * overflows its own norm nor the rig's — past the point
+     * where the rig's `sqrt(sumOf { it * it })` could overflow,
+     * the unit form is handed over instead. At ordinary scale
+     * the array passes through untouched and the rig
+     * normalises exactly as before, bit-for-bit.
+     */
+    private fun unitOrientation(orientation: DoubleArray): DoubleArray? {
+        if (orientation.size != 4) return null
+        if (!orientation.all { it.isFinite() }) return null
+        val maxAbs = orientation.maxOf { abs(it) }
+        if (maxAbs == 0.0) return null
+        val scaled = DoubleArray(4) { orientation[it] / maxAbs }
+        val scaledNorm = kotlin.math.sqrt(scaled.sumOf { it * it })
+        val norm = maxAbs * scaledNorm
+        if (norm < 1e-6) return null
+        if (maxAbs <= 1e150) return orientation
+        return DoubleArray(4) { scaled[it] / scaledNorm }
     }
 
     private fun eyeFrame(
         eye: XrCameraRig.XrEye,
         pose: StereoHeadPose,
+        headOrientation: DoubleArray,
         eyePose: StereoEyePose?,
     ): StereoEyeFrame {
         val view = if (eyePose != null) {
@@ -509,20 +559,59 @@ class StereoFrameDriver(
             require(eyePose.position.all { it.isFinite() } && eyePose.orientation.all { it.isFinite() }) {
                 "non-finite eye pose"
             }
+            val eyeOrientation = requireNotNull(unitOrientation(eyePose.orientation)) {
+                "degenerate eye orientation"
+            }
+            require(eyePose.position.all { abs(it) <= Float.MAX_VALUE.toDouble() }) {
+                "eye position past Float range"
+            }
             // Runtime per-eye pose, verbatim: the runtime already
             // applied the wearer's IPD. forward/up come from the
             // rig's own rotateVector — no second math here.
-            val forward = XrCameraRig.rotateVector(eyePose.orientation, doubleArrayOf(1.0, 0.0, 0.0))
-            val up = XrCameraRig.rotateVector(eyePose.orientation, doubleArrayOf(0.0, 0.0, 1.0))
+            val forward = XrCameraRig.rotateVector(eyeOrientation, doubleArrayOf(1.0, 0.0, 0.0))
+            val up = XrCameraRig.rotateVector(eyeOrientation, doubleArrayOf(0.0, 0.0, 1.0))
             val target = DoubleArray(3) { eyePose.position[it] + forward[it] }
             XrCameraRig.EyeView(eyePose.position.copyOf(), target, up)
         } else {
             // No runtime per-eye poses: the rig's IPD fallback.
-            XrCameraRig.eyeView(pose.position, pose.orientation, eye)
+            XrCameraRig.eyeView(pose.position, headOrientation, eye)
+        }
+        // The built view rides Filament's Float lookAt: every
+        // component finite and inside Float range (step 551).
+        val floatMax = Float.MAX_VALUE.toDouble()
+        require(
+            view.eye.all { it.isFinite() && abs(it) <= floatMax } &&
+                view.target.all { it.isFinite() && abs(it) <= floatMax } &&
+                view.up.all { it.isFinite() && abs(it) <= floatMax },
+        ) {
+            "eye view past Float range"
         }
         val fov = if (eye == XrCameraRig.XrEye.LEFT) pose.leftFov else pose.rightFov
+        // Ordered angles inside (-90°, 90°) (step 551): the
+        // rig's tan() wraps past 90°, so its non-empty check
+        // alone passed a pair of past-90° angles as a backwards
+        // frustum, and an inverted pair only by tan's sign.
+        val halfPi = Math.PI / 2.0
+        require(
+            fov.angleLeft.isFinite() && fov.angleRight.isFinite() &&
+                fov.angleUp.isFinite() && fov.angleDown.isFinite() &&
+                fov.angleLeft < fov.angleRight &&
+                fov.angleDown < fov.angleUp &&
+                fov.angleLeft > -halfPi && fov.angleRight < halfPi &&
+                fov.angleDown > -halfPi && fov.angleUp < halfPi,
+        ) {
+            "invalid FOV"
+        }
         val projection = XrCameraRig.fovToProjection(
             fov, StereoFrameContract.NEAR_METERS, StereoFrameContract.FAR_METERS,
+        )
+        // The projection must recover to Float-range planes
+        // (step 550's verdict) here, at the boundary, so the
+        // renderer never meets a frustum it must refuse.
+        StereoFrustum.fromProjection(
+            projection,
+            StereoFrameContract.NEAR_METERS,
+            StereoFrameContract.FAR_METERS,
         )
         return StereoEyeFrame(eye, view, projection, viewportFor(eye))
     }

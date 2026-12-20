@@ -335,6 +335,12 @@ fun parseNativeFrameCall(raw: Array<String>): XrFrameCallFacts {
  * throws: a malformed array — wrong length, unknown kind, a view
  * count that is not 2, garbage numbers — degrades to error facts
  * with no views, never a crash and never an invented pose.
+ * Non-finite numbers are garbage here (M6 step 552): the native
+ * fields are OpenXR floats widened to Double, so a "NaN" /
+ * "Infinity" spelling, an overflowing exponent ("1e999"), or a
+ * finite value past Float range is a wire value no honest native
+ * side sent, and the whole frame is refused rather than parsed
+ * into OK facts carrying a pose/FOV nobody stood behind.
  */
 fun parseNativeFrameViews(raw: Array<String>): XrFrameViewsFacts {
     fun malformed(reason: String) = XrFrameViewsFacts(
@@ -379,7 +385,19 @@ fun parseNativeFrameViews(raw: Array<String>): XrFrameViewsFacts {
                 "(view count ${raw[3]} does not match ${raw.size} fields — expected 2 views)",
         )
     }
-    fun num(index: Int): Double? = raw[index].toDoubleOrNull()
+    // toDoubleOrNull alone accepts the "NaN" / "Infinity"
+    // spellings and overflowing exponents ("1e999" parses to
+    // Infinity), and a huge finite value (1e39) would narrow
+    // to Infinity in the Float consumers downstream. The
+    // native fields start as OpenXR floats, so anything
+    // non-finite or past Float range refuses the frame
+    // (M6 step 552); ordinary values pass through untouched.
+    fun num(index: Int): Double? =
+        raw[index].toDoubleOrNull()?.takeIf {
+            it.isFinite() &&
+                it >= -Float.MAX_VALUE.toDouble() &&
+                it <= Float.MAX_VALUE.toDouble()
+        }
     val headPosition = doubleArrayOf(
         num(4) ?: return malformed("Malformed native frame views result (head position)"),
         num(5) ?: return malformed("Malformed native frame views result (head position)"),

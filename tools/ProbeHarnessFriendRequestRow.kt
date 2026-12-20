@@ -430,4 +430,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     captureSamplerPositionChecks(seed)
     stereoFrustumPlanesChecks(seed)
     stereoFramePoseChecks(seed)
+    nativeFrameParserChecks(seed)
 }

@@ -74,3 +74,14 @@ the size never rides a toString, and
 the scene records and resets the
 largest drawn scale. No check claims
 a plate drew on a headset.
+
+## Landing
+
+Step landed Dec 19, 2026: remote
+4c0a436e63bd45a2ace749534708094b07fc632d,
+tree 46905e30e70cc4f508623124265d40fd5432229b
+verified local = remote; harness
+section 594 PASS in the fixed
+verify.sh run, Android compile
+passed, native exit 127 (NDK gone).
+UNVERIFIED-ON-DEVICE.

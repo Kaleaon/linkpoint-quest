@@ -65,3 +65,28 @@ internal fun parseNativeDoubleOrNull(field: String): Double? =
 
 internal fun parseNativeFloatOrNull(field: String): Float? =
     if (isNativeFloatForm(field)) field.toFloatOrNull() else null
+
+/**
+ * Canonical flag parsing for the native JNI wire (M6 step 582),
+ * the flag twin of the number rules above.
+ *
+ * Every two-valued flag field the native side sends is exactly
+ * "1" or "0" (the JNI `flag_string` / ternary form). The parsers
+ * read them as `field == "1"`, so any other spelling — "2",
+ * "true", "", " 1", "0.000000" — silently aliased false: wire
+ * no honest native side sent reading as a real not-render, an
+ * invalid gaze / controller / hand / body pose, or an unknown
+ * extension list, instead of the malformed result every other
+ * garbage field produces (the face sample's valid flag already
+ * refused this way). Null here is that malformed form; each
+ * site routes it to its existing malformed path. The tri-state
+ * capture flags ("1" / "0" / "" = unknown, session attach +
+ * sample/face create) are a different documented shape and
+ * keep reading anything else as unknown, never a guessed
+ * boolean. Canonical "1" / "0" pass bit-for-bit.
+ */
+internal fun parseNativeFlagOrNull(field: String): Boolean? = when (field) {
+    "1" -> true
+    "0" -> false
+    else -> null
+}

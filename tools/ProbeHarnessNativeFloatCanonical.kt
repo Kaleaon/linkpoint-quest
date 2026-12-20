@@ -160,6 +160,9 @@ internal fun nativeFloatCanonicalChecks(
             raw[161 + 4 * j] = "0"
         }
         raw[266] = "1"
+        for (i in 0 until 13) {
+            raw[274 + 8 * i] = "0"
+        }
         raw[373] = "0"
         raw[376] = "0"
         return raw

@@ -438,14 +438,20 @@ fun parseNativeSample(raw: Array<String>): XrSampleFacts {
         }
     fun fnum(index: Int): Float? =
         parseNativeFloatOrNull(raw[index])?.takeIf { it.isFinite() }
-    fun flag(index: Int): Boolean = raw[index] == "1"
+    // A non-"1"/"0" validity flag is wire no honest native
+    // side sent (M6 step 582): it aliased false, an invalid
+    // pose. Null refuses the whole sample as malformed,
+    // like a garbage number.
+    fun flag(index: Int): Boolean? =
+        parseNativeFlagOrNull(raw[index])
     // A negative timestamp is wire no honest native side sent
     // (M6 step 556): it echoes the frame's XrTime display time,
     // and zero is the documented "none" value. Refused on the
     // same malformed path as an unparsable timestamp.
     val timestamp = parseNativeLongOrNull(raw[3])?.takeIf { it >= 0 }
         ?: return malformed("Malformed native sample result (timestamp)")
-    fun pose(base: Int, valid: Boolean): XrSamplePose? {
+    fun pose(base: Int, valid: Boolean?): XrSamplePose? {
+        if (valid == null) return null
         val position = doubleArrayOf(
             num(base) ?: return null,
             num(base + 1) ?: return null,
@@ -505,7 +511,7 @@ fun parseNativeSample(raw: Array<String>): XrSampleFacts {
         // The wrist orientation's validity is the wrist joint's
         // orientation flag (joint 1 in the joint list).
         return XrHandSample(
-            valid = flag(base),
+            valid = flag(base) ?: return null,
             joints = joints,
             wristOrientation = wristOrientation,
             wristOrientationValid = joints[1].orientationValid,
@@ -530,7 +536,9 @@ fun parseNativeSample(raw: Array<String>): XrSampleFacts {
             num(jb + 5) ?: return malformed("Malformed native sample result (body joint $id orientation)"),
             num(jb + 6) ?: return malformed("Malformed native sample result (body joint $id orientation)"),
         )
-        bodyJoints[id] = XrBodyJointSample(position, orientation, flag(jb + 7))
+        val jointValid = flag(jb + 7)
+            ?: return malformed("Malformed native sample result (body joint $id valid flag)")
+        bodyJoints[id] = XrBodyJointSample(position, orientation, jointValid)
     }
     // M4 touch tail (fields 371..376, appended after the body so
     // the offsets above never shift): per controller, thumbstick X,
@@ -570,7 +578,11 @@ fun parseNativeSample(raw: Array<String>): XrSampleFacts {
         ),
         leftHand = leftHand,
         rightHand = rightHand,
-        body = XrBodySample(valid = flag(bodyBase), joints = bodyJoints),
+        body = XrBodySample(
+            valid = flag(bodyBase)
+                ?: return malformed("Malformed native sample result (body valid flag)"),
+            joints = bodyJoints,
+        ),
     )
 }
 

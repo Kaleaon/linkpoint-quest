@@ -67,6 +67,9 @@ internal fun nativeSampleParserChecks(
         raw[49] = "0.200000"
         // Body: valid flag.
         raw[266] = "1"
+        for (i in 0 until 13) {
+            raw[274 + 8 * i] = "0"
+        }
         raw[268] = "1.000000"
         // Touch tail: stick axes + buttons.
         raw[371] = "-0.500000"

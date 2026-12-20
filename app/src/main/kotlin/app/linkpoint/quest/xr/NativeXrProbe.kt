@@ -125,6 +125,22 @@ fun parseNativeProbe(raw: Array<String>): XrLoaderFacts {
             xrResult = null,
         )
     }
+    // A non-"1"/"0" extensions-known flag is wire no honest
+    // native side sent (M6 step 582): it aliased false
+    // (unknown) while the extension list beside it still
+    // parsed. Refused on the malformed path, like a wrong
+    // field count.
+    val extensionsKnown = parseNativeFlagOrNull(raw[4])
+        ?: return XrLoaderFacts(
+            kind = XrLoaderKind.LOADER_MISSING,
+            runtimeName = null,
+            systemName = null,
+            extensions = emptySet(),
+            extensionsKnown = false,
+            reason = "Malformed native probe result " +
+                "(extensions-known flag)",
+            xrResult = null,
+        )
     val reason = raw[5].ifEmpty {
         if (kind == XrLoaderKind.PRESENT) "" else "Native probe reported $kind with no reason"
     }
@@ -133,7 +149,7 @@ fun parseNativeProbe(raw: Array<String>): XrLoaderFacts {
         runtimeName = raw[1].ifEmpty { null },
         systemName = raw[2].ifEmpty { null },
         extensions = raw[3].split(",").filter { it.isNotEmpty() }.toSet(),
-        extensionsKnown = raw[4] == "1",
+        extensionsKnown = extensionsKnown,
         reason = reason,
         xrResult = parseNativeIntOrNull(raw[6]),
     )

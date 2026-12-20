@@ -628,6 +628,10 @@ class SyncedWorldScene(
     var laserHit: Boolean = false
         private set
 
+    /** The drawn laser beam's thickness in metres, 0 while none draws (docs/M6-LASER-THICKNESS-SCALE.md). */
+    var laserThicknessM: Float = 0f
+        private set
+
     /** The hit marker's entity (one small cube at the strike, docs/M6-LASER-HIT-MARKER.md) — null while no marker draws. */
     private var laserHitMarkerEntity: Int? = null
 
@@ -1753,7 +1757,8 @@ class SyncedWorldScene(
     /**
      * Draws the panel pointer's laser beam (docs/M4-TOUCH-LOCOMOTION.md,
      * step 3): one entity sharing the proxy's unit cube, scaled to
-     * (length, thickness, thickness) with its +X along the beam, in
+     * (length, thickness, thickness), the thickness growing
+     * with the beam's length (docs/M6-LASER-THICKNESS-SCALE.md) with its +X along the beam, in
      * the laser appearance. The entity is created once and its
      * transform updated per frame; no beam this frame removes it.
      * This path does no I/O; if it throws, the renderer's eye
@@ -1806,6 +1811,7 @@ class SyncedWorldScene(
             laserHit = hit
             entity = created
         }
+        laserThicknessM = plan.scale.y
         tm.setTransform(
             tm.getInstance(entity),
             Geometry.transform(
@@ -1863,6 +1869,7 @@ class SyncedWorldScene(
 
     /** Removes the laser beam's entity, if one is drawn. */
     private fun clearLaser() {
+        laserThicknessM = 0f
         clearLaserHitMarker()
         val entity = laserEntity ?: return
         scene.remove(entity)

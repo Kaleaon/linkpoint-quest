@@ -141,8 +141,11 @@ const val PANEL_TRIGGER_RELEASE: Float = 0.25f
 /** How far the laser reaches when it hits nothing (3 m — past the panel, into the world). */
 const val PANEL_LASER_MAX_LENGTH_M: Float = 3f
 
-/** The laser beam's thickness in metres (5 mm — visible, not a rope). */
+/** The laser beam's thickness in metres at 1 m (5 mm — visible, not a rope). */
 const val PANEL_LASER_THICKNESS_M: Float = 0.005f
+
+/** The laser beam's largest thickness in metres (2.5 cm — a far beam stays visible without becoming a plank, M6 step 538). */
+const val PANEL_LASER_MAX_THICKNESS_M: Float = 0.025f
 
 /** The hit marker's size in metres at 1 m (2 cm — a dot the eye finds at the strike, M6 step 536). */
 const val LASER_HIT_MARKER_SIZE_M: Float = 0.02f
@@ -215,21 +218,50 @@ fun panelRayHit(
 }
 
 /**
+ * The laser beam's thickness for a beam [lengthM] metres long
+ * (M6 step 538): [baseThicknessM] at 1 m, growing in proportion
+ * so a beam striking across the region keeps its apparent
+ * thickness instead of thinning to nothing — the same rule
+ * step 537 gave the hit marker — never below the base on a
+ * near panel and never past [PANEL_LASER_MAX_THICKNESS_M],
+ * where a thicker beam would hide what it points at. Null for
+ * a non-finite or non-positive length or base.
+ */
+fun laserThicknessFor(
+    lengthM: Float,
+    baseThicknessM: Float = PANEL_LASER_THICKNESS_M,
+): Float? {
+    if (!lengthM.isFinite() || lengthM <= 0f) return null
+    if (!baseThicknessM.isFinite() || baseThicknessM <= 0f) return null
+    return (baseThicknessM * lengthM)
+        .coerceAtLeast(baseThicknessM)
+        .coerceAtMost(PANEL_LASER_MAX_THICKNESS_M)
+}
+
+/**
  * The laser beam as a scene plan: the unit cube scaled to
  * (length, thickness, thickness) with its +X along the beam, so
  * the scene draws it with the same [Geometry.transform] the proxy
- * parts use. Returns null for a degenerate beam (start == end) —
- * the scene draws nothing rather than a zero-length box.
+ * parts use, the thickness sized by [laserThicknessFor] from
+ * the beam's length (step 538). Returns null for a degenerate
+ * beam (start == end), a non-finite endpoint, or a
+ * non-positive thickness — the scene draws nothing rather
+ * than a zero-length or malformed box.
  */
 fun planPanelLaser(laser: PanelLaser, thicknessM: Float = PANEL_LASER_THICKNESS_M): PanelLaserPlan? {
-    val delta = laser.end - laser.start
+    val start = laser.start
+    val end = laser.end
+    if (!start.x.isFinite() || !start.y.isFinite() || !start.z.isFinite()) return null
+    if (!end.x.isFinite() || !end.y.isFinite() || !end.z.isFinite()) return null
+    val delta = end - start
     val length = delta.length()
     if (length < 1e-4f || !length.isFinite()) return null
+    val thickness = laserThicknessFor(length, thicknessM) ?: return null
     val direction = delta * (1f / length)
     return PanelLaserPlan(
-        center = laser.start + delta * 0.5f,
+        center = start + delta * 0.5f,
         rotation = aimRotation(direction, Vec3(0f, 1f, 0f)),
-        scale = Vec3(length, thicknessM, thicknessM),
+        scale = Vec3(length, thickness, thickness),
     )
 }
 

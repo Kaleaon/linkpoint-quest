@@ -9319,8 +9319,8 @@ fun main(args: Array<String>) {
         val plan = state.laser?.let { planPanelLaser(it) }
         plan != null && approxV(plan.center, Vec3(0.2f, 0f, -0.6f), 1e-4f) &&
             approx(plan.scale.x.toDouble(), 1.2, 1e-4) &&
-            approx(plan.scale.y.toDouble(), 0.005, 1e-4) &&
-            approx(plan.scale.z.toDouble(), 0.005, 1e-4) &&
+            approx(plan.scale.y.toDouble(), 0.006, 1e-4) &&
+            approx(plan.scale.z.toDouble(), 0.006, 1e-4) &&
             approxV(plan.rotation.rotate(Vec3(1f, 0f, 0f)), Vec3(0f, 0f, -1f), 1e-4f)
     }
     check("pointer laser plan rejects a degenerate beam") {

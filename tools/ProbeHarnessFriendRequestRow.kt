@@ -421,4 +421,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     nameplateScaleChecks(seed)
     highlightMarginScaleChecks(seed)
     captureIndicatorQuatChecks(seed)
+    panelPointerQuatChecks(seed)
 }

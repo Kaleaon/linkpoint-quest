@@ -154,17 +154,58 @@ const val LASER_HIT_MARKER_SIZE_M: Float = 0.02f
 const val LASER_HIT_MARKER_MAX_SIZE_M: Float = 0.25f
 
 /**
+ * Smallest aim/panel quaternion norm that still names a
+ * rotation (M6 step 543, docs/M6-PANEL-POINTER-QUAT.md).
+ * Below it the pose is degenerate — no direction stands —
+ * and the ray is no hit rather than an invented forward
+ * aim or panel facing (the trunk's rotate maps a zero
+ * quaternion to identity). Same floor as the capture
+ * indicator's (step 542).
+ */
+const val PANEL_POINTER_MIN_QUAT_NORM: Double = 1e-6
+
+/**
+ * [orientation] (xyzw) as a unit [Quat], or null when it
+ * names no rotation: wrong size, a non-finite entry, or a
+ * norm under [PANEL_POINTER_MIN_QUAT_NORM] (step 543). A
+ * non-unit quaternion is normalised, dividing by the
+ * largest component first so a huge but finite quaternion
+ * cannot overflow its own norm — the step-542 rule, for
+ * the pointer's aim and panel poses.
+ */
+private fun normalizedPanelQuat(orientation: DoubleArray): Quat? {
+    if (orientation.size != 4) return null
+    if (!orientation.all { it.isFinite() }) return null
+    val maxAbs = orientation.maxOf { abs(it) }
+    if (maxAbs == 0.0) return null
+    val scaled = DoubleArray(4) { orientation[it] / maxAbs }
+    val scaledNorm = kotlin.math.sqrt(scaled.sumOf { it * it })
+    val norm = maxAbs * scaledNorm
+    if (!norm.isFinite() || norm < PANEL_POINTER_MIN_QUAT_NORM) return null
+    return Quat(
+        (scaled[0] / scaledNorm).toFloat(),
+        (scaled[1] / scaledNorm).toFloat(),
+        (scaled[2] / scaledNorm).toFloat(),
+        (scaled[3] / scaledNorm).toFloat(),
+    )
+}
+
+/**
  * The ray–quad intersection for one aim pose against the panel:
  * the aim ray (origin = aim position, direction = aim orientation
  * applied to -Z, the OpenXR aim convention) against the panel
  * plane (centre + normal = the panel orientation's +Z, which
  * faces the wearer), checked against the panel's half extents.
- * Returns null when the aim is invalid, the ray is parallel to
- * the panel, the panel is behind the ray, the ray strikes the
- * panel's back face (the panel is one-sided — a controller past
- * it does not point at it), or the strike falls outside the quad.
- * Never throws for a bad pose — a malformed aim is no hit, never
- * a crash.
+ * Returns null when the aim is invalid, either quaternion is
+ * degenerate (step 543 — a zero aim or panel orientation names
+ * no direction, and must not read as identity), the ray is
+ * parallel to the panel, the panel is behind the ray, the ray
+ * strikes the panel's back face (the panel is one-sided — a
+ * controller past it does not point at it), or the strike falls
+ * outside the quad. Non-unit quaternions are normalised first,
+ * so the hit UV is the stated quad's whatever scale the runtime
+ * reported. Never throws for a bad pose — a malformed aim is no
+ * hit, never a crash.
  */
 fun panelRayHit(
     aim: XrSamplePose,
@@ -179,15 +220,9 @@ fun panelRayHit(
     val origin = Vec3(
         aim.position[0].toFloat(), aim.position[1].toFloat(), aim.position[2].toFloat(),
     )
-    val aimQuat = Quat(
-        aim.orientation[0].toFloat(), aim.orientation[1].toFloat(),
-        aim.orientation[2].toFloat(), aim.orientation[3].toFloat(),
-    )
+    val aimQuat = normalizedPanelQuat(aim.orientation) ?: return null
     val direction = aimQuat.rotate(Vec3(0f, 0f, -1f)).normalized()
-    val panelQuat = Quat(
-        panelPose.orientation[0].toFloat(), panelPose.orientation[1].toFloat(),
-        panelPose.orientation[2].toFloat(), panelPose.orientation[3].toFloat(),
-    )
+    val panelQuat = normalizedPanelQuat(panelPose.orientation) ?: return null
     val centre = Vec3(
         panelPose.position[0].toFloat(), panelPose.position[1].toFloat(), panelPose.position[2].toFloat(),
     )
@@ -508,9 +543,9 @@ class PanelPointer {
     }
 
     private fun aimDirection(controller: XrControllerSample): Vec3? {
-        val o = controller.aim.orientation
-        if (o.size != 4 || !o.all { it.isFinite() }) return null
-        val q = Quat(o[0].toFloat(), o[1].toFloat(), o[2].toFloat(), o[3].toFloat())
+        // Degenerate aim names no direction (step 543): no
+        // laser, never an invented forward beam.
+        val q = normalizedPanelQuat(controller.aim.orientation) ?: return null
         return q.rotate(Vec3(0f, 0f, -1f)).normalized()
     }
 }

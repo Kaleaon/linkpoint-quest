@@ -70,3 +70,14 @@ its margin by the strike distance and
 never prints it, and the scene records
 and resets the drawn margin. No check
 claims an outline drew on a headset.
+
+## Landing
+
+Step landed Dec 19, 2026: remote
+e114ac61ee174a32cf4d1bff06ff01b9e2ecc586,
+tree 886fdb0cce9249bf61463de2c8d387920ea2ce80
+verified local = remote; harness
+section 595 PASS in the fixed
+verify.sh run (7058 checks, no FAIL),
+Android compile passed, native exit
+127 (NDK gone). UNVERIFIED-ON-DEVICE.

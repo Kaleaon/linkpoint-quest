@@ -76,3 +76,12 @@ the recovered planes to Infinity, and the
 empty-frustum check passes them). HOME/reload
 and Asset Blacklist only if Joe wants them; DRM
 preparation not taken.
+
+## Landing
+
+Remote be34465efd4f89f94c5fc3fbca6019898937d7d2 (tree
+7efd4fc460b5351c62d2fc46f9c2aba1ea325f34, verified local =
+remote), sync gate OK, 422 standing, patch_ref 200.
+Harness section 603, 8 checks, 7122 total; fixed verify.sh
+harness PASS + Android compile passed, native exit 127
+(NDK gone, standing).

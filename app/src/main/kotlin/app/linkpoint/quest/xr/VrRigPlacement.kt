@@ -106,39 +106,58 @@ fun placePointInRegion(localPoint: Vec3, rig: RigPlacement): Vec3 {
         yawQuat(rig.frameOffsetRadians).rotate(localPointToAvatarLocal(localPoint))
 }
 
-/** A LOCAL rotation in region space: the frame offset composed over its avatar-local image. */
+/**
+ * A LOCAL rotation in region space: the frame offset composed
+ * over its avatar-local image. A degenerate rotation (norm
+ * under the step-543 floor — a zero quaternion rotates as
+ * identity in the trunk math, so placing it would invent a
+ * facing nobody reported) or a non-finite frame offset stays
+ * where it was, the standing malformed rule; a non-unit
+ * rotation is normalised first (M6 step 545,
+ * docs/M6-RIG-PLACEMENT-QUAT.md), so the basis change reads
+ * the stated rotation whatever scale it arrived at.
+ */
 fun placeRotationInRegion(localRotation: Quat, rig: RigPlacement): Quat {
-    if (!localRotation.isFinite() || !rig.frameOffsetRadians.isFinite()) return localRotation
-    return yawQuat(rig.frameOffsetRadians) * localRotationToAvatarLocal(localRotation)
+    if (!rig.frameOffsetRadians.isFinite()) return localRotation
+    val unit = normalizedPanelQuat(
+        doubleArrayOf(
+            localRotation.x.toDouble(), localRotation.y.toDouble(),
+            localRotation.z.toDouble(), localRotation.w.toDouble(),
+        ),
+    ) ?: return localRotation
+    return yawQuat(rig.frameOffsetRadians) * localRotationToAvatarLocal(unit)
 }
 
 private fun Vec3.isFinite(): Boolean = x.isFinite() && y.isFinite() && z.isFinite()
-
-private fun Quat.isFinite(): Boolean =
-    x.isFinite() && y.isFinite() && z.isFinite() && w.isFinite()
 
 /**
  * The frame's head pose in region space: the head + both eye
  * poses placed, FOVs + predicted time carried through. Null
  * when any input is malformed (wrong array sizes, a non-finite
- * entry, a non-finite placement) — the caller then renders the
+ * entry, a position past the Float range the placement
+ * computes in, a degenerate head or eye quaternion — step
+ * 545: a zero one would place as an invented identity facing
+ * — or a non-finite placement) — the caller then renders the
  * verbatim LOCAL pose, the pre-placement behaviour, never a
- * crash and never a guessed pose.
+ * crash and never a guessed pose. A non-unit quaternion is
+ * normalised on its way through, huge finite entries
+ * included (the step-543 normaliser never overflows).
  */
 fun placeHeadPose(pose: StereoHeadPose, rig: RigPlacement): StereoHeadPose? {
     if (pose.position.size != 3 || pose.orientation.size != 4) return null
-    if (!pose.position.all { it.isFinite() } || !pose.orientation.all { it.isFinite() }) return null
+    if (!pose.position.all { it.isFinite() && it.toFloat().isFinite() }) return null
+    if (normalizedPanelQuat(pose.orientation) == null) return null
     if (!rig.avatarPosition.isFinite() || !rig.frameOffsetRadians.isFinite()) return null
     val leftEye = pose.leftEyePose
     val rightEye = pose.rightEyePose
     if ((leftEye == null) != (rightEye == null)) return null
     if (leftEye != null && (leftEye.position.size != 3 || leftEye.orientation.size != 4 ||
-            !leftEye.position.all { it.isFinite() } ||
-            !leftEye.orientation.all { it.isFinite() })
+            !leftEye.position.all { it.isFinite() && it.toFloat().isFinite() } ||
+            normalizedPanelQuat(leftEye.orientation) == null)
     ) return null
     if (rightEye != null && (rightEye.position.size != 3 || rightEye.orientation.size != 4 ||
-            !rightEye.position.all { it.isFinite() } ||
-            !rightEye.orientation.all { it.isFinite() })
+            !rightEye.position.all { it.isFinite() && it.toFloat().isFinite() } ||
+            normalizedPanelQuat(rightEye.orientation) == null)
     ) return null
     fun placePosition(position: DoubleArray): DoubleArray {
         val local = Vec3(
@@ -148,10 +167,10 @@ fun placeHeadPose(pose: StereoHeadPose, rig: RigPlacement): StereoHeadPose? {
         return doubleArrayOf(placed.x.toDouble(), placed.y.toDouble(), placed.z.toDouble())
     }
     fun placeOrientation(orientation: DoubleArray): DoubleArray {
-        val local = Quat(
-            orientation[0].toFloat(), orientation[1].toFloat(),
-            orientation[2].toFloat(), orientation[3].toFloat(),
-        )
+        // Validated above, so the normaliser cannot refuse;
+        // normalising here (not toFloat first) is what keeps
+        // a huge finite entry from overflowing to infinity.
+        val local = normalizedPanelQuat(orientation) ?: Quat(0f, 0f, 0f, 1f)
         val placed = placeRotationInRegion(local, rig)
         return doubleArrayOf(
             placed.x.toDouble(), placed.y.toDouble(),

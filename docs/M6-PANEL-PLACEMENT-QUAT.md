@@ -72,3 +72,12 @@ good pose shows the panel again.
 
 First run on a Quest. HOME/reload and Asset Blacklist
 only if Joe wants them; DRM preparation not taken.
+
+## Landing
+
+Remote 6c40223a401541e08798ca3b9007feb0f59ffdd5 (tree
+3633208d593b89eccc85ec75026e1e7b243aae2c, verified local =
+remote), sync gate OK, 422 standing, patch_ref 200.
+Harness section 598, 8 checks, 7082 total; fixed verify.sh
+run harness PASS (598 included, no FAIL) + Android compile
+passed, native exit 127 (NDK gone, standing).

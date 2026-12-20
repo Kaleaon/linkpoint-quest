@@ -166,7 +166,15 @@ fun parseNativeFilamentEngine(raw: Array<String>): XrFilamentEngineFacts {
         if (kind == XrFilamentEngineKind.READY) "" else "Native Filament Engine reported $kind with no reason"
     }
     val enginePtr = raw[3].toLongOrNull()
-    if (kind == XrFilamentEngineKind.READY && (enginePtr == null || enginePtr == 0L)) {
+    // The native side prints the pointer as an
+    // unsigned decimal (std::to_string of the
+    // uint64_t handle), so a negative value is a
+    // wire value no honest native side sent
+    // (M6 step 555). READY with one would hand
+    // a wild address to the Filament Engine
+    // wrap downstream; refuse it on the same
+    // path as the null pointer.
+    if (kind == XrFilamentEngineKind.READY && (enginePtr == null || enginePtr <= 0L)) {
         return XrFilamentEngineFacts(
             kind = XrFilamentEngineKind.ERROR,
             reason = "Native Filament Engine reported READY with no Engine pointer",
@@ -239,7 +247,11 @@ fun parseNativeFilamentEngineSwapchain(raw: Array<String>): XrFilamentEngineSwap
         if (kind == XrFilamentEngineKind.READY) "" else "Native Filament Engine SwapChain reported $kind with no reason"
     }
     val swapchainPtr = raw[3].toLongOrNull()
-    if (kind == XrFilamentEngineKind.READY && (swapchainPtr == null || swapchainPtr == 0L)) {
+    // Same unsigned-decimal wire as the Engine
+    // pointer above (M6 step 555): a negative
+    // SwapChain pointer is malformed, never a
+    // READY fact for SwapChain.wrap downstream.
+    if (kind == XrFilamentEngineKind.READY && (swapchainPtr == null || swapchainPtr <= 0L)) {
         return XrFilamentEngineSwapchainFacts(
             kind = XrFilamentEngineKind.ERROR,
             reason = "Native Filament Engine SwapChain reported READY with no SwapChain pointer",

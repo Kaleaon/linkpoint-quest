@@ -119,9 +119,7 @@ private fun parseLedgerEntry(line: String): TransactionLedgerEntry? {
     val fields = line.split(LEDGER_FIELD_SEPARATOR)
     if (fields.size != LEDGER_FIELD_COUNT) return null
     return try {
-        val description = String(
-            Base64.getDecoder().decode(fields[8]), Charsets.UTF_8,
-        )
+        val description = decodeStoredText(fields[8])
         TransactionLedgerEntry(
             typeCode = fields[0].toInt(),
             incoming = fields[1].toBooleanStrictOrNull() ?: return null,

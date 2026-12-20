@@ -112,10 +112,10 @@ private fun base64(text: String): String =
     Base64.getEncoder().encodeToString(text.toByteArray(Charsets.UTF_8))
 
 private fun unbase64Bytes(text: String): ByteArray =
-    Base64.getDecoder().decode(text)
+    decodeStoredBase64(text)
 
 private fun unbase64(text: String): String =
-    String(Base64.getDecoder().decode(text), Charsets.UTF_8)
+    decodeStoredText(text)
 
 /** A nullable id as a stored field — the zero UUID is a real id, so null rides as an empty field. */
 private fun nullableId(id: UUID?): String = id?.toString() ?: ""

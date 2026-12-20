@@ -1,5 +1,7 @@
 package app.linkpoint.quest.xr
 
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
 import java.util.Base64
 import java.util.UUID
 
@@ -84,6 +86,61 @@ internal fun parseStoredUuid(field: String): UUID {
     return id
 }
 
+/**
+ * One stored base64 field back into bytes, exact or
+ * absent (M6 step 578 —
+ * docs/M6-STORED-BASE64-CANONICAL.md): every store
+ * writes fields with [Base64.getEncoder], whose
+ * output is canonical (padded, unused trailing bits
+ * zero), but [Base64.getDecoder] accepts more —
+ * missing padding ("aGVsbG8" for "hello") and
+ * non-zero trailing bits ("QR==" for "A", whose
+ * canonical form is "QQ==") — so a torn or
+ * hand-edited field could alias bytes the store
+ * never held. A field whose re-encoding is not
+ * itself throws [IllegalArgumentException], the
+ * failure every store parser already drops the
+ * line for.
+ */
+internal fun decodeStoredBase64(field: String): ByteArray {
+    val bytes = Base64.getDecoder().decode(field)
+    if (Base64.getEncoder().encodeToString(bytes) != field) {
+        throw IllegalArgumentException(
+            "stored base64 is not canonical: $field",
+        )
+    }
+    return bytes
+}
+
+/**
+ * One stored base64 text field back into a string,
+ * exact or absent (M6 step 578): the base64 must
+ * be canonical ([decodeStoredBase64]) and the
+ * bytes must be well-formed UTF-8 — the plain
+ * `String(bytes, UTF_8)` constructor silently
+ * replaces malformed sequences (a lone 0xFF, an
+ * overlong encoding) with U+FFFD, inventing text
+ * the store never held where the parser already
+ * drops a malformed line. Malformed input throws
+ * [IllegalArgumentException] like every other
+ * malformed stored field.
+ */
+internal fun decodeStoredText(field: String): String {
+    val bytes = decodeStoredBase64(field)
+    return try {
+        Charsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+            .decode(ByteBuffer.wrap(bytes))
+            .toString()
+    } catch (e: java.nio.charset.CharacterCodingException) {
+        throw IllegalArgumentException(
+            "stored text is not well-formed UTF-8",
+            e,
+        )
+    }
+}
+
 /** The stored line's field separator — base64 sender / text never carry it. */
 private const val CHAT_LOG_FIELD_SEPARATOR: String = "|"
 
@@ -149,12 +206,8 @@ private fun parseChatLine(line: String): ChatLine? {
         fields.size != CHAT_LOG_FIELD_COUNT_LEGACY
     ) return null
     return try {
-        val sender = String(
-            Base64.getDecoder().decode(fields[0]), Charsets.UTF_8,
-        )
-        val text = String(
-            Base64.getDecoder().decode(fields[1]), Charsets.UTF_8,
-        )
+        val sender = decodeStoredText(fields[0])
+        val text = decodeStoredText(fields[1])
         val kind = ChatKind.valueOf(fields[2])
         val own = fields[3].toBooleanStrictOrNull() ?: return null
         // A four-field line is a store written before step

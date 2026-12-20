@@ -85,7 +85,7 @@ private fun base64(text: String): String =
     Base64.getEncoder().encodeToString(text.toByteArray(Charsets.UTF_8))
 
 private fun unbase64(text: String): String =
-    String(Base64.getDecoder().decode(text), Charsets.UTF_8)
+    decodeStoredText(text)
 
 /**
  * The row's text: the avatar name, then the grid — "Pyn Resident

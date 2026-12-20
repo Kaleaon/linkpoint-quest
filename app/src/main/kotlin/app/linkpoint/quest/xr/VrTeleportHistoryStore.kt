@@ -81,7 +81,7 @@ private fun base64(text: String): String =
     Base64.getEncoder().encodeToString(text.toByteArray(Charsets.UTF_8))
 
 private fun unbase64(text: String): String =
-    String(Base64.getDecoder().decode(text), Charsets.UTF_8)
+    decodeStoredText(text)
 
 /** One teleport-history entry as one stored line — the five fields in the file's order. */
 fun serializeTeleportHistoryEntry(entry: TeleportHistoryEntry): String = listOf(

@@ -157,7 +157,7 @@ private fun base64(text: String): String =
     Base64.getEncoder().encodeToString(text.toByteArray(Charsets.UTF_8))
 
 private fun unbase64(text: String): String =
-    String(Base64.getDecoder().decode(text), Charsets.UTF_8)
+    decodeStoredText(text)
 
 /** One IM line as one stored line — the six fields in the file's order. */
 fun serializeImLine(line: StoredImLine): String = listOf(

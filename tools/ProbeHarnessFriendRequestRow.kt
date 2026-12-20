@@ -438,4 +438,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     nativeFlagMaskChecks(seed)
     nativeSwapchainCountChecks(seed)
     mediaFramePackSizeChecks(seed)
+    blitTextureSizeChecks(seed)
 }

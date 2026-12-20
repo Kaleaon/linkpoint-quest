@@ -170,9 +170,16 @@ fun profileFieldMaxChars(width: Int, height: Int, pictureVisible: Boolean): Int 
  * it alone; a partly transparent one blends src-over the
  * panel pixel, so a picture with an alpha channel never
  * punches a hole in the panel. A non-positive box, an empty
- * texture, or a level-0 buffer shorter than the image is a
- * programming error and throws; a box partly outside the
- * panel clips, never writes out of bounds.
+ * texture, a panel buffer shorter than the panel, or a
+ * level-0 buffer shorter than the image is a programming
+ * error and throws; a box partly outside the panel clips,
+ * never writes out of bounds. Size and index arithmetic is
+ * Long (M6 step 560, docs/M6-BLIT-TEXTURE-SIZE.md): in Int,
+ * a 65536×65536 texture's byte count wrapped to zero, so a
+ * short level 0 passed the size check and the blit indexed
+ * past it; the panel buffer's size was never checked at
+ * all; and a huge off-panel box looped over every cell of
+ * the box instead of the clipped intersection.
  */
 fun blitTextureData(
     pixels: ByteArray,
@@ -191,24 +198,38 @@ fun blitTextureData(
     require(texture.width > 0) { "texture width must be positive, was ${texture.width}" }
     require(texture.height > 0) { "texture height must be positive, was ${texture.height}" }
     require(texture.levels.isNotEmpty()) { "texture has no mip levels" }
+    // Long, so a wrapping extent cannot read as a small one:
+    // 65536x65536x4 is 2^34, not zero.
+    require(pixels.size.toLong() >= width.toLong() * height * 4) {
+        "panel buffer is ${pixels.size} bytes for a ${width}x$height panel"
+    }
     val src = texture.levels[0]
-    require(src.size >= texture.width * texture.height * 4) {
+    require(src.size.toLong() >= texture.width.toLong() * texture.height * 4) {
         "level 0 is ${src.size} bytes for a ${texture.width}x${texture.height} image"
     }
-    for (dy in 0 until h) {
+    // Clip the box to the panel before looping, in Long so a
+    // box origin / extent near Int.MAX_VALUE cannot wrap:
+    // only the intersection is walked, however large or far
+    // off-panel the box claims to be.
+    val dyFrom = maxOf(0L, -y0.toLong())
+    val dyTo = minOf(h.toLong(), height.toLong() - y0)
+    val dxFrom = maxOf(0L, -x0.toLong())
+    val dxTo = minOf(w.toLong(), width.toLong() - x0)
+    for (dy in dyFrom until dyTo) {
         val py = y0 + dy
-        if (py !in 0 until height) continue
         // Panel row dy from the top is texture row dy from the
         // top — the texture's level 0 stores row 0 at the
         // bottom, so the source row is counted from the bottom.
-        val srcY = (dy * texture.height) / h
+        val srcY = dy * texture.height / h
         val sRow = texture.height - 1 - srcY
-        for (dx in 0 until w) {
+        for (dx in dxFrom until dxTo) {
             val px = x0 + dx
-            if (px !in 0 until width) continue
-            val srcX = (dx * texture.width) / w
-            val s = (sRow * texture.width + srcX) * 4
-            val d = (py * width + px) * 4
+            val srcX = dx * texture.width / w
+            // Both indices land inside buffers the size checks
+            // above proved large enough, so the Long index
+            // always fits Int.
+            val s = ((sRow * texture.width + srcX) * 4).toInt()
+            val d = ((py * width + px) * 4).toInt()
             val a = src[s + 3].toInt() and 0xFF
             when (a) {
                 255 -> {

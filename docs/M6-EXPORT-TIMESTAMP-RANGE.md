@@ -3,6 +3,11 @@
 UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
+Landed as remote `c2e2ee3737fe17b63e37d1612b146a8b582e93ba`
+(local `af3bc3a683fa2c5323c653c97abf1246a2c34e12`,
+tree `d7849a5041ec1ef0b029f0dc0b0bf9a2f41216e9`
+verified local = remote).
+
 ## The gap
 
 Steps 559-575 surveyed shell numeric

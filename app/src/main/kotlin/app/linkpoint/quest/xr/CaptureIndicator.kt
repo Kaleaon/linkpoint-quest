@@ -125,7 +125,12 @@ fun planCaptureIndicator(
     faceLive: Boolean,
 ): CaptureIndicatorPlan? {
     if (headPosition.size != 3 || headOrientation.size != 4) return null
-    if (!headPosition.all { it.isFinite() } || !headOrientation.all { it.isFinite() }) return null
+    // M6 step 568: a finite head position
+    // past the Float range narrowed to
+    // infinity and the dots anchored there.
+    if (!headPosition.all { it.isFinite() && it.toFloat().isFinite() } ||
+        !headOrientation.all { it.isFinite() }
+    ) return null
     // Normalise by the largest component first, so a huge but
     // finite quaternion cannot overflow its own norm (step 542).
     val maxAbs = headOrientation.maxOf { kotlin.math.abs(it) }

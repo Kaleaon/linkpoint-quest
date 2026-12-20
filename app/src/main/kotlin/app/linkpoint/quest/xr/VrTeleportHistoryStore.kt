@@ -157,9 +157,23 @@ private fun parseTeleportHistoryEntry(line: String): TeleportHistoryEntry? {
  */
 fun restoredTeleportHistory(entries: List<TeleportHistoryEntry>): TeleportHistory =
     entries.takeLast(TELEPORT_HISTORY_CAP).fold(TeleportHistory.EMPTY) { history, entry ->
-        history.withArrival(
-            entry.region,
-            floatArrayOf(entry.x.toFloat(), entry.y.toFloat(), entry.z.toFloat()),
-            entry.atEpochMs,
-        )
+        // M6 step 568: the restore rode the
+        // stored Int coordinates through
+        // Float (withArrival's shape), so a
+        // hand-edited coordinate past 2^24
+        // aliased to a neighbouring metre
+        // and the row then refilled the form
+        // with a destination never recorded.
+        // The entry now stands exactly as
+        // stored, with withArrival's blank-
+        // region refusal, dedup and cap.
+        if (entry.region.isBlank()) {
+            history
+        } else {
+            val kept = history.entries.filterNot {
+                it.region.equals(entry.region, ignoreCase = true) &&
+                    it.x == entry.x && it.y == entry.y && it.z == entry.z
+            }
+            TeleportHistory((listOf(entry) + kept).take(TELEPORT_HISTORY_CAP))
+        }
     }

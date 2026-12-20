@@ -214,9 +214,20 @@ fun panelRayHit(
 ): PanelRayHit? {
     if (!aim.valid) return null
     if (aim.position.size != 3 || aim.orientation.size != 4) return null
-    if (!aim.position.all { it.isFinite() } || !aim.orientation.all { it.isFinite() }) return null
+    // M6 step 568: a finite position past
+    // the Float range narrowed to infinity,
+    // the ray math went NaN, every NaN
+    // comparison read false, and a NaN hit
+    // (UV, distance, point) stood as a
+    // hover/click. Past Float range is no
+    // hit, like a non-finite entry.
+    if (!aim.position.all { it.isFinite() && it.toFloat().isFinite() } ||
+        !aim.orientation.all { it.isFinite() }
+    ) return null
     if (panelPose.position.size != 3 || panelPose.orientation.size != 4) return null
-    if (!panelPose.position.all { it.isFinite() } || !panelPose.orientation.all { it.isFinite() }) return null
+    if (!panelPose.position.all { it.isFinite() && it.toFloat().isFinite() } ||
+        !panelPose.orientation.all { it.isFinite() }
+    ) return null
     val origin = Vec3(
         aim.position[0].toFloat(), aim.position[1].toFloat(), aim.position[2].toFloat(),
     )
@@ -538,7 +549,9 @@ class PanelPointer {
 
     private fun aimPosition(controller: XrControllerSample): Vec3? {
         val p = controller.aim.position
-        if (p.size != 3 || !p.all { it.isFinite() }) return null
+        // M6 step 568: past Float range the
+        // laser start narrowed to infinity.
+        if (p.size != 3 || !p.all { it.isFinite() && it.toFloat().isFinite() }) return null
         return Vec3(p[0].toFloat(), p[1].toFloat(), p[2].toFloat())
     }
 

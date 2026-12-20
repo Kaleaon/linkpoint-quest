@@ -78,7 +78,14 @@ fun classifiedTeleportRefusal(detail: AvatarClassifiedDetail?): String? {
     if (!x.isFinite() || !y.isFinite() || !z.isFinite()) {
         return CLASSIFIED_TELEPORT_STATUS_NO_POSITION
     }
-    if (x < 0.0 || y < 0.0 || z < 0.0 || z > TELEPORT_COORD_MAX_Z.toDouble()) {
+    // M6 step 568: a global at or past
+    // 2^32 m (the step-566 event/place
+    // bound) moduloed to a plausible local
+    // spot — far past it, to tile origin —
+    // a destination the record never named.
+    if (x < 0.0 || y < 0.0 || z < 0.0 || z > TELEPORT_COORD_MAX_Z.toDouble() ||
+        x >= 4294967296.0 || y >= 4294967296.0
+    ) {
         return CLASSIFIED_TELEPORT_STATUS_NO_POSITION
     }
     if (x == 0.0 && y == 0.0 && z == 0.0) {

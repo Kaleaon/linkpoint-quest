@@ -116,11 +116,20 @@ data class CoarseNearby(
 fun coarseNearbyFor(coarse: Incoming.CoarseLocations, selfId: UUID?): CoarseNearby {
     val youLoc = coarse.locations.getOrNull(coarse.youIndex)
     if (youLoc == null || youLoc.size < 3) return CoarseNearby.EMPTY
+    // M6 step 568: the wire carries u8
+    // coordinates; a slot outside 0..255
+    // is no coarse slot — its Int
+    // differences overflowed and aliased
+    // a far resident as near (and z * 4
+    // wrapped). Out-of-byte slots plot
+    // nothing / are skipped, never aliased.
+    if (youLoc.any { it !in 0..255 }) return CoarseNearby.EMPTY
     val you = CoarseYou(youLoc[0], youLoc[1], youLoc[2] * 4)
     val entries = ArrayList<CoarseNearbyEntry>()
     for ((i, loc) in coarse.locations.withIndex()) {
         if (i == coarse.youIndex) continue
         if (loc.size < 3) continue
+        if (loc.any { it !in 0..255 }) continue
         val id = coarse.ids.getOrNull(i) ?: continue
         if (id == selfId) continue
         val dx = (loc[0] - youLoc[0]).toFloat()
@@ -157,8 +166,15 @@ enum class RadarRangeMode {
  */
 fun coarseRadarPlotFor(nearby: CoarseNearby, nameOf: (UUID) -> String?): RadarPlot {
     val you = nearby.you ?: return RadarPlot(emptyList(), 0, RadarRangeMode.REGION, 0, 0)
+    // M6 step 568: as in coarseNearbyFor —
+    // an out-of-byte slot/entry differences
+    // overflow and alias the dot's place.
+    if (you.xM !in 0..255 || you.yM !in 0..255) {
+        return RadarPlot(emptyList(), 0, RadarRangeMode.REGION, 0, 0)
+    }
     val dots = ArrayList<RadarDot>()
     for (entry in nearby.entries) {
+        if (entry.xM !in 0..255 || entry.yM !in 0..255) continue
         val name = nameOf(entry.agentId)
         dots += RadarDot(
             entry.agentId,

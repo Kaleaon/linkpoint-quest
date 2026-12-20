@@ -980,7 +980,12 @@ class FrameLoop(
     private fun aimLaser(aim: XrSamplePose, hitDistanceM: Float?): PanelLaser? {
         if (!aim.valid) return null
         if (aim.position.size != 3 || aim.orientation.size != 4) return null
-        if (!aim.position.all { it.isFinite() } || !aim.orientation.all { it.isFinite() }) return null
+        // M6 step 568: a finite aim past the
+        // Float range narrowed to an infinity
+        // laser start / NaN direction.
+        if (!aim.position.all { it.isFinite() && it.toFloat().isFinite() } ||
+            !aim.orientation.all { it.isFinite() && it.toFloat().isFinite() }
+        ) return null
         val start = Vec3(
             aim.position[0].toFloat(), aim.position[1].toFloat(), aim.position[2].toFloat(),
         )

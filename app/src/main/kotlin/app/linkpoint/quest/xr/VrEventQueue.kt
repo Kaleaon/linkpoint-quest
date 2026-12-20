@@ -124,7 +124,14 @@ fun parseTeleportFinish(body: Map<String, Any?>, defaultCircuitCode: Int): Telep
     // the event sent. It now requires an exact
     // Long; malformed takes the absent default 0.
     val regionHandle = info["RegionHandle"].wireLongOrNull() ?: 0L
-    val position = vec3OrNull(info["Location"]) ?: floatArrayOf(128f, 128f, 30f)
+    // The arrival position is region-local:
+    // past the 4096 m coordinate limit it
+    // names no place in the region (a huge
+    // finite real / Long narrowed to a
+    // finite Float far outside it), so the
+    // absent default stands there too.
+    val position = vec3OrNull(info["Location"], maxAbs = 4096f)
+        ?: floatArrayOf(128f, 128f, 30f)
     val lookAt = vec3OrNull(info["LookAt"]) ?: floatArrayOf(0f, 1f, 0f)
     return TeleportFinishFacts(simIp, simPort, seedCapability, circuitCode, regionHandle, position, lookAt)
 }
@@ -197,11 +204,31 @@ internal fun exactIntOrNull(value: Number): Int? = when (value) {
 }
 
 /** Three numbers as a [FloatArray], or null when the value is not a 3-number list. */
-private fun vec3OrNull(raw: Any?): FloatArray? {
+private fun vec3OrNull(raw: Any?, maxAbs: Float? = null): FloatArray? {
     val list = raw as? List<*> ?: return null
     if (list.size < 3) return null
-    val x = (list[0] as? Number)?.toFloat() ?: return null
-    val y = (list[1] as? Number)?.toFloat() ?: return null
-    val z = (list[2] as? Number)?.toFloat() ?: return null
+    // M6 step 568: a huge or non-finite
+    // wire real narrowed to a Float
+    // infinity / NaN arrival position
+    // (or look direction) the re-enter
+    // loop then acted on. A component
+    // naming no finite Float takes the
+    // absent path, so the region default
+    // stands, as for a non-number.
+    val x = (list[0] as? Number)?.toFloat()
+        ?.takeIf {
+            it.isFinite() &&
+                (maxAbs == null || it in -maxAbs..maxAbs)
+        } ?: return null
+    val y = (list[1] as? Number)?.toFloat()
+        ?.takeIf {
+            it.isFinite() &&
+                (maxAbs == null || it in -maxAbs..maxAbs)
+        } ?: return null
+    val z = (list[2] as? Number)?.toFloat()
+        ?.takeIf {
+            it.isFinite() &&
+                (maxAbs == null || it in -maxAbs..maxAbs)
+        } ?: return null
     return floatArrayOf(x, y, z)
 }

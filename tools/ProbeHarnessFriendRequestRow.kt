@@ -446,4 +446,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     wireIntParsersChecks(seed)
     wireLongParsersChecks(seed)
     handlePackingChecks(seed)
+    doubleFloatNarrowingChecks(seed)
 }

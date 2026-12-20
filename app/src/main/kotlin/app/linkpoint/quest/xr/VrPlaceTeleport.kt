@@ -168,6 +168,15 @@ fun placeTeleportTarget(globalX: Float, globalY: Float, globalZ: Float): PlaceTe
     // Float.toInt() saturated outright.
     // Refuse on the same malformed path.
     if (globalX >= 4294967296f || globalY >= 4294967296f) return null
+    // M6 step 567: Z past the region
+    // height limit the form and the
+    // classified/pick teleports already
+    // enforce refuses on the same
+    // malformed path (the event target's
+    // Double Z narrowed to Float infinity
+    // up there; this Float Z rode the
+    // request as sent).
+    if (globalZ > TELEPORT_COORD_MAX_Z) return null
     val regionMetersX = (globalX / 256f).toInt().toLong() * 256L
     val regionMetersY = (globalY / 256f).toInt().toLong() * 256L
     val handle = (regionMetersX shl 32) or regionMetersY

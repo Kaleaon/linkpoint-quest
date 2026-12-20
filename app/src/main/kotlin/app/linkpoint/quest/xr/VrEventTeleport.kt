@@ -151,6 +151,13 @@ fun eventTeleportTarget(globalX: Double, globalY: Double, globalZ: Double): Even
     // Double.toLong() saturated outright.
     // Refuse on the same malformed path.
     if (globalX >= 4294967296.0 || globalY >= 4294967296.0) return null
+    // M6 step 567: Z past the region
+    // height limit the form and the
+    // classified/pick teleports already
+    // enforce — a huge finite Double Z
+    // also narrowed to a Float infinity
+    // the teleport request then carried.
+    if (globalZ > TELEPORT_COORD_MAX_Z.toDouble()) return null
     val regionMetersX = (globalX / 256.0).toLong() * 256L
     val regionMetersY = (globalY / 256.0).toLong() * 256L
     val handle = (regionMetersX shl 32) or regionMetersY

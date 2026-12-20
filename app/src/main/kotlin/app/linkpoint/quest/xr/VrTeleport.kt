@@ -187,6 +187,22 @@ data class TeleportDestination(
  */
 fun regionHandleFor(blocks: List<MapBlockInfo>, name: String): Long? {
     val block = blocks.firstOrNull { it.name.equals(name.trim(), ignoreCase = true) } ?: return null
+    // M6 step 567: a grid coordinate at or
+    // past 2^24 packs meters past the
+    // handle's 32-bit half (2^24 * 256 is
+    // 2^32, aliasing coordinate 0; a large
+    // Y ORs into the X half), and a
+    // negative coordinate sign-extends
+    // across both halves. The wire's u16
+    // coordinates never reach this, but
+    // the model refuses rather than
+    // aliasing another region — the first
+    // match still wins, malformed or not.
+    if (block.x !in 0 until (1 shl 24) ||
+        block.y !in 0 until (1 shl 24)
+    ) {
+        return null
+    }
     return ((block.x * 256L) shl 32) or (block.y * 256L)
 }
 

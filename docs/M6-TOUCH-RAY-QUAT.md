@@ -66,3 +66,12 @@ stay invalid.
 
 First run on a Quest. HOME/reload and Asset Blacklist
 only if Joe wants them; DRM preparation not taken.
+
+## Landing
+
+Remote cba579421747a514100174f7165942bb174c2cfc (tree
+f8f95aa869a3ffea734f590060fbf1c8c1372454, verified local =
+remote), sync gate OK, 422 standing, patch_ref 200.
+Harness section 600, 8 checks, 7098 total; fixed verify.sh
+run harness PASS (600 included, no FAIL) + Android compile
+passed, native exit 127 (NDK gone, standing).

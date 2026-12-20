@@ -3,6 +3,11 @@
 UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
+Landed as remote `e1814f7f900b9bf74c3967e6cfecbe29425897ad`
+(local `ed7f57a82f85306d33aeee4d8c09de2b41e54e26`,
+tree `08ba7a1b8daaece367380c4a792d2c316ab72ecb`
+verified local = remote).
+
 ## The gap
 
 Step 577 surveyed stored-id parsing

@@ -8,6 +8,7 @@ import android.media.AudioAttributes
 import android.media.ImageReader
 import android.media.MediaPlayer
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -2482,6 +2483,20 @@ class AndroidMediaDecoderSource(
             View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
     }
 
+    // M6 step 601: no Android content
+    // capture on every media WebView
+    // this source creates.
+    private fun lockDownContentCapture(
+        webView: WebView,
+    ) {
+        if (Build.VERSION.SDK_INT >=
+            Build.VERSION_CODES.R
+        ) {
+            webView.importantForContentCapture =
+                View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
+        }
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -2640,6 +2655,20 @@ class AndroidMediaDecoderSource(
         // Autofill; typing and
         // submitting work as before.
         lockDownAutofill(webView)
+        // M6 step 601: step 600 kept the
+        // Autofill framework out, but the
+        // platform content-capture service
+        // is another reader: it can receive
+        // the text and structure of what
+        // the wearer sees and types into
+        // an object-owner page, outside
+        // the page and outside VR. Pin
+        // the whole view subtree out of
+        // content capture (API 30+; older
+        // runtimes have no such service);
+        // typing, submitting and script
+        // work as before.
+        lockDownContentCapture(webView)
         webView.settings.javaScriptEnabled = true
         webView.settings.domStorageEnabled = true
         webView.settings.mediaPlaybackRequiresUserGesture = false
@@ -2721,6 +2750,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 600: same Autofill
                 // lockdown.
                 lockDownAutofill(transport)
+                // M6 step 601: same content
+                // capture lockdown.
+                lockDownContentCapture(transport)
                 var captured = false
                 fun capture(candidate: String?) {
                     if (captured) return

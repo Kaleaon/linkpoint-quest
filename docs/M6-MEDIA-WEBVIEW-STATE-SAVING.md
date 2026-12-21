@@ -3,6 +3,11 @@
 UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
+Landed as remote `39c0c5a6c6594a763ca78847b30b749fb22282d6`
+(local `d707fd1fd008a919adff2b6c78062b021cb0a25f`,
+tree `08723520179961171610b3306c0067c94cb10d4f`
+verified local = remote).
+
 ## The gap
 
 Steps 591-611 pinned the media page's
@@ -73,5 +78,9 @@ harness file joins the compile line).
 Section 665's adjacency checks moved
 to the step-612 call that now follows
 the focus-highlight pin. Whole
-`verify.sh` result recorded in the
-session note.
+`verify.sh`: harness PASS (section 666
+all 8 checks; two earlier runs each
+failed one unrelated connect timing
+check, a third was SIGTERM'd during
+harness compile), Android compile
+passed, native 127 (NDK gone).

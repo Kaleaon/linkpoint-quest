@@ -3,6 +3,11 @@
 UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
+Landed as remote `7108ada3844bc8e813d9834809d4b7109086a5af`
+(local `f7469177e7910db53bcb794052ae201934f0962c`,
+tree `f255df07d4da3c14c5c8940c33fb890051d32ef6`
+verified local = remote).
+
 ## The gap
 
 Step 598 refused long-press on the

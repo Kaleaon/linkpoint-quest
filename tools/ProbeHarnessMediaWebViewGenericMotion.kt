@@ -53,7 +53,7 @@ internal fun mediaWebViewGenericMotionChecks(seed: File) {
     check("media webview generic motion before script") {
         val lock = src.indexOf(
             "lockDownGenericMotion(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 620:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -63,7 +63,7 @@ internal fun mediaWebViewGenericMotionChecks(seed: File) {
     check("media webview generic motion transport pinned") {
         count(
             "lockDownGenericMotion(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 620:",
         ) == 1
     }
     check("media webview generic motion prior pins stand") {

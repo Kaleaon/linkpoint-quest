@@ -2707,6 +2707,15 @@ class AndroidMediaDecoderSource(
         webView.setOnGenericMotionListener { _, _ -> true }
     }
 
+    // M6 step 620: no captured pointer on
+    // every media WebView this source
+    // creates.
+    private fun lockDownCapturedPointer(
+        webView: WebView,
+    ) {
+        webView.setOnCapturedPointerListener { _, _ -> true }
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -3121,6 +3130,18 @@ class AndroidMediaDecoderSource(
         // drag-scroll and typing work as
         // before.
         lockDownGenericMotion(webView)
+        // M6 step 620: steps 618/619 refused
+        // hover and generic motion, but
+        // captured pointer is a separate
+        // platform path: a flat mouse whose
+        // pointer the window captured feeds
+        // raw motion to the view — motion
+        // the wearer never made, since the
+        // laser arrives as synthetic touch.
+        // Consume every captured-pointer
+        // event; taps, drag-scroll and
+        // typing work as before.
+        lockDownCapturedPointer(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -3271,6 +3292,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 619: same generic
                 // motion lockdown.
                 lockDownGenericMotion(transport)
+                // M6 step 620: same captured
+                // pointer lockdown.
+                lockDownCapturedPointer(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

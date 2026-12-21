@@ -3,6 +3,11 @@
 UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
+Landed as remote `cc7f1d477f1c62c5f20f9ab298405b2b0023a91f`
+(local `66602bd876c80a00a11ac227bab538deaca02c5b`,
+tree `de2d29c7f8b281ae5be011084dc15e3d994e040b`
+verified local = remote).
+
 ## The gap
 
 Step 607 pinned the WebSettings

@@ -2777,6 +2777,15 @@ class AndroidMediaDecoderSource(
         webView.translationY = 0f
     }
 
+    // M6 step 627: no background drawable
+    // on every media WebView this source
+    // creates.
+    private fun lockDownBackground(
+        webView: WebView,
+    ) {
+        webView.background = null
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -3291,6 +3300,19 @@ class AndroidMediaDecoderSource(
         // transform; taps, drag-scroll and
         // typing work as before.
         lockDownTransform(webView)
+        // M6 step 627: step 623 cleared the
+        // foreground, but the background is a
+        // separate paint path: any background
+        // drawable the theme or platform style
+        // carries would paint behind the page
+        // inside its prim face, showing through
+        // wherever the page is transparent and
+        // tinting the pixels the wearer aims
+        // at, since the face texture is the
+        // page at 1:1 (step 597). Clear it;
+        // taps, drag-scroll and typing work as
+        // before.
+        lockDownBackground(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -3462,6 +3484,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 626: same transform
                 // lockdown.
                 lockDownTransform(transport)
+                // M6 step 627: same background
+                // lockdown.
+                lockDownBackground(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

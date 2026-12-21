@@ -61,7 +61,7 @@ internal fun mediaWebViewTransformChecks(seed: File) {
     check("media webview transform before script") {
         val lock = src.indexOf(
             "lockDownTransform(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 627:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -71,7 +71,7 @@ internal fun mediaWebViewTransformChecks(seed: File) {
     check("media webview transform transport pinned") {
         count(
             "lockDownTransform(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 627:",
         ) == 1
     }
     check("media webview transform prior pins stand") {

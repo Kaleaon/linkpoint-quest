@@ -48,7 +48,7 @@ internal fun mediaWebViewKeepScreenOnChecks(seed: File) {
     check("media webview keep screen on before script") {
         val lock = src.indexOf(
             "lockDownKeepScreenOn(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 630:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -58,7 +58,7 @@ internal fun mediaWebViewKeepScreenOnChecks(seed: File) {
     check("media webview keep screen on transport pinned") {
         count(
             "lockDownKeepScreenOn(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 630:",
         ) == 1
     }
     check("media webview keep screen on after outline clip") {

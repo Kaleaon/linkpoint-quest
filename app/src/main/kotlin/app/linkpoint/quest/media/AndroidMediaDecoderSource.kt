@@ -2804,6 +2804,15 @@ class AndroidMediaDecoderSource(
         webView.keepScreenOn = false
     }
 
+    // M6 step 630: no duplicate parent
+    // state on every media WebView this
+    // source creates.
+    private fun lockDownDuplicateParentState(
+        webView: WebView,
+    ) {
+        webView.isDuplicateParentStateEnabled = false
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -3359,6 +3368,20 @@ class AndroidMediaDecoderSource(
         // drag-scroll and typing work as
         // before.
         lockDownKeepScreenOn(webView)
+        // M6 step 630: step 629 refused
+        // keep-screen-on, but duplicate
+        // parent state is a separate state
+        // path: a theme or platform style
+        // that enables it would let a
+        // parent view's pressed, focused or
+        // selected state bleed into the
+        // page's own drawable state inside
+        // its prim face, so the page could
+        // paint as interacted-with when
+        // the wearer never touched it.
+        // Refuse it; taps, drag-scroll and
+        // typing work as before.
+        lockDownDuplicateParentState(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -3539,6 +3562,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 629: same keep-screen-on
                 // lockdown.
                 lockDownKeepScreenOn(transport)
+                // M6 step 630: same duplicate
+                // parent state lockdown.
+                lockDownDuplicateParentState(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

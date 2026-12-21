@@ -2573,6 +2573,22 @@ class AndroidMediaDecoderSource(
         }
     }
 
+    // M6 step 609: web-contents
+    // debugging off. The switch is
+    // app-global (one static for every
+    // WebView in the app) and rode its
+    // default; nothing here turns it on,
+    // but a debug change or a library
+    // initialiser flipping it would make
+    // every object-owner media page —
+    // including what the wearer types
+    // into it — inspectable over the
+    // DevTools protocol. Pin it off
+    // where the media WebViews are made.
+    private fun lockDownWebContentsDebugging() {
+        WebView.setWebContentsDebuggingEnabled(false)
+    }
+
     // M6 step 608: service workers get
     // the step-591/595 pins too. Their
     // settings are a separate platform
@@ -2850,6 +2866,19 @@ class AndroidMediaDecoderSource(
         // off below it); a page that themes
         // itself dark still does.
         lockDownDarkening(webView)
+        // M6 step 609: steps 591-608 closed
+        // the page's and the worker's
+        // platform defaults, but the
+        // app-global web-contents debugging
+        // switch rode its default — one
+        // static flip anywhere in the app
+        // would expose every media page,
+        // and what the wearer types into
+        // it, to DevTools inspection. Pin
+        // it off before script is enabled;
+        // the page, its script and its
+        // network loads work as before.
+        lockDownWebContentsDebugging()
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -2966,6 +2995,10 @@ class AndroidMediaDecoderSource(
                 // M6 step 607: same darkening
                 // lockdown.
                 lockDownDarkening(transport)
+                // M6 step 609: same web-contents
+                // debugging lockdown (app-global,
+                // idempotent).
+                lockDownWebContentsDebugging()
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

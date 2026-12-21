@@ -2698,6 +2698,15 @@ class AndroidMediaDecoderSource(
         webView.setOnHoverListener { _, _ -> true }
     }
 
+    // M6 step 619: no generic motion on
+    // every media WebView this source
+    // creates.
+    private fun lockDownGenericMotion(
+        webView: WebView,
+    ) {
+        webView.setOnGenericMotionListener { _, _ -> true }
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -3099,6 +3108,19 @@ class AndroidMediaDecoderSource(
         // taps, drag-scroll and typing work
         // as before.
         lockDownHover(webView)
+        // M6 step 619: step 618 refused
+        // hover, but generic motion is a
+        // separate platform path: a flat
+        // mouse wheel or stylus motion over
+        // the view scrolls the page and
+        // raises wheel events — motion the
+        // wearer never made, since the laser
+        // arrives as synthetic touch and
+        // drag-scroll is touch. Consume
+        // every generic motion event; taps,
+        // drag-scroll and typing work as
+        // before.
+        lockDownGenericMotion(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -3246,6 +3268,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 618: same hover
                 // lockdown.
                 lockDownHover(transport)
+                // M6 step 619: same generic
+                // motion lockdown.
+                lockDownGenericMotion(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

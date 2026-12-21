@@ -53,7 +53,7 @@ internal fun mediaWebViewHoverChecks(seed: File) {
     check("media webview hover before script") {
         val lock = src.indexOf(
             "lockDownHover(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 619:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -63,7 +63,7 @@ internal fun mediaWebViewHoverChecks(seed: File) {
     check("media webview hover transport pinned") {
         count(
             "lockDownHover(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 619:",
         ) == 1
     }
     check("media webview hover prior pins stand") {

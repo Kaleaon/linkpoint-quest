@@ -49,7 +49,7 @@ internal fun mediaWebViewBackgroundChecks(seed: File) {
     check("media webview background before script") {
         val lock = src.indexOf(
             "lockDownBackground(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 628:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -59,7 +59,7 @@ internal fun mediaWebViewBackgroundChecks(seed: File) {
     check("media webview background transport pinned") {
         count(
             "lockDownBackground(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 628:",
         ) == 1
     }
     check("media webview background after transform") {

@@ -2786,6 +2786,15 @@ class AndroidMediaDecoderSource(
         webView.background = null
     }
 
+    // M6 step 628: no outline clipping on
+    // every media WebView this source
+    // creates.
+    private fun lockDownOutlineClip(
+        webView: WebView,
+    ) {
+        webView.clipToOutline = false
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -3313,6 +3322,20 @@ class AndroidMediaDecoderSource(
         // taps, drag-scroll and typing work as
         // before.
         lockDownBackground(webView)
+        // M6 step 628: steps 623/627 cleared
+        // the foreground and background
+        // drawables, but outline clipping is
+        // a separate geometry path: a theme
+        // or platform style that enables it
+        // would clip the page to the view
+        // outline (rounded corners and all)
+        // inside its prim face, cutting page
+        // pixels the wearer can still aim
+        // at, since the face texture is the
+        // page at 1:1 (step 597). Refuse it;
+        // taps, drag-scroll and typing work
+        // as before.
+        lockDownOutlineClip(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -3487,6 +3510,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 627: same background
                 // lockdown.
                 lockDownBackground(transport)
+                // M6 step 628: same outline-clip
+                // lockdown.
+                lockDownOutlineClip(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

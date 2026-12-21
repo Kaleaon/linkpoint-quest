@@ -2366,6 +2366,23 @@ class AndroidMediaDecoderSource(
         }
     }
 
+    // M6 step 591: file/content access
+    // off, including the file-URL origin
+    // relaxations, on every media
+    // WebView this source creates.
+    private fun lockDownLocalAccess(
+        webView: WebView,
+    ) {
+        webView.settings.allowFileAccess = false
+        webView.settings.allowContentAccess = false
+        @Suppress("DEPRECATION")
+        webView.settings.allowFileAccessFromFileURLs =
+            false
+        @Suppress("DEPRECATION")
+        webView.settings
+            .allowUniversalAccessFromFileURLs = false
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -2390,6 +2407,20 @@ class AndroidMediaDecoderSource(
             ),
         )
         standing[command.key] = decoder
+        // M6 step 591: no legitimate media
+        // page is a local file or content
+        // provider — entry URLs refuse
+        // file:/content: (step 590) and
+        // navigation refuses non-http(s)
+        // (step 418) — so the platform's
+        // file/content access defaults are
+        // turned off whole. A standing
+        // http(s)/data: page's subresources
+        // cannot reach local files or
+        // providers through this WebView;
+        // http(s)/data:/blob: subresources
+        // load as before.
+        lockDownLocalAccess(webView)
         webView.settings.javaScriptEnabled = true
         webView.settings.domStorageEnabled = true
         webView.settings.mediaPlaybackRequiresUserGesture = false
@@ -2439,6 +2470,11 @@ class AndroidMediaDecoderSource(
                 // refused when the capture
                 // window closes, not leaked.
                 val transport = WebView(context)
+                // M6 step 591: the throwaway
+                // transport gets the same
+                // local-access lockdown; it
+                // only captures a candidate.
+                lockDownLocalAccess(transport)
                 var captured = false
                 fun capture(candidate: String?) {
                     if (captured) return

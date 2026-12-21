@@ -2637,6 +2637,15 @@ class AndroidMediaDecoderSource(
         webView.isSaveFromParentEnabled = false
     }
 
+    // M6 step 613: obscured touches
+    // filtered on every media WebView
+    // this source creates.
+    private fun lockDownObscuredTouches(
+        webView: WebView,
+    ) {
+        webView.filterTouchesWhenObscured = true
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -2948,6 +2957,21 @@ class AndroidMediaDecoderSource(
         // the page, its history buttons
         // and typing are unchanged.
         lockDownStateSaving(webView)
+        // M6 step 613: touch filtering
+        // when obscured rode its default
+        // (off), so a touch the platform
+        // flagged as arriving while the
+        // window was obscured by another
+        // window — the tapjacking shape —
+        // would still reach the object
+        // owner's page. The wearer's own
+        // taps arrive as synthetic events
+        // this source dispatches, carrying
+        // no obscured flag, so filtering
+        // refuses only the obscured kind;
+        // taps, drag-scroll and typing are
+        // unchanged.
+        lockDownObscuredTouches(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -3077,6 +3101,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 612: same state
                 // saving lockdown.
                 lockDownStateSaving(transport)
+                // M6 step 613: same obscured
+                // touch lockdown.
+                lockDownObscuredTouches(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

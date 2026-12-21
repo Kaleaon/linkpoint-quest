@@ -56,7 +56,7 @@ internal fun mediaWebViewStateSavingChecks(seed: File) {
     check("media webview state saving before script") {
         val lock = src.indexOf(
             "lockDownStateSaving(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 613:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -66,7 +66,7 @@ internal fun mediaWebViewStateSavingChecks(seed: File) {
     check("media webview state saving transport pinned") {
         count(
             "lockDownStateSaving(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 613:",
         ) == 1
     }
     check("media webview state saving prior pins stand") {

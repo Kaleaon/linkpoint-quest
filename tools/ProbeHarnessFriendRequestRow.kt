@@ -489,4 +489,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaWebViewServiceWorkerChecks(seed)
     mediaWebViewDebuggingChecks(seed)
     mediaWebViewFadingEdgesChecks(seed)
+    mediaWebViewFocusHighlightChecks(seed)
 }

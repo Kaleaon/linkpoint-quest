@@ -64,7 +64,7 @@ internal fun mediaWebViewFadingEdgesChecks(seed: File) {
     check("media webview fading before script") {
         val lock = src.indexOf(
             "lockDownFadingEdges(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 611:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",

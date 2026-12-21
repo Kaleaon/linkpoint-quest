@@ -2618,6 +2618,15 @@ class AndroidMediaDecoderSource(
         webView.isScrollbarFadingEnabled = false
     }
 
+    // M6 step 611: no platform default
+    // focus highlight on every media
+    // WebView this source creates.
+    private fun lockDownFocusHighlight(
+        webView: WebView,
+    ) {
+        webView.setDefaultFocusHighlightEnabled(false)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -2902,6 +2911,18 @@ class AndroidMediaDecoderSource(
         // the face sees. Pin fading off;
         // scrolling itself is unchanged.
         lockDownFadingEdges(webView)
+        // M6 step 611: the VR keyboard
+        // requestFocus()s the standing
+        // WebView so typed keys land in
+        // the page field; the platform's
+        // default focus highlight rode
+        // its default, so focus can paint
+        // a flat highlight rectangle over
+        // the whole face texture. Pin it
+        // off; focus, taps and typing are
+        // unchanged, and the page's own
+        // :focus styling still draws.
+        lockDownFocusHighlight(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -3025,6 +3046,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 610: same fading-edge
                 // lockdown.
                 lockDownFadingEdges(transport)
+                // M6 step 611: same focus
+                // highlight lockdown.
+                lockDownFocusHighlight(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

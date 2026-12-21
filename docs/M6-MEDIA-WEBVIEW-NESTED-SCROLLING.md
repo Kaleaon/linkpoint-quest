@@ -3,6 +3,11 @@
 UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
+Landed as remote `98ca76388600a2fb20369dbaf3aaa139ccd43288`
+(local `607c35c997220c0d6b5beaa550bffe0d81ce2df1`,
+tree `75772aba18d762cb84e1dcba4c5ac46144964fe8`
+verified local = remote).
+
 ## The gap
 
 Step 599 pinned the scrollbars and

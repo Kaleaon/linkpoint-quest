@@ -3,6 +3,11 @@
 UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
+Landed as remote `4c95fb521c68ae82225427b98d94e0cf8a62e30f`
+(local `847da5171a5c5a208ec84b3b40f272c58c2ab624`,
+tree `e90e0608e75f932b0ea6a16087556820ca64409d`
+verified local = remote).
+
 ## The gap
 
 Step 593 left the geolocation/database
@@ -53,3 +58,7 @@ so no SEAM entry is owed.
 Harness section 648, 8 checks, 7482
 total; `verify.sh` list updated (the
 harness file joins the compile line).
+Whole `verify.sh`: first run OOM-killed
+in harness compile; rerun harness PASS,
+Android compile passed, native 127
+(NDK gone).

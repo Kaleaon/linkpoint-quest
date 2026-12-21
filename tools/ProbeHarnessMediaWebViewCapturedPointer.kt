@@ -53,7 +53,7 @@ internal fun mediaWebViewCapturedPointerChecks(seed: File) {
     check("media webview captured pointer before script") {
         val lock = src.indexOf(
             "lockDownCapturedPointer(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 621:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -63,7 +63,7 @@ internal fun mediaWebViewCapturedPointerChecks(seed: File) {
     check("media webview captured pointer transport pinned") {
         count(
             "lockDownCapturedPointer(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 621:",
         ) == 1
     }
     check("media webview captured pointer prior pins stand") {

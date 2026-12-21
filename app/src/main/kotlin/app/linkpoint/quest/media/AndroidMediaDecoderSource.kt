@@ -2716,6 +2716,16 @@ class AndroidMediaDecoderSource(
         webView.setOnCapturedPointerListener { _, _ -> true }
     }
 
+    // M6 step 621: no flat window insets
+    // on every media WebView this source
+    // creates.
+    private fun lockDownWindowInsets(
+        webView: WebView,
+    ) {
+        webView.fitsSystemWindows = false
+        webView.setOnApplyWindowInsetsListener { _, insets -> insets }
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -3142,6 +3152,20 @@ class AndroidMediaDecoderSource(
         // event; taps, drag-scroll and
         // typing work as before.
         lockDownCapturedPointer(webView)
+        // M6 step 621: steps 617-620 refused
+        // flat scroll-container panning and
+        // flat pointer motion, but window
+        // insets are a separate platform
+        // path: a flat window's status-bar
+        // or IME insets could pad the page
+        // inside its prim face — chrome
+        // geometry the wearer never asked
+        // for, since no flat window frames
+        // this view. Refuse system-window
+        // fitting and pass insets through
+        // unapplied; taps, drag-scroll and
+        // typing work as before.
+        lockDownWindowInsets(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -3295,6 +3319,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 620: same captured
                 // pointer lockdown.
                 lockDownCapturedPointer(transport)
+                // M6 step 621: same window
+                // insets lockdown.
+                lockDownWindowInsets(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

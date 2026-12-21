@@ -53,7 +53,7 @@ internal fun mediaWebViewClipChildrenChecks(seed: File) {
     check("media webview clip children before script") {
         val lock = src.indexOf(
             "lockDownClipChildren(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 632:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -63,7 +63,7 @@ internal fun mediaWebViewClipChildrenChecks(seed: File) {
     check("media webview clip children transport pinned") {
         count(
             "lockDownClipChildren(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 632:",
         ) == 1
     }
     check("media webview clip children after duplicate parent state") {

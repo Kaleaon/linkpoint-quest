@@ -2822,6 +2822,15 @@ class AndroidMediaDecoderSource(
         webView.clipChildren = true
     }
 
+    // M6 step 632: no child drawable state
+    // on every media WebView this source
+    // creates.
+    private fun lockDownAddStatesFromChildren(
+        webView: WebView,
+    ) {
+        webView.setAddStatesFromChildren(false)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -3404,6 +3413,20 @@ class AndroidMediaDecoderSource(
         // drag-scroll and typing work as
         // before.
         lockDownClipChildren(webView)
+        // M6 step 632: step 630 refused the
+        // parent view's state bleeding into
+        // the page, but the inverse path is
+        // separate: a theme or platform
+        // style enabling addStatesFromChildren
+        // would fold the WebView's child
+        // views' pressed, focused or selected
+        // state into the WebView's own
+        // drawable state, so the page could
+        // paint as interacted-with from a
+        // child the wearer never touched.
+        // Refuse it; taps, drag-scroll and
+        // typing work as before.
+        lockDownAddStatesFromChildren(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -3590,6 +3613,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 631: same clip-children
                 // lockdown.
                 lockDownClipChildren(transport)
+                // M6 step 632: same add-states-
+                // from-children lockdown.
+                lockDownAddStatesFromChildren(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

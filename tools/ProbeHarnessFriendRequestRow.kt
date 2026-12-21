@@ -510,4 +510,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaWebViewKeepScreenOnChecks(seed)
     mediaWebViewDuplicateParentStateChecks(seed)
     mediaWebViewClipChildrenChecks(seed)
+    mediaWebViewAddStatesFromChildrenChecks(seed)
 }

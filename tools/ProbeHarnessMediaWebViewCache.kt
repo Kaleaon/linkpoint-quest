@@ -34,7 +34,7 @@ internal fun mediaWebViewCacheChecks(seed: File) {
     fun count(needle: String): Int =
         src.split(needle).size - 1
     check("media webview cache refused") {
-        count("WebSettings.LOAD_NO_CACHE") == 1 &&
+        count("WebSettings.LOAD_NO_CACHE") == 2 &&
             count("LOAD_DEFAULT") == 0 &&
             count("LOAD_CACHE") == 0
     }

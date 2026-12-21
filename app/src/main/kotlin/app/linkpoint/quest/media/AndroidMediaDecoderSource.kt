@@ -30,6 +30,7 @@ import android.net.http.SslError
 import android.webkit.ClientCertRequest
 import android.webkit.ConsoleMessage
 import android.webkit.SafeBrowsingResponse
+import android.webkit.ServiceWorkerController
 import android.webkit.HttpAuthHandler
 import android.webkit.SslErrorHandler
 import android.webkit.ValueCallback
@@ -2572,6 +2573,24 @@ class AndroidMediaDecoderSource(
         }
     }
 
+    // M6 step 608: service workers get
+    // the step-591/595 pins too. Their
+    // settings are a separate platform
+    // object (app-global; the two media
+    // WebViews are this app's only
+    // WebViews), so pinning the page's
+    // settings left the worker context
+    // on its defaults.
+    private fun lockDownServiceWorker() {
+        val swSettings = ServiceWorkerController
+            .getInstance()
+            .serviceWorkerWebSettings
+        swSettings.allowFileAccess = false
+        swSettings.allowContentAccess = false
+        swSettings.cacheMode =
+            WebSettings.LOAD_NO_CACHE
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -2831,6 +2850,20 @@ class AndroidMediaDecoderSource(
         // off below it); a page that themes
         // itself dark still does.
         lockDownDarkening(webView)
+        // M6 step 608: steps 591/595 pinned
+        // file/content access and the HTTP
+        // cache off on the page, but a
+        // service worker a media page
+        // registers runs under its own
+        // platform settings object, which
+        // rode its defaults — local access
+        // and cached responses through the
+        // worker context the page pins
+        // never reached. Pin the worker
+        // settings to match; the page, its
+        // script and its network loads work
+        // as before.
+        lockDownServiceWorker()
         webView.settings.javaScriptEnabled = true
         webView.settings.domStorageEnabled = true
         webView.settings.mediaPlaybackRequiresUserGesture = false
@@ -2933,6 +2966,10 @@ class AndroidMediaDecoderSource(
                 // M6 step 607: same darkening
                 // lockdown.
                 lockDownDarkening(transport)
+                // M6 step 608: same service
+                // worker lockdown (app-global,
+                // idempotent).
+                lockDownServiceWorker()
                 var captured = false
                 fun capture(candidate: String?) {
                     if (captured) return

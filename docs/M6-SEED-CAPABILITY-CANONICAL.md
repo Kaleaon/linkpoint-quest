@@ -3,6 +3,11 @@
 UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
+Landed as remote `020ffead82d473a89e81e023208f0beece307718`
+(local `3c928c894de068c5cc61738a3f8d48c31aa3c98b`,
+tree `cc5e83e76428a82ba3e92b1d1351d617a1ea62d5`
+verified local = remote).
+
 ## The gap
 
 The grid hands the seed capability as an

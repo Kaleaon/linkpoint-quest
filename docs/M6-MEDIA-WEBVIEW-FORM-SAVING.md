@@ -3,6 +3,11 @@
 UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
+Landed as remote `72c8ef06d3fda154662afeccaa16b466e50fd99d`
+(local `f045e9063b29897ad255e292524411c4a53add99`,
+tree `dc5839468fdeed6e2293798055b4ac074dc2fbf1`
+verified local = remote).
+
 ## The gap
 
 Step 592 left what the WebView saves
@@ -57,4 +62,6 @@ so no SEAM entry is owed.
 Harness section 647, 8 checks, 7474
 total; `verify.sh` list updated (the
 harness file joins the compile line).
-Whole `verify.sh`: see session note.
+Whole `verify.sh`: harness PASS,
+Android compile passed, native 127
+(NDK gone).

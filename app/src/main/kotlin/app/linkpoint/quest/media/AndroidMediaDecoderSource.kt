@@ -2420,6 +2420,16 @@ class AndroidMediaDecoderSource(
         webView.settings.databaseEnabled = false
     }
 
+    // M6 step 595: no HTTP cache on
+    // every media WebView this source
+    // creates.
+    private fun lockDownCache(
+        webView: WebView,
+    ) {
+        webView.settings.cacheMode =
+            WebSettings.LOAD_NO_CACHE
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -2491,6 +2501,21 @@ class AndroidMediaDecoderSource(
         // storage and first-party cookies
         // unchanged.
         lockDownLocationDatabase(webView)
+        // M6 step 595: an object-owner
+        // page's resources must not
+        // persist in the WebView HTTP
+        // cache on the headset, where a
+        // later face or page could probe
+        // what was loaded before (cache
+        // timing / stored responses).
+        // Pages load from the network as
+        // before; only reuse of stored
+        // responses is off. (The old
+        // app-cache switch is gone from
+        // the platform stub, so cacheMode
+        // is the switch that governs
+        // this.)
+        lockDownCache(webView)
         webView.settings.javaScriptEnabled = true
         webView.settings.domStorageEnabled = true
         webView.settings.mediaPlaybackRequiresUserGesture = false
@@ -2554,6 +2579,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 594: same location /
                 // database lockdown.
                 lockDownLocationDatabase(transport)
+                // M6 step 595: same cache
+                // lockdown.
+                lockDownCache(transport)
                 var captured = false
                 fun capture(candidate: String?) {
                     if (captured) return

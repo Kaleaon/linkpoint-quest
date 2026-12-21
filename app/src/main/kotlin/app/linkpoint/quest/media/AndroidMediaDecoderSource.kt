@@ -2461,6 +2461,17 @@ class AndroidMediaDecoderSource(
         webView.setOnLongClickListener { true }
     }
 
+    // M6 step 599: no scrollbars and
+    // no overscroll glow on every media
+    // WebView this source creates.
+    private fun lockDownScrollChrome(
+        webView: WebView,
+    ) {
+        webView.isHorizontalScrollBarEnabled = false
+        webView.isVerticalScrollBarEnabled = false
+        webView.overScrollMode = View.OVER_SCROLL_NEVER
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -2588,6 +2599,21 @@ class AndroidMediaDecoderSource(
         // routes; taps, drag-scroll and
         // typing work as before.
         lockDownLongPress(webView)
+        // M6 step 599: the face texture
+        // is the page itself, drawn to a
+        // bitmap; the platform scrollbars
+        // and overscroll edge glow rode
+        // their defaults (on), so a
+        // drag-scroll painted a flat
+        // scrollbar thumb over the page
+        // edge and a scroll past the end
+        // painted the edge glow into the
+        // face — flat chrome with no VR
+        // meaning, obscuring the page the
+        // wearer (and everyone looking at
+        // the face) sees. Pin both off;
+        // scrolling itself is unchanged.
+        lockDownScrollChrome(webView)
         webView.settings.javaScriptEnabled = true
         webView.settings.domStorageEnabled = true
         webView.settings.mediaPlaybackRequiresUserGesture = false
@@ -2663,6 +2689,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 598: same
                 // long-press lockdown.
                 lockDownLongPress(transport)
+                // M6 step 599: same scroll
+                // chrome lockdown.
+                lockDownScrollChrome(transport)
                 var captured = false
                 fun capture(candidate: String?) {
                     if (captured) return

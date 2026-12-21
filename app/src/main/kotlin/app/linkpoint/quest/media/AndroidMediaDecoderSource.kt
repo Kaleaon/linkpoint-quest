@@ -2744,6 +2744,14 @@ class AndroidMediaDecoderSource(
         webView.foreground = null
     }
 
+    // M6 step 624: fully opaque on every
+    // media WebView this source creates.
+    private fun lockDownAlpha(
+        webView: WebView,
+    ) {
+        webView.alpha = 1f
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -3214,6 +3222,21 @@ class AndroidMediaDecoderSource(
         // and taps, drag-scroll and typing
         // work as before.
         lockDownForeground(webView)
+        // M6 step 624: step 623 cleared the
+        // foreground, but view alpha is a
+        // separate compositing path: any
+        // alpha below 1 the theme or
+        // platform style carries would fade
+        // the whole page inside its prim
+        // face, washing out the pixels the
+        // wearer aims at, since the face
+        // texture is the page at 1:1
+        // (step 597). Pin alpha to fully
+        // opaque; the page paints the face
+        // at full strength, and taps,
+        // drag-scroll and typing work as
+        // before.
+        lockDownAlpha(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -3376,6 +3399,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 623: same foreground
                 // lockdown.
                 lockDownForeground(transport)
+                // M6 step 624: same alpha
+                // lockdown.
+                lockDownAlpha(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

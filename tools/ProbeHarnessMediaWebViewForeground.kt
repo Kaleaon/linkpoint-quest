@@ -51,7 +51,7 @@ internal fun mediaWebViewForegroundChecks(seed: File) {
     check("media webview foreground before script") {
         val lock = src.indexOf(
             "lockDownForeground(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 624:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -61,7 +61,7 @@ internal fun mediaWebViewForegroundChecks(seed: File) {
     check("media webview foreground transport pinned") {
         count(
             "lockDownForeground(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 624:",
         ) == 1
     }
     check("media webview foreground prior pins stand") {

@@ -2430,6 +2430,16 @@ class AndroidMediaDecoderSource(
             WebSettings.LOAD_NO_CACHE
     }
 
+    // M6 step 596: Safe Browsing on,
+    // explicitly, on every media
+    // WebView this source creates.
+    private fun lockDownSafeBrowsing(
+        webView: WebView,
+    ) {
+        webView.settings.safeBrowsingEnabled =
+            true
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -2516,6 +2526,19 @@ class AndroidMediaDecoderSource(
         // is the switch that governs
         // this.)
         lockDownCache(webView)
+        // M6 step 596: the Safe Browsing
+        // hit handler (step 432) only
+        // fires while the platform switch
+        // is on, and that switch rode its
+        // default — which an app-wide
+        // manifest meta-data entry can
+        // turn off. Pin it on here so a
+        // known malware / phishing page
+        // an object owner points a face
+        // at is refused by the handler,
+        // not loaded. Pages the platform
+        // does not flag load as before.
+        lockDownSafeBrowsing(webView)
         webView.settings.javaScriptEnabled = true
         webView.settings.domStorageEnabled = true
         webView.settings.mediaPlaybackRequiresUserGesture = false
@@ -2582,6 +2605,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 595: same cache
                 // lockdown.
                 lockDownCache(transport)
+                // M6 step 596: same Safe
+                // Browsing pin.
+                lockDownSafeBrowsing(transport)
                 var captured = false
                 fun capture(candidate: String?) {
                     if (captured) return

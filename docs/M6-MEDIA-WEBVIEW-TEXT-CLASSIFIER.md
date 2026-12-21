@@ -3,6 +3,11 @@
 UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
+Landed as remote `be6b8a321cdc0a147971894aca951db2920c8b4f`
+(local `ee08bfb65161c1e4d01be2b5fcee8d09885aebdc`,
+tree `49b9db51c06136371a057297428622f7e738ea2d`
+verified local = remote).
+
 ## The gap
 
 Step 602 removed the text-selection

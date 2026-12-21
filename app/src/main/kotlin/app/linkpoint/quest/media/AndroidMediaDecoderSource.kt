@@ -2657,6 +2657,21 @@ class AndroidMediaDecoderSource(
         webView.isForceDarkAllowed = false
     }
 
+    // M6 step 615: no automatic stylus
+    // handwriting initiation on every
+    // media WebView this source creates
+    // (API 33+; older runtimes have no
+    // such switch).
+    private fun lockDownHandwriting(
+        webView: WebView,
+    ) {
+        if (Build.VERSION.SDK_INT >=
+            Build.VERSION_CODES.TIRAMISU
+        ) {
+            webView.setAutoHandwritingEnabled(false)
+        }
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -2998,6 +3013,24 @@ class AndroidMediaDecoderSource(
         // Pin it off; a page that themes
         // itself dark still does.
         lockDownForceDark(webView)
+        // M6 step 615: steps 600/603 kept
+        // Autofill and the text classifier
+        // out of what the wearer types,
+        // but automatic stylus handwriting
+        // rode its default: on API 34+ a
+        // WebView text field supports
+        // stylus handwriting by default,
+        // so stylus motion in a field can
+        // start the platform IME's
+        // handwriting mode — strokes read
+        // by a recogniser outside the page
+        // and outside VR, in a flat mode
+        // the wearer cannot see or dismiss.
+        // The VR keyboard is the typing
+        // path here. Pin auto handwriting
+        // off (API 33+); taps, drag-scroll
+        // and typing work as before.
+        lockDownHandwriting(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -3133,6 +3166,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 614: same force-dark
                 // lockdown.
                 lockDownForceDark(transport)
+                // M6 step 615: same handwriting
+                // lockdown.
+                lockDownHandwriting(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

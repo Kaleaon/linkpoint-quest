@@ -56,7 +56,7 @@ internal fun mediaWebViewForceDarkChecks(seed: File) {
     check("media webview force dark before script") {
         val lock = src.indexOf(
             "lockDownForceDark(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 615:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -66,7 +66,7 @@ internal fun mediaWebViewForceDarkChecks(seed: File) {
     check("media webview force dark transport pinned") {
         count(
             "lockDownForceDark(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 615:",
         ) == 1
     }
     check("media webview force dark prior pins stand") {

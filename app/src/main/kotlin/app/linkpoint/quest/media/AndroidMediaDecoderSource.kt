@@ -2553,6 +2553,25 @@ class AndroidMediaDecoderSource(
         webView.setOnDragListener { _, _ -> false }
     }
 
+    // M6 step 607: no platform darkening
+    // of the page on every media WebView
+    // this source creates.
+    private fun lockDownDarkening(
+        webView: WebView,
+    ) {
+        if (Build.VERSION.SDK_INT >=
+            Build.VERSION_CODES.TIRAMISU
+        ) {
+            webView.settings
+                .setAlgorithmicDarkeningAllowed(false)
+        } else {
+            @Suppress("DEPRECATION")
+            webView.settings.setForceDark(
+                WebSettings.FORCE_DARK_OFF,
+            )
+        }
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -2799,6 +2818,19 @@ class AndroidMediaDecoderSource(
         // for this view); taps, drag-scroll,
         // typing and selection work as before.
         lockDownDragDrop(webView)
+        // M6 step 607: the face texture is
+        // the page as its owner authored it,
+        // but algorithmic darkening /
+        // force-dark rode its default: on a
+        // headset in dark mode the platform
+        // can recolor a light page the owner
+        // never asked to darken, and every
+        // resident looking at the face sees
+        // colors nobody chose. Pin darkening
+        // off (the API 33 switch, force-dark
+        // off below it); a page that themes
+        // itself dark still does.
+        lockDownDarkening(webView)
         webView.settings.javaScriptEnabled = true
         webView.settings.domStorageEnabled = true
         webView.settings.mediaPlaybackRequiresUserGesture = false
@@ -2898,6 +2930,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 606: same drag-and-drop
                 // lockdown.
                 lockDownDragDrop(transport)
+                // M6 step 607: same darkening
+                // lockdown.
+                lockDownDarkening(transport)
                 var captured = false
                 fun capture(candidate: String?) {
                     if (captured) return

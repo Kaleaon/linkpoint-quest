@@ -91,7 +91,16 @@ fun parseTeleportFinish(body: Map<String, Any?>, defaultCircuitCode: Int): Telep
         } else {
             return null
         }
-        is String -> raw
+        // M6 step 586 (docs/M6-SIM-IP-CANONICAL.md):
+        // the string form stood unchecked, so a
+        // hostname, "127.1", "0177.0.0.1" (octal to
+        // InetAddress), a bare integer, or
+        // "999.0.0.1" rode into the re-enter loop's
+        // dial as a destination the event never
+        // named in dotted form. Canonical dotted
+        // IPv4 or the arrival is refused, like a
+        // wrong-size binary.
+        is String -> parseDottedIpv4OrNull(raw) ?: return null
         else -> return null
     }
     // M6 step 564 (docs/M6-TELEPORT-FINISH-PORT.md):
@@ -231,4 +240,38 @@ private fun vec3OrNull(raw: Any?, maxAbs: Float? = null): FloatArray? {
                 (maxAbs == null || it in -maxAbs..maxAbs)
         } ?: return null
     return floatArrayOf(x, y, z)
+}
+
+/**
+ * The canonical dotted-IPv4 form of [field], or
+ * null when it is not exactly that: four decimal
+ * octets 0..255, no leading zeros, no sign, no
+ * spaces, ASCII digits only (M6 step 586 —
+ * docs/M6-SIM-IP-CANONICAL.md). The grid names a
+ * simulator by dotted IPv4 (the login reply's
+ * `sim_ip`, TeleportFinish's string `SimIP` — its
+ * binary form is four bytes), but the dial
+ * resolves whatever string it is handed:
+ * `InetAddress.getByName` accepts hostnames,
+ * "127.1", octal "0177.0.0.1", and a bare
+ * integer, so a malformed reply could point the
+ * circuit at a host the grid never named.
+ * Canonical form passes bit-for-bit; anything
+ * else reads null, the absent form each caller
+ * already refuses for.
+ */
+internal fun parseDottedIpv4OrNull(field: String): String? {
+    val parts = field.split('.')
+    if (parts.size != 4) return null
+    for (part in parts) {
+        if (part.isEmpty() || part.length > 3) return null
+        if (part.length > 1 && part[0] == '0') return null
+        var value = 0
+        for (c in part) {
+            if (c !in '0'..'9') return null
+            value = value * 10 + (c - '0')
+        }
+        if (value > 255) return null
+    }
+    return field
 }

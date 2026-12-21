@@ -68,6 +68,7 @@ import app.linkpoint.quest.xr.parseChatSessionInvitation
 import app.linkpoint.quest.xr.parseChatSessionEventReply
 import app.linkpoint.quest.xr.parseChatSessionStartReply
 import app.linkpoint.quest.xr.parseForceCloseChatSession
+import app.linkpoint.quest.xr.parseDottedIpv4OrNull
 import app.linkpoint.quest.xr.parseLoginUuidOrNull
 import app.linkpoint.quest.xr.InventoryOfferEntry
 import app.linkpoint.quest.xr.InventoryGiveSend
@@ -182,15 +183,22 @@ data class RegionFacts(
     companion object {
         /**
          * Build connect facts from the login binding's region
-         * facts, or null when either UUID does not parse — the
-         * caller then reports "no region" instead of connecting
-         * with a made-up id.
+         * facts, or null when either UUID does not parse, the
+         * simulator address is not canonical dotted IPv4, or
+         * the port is not a real UDP port — the caller then
+         * reports "no region" instead of connecting with a
+         * made-up id or dialling a host the grid never named
+         * (M6 step 586, docs/M6-SIM-IP-CANONICAL.md: the login
+         * `sim_ip` / `sim_port` stood unchecked here, the
+         * TeleportFinish port's step-564 twin).
          */
         fun fromLogin(region: LoginRegionFacts, agentId: String): RegionFacts? {
             val session = parseLoginUuidOrNull(region.sessionId) ?: return null
             val agent = parseLoginUuidOrNull(agentId) ?: return null
+            val simIp = parseDottedIpv4OrNull(region.simIp) ?: return null
+            if (region.simPort !in 1..65535) return null
             return RegionFacts(
-                simIp = region.simIp,
+                simIp = simIp,
                 simPort = region.simPort,
                 circuitCode = region.circuitCode,
                 seedCapability = region.seedCapability,

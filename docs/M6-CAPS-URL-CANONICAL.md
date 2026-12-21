@@ -3,6 +3,11 @@
 UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
+Landed as remote `062ae1df9d0938ccdb6395a57406618377a77611`
+(local `03257e886377572daa6fe2df3d711ecc1fe71e43`,
+tree `faca8a96ab00b5077b348ead2520495f2215df1c`
+verified local = remote).
+
 ## The gap
 
 Step 587 made the seed capability URL

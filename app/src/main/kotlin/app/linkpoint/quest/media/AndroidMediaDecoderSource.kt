@@ -15,7 +15,9 @@ import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.webkit.CookieManager
 import android.webkit.WebResourceError
+import android.webkit.WebSettings
 import android.os.Message
 import android.webkit.GeolocationPermissions
 import android.webkit.JsPromptResult
@@ -2383,6 +2385,18 @@ class AndroidMediaDecoderSource(
             .allowUniversalAccessFromFileURLs = false
     }
 
+    // M6 step 592: no mixed content and
+    // no third-party cookies on every
+    // media WebView this source creates.
+    private fun lockDownNetworkPrivacy(
+        webView: WebView,
+    ) {
+        webView.settings.mixedContentMode =
+            WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        CookieManager.getInstance()
+            .setAcceptThirdPartyCookies(webView, false)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -2421,6 +2435,15 @@ class AndroidMediaDecoderSource(
         // http(s)/data:/blob: subresources
         // load as before.
         lockDownLocalAccess(webView)
+        // M6 step 592: an https media page
+        // must not pull cleartext
+        // subresources (mixed content), and
+        // embedded third parties must not
+        // set or read cookies through the
+        // wearer's viewer; first-party
+        // cookies and http pages load as
+        // before.
+        lockDownNetworkPrivacy(webView)
         webView.settings.javaScriptEnabled = true
         webView.settings.domStorageEnabled = true
         webView.settings.mediaPlaybackRequiresUserGesture = false
@@ -2475,6 +2498,9 @@ class AndroidMediaDecoderSource(
                 // local-access lockdown; it
                 // only captures a candidate.
                 lockDownLocalAccess(transport)
+                // M6 step 592: same network
+                // privacy lockdown.
+                lockDownNetworkPrivacy(transport)
                 var captured = false
                 fun capture(candidate: String?) {
                     if (captured) return

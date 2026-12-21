@@ -470,4 +470,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     parcelStreamUrlChecks(seed)
     objectMediaEntryUrlChecks(seed)
     mediaWebViewLocalAccessChecks(seed)
+    mediaWebViewNetworkPrivacyChecks(seed)
 }

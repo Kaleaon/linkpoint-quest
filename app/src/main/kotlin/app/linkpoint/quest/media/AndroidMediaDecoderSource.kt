@@ -2522,6 +2522,17 @@ class AndroidMediaDecoderSource(
         webView.setTextClassifier(TextClassifier.NO_OP)
     }
 
+    // M6 step 604: no platform click
+    // sound or haptic feedback on
+    // every media WebView this source
+    // creates.
+    private fun lockDownFeedback(
+        webView: WebView,
+    ) {
+        webView.isSoundEffectsEnabled = false
+        webView.isHapticFeedbackEnabled = false
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -2724,6 +2735,19 @@ class AndroidMediaDecoderSource(
         // before, with no smart-selection
         // suggestions.
         lockDownTextClassifier(webView)
+        // M6 step 604: a laser tap is a
+        // synthesised touch here, and
+        // the platform view defaults
+        // answer touches with a click
+        // sound and haptic feedback —
+        // flat-device feedback for an
+        // interaction the wearer made
+        // with a controller ray, on a
+        // face everyone nearby sees.
+        // Pin both off; taps, drag,
+        // typing and the page's own
+        // audio work as before.
+        lockDownFeedback(webView)
         webView.settings.javaScriptEnabled = true
         webView.settings.domStorageEnabled = true
         webView.settings.mediaPlaybackRequiresUserGesture = false
@@ -2814,6 +2838,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 603: same text
                 // classifier lockdown.
                 lockDownTextClassifier(transport)
+                // M6 step 604: same feedback
+                // lockdown.
+                lockDownFeedback(transport)
                 var captured = false
                 fun capture(candidate: String?) {
                     if (captured) return

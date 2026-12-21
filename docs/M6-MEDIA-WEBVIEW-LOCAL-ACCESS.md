@@ -3,6 +3,11 @@
 UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
+Landed as remote `578c8410054deeff98d3d070effa7da5eaea20ad`
+(local `4e23d7e190a3b9d4dd56d416f34878152096774d`,
+tree `ae2d2c00ca4a8aa3d8735412ab72610623075d02`
+verified local = remote).
+
 ## The gap
 
 Step 590 left page subresource loads.

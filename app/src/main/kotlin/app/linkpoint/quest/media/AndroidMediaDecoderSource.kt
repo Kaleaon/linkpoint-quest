@@ -2831,6 +2831,15 @@ class AndroidMediaDecoderSource(
         webView.setAddStatesFromChildren(false)
     }
 
+    // M6 step 633: children clipped to the
+    // padded face on every media WebView
+    // this source creates.
+    private fun lockDownClipToPadding(
+        webView: WebView,
+    ) {
+        webView.setClipToPadding(true)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -3427,6 +3436,18 @@ class AndroidMediaDecoderSource(
         // Refuse it; taps, drag-scroll and
         // typing work as before.
         lockDownAddStatesFromChildren(webView)
+        // M6 step 633: step 631 pinned
+        // clipChildren, but clipToPadding is
+        // a separate geometry path: a theme
+        // or platform style that disables it
+        // would let the WebView's child views
+        // paint into its padding area,
+        // escaping the padded bounds of the
+        // prim face the page is pinned to at
+        // 1:1. Pin clipping on; taps,
+        // drag-scroll and typing work as
+        // before.
+        lockDownClipToPadding(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -3616,6 +3637,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 632: same add-states-
                 // from-children lockdown.
                 lockDownAddStatesFromChildren(transport)
+                // M6 step 633: same clip-to-
+                // padding lockdown.
+                lockDownClipToPadding(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

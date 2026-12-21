@@ -55,7 +55,7 @@ internal fun mediaWebViewAddStatesFromChildrenChecks(seed: File) {
     check("media webview add states from children before script") {
         val lock = src.indexOf(
             "lockDownAddStatesFromChildren(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 633:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -65,7 +65,7 @@ internal fun mediaWebViewAddStatesFromChildrenChecks(seed: File) {
     check("media webview add states from children transport pinned") {
         count(
             "lockDownAddStatesFromChildren(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 633:",
         ) == 1
     }
     check("media webview add states from children after clip children") {

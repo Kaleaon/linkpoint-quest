@@ -2627,6 +2627,16 @@ class AndroidMediaDecoderSource(
         webView.setDefaultFocusHighlightEnabled(false)
     }
 
+    // M6 step 612: no instance-state
+    // saving on every media WebView
+    // this source creates.
+    private fun lockDownStateSaving(
+        webView: WebView,
+    ) {
+        webView.isSaveEnabled = false
+        webView.isSaveFromParentEnabled = false
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -2923,6 +2933,21 @@ class AndroidMediaDecoderSource(
         // unchanged, and the page's own
         // :focus styling still draws.
         lockDownFocusHighlight(webView)
+        // M6 step 612: view instance-state
+        // saving rode its default, so a
+        // hierarchy state freeze could
+        // parcel the media page's saved
+        // state (its history) into the
+        // activity bundle — a copy of
+        // where the wearer has been on an
+        // object owner's page, kept by a
+        // path nothing here ever restores
+        // (no saveState/restoreState call
+        // exists). Pin saving off, from
+        // the view and from any parent;
+        // the page, its history buttons
+        // and typing are unchanged.
+        lockDownStateSaving(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -3049,6 +3074,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 611: same focus
                 // highlight lockdown.
                 lockDownFocusHighlight(transport)
+                // M6 step 612: same state
+                // saving lockdown.
+                lockDownStateSaving(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

@@ -55,7 +55,7 @@ internal fun mediaWebViewFocusHighlightChecks(seed: File) {
     check("media webview focus highlight before script") {
         val lock = src.indexOf(
             "lockDownFocusHighlight(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 612:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -65,7 +65,7 @@ internal fun mediaWebViewFocusHighlightChecks(seed: File) {
     check("media webview focus highlight transport pinned") {
         count(
             "lockDownFocusHighlight(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 612:",
         ) == 1
     }
     check("media webview focus highlight focus stands") {

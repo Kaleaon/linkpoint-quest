@@ -3,6 +3,11 @@
 UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
+Landed as remote `ffb69836ab0d26ee410ed05e3579831af4c0b2f7`
+(local `a2fb83974facf223b7c05e916faa3706e77a480a`,
+tree `d4c58b50b983870cd20f616c967471034acfa0e1`
+verified local = remote).
+
 ## The gap
 
 Steps 598-610 pinned the flat chrome
@@ -71,5 +76,7 @@ total; `verify.sh` list updated (the
 harness file joins the compile line).
 Section 664's adjacency check moved
 to the step-611 call that now follows
-the fading-edge pin. Whole `verify.sh`
-result recorded in the session note.
+the fading-edge pin. Whole `verify.sh`:
+harness PASS (section 665 all 8 checks),
+Android compile passed,
+native 127 (NDK gone).

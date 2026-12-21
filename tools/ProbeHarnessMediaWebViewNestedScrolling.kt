@@ -57,7 +57,7 @@ internal fun mediaWebViewNestedScrollingChecks(seed: File) {
     check("media webview nested scrolling before script") {
         val lock = src.indexOf(
             "lockDownNestedScrolling(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 617:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -67,7 +67,7 @@ internal fun mediaWebViewNestedScrollingChecks(seed: File) {
     check("media webview nested scrolling transport pinned") {
         count(
             "lockDownNestedScrolling(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 617:",
         ) == 1
     }
     check("media webview nested scrolling prior pins stand") {

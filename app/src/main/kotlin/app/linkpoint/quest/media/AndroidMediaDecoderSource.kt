@@ -2681,6 +2681,15 @@ class AndroidMediaDecoderSource(
         webView.isNestedScrollingEnabled = false
     }
 
+    // M6 step 617: no scroll-container
+    // window panning on every media
+    // WebView this source creates.
+    private fun lockDownScrollContainer(
+        webView: WebView,
+    ) {
+        webView.isScrollContainer = false
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -3055,6 +3064,20 @@ class AndroidMediaDecoderSource(
         // nested scrolling off; drag-scroll
         // inside the page works as before.
         lockDownNestedScrolling(webView)
+        // M6 step 617: nested scrolling is
+        // off (step 616), but the view can
+        // still be marked a scroll
+        // container, which lets the flat
+        // window manager pan/resize the
+        // window around it (the IME-pan
+        // shape) — flat chrome moving a
+        // page that lives on a prim face,
+        // with no flat keyboard here; the
+        // VR keyboard types synthetically.
+        // Pin scroll-container off;
+        // drag-scroll inside the page and
+        // typing work as before.
+        lockDownScrollContainer(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -3196,6 +3219,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 616: same nested
                 // scrolling lockdown.
                 lockDownNestedScrolling(transport)
+                // M6 step 617: same scroll
+                // container lockdown.
+                lockDownScrollContainer(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

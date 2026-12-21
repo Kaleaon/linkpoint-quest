@@ -3,6 +3,11 @@
 UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
+Landed as remote `1e530b07ab7a728dcda914dcb2ffa80a78b6a9cd`
+(local `1440248710ce4424e1e20d86c1a03da8c266de62`,
+tree `a149a061e49ad35a5fa8f4034c5fda1ef6afa949`
+verified local = remote).
+
 ## The gap
 
 Step 600 pinned the media WebViews

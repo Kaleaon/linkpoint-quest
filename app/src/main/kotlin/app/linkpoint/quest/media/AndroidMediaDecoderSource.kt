@@ -2533,6 +2533,17 @@ class AndroidMediaDecoderSource(
         webView.isHapticFeedbackEnabled = false
     }
 
+    // M6 step 605: no context click
+    // (secondary-button / stylus) flat
+    // context menu on every media
+    // WebView this source creates.
+    private fun lockDownContextClick(
+        webView: WebView,
+    ) {
+        webView.isContextClickable = false
+        webView.setOnContextClickListener { true }
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -2748,6 +2759,22 @@ class AndroidMediaDecoderSource(
         // typing and the page's own
         // audio work as before.
         lockDownFeedback(webView)
+        // M6 step 605: step 598 refused
+        // long-press, but a context click
+        // is a separate platform path —
+        // a secondary-button or stylus
+        // press can raise the flat
+        // context menu (open link, save
+        // image, copy) over the face
+        // texture, chrome the wearer in
+        // VR cannot dismiss and a path
+        // for page content to leave to
+        // other apps. Pin context
+        // clicking off and consume any
+        // context click that still
+        // arrives; taps, drag, typing
+        // and selection work as before.
+        lockDownContextClick(webView)
         webView.settings.javaScriptEnabled = true
         webView.settings.domStorageEnabled = true
         webView.settings.mediaPlaybackRequiresUserGesture = false
@@ -2841,6 +2868,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 604: same feedback
                 // lockdown.
                 lockDownFeedback(transport)
+                // M6 step 605: same context
+                // click lockdown.
+                lockDownContextClick(transport)
                 var captured = false
                 fun capture(candidate: String?) {
                     if (captured) return

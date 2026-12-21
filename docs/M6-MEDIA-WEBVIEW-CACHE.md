@@ -3,6 +3,11 @@
 UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
+Landed as remote `3145406c703cf12fbb4cee0593a145dc658980ca`
+(local `7a9b135569be6bc6f7f0906c88d8c01668d961f0`,
+tree `274fef0f48185dd0e3ceb3cc054c695366c9d32d`
+verified local = remote).
+
 ## The gap
 
 Step 594 left the cache mode / app
@@ -53,3 +58,6 @@ so no SEAM entry is owed.
 Harness section 649, 8 checks, 7490
 total; `verify.sh` list updated (the
 harness file joins the compile line).
+Whole `verify.sh`: harness PASS,
+Android compile passed, native 127
+(NDK gone).

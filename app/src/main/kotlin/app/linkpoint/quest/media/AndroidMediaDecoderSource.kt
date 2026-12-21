@@ -2607,6 +2607,17 @@ class AndroidMediaDecoderSource(
             WebSettings.LOAD_NO_CACHE
     }
 
+    // M6 step 610: no fading edges or
+    // scrollbar fading on every media
+    // WebView this source creates.
+    private fun lockDownFadingEdges(
+        webView: WebView,
+    ) {
+        webView.isVerticalFadingEdgeEnabled = false
+        webView.isHorizontalFadingEdgeEnabled = false
+        webView.isScrollbarFadingEnabled = false
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -2879,6 +2890,18 @@ class AndroidMediaDecoderSource(
         // the page, its script and its
         // network loads work as before.
         lockDownWebContentsDebugging()
+        // M6 step 610: step 599 pinned the
+        // scrollbars and overscroll glow
+        // off, but the fading edges rode
+        // their defaults: a drag-scroll
+        // can paint the platform's faded
+        // edge (and fade the scrollbar
+        // thumb) into the face texture —
+        // flat chrome over the page the
+        // wearer and everyone looking at
+        // the face sees. Pin fading off;
+        // scrolling itself is unchanged.
+        lockDownFadingEdges(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -2999,6 +3022,9 @@ class AndroidMediaDecoderSource(
                 // debugging lockdown (app-global,
                 // idempotent).
                 lockDownWebContentsDebugging()
+                // M6 step 610: same fading-edge
+                // lockdown.
+                lockDownFadingEdges(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

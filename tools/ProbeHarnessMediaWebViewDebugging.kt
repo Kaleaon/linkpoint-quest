@@ -58,7 +58,7 @@ internal fun mediaWebViewDebuggingChecks(seed: File) {
     check("media webview debugging before script") {
         val lock = src.indexOf(
             "lockDownWebContentsDebugging()\n" +
-                "        // M6 step 608:",
+                "        // M6 step 610:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -68,7 +68,7 @@ internal fun mediaWebViewDebuggingChecks(seed: File) {
     check("media webview debugging transport pinned") {
         count(
             "lockDownWebContentsDebugging()\n" +
-                "                // M6 step 608:",
+                "                // M6 step 610:",
         ) == 1
     }
     check("media webview debugging prior pins stand") {

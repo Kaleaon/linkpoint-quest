@@ -3,6 +3,11 @@
 UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
+Landed as remote `5c318ba813b27e95a36268758f1ceff8e22c6a84`
+(local `98307efc2ff107b71ef913cea5ff91b90e7d3e96`,
+tree `a48653a00a39dbc778b98150a17c167eb60ea946`
+verified local = remote).
+
 ## The gap
 
 Steps 591-606 pinned the media
@@ -57,3 +62,7 @@ so no SEAM entry is owed.
 Harness section 661, 8 checks, 7586
 total; `verify.sh` list updated (the
 harness file joins the compile line).
+Whole `verify.sh`: harness PASS
+(section 661 all 8 checks),
+Android compile passed,
+native 127 (NDK gone).

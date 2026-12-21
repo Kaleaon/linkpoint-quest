@@ -179,6 +179,69 @@ enum class UserMediaControl {
 }
 
 /**
+ * M6 step 589 — the parcel stream URL the
+ * player may open, or null
+ * (docs/M6-PARCEL-STREAM-URL.md). The
+ * parcel's MusicURL / MediaURL is
+ * parcel-owner content, and music is on
+ * by default: handed to
+ * `MediaPlayer.setDataSource` unchecked,
+ * a bare path or `file:` / `content:` URL
+ * opens a local file on the headset, and
+ * any other scheme (`rtsp:`, `data:`,
+ * `javascript:`) reaches a player or
+ * WebView that was only ever meant to
+ * dial the network. Object-media
+ * navigation already refuses non-http(s)
+ * (step 418); the parcel surfaces now
+ * share the rule. Content forms stay:
+ * scheme/host case, userinfo (stream
+ * auth), a port, a fragment, no path —
+ * only the scheme, a non-empty host, a
+ * dialable port, and no space / control /
+ * backslash are required. A refused URL
+ * reads as no stream, the absent form
+ * every consumer already handles.
+ */
+fun parcelStreamUrlOrNull(url: String): String? {
+    if (url.any { it <= ' ' || it == '\\' || it == '\u007f' }) return null
+    val rest = when {
+        url.startsWith("https://", ignoreCase = true) ->
+            url.substring(8)
+        url.startsWith("http://", ignoreCase = true) ->
+            url.substring(7)
+        else -> return null
+    }
+    val authority = rest.takeWhile { it != '/' && it != '?' && it != '#' }
+    val hostPort = authority.substringAfterLast('@')
+    if (hostPort.isEmpty()) return null
+    val port: String? = if (hostPort.startsWith("[")) {
+        val close = hostPort.indexOf(']')
+        if (close <= 1) return null
+        val tail = hostPort.substring(close + 1)
+        when {
+            tail.isEmpty() -> null
+            tail.startsWith(":") -> tail.substring(1)
+            else -> return null
+        }
+    } else {
+        val colon = hostPort.lastIndexOf(':')
+        if (colon < 0) {
+            null
+        } else {
+            if (colon == 0) return null
+            hostPort.substring(colon + 1)
+        }
+    }
+    if (port != null) {
+        if (port.isEmpty() || port.any { it !in '0'..'9' }) return null
+        val value = port.toLongOrNull() ?: return null
+        if (value !in 1..65535) return null
+    }
+    return url
+}
+
+/**
  * The parcel media the player can actually sound:
  * audio-only with a URL to open. A video, a page, a
  * blank URL, or no media at all is no playable media —
@@ -186,7 +249,7 @@ enum class UserMediaControl {
  * they can never disagree about what plays.
  */
 fun playableParcelMedia(media: ParcelMedia?): ParcelMedia? =
-    media?.takeIf { it.isAudioOnly && it.url.isNotBlank() }
+    media?.takeIf { it.isAudioOnly && parcelStreamUrlOrNull(it.url) != null }
 
 /**
  * Whether the media is wanted this frame under the
@@ -221,7 +284,7 @@ fun mediaEffectivelyPlaying(media: ParcelMedia?, playback: MediaPlayback, contro
  */
 fun parcelVideoMedia(media: ParcelMedia?): ParcelMedia? =
     media?.takeIf {
-        !it.isAudioOnly && it.url.isNotBlank() &&
+        !it.isAudioOnly && parcelStreamUrlOrNull(it.url) != null &&
             it.mediaId != null &&
             it.mediaId != ZERO_UUID &&
             it.mediaId != FaceAppearance.BLANK_ID &&
@@ -443,7 +506,7 @@ fun parcelMusicPlan(
     lastSeekUrl: String? = null,
     lastPlaybackState: MediaState = MediaState.STOPPED,
 ): ParcelMusicPlanResult {
-    val musicUrl = parcel?.musicUrl?.takeIf { it.isNotBlank() }
+    val musicUrl = parcel?.musicUrl?.let(::parcelStreamUrlOrNull)
     val musicWanted = connected && settings.musicOn && musicUrl != null
     val audio = playableParcelMedia(media)
     val mediaWanted = connected && settings.musicOn && audio != null &&
@@ -524,7 +587,7 @@ fun parcelMusicPlan(
  */
 fun parcelMusicStatusLine(musicOn: Boolean, musicUrl: String?, status: String): String = when {
     !musicOn -> "MUSIC OFF"
-    musicUrl.isNullOrBlank() -> "NO STREAM"
+    musicUrl == null || parcelStreamUrlOrNull(musicUrl) == null -> "NO STREAM"
     else -> when (status) {
         "PREPARING" -> "LOADING STREAM..."
         "PLAYING" -> "PLAYING"

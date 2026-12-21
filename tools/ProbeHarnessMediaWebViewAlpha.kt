@@ -50,7 +50,7 @@ internal fun mediaWebViewAlphaChecks(seed: File) {
     check("media webview alpha before script") {
         val lock = src.indexOf(
             "lockDownAlpha(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 625:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -60,7 +60,7 @@ internal fun mediaWebViewAlphaChecks(seed: File) {
     check("media webview alpha transport pinned") {
         count(
             "lockDownAlpha(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 625:",
         ) == 1
     }
     check("media webview alpha prior pins stand") {

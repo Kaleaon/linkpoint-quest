@@ -2752,6 +2752,16 @@ class AndroidMediaDecoderSource(
         webView.alpha = 1f
     }
 
+    // M6 step 625: no elevation or shadow
+    // on every media WebView this source
+    // creates.
+    private fun lockDownElevation(
+        webView: WebView,
+    ) {
+        webView.elevation = 0f
+        webView.translationZ = 0f
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -3237,6 +3247,21 @@ class AndroidMediaDecoderSource(
         // drag-scroll and typing work as
         // before.
         lockDownAlpha(webView)
+        // M6 step 625: step 624 pinned alpha
+        // opaque, but elevation is a separate
+        // compositing path: any elevation or
+        // translationZ the theme or platform
+        // style carries would raise the view
+        // in Z and cast a platform drop
+        // shadow around the page inside its
+        // prim face, flat chrome over the
+        // pixels the wearer aims at, since
+        // the face texture is the page at
+        // 1:1 (step 597). Pin both to zero;
+        // the page paints the face flat, and
+        // taps, drag-scroll and typing work
+        // as before.
+        lockDownElevation(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -3402,6 +3427,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 624: same alpha
                 // lockdown.
                 lockDownAlpha(transport)
+                // M6 step 625: same elevation
+                // lockdown.
+                lockDownElevation(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

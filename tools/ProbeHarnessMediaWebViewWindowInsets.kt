@@ -57,7 +57,7 @@ internal fun mediaWebViewWindowInsetsChecks(seed: File) {
     check("media webview window insets before script") {
         val lock = src.indexOf(
             "lockDownWindowInsets(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 622:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -67,7 +67,7 @@ internal fun mediaWebViewWindowInsetsChecks(seed: File) {
     check("media webview window insets transport pinned") {
         count(
             "lockDownWindowInsets(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 622:",
         ) == 1
     }
     check("media webview window insets prior pins stand") {

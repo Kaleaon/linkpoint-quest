@@ -500,4 +500,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaWebViewGenericMotionChecks(seed)
     mediaWebViewCapturedPointerChecks(seed)
     mediaWebViewWindowInsetsChecks(seed)
+    mediaWebViewPaddingChecks(seed)
 }

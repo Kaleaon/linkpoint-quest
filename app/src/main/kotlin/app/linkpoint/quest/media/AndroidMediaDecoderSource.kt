@@ -2726,6 +2726,15 @@ class AndroidMediaDecoderSource(
         webView.setOnApplyWindowInsetsListener { _, insets -> insets }
     }
 
+    // M6 step 622: no view padding on
+    // every media WebView this source
+    // creates.
+    private fun lockDownPadding(
+        webView: WebView,
+    ) {
+        webView.setPadding(0, 0, 0, 0)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -3166,6 +3175,21 @@ class AndroidMediaDecoderSource(
         // unapplied; taps, drag-scroll and
         // typing work as before.
         lockDownWindowInsets(webView)
+        // M6 step 622: step 621 refused
+        // window insets, but view padding
+        // is a separate geometry path: any
+        // padding the theme or platform
+        // style carries would inset the
+        // page inside its prim face and
+        // shift laser clicks off the
+        // pixels they aim at, since the
+        // face texture is the page at 1:1
+        // (step 597). Pin padding to zero
+        // on every side; the page fills
+        // the face exactly, and taps,
+        // drag-scroll and typing work as
+        // before.
+        lockDownPadding(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -3322,6 +3346,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 621: same window
                 // insets lockdown.
                 lockDownWindowInsets(transport)
+                // M6 step 622: same padding
+                // lockdown.
+                lockDownPadding(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

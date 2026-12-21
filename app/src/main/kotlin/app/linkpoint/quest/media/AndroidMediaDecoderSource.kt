@@ -2735,6 +2735,15 @@ class AndroidMediaDecoderSource(
         webView.setPadding(0, 0, 0, 0)
     }
 
+    // M6 step 623: no foreground drawable
+    // on every media WebView this source
+    // creates.
+    private fun lockDownForeground(
+        webView: WebView,
+    ) {
+        webView.foreground = null
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -3190,6 +3199,21 @@ class AndroidMediaDecoderSource(
         // drag-scroll and typing work as
         // before.
         lockDownPadding(webView)
+        // M6 step 623: step 622 pinned
+        // padding to zero, but a foreground
+        // drawable is a separate paint path:
+        // any foreground the theme or
+        // platform style carries (a tint, a
+        // border, a ripple) draws OVER the
+        // page inside its prim face — flat
+        // chrome obscuring the pixels the
+        // wearer aims at, since the face
+        // texture is the page at 1:1
+        // (step 597). Clear the foreground;
+        // the page paints the face alone,
+        // and taps, drag-scroll and typing
+        // work as before.
+        lockDownForeground(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -3349,6 +3373,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 622: same padding
                 // lockdown.
                 lockDownPadding(transport)
+                // M6 step 623: same foreground
+                // lockdown.
+                lockDownForeground(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

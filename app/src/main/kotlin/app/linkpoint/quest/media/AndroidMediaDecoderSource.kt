@@ -2397,6 +2397,18 @@ class AndroidMediaDecoderSource(
             .setAcceptThirdPartyCookies(webView, false)
     }
 
+    // M6 step 593: no saved form data
+    // and no saved passwords on every
+    // media WebView this source creates.
+    private fun lockDownFormSaving(
+        webView: WebView,
+    ) {
+        @Suppress("DEPRECATION")
+        webView.settings.saveFormData = false
+        @Suppress("DEPRECATION")
+        webView.settings.savePassword = false
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -2444,6 +2456,17 @@ class AndroidMediaDecoderSource(
         // cookies and http pages load as
         // before.
         lockDownNetworkPrivacy(webView)
+        // M6 step 593: what the wearer
+        // types into an object-owner
+        // page's form (the VR keyboard
+        // dispatches real key events
+        // here) must not be saved by the
+        // WebView and suggested back on a
+        // later face or page; passwords
+        // likewise. Typing and submitting
+        // work as before — only the
+        // platform's saving is off.
+        lockDownFormSaving(webView)
         webView.settings.javaScriptEnabled = true
         webView.settings.domStorageEnabled = true
         webView.settings.mediaPlaybackRequiresUserGesture = false
@@ -2501,6 +2524,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 592: same network
                 // privacy lockdown.
                 lockDownNetworkPrivacy(transport)
+                // M6 step 593: same form-saving
+                // lockdown.
+                lockDownFormSaving(transport)
                 var captured = false
                 fun capture(candidate: String?) {
                     if (captured) return

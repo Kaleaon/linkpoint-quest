@@ -3,6 +3,11 @@
 UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
+Landed as remote `1ed6e31ab01a07ba5edf657dce24a45998912340`
+(local `f017e595b1cb4910174ef19bbaed78653bee3c6e`,
+tree `a4451dcf2f0becce0d799a5322fc593f576d3962`
+verified local = remote).
+
 ## The gap
 
 Step 599 pinned the platform
@@ -68,5 +73,7 @@ total; `verify.sh` list updated (the
 harness file joins the compile line).
 Section 663's adjacency checks moved
 to the step-610 call that now follows
-the debugging pin. Whole `verify.sh`
-result recorded in the session note.
+the debugging pin. Whole `verify.sh`:
+harness PASS (section 664 all 8 checks),
+Android compile passed,
+native 127 (NDK gone).

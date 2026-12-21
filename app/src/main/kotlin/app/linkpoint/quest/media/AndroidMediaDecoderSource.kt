@@ -2472,6 +2472,16 @@ class AndroidMediaDecoderSource(
         webView.overScrollMode = View.OVER_SCROLL_NEVER
     }
 
+    // M6 step 600: no Android Autofill
+    // on every media WebView this source
+    // creates.
+    private fun lockDownAutofill(
+        webView: WebView,
+    ) {
+        webView.importantForAutofill =
+            View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -2614,6 +2624,22 @@ class AndroidMediaDecoderSource(
         // the face) sees. Pin both off;
         // scrolling itself is unchanged.
         lockDownScrollChrome(webView)
+        // M6 step 600: step 593 turned
+        // off the WebView's own form /
+        // password saving, but the
+        // platform Autofill framework is
+        // a separate path: it can offer
+        // to fill, and ask to save, what
+        // the wearer types into an
+        // object-owner page's fields via
+        // the VR keyboard — a flat
+        // prompt the wearer in VR cannot
+        // see or answer, over credentials
+        // meant for that page alone. Pin
+        // the whole view subtree out of
+        // Autofill; typing and
+        // submitting work as before.
+        lockDownAutofill(webView)
         webView.settings.javaScriptEnabled = true
         webView.settings.domStorageEnabled = true
         webView.settings.mediaPlaybackRequiresUserGesture = false
@@ -2692,6 +2718,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 599: same scroll
                 // chrome lockdown.
                 lockDownScrollChrome(transport)
+                // M6 step 600: same Autofill
+                // lockdown.
+                lockDownAutofill(transport)
                 var captured = false
                 fun capture(candidate: String?) {
                     if (captured) return

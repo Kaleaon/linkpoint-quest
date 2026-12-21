@@ -2795,6 +2795,15 @@ class AndroidMediaDecoderSource(
         webView.clipToOutline = false
     }
 
+    // M6 step 629: no keep-screen-on on
+    // every media WebView this source
+    // creates.
+    private fun lockDownKeepScreenOn(
+        webView: WebView,
+    ) {
+        webView.keepScreenOn = false
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -3336,6 +3345,20 @@ class AndroidMediaDecoderSource(
         // taps, drag-scroll and typing work
         // as before.
         lockDownOutlineClip(webView)
+        // M6 step 629: step 628 refused
+        // outline clipping, but keep-screen-on
+        // is a separate power path: a theme
+        // or platform style that enables it
+        // would hold the headset display
+        // awake for as long as a media face
+        // exists, even with the wearer idle
+        // or looking away — a prim face's
+        // page has no claim on the display's
+        // power state; the viewer and the
+        // headset own that. Refuse it; taps,
+        // drag-scroll and typing work as
+        // before.
+        lockDownKeepScreenOn(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -3513,6 +3536,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 628: same outline-clip
                 // lockdown.
                 lockDownOutlineClip(transport)
+                // M6 step 629: same keep-screen-on
+                // lockdown.
+                lockDownKeepScreenOn(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

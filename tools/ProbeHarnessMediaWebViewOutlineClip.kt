@@ -48,7 +48,7 @@ internal fun mediaWebViewOutlineClipChecks(seed: File) {
     check("media webview outline clip before script") {
         val lock = src.indexOf(
             "lockDownOutlineClip(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 629:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -58,7 +58,7 @@ internal fun mediaWebViewOutlineClipChecks(seed: File) {
     check("media webview outline clip transport pinned") {
         count(
             "lockDownOutlineClip(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 629:",
         ) == 1
     }
     check("media webview outline clip after background") {

@@ -2440,6 +2440,17 @@ class AndroidMediaDecoderSource(
             true
     }
 
+    // M6 step 597: no page zoom on
+    // every media WebView this source
+    // creates.
+    private fun lockDownZoom(
+        webView: WebView,
+    ) {
+        webView.settings.setSupportZoom(false)
+        webView.settings.builtInZoomControls = false
+        webView.settings.displayZoomControls = false
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -2539,6 +2550,19 @@ class AndroidMediaDecoderSource(
         // not loaded. Pages the platform
         // does not flag load as before.
         lockDownSafeBrowsing(webView)
+        // M6 step 597: the face texture
+        // is the page at 1:1 and laser
+        // clicks map straight onto it;
+        // supportZoom rode its default
+        // (on), so a double-tap the
+        // platform synthesises from
+        // rapid clicks could zoom the
+        // page under the wearer and
+        // shift every later click off
+        // its target. Pin zoom and its
+        // controls off; the page lays
+        // out as before at 1:1.
+        lockDownZoom(webView)
         webView.settings.javaScriptEnabled = true
         webView.settings.domStorageEnabled = true
         webView.settings.mediaPlaybackRequiresUserGesture = false
@@ -2608,6 +2632,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 596: same Safe
                 // Browsing pin.
                 lockDownSafeBrowsing(transport)
+                // M6 step 597: same zoom
+                // lockdown.
+                lockDownZoom(transport)
                 var captured = false
                 fun capture(candidate: String?) {
                     if (captured) return

@@ -2497,6 +2497,21 @@ class AndroidMediaDecoderSource(
         }
     }
 
+    // M6 step 602: no text-selection
+    // action-mode menu items on every
+    // media WebView this source
+    // creates. (There is no MENU_ITEM_ALL
+    // in the platform stub; the three
+    // item flags below are the whole set.)
+    private fun lockDownActionModeMenu(
+        webView: WebView,
+    ) {
+        webView.settings.disabledActionModeMenuItems =
+            WebSettings.MENU_ITEM_SHARE or
+                WebSettings.MENU_ITEM_WEB_SEARCH or
+                WebSettings.MENU_ITEM_PROCESS_TEXT
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -2669,6 +2684,22 @@ class AndroidMediaDecoderSource(
         // typing, submitting and script
         // work as before.
         lockDownContentCapture(webView)
+        // M6 step 602: step 598 refused
+        // long-press, but text selection
+        // can still be reached — a
+        // double-tap word select, or
+        // keyboard selection in a field
+        // the wearer is typing into — and
+        // its flat action mode offers
+        // Share, Web Search and Process
+        // Text: flat chrome the wearer in
+        // VR cannot dismiss, and a path
+        // for page or typed text to leave
+        // to other apps. Pin every
+        // action-mode menu item off;
+        // selection itself, taps, drag and
+        // typing work as before.
+        lockDownActionModeMenu(webView)
         webView.settings.javaScriptEnabled = true
         webView.settings.domStorageEnabled = true
         webView.settings.mediaPlaybackRequiresUserGesture = false
@@ -2753,6 +2784,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 601: same content
                 // capture lockdown.
                 lockDownContentCapture(transport)
+                // M6 step 602: same action-mode
+                // menu lockdown.
+                lockDownActionModeMenu(transport)
                 var captured = false
                 fun capture(candidate: String?) {
                     if (captured) return

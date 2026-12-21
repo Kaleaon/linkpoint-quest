@@ -3,6 +3,11 @@
 UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
+Landed as remote `c240ac6087f1a4948407ac39b97f72bb63eb1014`
+(local `48ea10a72ceb053e3744aeec6ffa019ce2651d6d`,
+tree `d4505c397b9cf5f0e94c6bd82655f82c32ba0a47`
+verified local = remote).
+
 ## The gap
 
 Steps 600 and 603 kept the platform

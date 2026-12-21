@@ -468,4 +468,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     seedCapabilityCanonicalChecks(seed)
     capsUrlCanonicalChecks(seed)
     parcelStreamUrlChecks(seed)
+    objectMediaEntryUrlChecks(seed)
 }

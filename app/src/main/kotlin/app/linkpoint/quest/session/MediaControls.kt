@@ -5,6 +5,7 @@ import app.linkpoint.core.scene.ObjectMediaPlayback
 import app.linkpoint.core.scene.ObjectMediaPlayback.MediaImplState
 import app.linkpoint.core.scene.ObjectMediaPlayback.MediaPlaybackState
 import app.linkpoint.quest.render.MediaFaceKey
+import app.linkpoint.quest.render.objectMediaEntryUrlOrNull
 
 /**
  * M6 step 407 — media controls + first-click
@@ -312,7 +313,12 @@ fun decideMediaControl(
                 val url = impl.currentUrl.ifEmpty {
                     ObjectMediaPlayback.effectiveUrl(entry)
                 }
-                if (url.isEmpty()) {
+                if (url.isEmpty() ||
+                    objectMediaEntryUrlOrNull(url) == null
+                ) {
+                    // No URL, or a refused entry URL
+                    // (step 590): a manual PLAY loads
+                    // no more than auto-play does.
                     MediaControlDecision(
                         impl, MediaControlOutcome.NO_URL,
                     )

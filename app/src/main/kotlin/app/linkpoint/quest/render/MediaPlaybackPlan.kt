@@ -6,6 +6,7 @@ import app.linkpoint.core.scene.ObjectMediaPlayback
 import app.linkpoint.core.scene.ObjectMediaPlayback.MediaImplState
 import app.linkpoint.core.scene.ObjectMediaPlayback.MediaPlaybackState
 import app.linkpoint.core.scene.SimObject
+import app.linkpoint.quest.xr.parcelStreamUrlOrNull
 import java.util.UUID
 
 /**
@@ -97,6 +98,43 @@ data class MediaFrameUpload(
             "clearFirst=$clearFirst)"
 }
 
+/**
+ * M6 step 590 — the object-media entry URL
+ * a decoder may open, or null
+ * (docs/M6-OBJECT-MEDIA-ENTRY-URL.md). The
+ * entry is object-owner content and
+ * auto-play is on by default: the trunk's
+ * plugin resolution maps `file:` to WEB, so
+ * a `file:///sdcard/...` entry reached a
+ * JavaScript-enabled WebView's `loadUrl`
+ * unchecked, and `content:` / a bare path /
+ * `libvlc:` reached a decoder the same way.
+ * Navigation away from the entry already
+ * refuses non-http(s) (step 418); the entry
+ * itself now shares the rule, with the two
+ * self-contained forms step 418 left
+ * standing kept: a `data:` page (its own
+ * opaque origin, no local access) and
+ * `about:blank`. http/https ride step
+ * 589's parcel gate (non-empty host,
+ * dialable port, no space / control /
+ * backslash); content forms stay
+ * bit-for-bit. A refused entry reads like
+ * an oversize one in the plan below.
+ */
+fun objectMediaEntryUrlOrNull(url: String): String? {
+    if (parcelStreamUrlOrNull(url) != null) return url
+    if (url.equals("about:blank", ignoreCase = true)) {
+        return url
+    }
+    if (url.startsWith("data:", ignoreCase = true) &&
+        url.none { it <= ' ' || it == '\u007f' }
+    ) {
+        return url
+    }
+    return null
+}
+
 /** One media impl's key: the object (full id) and the face index. */
 data class MediaFaceKey(val objectId: UUID, val faceIndex: Int)
 
@@ -136,7 +174,7 @@ data class MediaSelfNavigation(
 data class MediaPlaybackPlan(
     val impls: Map<MediaFaceKey, MediaImplState>,
     val playingFaces: Set<Pair<Long, Int>>,
-    /** Impls whose entry was refused this step (oversize entry, no standing impl). */
+    /** Impls whose entry was refused this step (oversize or refused-URL entry, no standing impl). */
     val refusedEntries: Int,
 ) {
     /** Impls waiting on the decoder (auto-playable, navigated, no frame yet). */
@@ -192,13 +230,18 @@ fun planMediaImpls(
             val key = MediaFaceKey(objectId, faceIndex)
             val standing = previous[key]
                 ?.takeIf { it.mediaTextureId == mediaId }
+            val entryUrl = ObjectMediaPlayback.effectiveUrl(entry)
             if (!ObjectMediaPlayback.isValidEntrySize(
                     entry.widthPx, entry.heightPx,
-                )
+                ) ||
+                (entryUrl.isNotEmpty() &&
+                    objectMediaEntryUrlOrNull(entryUrl) == null)
             ) {
-                // Rejected, never clamped: the
-                // standing impl keeps its previous
-                // entry; a new face gets nothing.
+                // Rejected, never clamped (oversize,
+                // or a refused entry URL, step 590):
+                // the standing impl keeps its
+                // previous entry; a new face gets
+                // nothing.
                 if (standing != null) {
                     impls[key] = standing
                     if (standing.state == MediaPlaybackState.PLAYING) {

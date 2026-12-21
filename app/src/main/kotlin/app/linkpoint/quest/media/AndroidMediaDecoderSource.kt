@@ -2840,6 +2840,15 @@ class AndroidMediaDecoderSource(
         webView.setClipToPadding(true)
     }
 
+    // M6 step 634: no layout-transition
+    // animation on every media WebView
+    // this source creates.
+    private fun lockDownLayoutTransition(
+        webView: WebView,
+    ) {
+        webView.layoutTransition = null
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -3448,6 +3457,17 @@ class AndroidMediaDecoderSource(
         // drag-scroll and typing work as
         // before.
         lockDownClipToPadding(webView)
+        // M6 step 634: a theme or platform
+        // style enabling animateLayoutChanges
+        // would install a LayoutTransition
+        // animating the WebView's child views
+        // as they are added or removed,
+        // moving or fading page children
+        // inside the prim face away from the
+        // 1:1 laser aim. Refuse it; taps,
+        // drag-scroll and typing work as
+        // before.
+        lockDownLayoutTransition(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -3640,6 +3660,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 633: same clip-to-
                 // padding lockdown.
                 lockDownClipToPadding(transport)
+                // M6 step 634: same layout-
+                // transition lockdown.
+                lockDownLayoutTransition(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

@@ -52,7 +52,7 @@ internal fun mediaWebViewClipToPaddingChecks(seed: File) {
     check("media webview clip to padding before script") {
         val lock = src.indexOf(
             "lockDownClipToPadding(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 634:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -62,7 +62,7 @@ internal fun mediaWebViewClipToPaddingChecks(seed: File) {
     check("media webview clip to padding transport pinned") {
         count(
             "lockDownClipToPadding(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 634:",
         ) == 1
     }
     check("media webview clip to padding after add states") {

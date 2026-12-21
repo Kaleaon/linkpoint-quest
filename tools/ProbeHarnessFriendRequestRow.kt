@@ -512,4 +512,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaWebViewClipChildrenChecks(seed)
     mediaWebViewAddStatesFromChildrenChecks(seed)
     mediaWebViewClipToPaddingChecks(seed)
+    mediaWebViewLayoutTransitionChecks(seed)
 }

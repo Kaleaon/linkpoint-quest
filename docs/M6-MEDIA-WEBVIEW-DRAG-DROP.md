@@ -3,6 +3,11 @@
 UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
+Landed as remote `351eba66b9a0292a2d82d2d3d12faa11a18a5e3a`
+(local `f2f9da23775eece046108fcce77638c48d47d637`,
+tree `0e88403f3636948acd0a6cb2a02b723eac1571d1`
+verified local = remote).
+
 ## The gap
 
 Steps 598-605 pinned the flat chrome
@@ -56,3 +61,10 @@ so no SEAM entry is owed.
 Harness section 660, 8 checks, 7578
 total; `verify.sh` list updated (the
 harness file joins the compile line).
+Whole `verify.sh`: harness PASS
+(section 660 all 8 checks; one
+unrelated TeleportFinish timing
+check failed on the first run and
+passed on the re-run),
+Android compile passed,
+native 127 (NDK gone).

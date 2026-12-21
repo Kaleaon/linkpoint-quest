@@ -2762,6 +2762,21 @@ class AndroidMediaDecoderSource(
         webView.translationZ = 0f
     }
 
+    // M6 step 626: no view transform on
+    // every media WebView this source
+    // creates.
+    private fun lockDownTransform(
+        webView: WebView,
+    ) {
+        webView.rotation = 0f
+        webView.rotationX = 0f
+        webView.rotationY = 0f
+        webView.scaleX = 1f
+        webView.scaleY = 1f
+        webView.translationX = 0f
+        webView.translationY = 0f
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -3262,6 +3277,20 @@ class AndroidMediaDecoderSource(
         // taps, drag-scroll and typing work
         // as before.
         lockDownElevation(webView)
+        // M6 step 626: step 625 pinned
+        // elevation flat, but the view
+        // transform is a separate geometry
+        // path: any rotation, scale or
+        // translation the theme or platform
+        // style carries would tilt, resize
+        // or offset the page inside its prim
+        // face, shifting every pixel away
+        // from where the laser aims, since
+        // the face texture is the page at
+        // 1:1 (step 597). Pin the identity
+        // transform; taps, drag-scroll and
+        // typing work as before.
+        lockDownTransform(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -3430,6 +3459,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 625: same elevation
                 // lockdown.
                 lockDownElevation(transport)
+                // M6 step 626: same transform
+                // lockdown.
+                lockDownTransform(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

@@ -54,7 +54,7 @@ internal fun mediaWebViewElevationChecks(seed: File) {
     check("media webview elevation before script") {
         val lock = src.indexOf(
             "lockDownElevation(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 626:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -64,7 +64,7 @@ internal fun mediaWebViewElevationChecks(seed: File) {
     check("media webview elevation transport pinned") {
         count(
             "lockDownElevation(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 626:",
         ) == 1
     }
     check("media webview elevation prior pins stand") {

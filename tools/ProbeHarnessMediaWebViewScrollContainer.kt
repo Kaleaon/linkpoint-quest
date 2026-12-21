@@ -55,7 +55,7 @@ internal fun mediaWebViewScrollContainerChecks(seed: File) {
     check("media webview scroll container before script") {
         val lock = src.indexOf(
             "lockDownScrollContainer(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 618:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -65,7 +65,7 @@ internal fun mediaWebViewScrollContainerChecks(seed: File) {
     check("media webview scroll container transport pinned") {
         count(
             "lockDownScrollContainer(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 618:",
         ) == 1
     }
     check("media webview scroll container prior pins stand") {

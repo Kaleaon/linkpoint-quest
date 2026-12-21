@@ -2690,6 +2690,14 @@ class AndroidMediaDecoderSource(
         webView.isScrollContainer = false
     }
 
+    // M6 step 618: no hover on every
+    // media WebView this source creates.
+    private fun lockDownHover(
+        webView: WebView,
+    ) {
+        webView.setOnHoverListener { _, _ -> true }
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -3078,6 +3086,19 @@ class AndroidMediaDecoderSource(
         // drag-scroll inside the page and
         // typing work as before.
         lockDownScrollContainer(webView)
+        // M6 step 618: steps 598/605 refused
+        // long-press and context click, but
+        // hover is a separate platform path:
+        // a flat mouse or stylus hovering the
+        // view raises the page's :hover state
+        // and its title tooltip — flat chrome
+        // over a prim face, and a hover the
+        // wearer never made, since the laser
+        // arrives as synthetic touch, never
+        // hover. Consume every hover event;
+        // taps, drag-scroll and typing work
+        // as before.
+        lockDownHover(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -3222,6 +3243,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 617: same scroll
                 // container lockdown.
                 lockDownScrollContainer(transport)
+                // M6 step 618: same hover
+                // lockdown.
+                lockDownHover(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

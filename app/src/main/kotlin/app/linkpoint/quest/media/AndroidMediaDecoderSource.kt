@@ -2544,6 +2544,15 @@ class AndroidMediaDecoderSource(
         webView.setOnContextClickListener { true }
     }
 
+    // M6 step 606: no platform drag-and-drop
+    // on every media WebView this source
+    // creates.
+    private fun lockDownDragDrop(
+        webView: WebView,
+    ) {
+        webView.setOnDragListener { _, _ -> false }
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -2775,6 +2784,21 @@ class AndroidMediaDecoderSource(
         // arrives; taps, drag, typing
         // and selection work as before.
         lockDownContextClick(webView)
+        // M6 step 606: steps 598-605 refused
+        // the flat menus and readers around
+        // media-page interaction, but platform
+        // drag-and-drop is a separate path: a
+        // drag started in the page (selected
+        // text, a link, an image) can carry
+        // page content out to other apps, and
+        // a drop from outside can inject
+        // content into the page — neither has
+        // a VR surface here. Refuse every drag
+        // event (returning false on
+        // ACTION_DRAG_STARTED ends the drag
+        // for this view); taps, drag-scroll,
+        // typing and selection work as before.
+        lockDownDragDrop(webView)
         webView.settings.javaScriptEnabled = true
         webView.settings.domStorageEnabled = true
         webView.settings.mediaPlaybackRequiresUserGesture = false
@@ -2871,6 +2895,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 605: same context
                 // click lockdown.
                 lockDownContextClick(transport)
+                // M6 step 606: same drag-and-drop
+                // lockdown.
+                lockDownDragDrop(transport)
                 var captured = false
                 fun capture(candidate: String?) {
                     if (captured) return

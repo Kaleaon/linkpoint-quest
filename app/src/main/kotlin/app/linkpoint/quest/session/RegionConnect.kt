@@ -70,6 +70,7 @@ import app.linkpoint.quest.xr.parseChatSessionStartReply
 import app.linkpoint.quest.xr.parseForceCloseChatSession
 import app.linkpoint.quest.xr.parseDottedIpv4OrNull
 import app.linkpoint.quest.xr.parseLoginUuidOrNull
+import app.linkpoint.quest.xr.parseSeedCapabilityOrNull
 import app.linkpoint.quest.xr.InventoryOfferEntry
 import app.linkpoint.quest.xr.InventoryGiveSend
 import app.linkpoint.quest.xr.LANDMARK_ASSET_TYPE
@@ -201,7 +202,14 @@ data class RegionFacts(
                 simIp = simIp,
                 simPort = region.simPort,
                 circuitCode = region.circuitCode,
-                seedCapability = region.seedCapability,
+                // M6 step 587: a non-canonical
+                // login seed reads as the absent
+                // "" (no caps fetch), never a
+                // POST to an aliased endpoint;
+                // the UDP connect stands.
+                seedCapability = parseSeedCapabilityOrNull(
+                    region.seedCapability,
+                ) ?: "",
                 sessionId = session,
                 agentId = agent,
             )
@@ -3096,7 +3104,11 @@ class RegionConnect(
                     ip = m.ip,
                     port = m.port,
                     regionHandle = m.regionHandle,
-                    seedCapability = m.seedCap,
+                    // M6 step 587: same canonical
+                    // gate on the crossing seed.
+                    seedCapability = parseSeedCapabilityOrNull(
+                        m.seedCap,
+                    ) ?: "",
                     position = m.position,
                     lookAt = m.lookAt,
                 )

@@ -120,7 +120,20 @@ fun parseTeleportFinish(body: Map<String, Any?>, defaultCircuitCode: Int): Telep
     val simPort = (info["SimPort"] as? Number)
         ?.let(::exactIntOrNull)
         ?.takeIf { it in 1..65535 } ?: return null
-    val seedCapability = info["SeedCapability"]?.toString() ?: ""
+    // M6 step 587 (docs/M6-SEED-CAPABILITY-
+    // CANONICAL.md): SeedCapability was read
+    // with toString(), so a number, map or
+    // list became a "URL", and any string --
+    // userinfo naming one host while dialling
+    // another, an octal/short/bare-integer
+    // host, an out-of-range port -- rode into
+    // the caps POST. Canonical http(s) seed
+    // URL or the absent "" (the caps fetch
+    // then simply does not happen, as when
+    // the event carries none); the arrival
+    // itself stands.
+    val seedCapability = (info["SeedCapability"] as? String)
+        ?.let(::parseSeedCapabilityOrNull) ?: ""
     val circuitCode = when (val raw = info["CircuitCode"]) {
         is Number -> exactIntOrNull(raw) ?: return null
         else -> defaultCircuitCode
@@ -272,6 +285,115 @@ internal fun parseDottedIpv4OrNull(field: String): String? {
             value = value * 10 + (c - '0')
         }
         if (value > 255) return null
+    }
+    return field
+}
+
+/**
+ * The canonical seed-capability URL form of
+ * [field], or null when it is not exactly
+ * that (M6 step 587 —
+ * docs/M6-SEED-CAPABILITY-CANONICAL.md).
+ * The grid hands the seed as an http(s) URL
+ * (login `seed_capability`, TeleportFinish
+ * `SeedCapability`, CrossedRegion's seed),
+ * and the shell POSTs the capability list
+ * to whatever string it holds: userinfo
+ * (`https://sim.example@127.0.0.1/cap`)
+ * dials a host other than the one named
+ * first, short/octal/bare-integer hosts
+ * (`127.1`, `0177.0.0.1`, `2130706433`)
+ * resolve through `InetAddress` aliases,
+ * and a port past 65535 or a fragment
+ * names no endpoint at all. Canonical:
+ * lowercase `http://` / `https://`, a
+ * lowercase hostname (labels of
+ * `[a-z0-9-]`, no leading/trailing hyphen
+ * or dot), a canonical dotted IPv4 (step
+ * 586), or a bracketed IPv6 literal; an
+ * optional port 1..65535 with no leading
+ * zeros; a `/` path (query allowed) of
+ * printable ASCII with valid `%HH`
+ * escapes and no fragment, backslash,
+ * space or control. Canonical form passes
+ * bit-for-bit; anything else reads null,
+ * the absent form each caller already
+ * treats as "no seed".
+ */
+internal fun parseSeedCapabilityOrNull(field: String): String? {
+    val rest = when {
+        field.startsWith("https://") -> field.substring(8)
+        field.startsWith("http://") -> field.substring(7)
+        else -> return null
+    }
+    if (rest.isEmpty()) return null
+    for (c in field) {
+        if (c.code !in 0x21..0x7E || c == '\\' || c == '#' ||
+            c == '"' || c == '<' || c == '>' || c == '^' ||
+            c == '`' || c == '{' || c == '|' || c == '}'
+        ) return null
+    }
+    val slash = rest.indexOf('/')
+    if (slash <= 0) return null
+    val authority = rest.substring(0, slash)
+    val path = rest.substring(slash)
+    if ('@' in authority) return null
+    var i = 0
+    while (i < path.length) {
+        if (path[i] == '%') {
+            if (i + 2 >= path.length ||
+                path[i + 1] !in "0123456789abcdefABCDEF" ||
+                path[i + 2] !in "0123456789abcdefABCDEF"
+            ) return null
+            i += 3
+        } else {
+            i++
+        }
+    }
+    val host: String
+    val portText: String?
+    if (authority.startsWith("[")) {
+        val close = authority.indexOf(']')
+        if (close <= 1) return null
+        host = authority.substring(1, close)
+        if (':' !in host || host.any {
+                it !in "0123456789abcdef:."
+            } || ":::" in host
+        ) return null
+        val tail = authority.substring(close + 1)
+        portText = when {
+            tail.isEmpty() -> null
+            tail.startsWith(":") -> tail.substring(1)
+            else -> return null
+        }
+    } else {
+        val colon = authority.indexOf(':')
+        if (colon >= 0 && authority.indexOf(':', colon + 1) >= 0) {
+            return null
+        }
+        host = if (colon >= 0) authority.substring(0, colon) else authority
+        portText = if (colon >= 0) authority.substring(colon + 1) else null
+        if (host.isEmpty() || host.length > 253) return null
+        val numeric = host.all { it in '0'..'9' || it == '.' }
+        if (numeric) {
+            if (parseDottedIpv4OrNull(host) == null) return null
+        } else {
+            for (label in host.split('.')) {
+                if (label.isEmpty() || label.length > 63 ||
+                    label.first() == '-' || label.last() == '-' ||
+                    label.any { it !in 'a'..'z' && it !in '0'..'9' && it != '-' }
+                ) return null
+            }
+        }
+    }
+    if (portText != null) {
+        if (portText.isEmpty() || portText.length > 5 ||
+            (portText.length > 1 && portText[0] == '0') ||
+            portText.any { it !in '0'..'9' }
+        ) return null
+        var port = 0
+        for (c in portText) port = port * 10 + (c - '0')
+        if (port !in 1..65535) return null
     }
     return field
 }

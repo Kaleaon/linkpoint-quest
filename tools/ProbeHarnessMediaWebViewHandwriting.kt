@@ -59,7 +59,7 @@ internal fun mediaWebViewHandwritingChecks(seed: File) {
     check("media webview handwriting before script") {
         val lock = src.indexOf(
             "lockDownHandwriting(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 616:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -69,7 +69,7 @@ internal fun mediaWebViewHandwritingChecks(seed: File) {
     check("media webview handwriting transport pinned") {
         count(
             "lockDownHandwriting(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 616:",
         ) == 1
     }
     check("media webview handwriting prior pins stand") {

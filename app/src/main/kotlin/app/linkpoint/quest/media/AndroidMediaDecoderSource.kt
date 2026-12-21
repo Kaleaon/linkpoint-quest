@@ -2672,6 +2672,15 @@ class AndroidMediaDecoderSource(
         }
     }
 
+    // M6 step 616: no nested scrolling
+    // on every media WebView this source
+    // creates.
+    private fun lockDownNestedScrolling(
+        webView: WebView,
+    ) {
+        webView.isNestedScrollingEnabled = false
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -3031,6 +3040,21 @@ class AndroidMediaDecoderSource(
         // off (API 33+); taps, drag-scroll
         // and typing work as before.
         lockDownHandwriting(webView)
+        // M6 step 616: step 599 pinned the
+        // scrollbars and overscroll glow
+        // off, but nested scrolling rode
+        // its default: a drag-scroll that
+        // reaches the page's edge can hand
+        // its remaining motion to a flat
+        // parent view through the nested
+        // scrolling protocol — motion the
+        // wearer aimed at the page moving
+        // chrome outside VR instead. There
+        // is no scrolling parent here; the
+        // page is the whole surface. Pin
+        // nested scrolling off; drag-scroll
+        // inside the page works as before.
+        lockDownNestedScrolling(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -3169,6 +3193,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 615: same handwriting
                 // lockdown.
                 lockDownHandwriting(transport)
+                // M6 step 616: same nested
+                // scrolling lockdown.
+                lockDownNestedScrolling(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

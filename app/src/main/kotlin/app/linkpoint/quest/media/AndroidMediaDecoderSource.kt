@@ -16,6 +16,7 @@ import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.textclassifier.TextClassifier
 import android.webkit.CookieManager
 import android.webkit.WebResourceError
 import android.webkit.WebSettings
@@ -2512,6 +2513,15 @@ class AndroidMediaDecoderSource(
                 WebSettings.MENU_ITEM_PROCESS_TEXT
     }
 
+    // M6 step 603: no platform text
+    // classifier on every media WebView
+    // this source creates.
+    private fun lockDownTextClassifier(
+        webView: WebView,
+    ) {
+        webView.setTextClassifier(TextClassifier.NO_OP)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -2700,6 +2710,20 @@ class AndroidMediaDecoderSource(
         // selection itself, taps, drag and
         // typing work as before.
         lockDownActionModeMenu(webView)
+        // M6 step 603: step 602 removed
+        // the action-mode menu items, but
+        // the platform text classifier is
+        // a separate reader: on selection
+        // it receives the selected page or
+        // typed text (and surrounding
+        // context) to classify entities
+        // and suggest actions, outside the
+        // page and outside VR. Pin the
+        // NO_OP classifier; selection,
+        // taps, drag and typing work as
+        // before, with no smart-selection
+        // suggestions.
+        lockDownTextClassifier(webView)
         webView.settings.javaScriptEnabled = true
         webView.settings.domStorageEnabled = true
         webView.settings.mediaPlaybackRequiresUserGesture = false
@@ -2787,6 +2811,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 602: same action-mode
                 // menu lockdown.
                 lockDownActionModeMenu(transport)
+                // M6 step 603: same text
+                // classifier lockdown.
+                lockDownTextClassifier(transport)
                 var captured = false
                 fun capture(candidate: String?) {
                     if (captured) return

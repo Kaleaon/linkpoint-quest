@@ -2646,6 +2646,17 @@ class AndroidMediaDecoderSource(
         webView.filterTouchesWhenObscured = true
     }
 
+    // M6 step 614: view-level force dark
+    // off on every media WebView this
+    // source creates. Step 607 pinned the
+    // WebSettings darkening switches; the
+    // View property is a separate switch.
+    private fun lockDownForceDark(
+        webView: WebView,
+    ) {
+        webView.isForceDarkAllowed = false
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -2972,6 +2983,21 @@ class AndroidMediaDecoderSource(
         // taps, drag-scroll and typing are
         // unchanged.
         lockDownObscuredTouches(webView)
+        // M6 step 614: step 607 pinned the
+        // WebSettings darkening switches
+        // (algorithmic darkening / force
+        // dark) off, but the View-level
+        // force-dark allowance rode its
+        // default (allowed) — a separate
+        // platform switch that can let the
+        // system darken this view's
+        // rendering on a headset in dark
+        // mode, recoloring a light page
+        // its owner never asked to darken
+        // on a face everyone nearby sees.
+        // Pin it off; a page that themes
+        // itself dark still does.
+        lockDownForceDark(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -3104,6 +3130,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 613: same obscured
                 // touch lockdown.
                 lockDownObscuredTouches(transport)
+                // M6 step 614: same force-dark
+                // lockdown.
+                lockDownForceDark(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

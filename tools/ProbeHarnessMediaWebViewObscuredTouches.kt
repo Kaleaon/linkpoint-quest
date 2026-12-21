@@ -54,7 +54,7 @@ internal fun mediaWebViewObscuredTouchesChecks(seed: File) {
     check("media webview obscured touches before script") {
         val lock = src.indexOf(
             "lockDownObscuredTouches(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 614:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -64,7 +64,7 @@ internal fun mediaWebViewObscuredTouchesChecks(seed: File) {
     check("media webview obscured touches transport pinned") {
         count(
             "lockDownObscuredTouches(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 614:",
         ) == 1
     }
     check("media webview obscured touches prior pins stand") {

@@ -3,6 +3,11 @@
 UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
+Landed as remote `fcd0c22610f5697fd5d4246f80f44415ff6ca722`
+(local `9601494a33ea88a7193df5c53492fb503cc48129`,
+tree `8dc98871cefbaf91b589736472a6f796cf1e4b94`
+verified local = remote).
+
 ## The gap
 
 Steps 591-612 pinned the media page's

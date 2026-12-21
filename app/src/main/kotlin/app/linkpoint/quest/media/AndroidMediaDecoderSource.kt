@@ -2813,6 +2813,15 @@ class AndroidMediaDecoderSource(
         webView.isDuplicateParentStateEnabled = false
     }
 
+    // M6 step 631: children clipped to the
+    // face on every media WebView this
+    // source creates.
+    private fun lockDownClipChildren(
+        webView: WebView,
+    ) {
+        webView.clipChildren = true
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -3382,6 +3391,19 @@ class AndroidMediaDecoderSource(
         // Refuse it; taps, drag-scroll and
         // typing work as before.
         lockDownDuplicateParentState(webView)
+        // M6 step 631: step 628 refused
+        // outline clipping, but child
+        // clipping is a separate geometry
+        // path: WebView is a ViewGroup, and
+        // a theme or platform style that
+        // disables clipChildren would let
+        // its child views paint outside
+        // the WebView's own bounds, escaping
+        // the prim face the page is pinned
+        // to at 1:1. Pin clipping on; taps,
+        // drag-scroll and typing work as
+        // before.
+        lockDownClipChildren(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -3565,6 +3587,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 630: same duplicate
                 // parent state lockdown.
                 lockDownDuplicateParentState(transport)
+                // M6 step 631: same clip-children
+                // lockdown.
+                lockDownClipChildren(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

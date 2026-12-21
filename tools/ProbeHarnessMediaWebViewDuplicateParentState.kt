@@ -53,7 +53,7 @@ internal fun mediaWebViewDuplicateParentStateChecks(seed: File) {
     check("media webview duplicate parent state before script") {
         val lock = src.indexOf(
             "lockDownDuplicateParentState(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 631:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -63,7 +63,7 @@ internal fun mediaWebViewDuplicateParentStateChecks(seed: File) {
     check("media webview duplicate parent state transport pinned") {
         count(
             "lockDownDuplicateParentState(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 631:",
         ) == 1
     }
     check("media webview duplicate parent state after keep screen on") {

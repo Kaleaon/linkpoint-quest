@@ -3,6 +3,11 @@
 UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
+Landed as remote `e9072a000f048ba20ba9e0f5f4abe772e2a43b73`
+(local `2cf65545893b3aa4a6d23b5e5f58488428a27c0f`,
+tree `37c94fa3e24afc3e8854588c6b9e162d850b586c`
+verified local = remote).
+
 ## The gap
 
 The grid names a simulator by dotted

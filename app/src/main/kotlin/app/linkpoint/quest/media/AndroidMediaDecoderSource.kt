@@ -2409,6 +2409,17 @@ class AndroidMediaDecoderSource(
         webView.settings.savePassword = false
     }
 
+    // M6 step 594: geolocation and the
+    // Web SQL database off on every
+    // media WebView this source creates.
+    private fun lockDownLocationDatabase(
+        webView: WebView,
+    ) {
+        webView.settings.setGeolocationEnabled(false)
+        @Suppress("DEPRECATION")
+        webView.settings.databaseEnabled = false
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -2467,6 +2478,19 @@ class AndroidMediaDecoderSource(
         // work as before — only the
         // platform's saving is off.
         lockDownFormSaving(webView)
+        // M6 step 594: an object-owner
+        // page must not ask for the
+        // wearer's location at all (the
+        // prompt callback already refuses,
+        // step 427-era; this pins the
+        // platform switch so no prompt
+        // fires and no origin is stored),
+        // and must not open a Web SQL
+        // database that persists on the
+        // headset across faces. DOM
+        // storage and first-party cookies
+        // unchanged.
+        lockDownLocationDatabase(webView)
         webView.settings.javaScriptEnabled = true
         webView.settings.domStorageEnabled = true
         webView.settings.mediaPlaybackRequiresUserGesture = false
@@ -2527,6 +2551,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 593: same form-saving
                 // lockdown.
                 lockDownFormSaving(transport)
+                // M6 step 594: same location /
+                // database lockdown.
+                lockDownLocationDatabase(transport)
                 var captured = false
                 fun capture(candidate: String?) {
                     if (captured) return

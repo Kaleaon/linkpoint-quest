@@ -3,6 +3,11 @@
 UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
+Landed as remote `fd54742295808a6e57c13e3a7d782895e94d325f`
+(local `35f71afafc7ba4178838c50aa3b6e9497ad60f86`,
+tree `5b1ca6b039b02c12be527b8320064adb4e2876c0`
+verified local = remote).
+
 ## The gap
 
 Steps 591/595 pinned file/content
@@ -66,3 +71,12 @@ so no SEAM entry is owed.
 Harness section 662, 8 checks, 7594
 total; `verify.sh` list updated (the
 harness file joins the compile line).
+Whole `verify.sh`: first run section
+662 passing, failed only a
+TeleportFinish timing flake and the
+section-649 LOAD_NO_CACHE count the
+new worker pin raised to two (count
+updated); rerun harness PASS
+(section 662 all 8 checks),
+Android compile passed,
+native 127 (NDK gone).

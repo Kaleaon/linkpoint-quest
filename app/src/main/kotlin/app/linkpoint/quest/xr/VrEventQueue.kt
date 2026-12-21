@@ -397,3 +397,37 @@ internal fun parseSeedCapabilityOrNull(field: String): String? {
     }
     return field
 }
+
+/**
+ * The caps reply's per-capability URLs,
+ * kept only in canonical form (M6 step
+ * 588 — docs/M6-CAPS-URL-CANONICAL.md).
+ * The seed POST (step 587) answers with
+ * a map of bearer capability URLs the
+ * shell then GETs/POSTs as-is —
+ * EventQueueGet, ExtEnvironment,
+ * GetMesh2/GetTexture/ViewerAsset,
+ * FetchInventoryDescendents2,
+ * GetDisplayNames, GroupMemberData,
+ * ObjectMedia(+Navigate),
+ * Accept/DeclineGroupInvite,
+ * ChatSessionRequest — so the same
+ * aliasing the seed refused (userinfo
+ * dialling another host, short/octal/
+ * bare-integer hosts, out-of-range
+ * ports, fragments) would point a
+ * bearer request at an endpoint the
+ * grid never named. Filtering the map
+ * once, where it lands, routes a
+ * refused URL to the absent form every
+ * consumer already handles (no queue,
+ * no fetch, send returns false); the
+ * connect and the canonical entries
+ * stand bit-for-bit.
+ */
+internal fun canonicalCapabilities(
+    caps: Map<String, String>,
+): Map<String, String> =
+    caps.filterValues {
+        parseSeedCapabilityOrNull(it) != null
+    }

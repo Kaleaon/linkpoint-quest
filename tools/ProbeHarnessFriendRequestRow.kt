@@ -466,4 +466,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     sessionCapsUuidCanonicalChecks(seed)
     simIpCanonicalChecks(seed)
     seedCapabilityCanonicalChecks(seed)
+    capsUrlCanonicalChecks(seed)
 }

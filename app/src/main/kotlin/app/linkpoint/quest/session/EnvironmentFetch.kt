@@ -6,6 +6,7 @@ import app.linkpoint.core.llsd.asLlsdMap
 import app.linkpoint.core.net.Caps
 import app.linkpoint.core.net.Http
 import app.linkpoint.quest.render.WorldEnvironment
+import app.linkpoint.quest.xr.canonicalCapabilities
 import kotlinx.coroutines.CancellationException
 
 /**
@@ -56,7 +57,7 @@ object EnvironmentFetch {
     ): WorldEnvironment? {
         if (seedCapability.isBlank()) return null
         return try {
-            fetch(http, Caps.fetch(http, seedCapability), nowSeconds, waterHeight)
+            fetch(http, canonicalCapabilities(Caps.fetch(http, seedCapability)), nowSeconds, waterHeight)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {

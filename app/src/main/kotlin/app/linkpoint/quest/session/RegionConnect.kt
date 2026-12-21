@@ -70,6 +70,7 @@ import app.linkpoint.quest.xr.parseChatSessionStartReply
 import app.linkpoint.quest.xr.parseForceCloseChatSession
 import app.linkpoint.quest.xr.parseDottedIpv4OrNull
 import app.linkpoint.quest.xr.parseLoginUuidOrNull
+import app.linkpoint.quest.xr.canonicalCapabilities
 import app.linkpoint.quest.xr.parseSeedCapabilityOrNull
 import app.linkpoint.quest.xr.InventoryOfferEntry
 import app.linkpoint.quest.xr.InventoryGiveSend
@@ -2822,7 +2823,11 @@ class RegionConnect(
     private suspend fun fetchCapsAndEnvironment() {
         val h = http ?: return
         val f = facts ?: return
-        val caps = try {
+        // Step 588: per-capability URLs kept
+        // only in canonical form — a refused
+        // URL is absent to every consumer
+        // (docs/M6-CAPS-URL-CANONICAL.md).
+        val caps = canonicalCapabilities(try {
             // GetDisplayNames is not in the trunk's WANTED list
             // (the trunk has no name lookup) — ask for it
             // explicitly so the map carries its URL for the
@@ -2832,7 +2837,7 @@ class RegionConnect(
             throw e
         } catch (_: Exception) {
             return
-        }
+        })
         if (state != RegionConnectState.CONNECTED) return
         capabilities = caps
         // The wearer's own display name (M6 step 142 —

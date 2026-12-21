@@ -2451,6 +2451,16 @@ class AndroidMediaDecoderSource(
         webView.settings.displayZoomControls = false
     }
 
+    // M6 step 598: no long-press on
+    // every media WebView this source
+    // creates.
+    private fun lockDownLongPress(
+        webView: WebView,
+    ) {
+        webView.isLongClickable = false
+        webView.setOnLongClickListener { true }
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -2563,6 +2573,21 @@ class AndroidMediaDecoderSource(
         // controls off; the page lays
         // out as before at 1:1.
         lockDownZoom(webView)
+        // M6 step 598: a held trigger is
+        // a held touch here (drag-scroll,
+        // step 414), and a held touch
+        // past the platform timeout is a
+        // long-press: text selection and
+        // its action mode (copy / share)
+        // in a flat window the wearer in
+        // VR cannot see or dismiss, over
+        // a face texture that keeps the
+        // selection handles. Pin
+        // long-click off and consume any
+        // long-click the platform still
+        // routes; taps, drag-scroll and
+        // typing work as before.
+        lockDownLongPress(webView)
         webView.settings.javaScriptEnabled = true
         webView.settings.domStorageEnabled = true
         webView.settings.mediaPlaybackRequiresUserGesture = false
@@ -2635,6 +2660,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 597: same zoom
                 // lockdown.
                 lockDownZoom(transport)
+                // M6 step 598: same
+                // long-press lockdown.
+                lockDownLongPress(transport)
                 var captured = false
                 fun capture(candidate: String?) {
                     if (captured) return

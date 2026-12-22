@@ -46,7 +46,7 @@ internal fun mediaWebViewBackgroundTintListChecks(seed: File) {
     check("media webview background tint list before script") {
         val lock = src.indexOf(
             "lockDownBackgroundTintList(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 682:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -56,7 +56,7 @@ internal fun mediaWebViewBackgroundTintListChecks(seed: File) {
     check("media webview background tint list transport pinned") {
         count(
             "lockDownBackgroundTintList(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 682:",
         ) == 1
     }
     check("media webview background tint list after horizontal track") {

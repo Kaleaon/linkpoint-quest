@@ -39,7 +39,7 @@ internal fun mediaWebViewForegroundChecks(seed: File) {
         count("webView.foreground = null") == 1
     }
     check("media webview foreground set once") {
-        count(".foreground") == 1
+        count(".foreground =") == 1
     }
     check("media webview foreground helper once") {
         count("private fun lockDownForeground(") == 1

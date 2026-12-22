@@ -51,7 +51,7 @@ internal fun mediaWebViewImportantForAccessibilityChecks(seed: File) {
     check("media webview accessibility importance before script") {
         val lock = src.indexOf(
             "lockDownImportantForAccessibility(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 646:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -61,7 +61,7 @@ internal fun mediaWebViewImportantForAccessibilityChecks(seed: File) {
     check("media webview accessibility importance transport pinned") {
         count(
             "lockDownImportantForAccessibility(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 646:",
         ) == 1
     }
     check("media webview accessibility importance after content description") {

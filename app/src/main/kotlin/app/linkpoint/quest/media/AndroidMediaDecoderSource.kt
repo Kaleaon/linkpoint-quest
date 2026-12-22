@@ -2953,6 +2953,15 @@ class AndroidMediaDecoderSource(
             View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
     }
 
+    // M6 step 646: screen-reader
+    // focusability pinned off on every
+    // media WebView this source creates.
+    private fun lockDownScreenReaderFocusable(
+        webView: WebView,
+    ) {
+        webView.isScreenReaderFocusable = false
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -3694,6 +3703,18 @@ class AndroidMediaDecoderSource(
         // the page's descendants stay
         // readable as before.
         lockDownImportantForAccessibility(webView)
+        // M6 step 646: screen-reader
+        // focusability was unset anywhere
+        // in this source, so a theme or
+        // platform style setting
+        // android:screenReaderFocusable
+        // could make the container itself
+        // a screen-reader focus stop ahead
+        // of the page's own content. Pin
+        // the platform default off; the
+        // page's descendants stay readable
+        // and focusable as before.
+        lockDownScreenReaderFocusable(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -3923,6 +3944,10 @@ class AndroidMediaDecoderSource(
                 // accessibility importance
                 // lockdown.
                 lockDownImportantForAccessibility(transport)
+                // M6 step 646: same
+                // screen-reader focusability
+                // lockdown.
+                lockDownScreenReaderFocusable(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

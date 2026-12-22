@@ -3322,6 +3322,15 @@ class AndroidMediaDecoderSource(
         webView.foregroundTintList = null
     }
 
+    // M6 step 683: background tint mode
+    // pinned to null on every media
+    // WebView this source creates.
+    private fun lockDownBackgroundTintMode(
+        webView: WebView,
+    ) {
+        webView.backgroundTintMode = null
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -4497,6 +4506,18 @@ class AndroidMediaDecoderSource(
         // to null. Pin the foreground tint
         // list to null.
         lockDownForegroundTintList(webView)
+        // M6 step 683: background tint mode
+        // was unset anywhere in this
+        // source, so a theme or platform
+        // style setting
+        // android:backgroundTintMode could
+        // choose how a tint blends over
+        // the media container the wearer
+        // never chose, even though the
+        // background and its tint list are
+        // pinned to null. Pin the
+        // background tint mode to null.
+        lockDownBackgroundTintMode(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -4851,6 +4872,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 682: same foreground
                 // tint list lockdown.
                 lockDownForegroundTintList(transport)
+                // M6 step 683: same background
+                // tint mode lockdown.
+                lockDownBackgroundTintMode(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

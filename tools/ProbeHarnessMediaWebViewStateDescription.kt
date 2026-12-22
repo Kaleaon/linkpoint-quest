@@ -47,7 +47,7 @@ internal fun mediaWebViewStateDescriptionChecks(seed: File) {
     check("media webview state description before script") {
         val lock = src.indexOf(
             "lockDownStateDescription(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 668:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -57,7 +57,7 @@ internal fun mediaWebViewStateDescriptionChecks(seed: File) {
     check("media webview state description transport pinned") {
         count(
             "lockDownStateDescription(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 668:",
         ) == 1
     }
     check("media webview state description after text alignment") {

@@ -3173,6 +3173,19 @@ class AndroidMediaDecoderSource(
         webView.stateDescription = null
     }
 
+    // M6 step 668: layer type pinned to
+    // the platform default on every
+    // media WebView this source
+    // creates.
+    private fun lockDownLayerType(
+        webView: WebView,
+    ) {
+        webView.setLayerType(
+            View.LAYER_TYPE_NONE,
+            null,
+        )
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -4179,6 +4192,17 @@ class AndroidMediaDecoderSource(
         // platform default; no state is
         // announced for the container.
         lockDownStateDescription(webView)
+        // M6 step 668: the layer type was
+        // unset anywhere in this source,
+        // so a theme or platform style
+        // setting android:layerType could
+        // force the media container into
+        // a software or hardware layer
+        // the wearer never chose, changing
+        // how the page composites. Pin
+        // the platform default; no extra
+        // layer is forced on the page.
+        lockDownLayerType(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -4483,6 +4507,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 667: same
                 // state-description lockdown.
                 lockDownStateDescription(transport)
+                // M6 step 668: same
+                // layer-type lockdown.
+                lockDownLayerType(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

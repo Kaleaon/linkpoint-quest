@@ -3141,6 +3141,17 @@ class AndroidMediaDecoderSource(
             View.LAYOUT_DIRECTION_INHERIT
     }
 
+    // M6 step 665: text direction
+    // pinned to the platform default on
+    // every media WebView this source
+    // creates.
+    private fun lockDownTextDirection(
+        webView: WebView,
+    ) {
+        webView.textDirection =
+            View.TEXT_DIRECTION_INHERIT
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -4111,6 +4122,19 @@ class AndroidMediaDecoderSource(
         // default; direction inherits from
         // the viewer as authored.
         lockDownLayoutDirection(webView)
+        // M6 step 665: the text direction
+        // was unset anywhere in this
+        // source, so a theme or platform
+        // style setting
+        // android:textDirection could
+        // force the media container's
+        // text into an LTR or RTL
+        // direction the wearer never
+        // chose. Pin the platform
+        // default; text direction
+        // inherits from the viewer as
+        // authored.
+        lockDownTextDirection(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -4406,6 +4430,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 664: same
                 // layout-direction lockdown.
                 lockDownLayoutDirection(transport)
+                // M6 step 665: same
+                // text-direction lockdown.
+                lockDownTextDirection(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

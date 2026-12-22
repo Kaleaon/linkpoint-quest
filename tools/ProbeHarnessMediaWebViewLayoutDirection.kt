@@ -48,7 +48,7 @@ internal fun mediaWebViewLayoutDirectionChecks(seed: File) {
     check("media webview layout direction before script") {
         val lock = src.indexOf(
             "lockDownLayoutDirection(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 665:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -58,7 +58,7 @@ internal fun mediaWebViewLayoutDirectionChecks(seed: File) {
     check("media webview layout direction transport pinned") {
         count(
             "lockDownLayoutDirection(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 665:",
         ) == 1
     }
     check("media webview layout direction after tag") {

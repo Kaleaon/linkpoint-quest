@@ -543,4 +543,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaWebViewTransitionNameChecks(seed)
     mediaWebViewTagChecks(seed)
     mediaWebViewLayoutDirectionChecks(seed)
+    mediaWebViewTextDirectionChecks(seed)
 }

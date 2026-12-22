@@ -3001,6 +3001,17 @@ class AndroidMediaDecoderSource(
             View.NO_ID
     }
 
+    // M6 step 651: accessibility traversal
+    // after pinned to the platform
+    // default on every media WebView this
+    // source creates.
+    private fun lockDownAccessibilityTraversalAfter(
+        webView: WebView,
+    ) {
+        webView.accessibilityTraversalAfter =
+            View.NO_ID
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -3806,6 +3817,19 @@ class AndroidMediaDecoderSource(
         // traversal order stays as
         // authored.
         lockDownAccessibilityTraversalBefore(webView)
+        // M6 step 651: accessibility
+        // traversal after was unset
+        // anywhere in this source, so a
+        // theme or platform style setting
+        // android:accessibilityTraversalAfter
+        // could reorder accessibility
+        // traversal around the media
+        // container behind the page's
+        // own order. Pin the platform
+        // default; the page's own
+        // traversal order stays as
+        // authored.
+        lockDownAccessibilityTraversalAfter(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -4055,6 +4079,10 @@ class AndroidMediaDecoderSource(
                 // accessibility traversal
                 // before lockdown.
                 lockDownAccessibilityTraversalBefore(transport)
+                // M6 step 651: same
+                // accessibility traversal
+                // after lockdown.
+                lockDownAccessibilityTraversalAfter(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

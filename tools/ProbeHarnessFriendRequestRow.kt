@@ -531,4 +531,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaWebViewAccessibilityTraversalBeforeChecks(seed)
     mediaWebViewAccessibilityTraversalAfterChecks(seed)
     mediaWebViewLabelForChecks(seed)
+    mediaWebViewNextFocusForwardChecks(seed)
 }

@@ -35,7 +35,7 @@ internal fun mediaWebViewLabelForChecks(seed: File) {
         src.split(needle).size - 1
     check("media webview label for pinned") {
         count("webView.labelFor =") == 1 &&
-            count("View.NO_ID") == 3
+            count("View.NO_ID") == 4
     }
     check("media webview label for helper once") {
         count("private fun lockDownLabelFor(") == 1 &&
@@ -48,7 +48,7 @@ internal fun mediaWebViewLabelForChecks(seed: File) {
     check("media webview label for before script") {
         val lock = src.indexOf(
             "lockDownLabelFor(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 653:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -58,7 +58,7 @@ internal fun mediaWebViewLabelForChecks(seed: File) {
     check("media webview label for transport pinned") {
         count(
             "lockDownLabelFor(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 653:",
         ) == 1
     }
     check("media webview label for after traversal after") {

@@ -3274,6 +3274,16 @@ class AndroidMediaDecoderSource(
         webView.setVerticalScrollbarThumbDrawable(null)
     }
 
+    // M6 step 678: horizontal scrollbar
+    // thumb drawable pinned to null on
+    // every media WebView this source
+    // creates.
+    private fun lockDownHorizontalScrollbarThumbDrawable(
+        webView: WebView,
+    ) {
+        webView.setHorizontalScrollbarThumbDrawable(null)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -4390,6 +4400,19 @@ class AndroidMediaDecoderSource(
         // zero. Pin the thumb drawable to
         // null.
         lockDownVerticalScrollbarThumbDrawable(webView)
+        // M6 step 678: horizontal scrollbar
+        // thumb drawable was unset anywhere
+        // in this source, so a theme or
+        // platform style setting
+        // android:scrollbarThumbHorizontal
+        // could draw a thumb over the media
+        // page edge the wearer never
+        // chose, even though
+        // VerticalScrollbarThumbDrawable
+        // (677) pinned the vertical thumb
+        // to null. Pin the horizontal
+        // thumb drawable to null.
+        lockDownHorizontalScrollbarThumbDrawable(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -4726,6 +4749,10 @@ class AndroidMediaDecoderSource(
                 // scrollbar thumb drawable
                 // lockdown.
                 lockDownVerticalScrollbarThumbDrawable(transport)
+                // M6 step 678: same horizontal
+                // scrollbar thumb drawable
+                // lockdown.
+                lockDownHorizontalScrollbarThumbDrawable(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

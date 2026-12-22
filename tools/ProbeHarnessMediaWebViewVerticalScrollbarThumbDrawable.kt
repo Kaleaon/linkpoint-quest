@@ -50,7 +50,7 @@ internal fun mediaWebViewVerticalScrollbarThumbDrawableChecks(seed: File) {
     check("media webview vertical scrollbar thumb drawable before script") {
         val lock = src.indexOf(
             "lockDownVerticalScrollbarThumbDrawable(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 678:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -60,7 +60,7 @@ internal fun mediaWebViewVerticalScrollbarThumbDrawableChecks(seed: File) {
     check("media webview vertical scrollbar thumb drawable transport pinned") {
         count(
             "lockDownVerticalScrollbarThumbDrawable(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 678:",
         ) == 1
     }
     check("media webview vertical scrollbar thumb drawable after default delay") {

@@ -2849,6 +2849,15 @@ class AndroidMediaDecoderSource(
         webView.layoutTransition = null
     }
 
+    // M6 step 635: no motion-event
+    // splitting on every media WebView
+    // this source creates.
+    private fun lockDownMotionEventSplitting(
+        webView: WebView,
+    ) {
+        webView.setMotionEventSplittingEnabled(false)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -3468,6 +3477,17 @@ class AndroidMediaDecoderSource(
         // drag-scroll and typing work as
         // before.
         lockDownLayoutTransition(webView)
+        // M6 step 635: motion-event splitting
+        // is on by default, so a second
+        // pointer could be dispatched to a
+        // different child view than the one
+        // the laser press landed on, splitting
+        // one gesture across page children
+        // instead of the single-pointer drag
+        // the face models. Refuse it; taps,
+        // drag-scroll and typing work as
+        // before.
+        lockDownMotionEventSplitting(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -3663,6 +3683,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 634: same layout-
                 // transition lockdown.
                 lockDownLayoutTransition(transport)
+                // M6 step 635: same motion-event
+                // splitting lockdown.
+                lockDownMotionEventSplitting(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

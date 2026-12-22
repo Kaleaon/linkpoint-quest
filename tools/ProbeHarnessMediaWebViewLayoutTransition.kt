@@ -52,7 +52,7 @@ internal fun mediaWebViewLayoutTransitionChecks(seed: File) {
     check("media webview layout transition before script") {
         val lock = src.indexOf(
             "lockDownLayoutTransition(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 635:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -62,7 +62,7 @@ internal fun mediaWebViewLayoutTransitionChecks(seed: File) {
     check("media webview layout transition transport pinned") {
         count(
             "lockDownLayoutTransition(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 635:",
         ) == 1
     }
     check("media webview layout transition after clip to padding") {

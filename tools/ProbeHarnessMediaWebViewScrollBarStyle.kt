@@ -49,7 +49,7 @@ internal fun mediaWebViewScrollBarStyleChecks(seed: File) {
     check("media webview scroll bar style before script") {
         val lock = src.indexOf(
             "lockDownScrollBarStyle(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 670:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -59,7 +59,7 @@ internal fun mediaWebViewScrollBarStyleChecks(seed: File) {
     check("media webview scroll bar style transport pinned") {
         count(
             "lockDownScrollBarStyle(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 670:",
         ) == 1
     }
     check("media webview scroll bar style after layer type") {

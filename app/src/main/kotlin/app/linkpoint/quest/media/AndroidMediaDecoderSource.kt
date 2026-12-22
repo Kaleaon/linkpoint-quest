@@ -3197,6 +3197,16 @@ class AndroidMediaDecoderSource(
             View.SCROLLBARS_INSIDE_OVERLAY
     }
 
+    // M6 step 670: scroll indicators
+    // pinned to the platform default on
+    // every media WebView this source
+    // creates.
+    private fun lockDownScrollIndicators(
+        webView: WebView,
+    ) {
+        webView.scrollIndicators = 0
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -4224,6 +4234,16 @@ class AndroidMediaDecoderSource(
         // laid-out width. Pin the platform
         // default; bars overlay inside.
         lockDownScrollBarStyle(webView)
+        // M6 step 670: the scroll
+        // indicators were unset anywhere
+        // in this source, so a theme or
+        // platform style setting
+        // android:scrollIndicators could
+        // draw edge indicators over the
+        // media page the wearer never
+        // chose. Pin the platform
+        // default; no indicators show.
+        lockDownScrollIndicators(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -4534,6 +4554,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 669: same scroll
                 // bar style lockdown.
                 lockDownScrollBarStyle(transport)
+                // M6 step 670: same scroll
+                // indicators lockdown.
+                lockDownScrollIndicators(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

@@ -50,7 +50,7 @@ internal fun mediaWebViewViewIdChecks(seed: File) {
     check("media webview view id before script") {
         val lock = src.indexOf(
             "lockDownViewId(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 662:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -60,7 +60,7 @@ internal fun mediaWebViewViewIdChecks(seed: File) {
     check("media webview view id transport pinned") {
         count(
             "lockDownViewId(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 662:",
         ) == 1
     }
     check("media webview view id after next cluster forward") {

@@ -3111,6 +3111,16 @@ class AndroidMediaDecoderSource(
         webView.id = View.NO_ID
     }
 
+    // M6 step 662: transition name
+    // pinned to the platform default
+    // on every media WebView this
+    // source creates.
+    private fun lockDownTransitionName(
+        webView: WebView,
+    ) {
+        webView.transitionName = null
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -4047,6 +4057,17 @@ class AndroidMediaDecoderSource(
         // Pin the platform default; focus
         // order stays as authored.
         lockDownViewId(webView)
+        // M6 step 662: the transition name
+        // was unset anywhere in this
+        // source, so a theme or platform
+        // style setting
+        // android:transitionName could
+        // name the media container for a
+        // shared-element transition
+        // elsewhere in the viewer. Pin
+        // the platform default; no
+        // transition claims the container.
+        lockDownTransitionName(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -4333,6 +4354,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 661: same view-id
                 // lockdown.
                 lockDownViewId(transport)
+                // M6 step 662: same
+                // transition-name lockdown.
+                lockDownTransitionName(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

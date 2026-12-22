@@ -49,7 +49,7 @@ internal fun mediaWebViewFocusedByDefaultChecks(seed: File) {
     check("media webview focused by default before script") {
         val lock = src.indexOf(
             "lockDownFocusedByDefault(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 660:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -59,7 +59,7 @@ internal fun mediaWebViewFocusedByDefaultChecks(seed: File) {
     check("media webview focused by default transport pinned") {
         count(
             "lockDownFocusedByDefault(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 660:",
         ) == 1
     }
     check("media webview focused by default after keyboard navigation cluster") {

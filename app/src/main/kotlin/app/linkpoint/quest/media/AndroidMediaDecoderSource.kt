@@ -2897,6 +2897,15 @@ class AndroidMediaDecoderSource(
         webView.visibility = View.VISIBLE
     }
 
+    // M6 step 640: no state-list animator
+    // on every media WebView this source
+    // creates.
+    private fun lockDownStateListAnimator(
+        webView: WebView,
+    ) {
+        webView.stateListAnimator = null
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -3567,6 +3576,17 @@ class AndroidMediaDecoderSource(
         // Pin it visible; taps, drag-scroll
         // and typing work as before.
         lockDownVisibility(webView)
+        // M6 step 640: a theme or platform
+        // style setting a state-list
+        // animator would animate the view
+        // on pressed/focused state — the
+        // usual animator raises elevation
+        // and translation, so a laser tap
+        // would shift and shadow the prim
+        // face in its captured texture.
+        // Pin it null; taps, drag-scroll
+        // and typing work as before.
+        lockDownStateListAnimator(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -3777,6 +3797,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 639: same visibility
                 // lockdown.
                 lockDownVisibility(transport)
+                // M6 step 640: same state-list
+                // animator lockdown.
+                lockDownStateListAnimator(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

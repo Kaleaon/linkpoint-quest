@@ -46,7 +46,7 @@ internal fun mediaWebViewVisibilityChecks(seed: File) {
     check("media webview visibility before script") {
         val lock = src.indexOf(
             "lockDownVisibility(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 640:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -56,7 +56,7 @@ internal fun mediaWebViewVisibilityChecks(seed: File) {
     check("media webview visibility transport pinned") {
         count(
             "lockDownVisibility(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 640:",
         ) == 1
     }
     check("media webview visibility after enabled") {

@@ -2858,6 +2858,15 @@ class AndroidMediaDecoderSource(
         webView.setMotionEventSplittingEnabled(false)
     }
 
+    // M6 step 636: no touchscreen focus
+    // blocking on every media WebView
+    // this source creates.
+    private fun lockDownTouchscreenBlocksFocus(
+        webView: WebView,
+    ) {
+        webView.setTouchscreenBlocksFocus(false)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -3488,6 +3497,16 @@ class AndroidMediaDecoderSource(
         // drag-scroll and typing work as
         // before.
         lockDownMotionEventSplitting(webView)
+        // M6 step 636: a theme or platform
+        // style setting touchscreenBlocksFocus
+        // would block focus for the WebView
+        // and its descendants in touchscreen
+        // mode, so a laser tap on a page field
+        // could never land focus there and the
+        // VR keyboard would type nowhere.
+        // Refuse it; taps, drag-scroll and
+        // typing work as before.
+        lockDownTouchscreenBlocksFocus(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -3686,6 +3705,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 635: same motion-event
                 // splitting lockdown.
                 lockDownMotionEventSplitting(transport)
+                // M6 step 636: same touchscreen
+                // focus-blocking lockdown.
+                lockDownTouchscreenBlocksFocus(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

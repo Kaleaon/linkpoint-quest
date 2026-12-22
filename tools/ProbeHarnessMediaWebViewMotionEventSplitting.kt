@@ -52,7 +52,7 @@ internal fun mediaWebViewMotionEventSplittingChecks(seed: File) {
     check("media webview motion event splitting before script") {
         val lock = src.indexOf(
             "lockDownMotionEventSplitting(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 636:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -62,7 +62,7 @@ internal fun mediaWebViewMotionEventSplittingChecks(seed: File) {
     check("media webview motion event splitting transport pinned") {
         count(
             "lockDownMotionEventSplitting(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 636:",
         ) == 1
     }
     check("media webview motion event splitting after layout transition") {

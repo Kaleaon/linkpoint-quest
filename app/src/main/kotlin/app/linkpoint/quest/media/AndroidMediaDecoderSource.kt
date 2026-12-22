@@ -2980,6 +2980,16 @@ class AndroidMediaDecoderSource(
         webView.accessibilityPaneTitle = null
     }
 
+    // M6 step 649: accessibility live
+    // region pinned off on every media
+    // WebView this source creates.
+    private fun lockDownAccessibilityLiveRegion(
+        webView: WebView,
+    ) {
+        webView.accessibilityLiveRegion =
+            View.ACCESSIBILITY_LIVE_REGION_NONE
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -3759,6 +3769,19 @@ class AndroidMediaDecoderSource(
         // the page's own title stays
         // readable as before.
         lockDownAccessibilityPaneTitle(webView)
+        // M6 step 649: accessibility live
+        // region was unset anywhere in
+        // this source, so a theme or
+        // platform style setting
+        // android:accessibilityLiveRegion
+        // to polite or assertive could make
+        // an accessibility service announce
+        // container changes over the page's
+        // own live regions. Pin the
+        // platform default off; the page's
+        // own live regions stay announced
+        // as before.
+        lockDownAccessibilityLiveRegion(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -4000,6 +4023,10 @@ class AndroidMediaDecoderSource(
                 // accessibility pane title
                 // lockdown.
                 lockDownAccessibilityPaneTitle(transport)
+                // M6 step 649: same
+                // accessibility live region
+                // lockdown.
+                lockDownAccessibilityLiveRegion(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

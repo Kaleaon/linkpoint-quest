@@ -48,7 +48,7 @@ internal fun mediaWebViewAccessibilityPaneTitleChecks(seed: File) {
     check("media webview accessibility pane title before script") {
         val lock = src.indexOf(
             "lockDownAccessibilityPaneTitle(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 649:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -58,7 +58,7 @@ internal fun mediaWebViewAccessibilityPaneTitleChecks(seed: File) {
     check("media webview accessibility pane title transport pinned") {
         count(
             "lockDownAccessibilityPaneTitle(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 649:",
         ) == 1
     }
     check("media webview accessibility pane title after accessibility heading") {

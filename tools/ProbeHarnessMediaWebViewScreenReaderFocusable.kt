@@ -49,7 +49,7 @@ internal fun mediaWebViewScreenReaderFocusableChecks(seed: File) {
     check("media webview screen reader focusable before script") {
         val lock = src.indexOf(
             "lockDownScreenReaderFocusable(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 647:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -59,7 +59,7 @@ internal fun mediaWebViewScreenReaderFocusableChecks(seed: File) {
     check("media webview screen reader focusable transport pinned") {
         count(
             "lockDownScreenReaderFocusable(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 647:",
         ) == 1
     }
     check("media webview screen reader focusable after accessibility importance") {

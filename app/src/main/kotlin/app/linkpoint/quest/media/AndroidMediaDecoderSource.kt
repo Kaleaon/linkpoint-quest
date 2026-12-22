@@ -2962,6 +2962,15 @@ class AndroidMediaDecoderSource(
         webView.isScreenReaderFocusable = false
     }
 
+    // M6 step 647: accessibility heading
+    // pinned off on every media WebView
+    // this source creates.
+    private fun lockDownAccessibilityHeading(
+        webView: WebView,
+    ) {
+        webView.isAccessibilityHeading = false
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -3715,6 +3724,19 @@ class AndroidMediaDecoderSource(
         // page's descendants stay readable
         // and focusable as before.
         lockDownScreenReaderFocusable(webView)
+        // M6 step 647: accessibility
+        // heading was unset anywhere in
+        // this source, so a theme or
+        // platform style setting
+        // android:accessibilityHeading
+        // could make the container itself
+        // a heading in accessibility
+        // navigation ahead of the page's
+        // own headings. Pin the platform
+        // default off; the page's own
+        // headings stay navigable as
+        // before.
+        lockDownAccessibilityHeading(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -3948,6 +3970,10 @@ class AndroidMediaDecoderSource(
                 // screen-reader focusability
                 // lockdown.
                 lockDownScreenReaderFocusable(transport)
+                // M6 step 647: same
+                // accessibility heading
+                // lockdown.
+                lockDownAccessibilityHeading(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

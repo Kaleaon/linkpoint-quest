@@ -3121,6 +3121,15 @@ class AndroidMediaDecoderSource(
         webView.transitionName = null
     }
 
+    // M6 step 663: tag pinned to the
+    // platform default on every media
+    // WebView this source creates.
+    private fun lockDownTag(
+        webView: WebView,
+    ) {
+        webView.tag = null
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -4068,6 +4077,17 @@ class AndroidMediaDecoderSource(
         // the platform default; no
         // transition claims the container.
         lockDownTransitionName(webView)
+        // M6 step 663: the tag was unset
+        // anywhere in this source, so a
+        // theme or platform style setting
+        // android:tag could attach an
+        // arbitrary object to the media
+        // container that later viewer code
+        // reading view tags could mistake
+        // for its own marker. Pin the
+        // platform default; the container
+        // carries no tag.
+        lockDownTag(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -4357,6 +4377,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 662: same
                 // transition-name lockdown.
                 lockDownTransitionName(transport)
+                // M6 step 663: same tag
+                // lockdown.
+                lockDownTag(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

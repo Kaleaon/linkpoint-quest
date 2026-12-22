@@ -3012,6 +3012,15 @@ class AndroidMediaDecoderSource(
             View.NO_ID
     }
 
+    // M6 step 652: label-for pinned to
+    // the platform default on every
+    // media WebView this source creates.
+    private fun lockDownLabelFor(
+        webView: WebView,
+    ) {
+        webView.labelFor = View.NO_ID
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -3830,6 +3839,18 @@ class AndroidMediaDecoderSource(
         // traversal order stays as
         // authored.
         lockDownAccessibilityTraversalAfter(webView)
+        // M6 step 652: label-for was unset
+        // anywhere in this source, so a
+        // theme or platform style setting
+        // android:labelFor could make the
+        // media container the accessibility
+        // label of another view, lending
+        // the object-owner page's presence
+        // to a control it does not name.
+        // Pin the platform default; the
+        // page labels only itself, as
+        // authored.
+        lockDownLabelFor(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -4083,6 +4104,9 @@ class AndroidMediaDecoderSource(
                 // accessibility traversal
                 // after lockdown.
                 lockDownAccessibilityTraversalAfter(transport)
+                // M6 step 652: same
+                // label-for lockdown.
+                lockDownLabelFor(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

@@ -48,7 +48,7 @@ internal fun mediaWebViewTagChecks(seed: File) {
     check("media webview tag before script") {
         val lock = src.indexOf(
             "lockDownTag(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 664:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -58,7 +58,7 @@ internal fun mediaWebViewTagChecks(seed: File) {
     check("media webview tag transport pinned") {
         count(
             "lockDownTag(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 664:",
         ) == 1
     }
     check("media webview tag after transition name") {

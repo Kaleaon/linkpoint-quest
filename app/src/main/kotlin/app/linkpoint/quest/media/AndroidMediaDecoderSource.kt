@@ -3130,6 +3130,17 @@ class AndroidMediaDecoderSource(
         webView.tag = null
     }
 
+    // M6 step 664: layout direction
+    // pinned to the platform default on
+    // every media WebView this source
+    // creates.
+    private fun lockDownLayoutDirection(
+        webView: WebView,
+    ) {
+        webView.layoutDirection =
+            View.LAYOUT_DIRECTION_INHERIT
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -4088,6 +4099,18 @@ class AndroidMediaDecoderSource(
         // platform default; the container
         // carries no tag.
         lockDownTag(webView)
+        // M6 step 664: the layout direction
+        // was unset anywhere in this
+        // source, so a theme or platform
+        // style setting
+        // android:layoutDirection could
+        // force the media container (and
+        // the page chrome it hosts) into
+        // an LTR or RTL layout the wearer
+        // never chose. Pin the platform
+        // default; direction inherits from
+        // the viewer as authored.
+        lockDownLayoutDirection(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -4380,6 +4403,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 663: same tag
                 // lockdown.
                 lockDownTag(transport)
+                // M6 step 664: same
+                // layout-direction lockdown.
+                lockDownLayoutDirection(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

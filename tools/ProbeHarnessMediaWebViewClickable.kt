@@ -44,7 +44,7 @@ internal fun mediaWebViewClickableChecks(seed: File) {
     check("media webview clickable before script") {
         val lock = src.indexOf(
             "lockDownClickable(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 642:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -54,7 +54,7 @@ internal fun mediaWebViewClickableChecks(seed: File) {
     check("media webview clickable transport pinned") {
         count(
             "lockDownClickable(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 642:",
         ) == 1
     }
     check("media webview clickable after state animator") {

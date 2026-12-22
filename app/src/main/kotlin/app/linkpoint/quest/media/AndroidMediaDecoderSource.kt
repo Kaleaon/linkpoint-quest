@@ -2915,6 +2915,16 @@ class AndroidMediaDecoderSource(
         webView.isClickable = true
     }
 
+    // M6 step 642: focusable state pinned
+    // on every media WebView this source
+    // creates.
+    private fun lockDownFocusable(
+        webView: WebView,
+    ) {
+        webView.isFocusable = true
+        webView.isFocusableInTouchMode = true
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -3608,6 +3618,17 @@ class AndroidMediaDecoderSource(
         // taps, drag-scroll and typing work
         // as before.
         lockDownClickable(webView)
+        // M6 step 642: focusable was only
+        // set lazily in deliverKey, so a
+        // theme or platform style turning
+        // it off would leave a laser tap
+        // on a page field unable to take
+        // focus until the first key
+        // arrived. Pin both focusable
+        // flags on at creation; taps,
+        // drag-scroll and typing work as
+        // before.
+        lockDownFocusable(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -3824,6 +3845,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 641: same clickable
                 // lockdown.
                 lockDownClickable(transport)
+                // M6 step 642: same focusable
+                // lockdown.
+                lockDownFocusable(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

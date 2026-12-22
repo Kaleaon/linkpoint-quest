@@ -3236,6 +3236,15 @@ class AndroidMediaDecoderSource(
         webView.setScrollBarSize(0)
     }
 
+    // M6 step 674: scrollbar fading
+    // pinned off on every media
+    // WebView this source creates.
+    private fun lockDownScrollbarFading(
+        webView: WebView,
+    ) {
+        webView.setScrollbarFadingEnabled(false)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -4304,6 +4313,17 @@ class AndroidMediaDecoderSource(
         // disabled the bars themselves.
         // Pin the size to zero.
         lockDownScrollBarSize(webView)
+        // M6 step 674: scrollbar fading
+        // was unset anywhere in this
+        // source, so a theme or platform
+        // style setting
+        // android:fadeScrollbars could
+        // make a bar fade in and out over
+        // the media page edge the wearer
+        // never chose, even though
+        // ScrollChrome (599) disabled the
+        // bars themselves. Pin fading off.
+        lockDownScrollbarFading(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -4626,6 +4646,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 673: same scroll
                 // bar size lockdown.
                 lockDownScrollBarSize(transport)
+                // M6 step 674: same scrollbar
+                // fading lockdown.
+                lockDownScrollbarFading(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

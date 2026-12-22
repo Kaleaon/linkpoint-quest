@@ -45,7 +45,7 @@ internal fun mediaWebViewScrollBarSizeChecks(seed: File) {
     check("media webview scroll bar size before script") {
         val lock = src.indexOf(
             "lockDownScrollBarSize(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 674:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -55,7 +55,7 @@ internal fun mediaWebViewScrollBarSizeChecks(seed: File) {
     check("media webview scroll bar size transport pinned") {
         count(
             "lockDownScrollBarSize(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 674:",
         ) == 1
     }
     check("media webview scroll bar size after fading edge length") {

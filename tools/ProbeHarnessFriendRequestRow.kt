@@ -552,4 +552,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaWebViewVerticalScrollbarPositionChecks(seed)
     mediaWebViewFadingEdgeLengthChecks(seed)
     mediaWebViewScrollBarSizeChecks(seed)
+    mediaWebViewScrollbarFadingChecks(seed)
 }

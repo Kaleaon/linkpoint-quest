@@ -3031,6 +3031,16 @@ class AndroidMediaDecoderSource(
         webView.nextFocusForwardId = View.NO_ID
     }
 
+    // M6 step 654: next-focus-left
+    // pinned to the platform default on
+    // every media WebView this source
+    // creates.
+    private fun lockDownNextFocusLeft(
+        webView: WebView,
+    ) {
+        webView.nextFocusLeftId = View.NO_ID
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -3873,6 +3883,18 @@ class AndroidMediaDecoderSource(
         // the platform default; focus
         // order stays as authored.
         lockDownNextFocusForward(webView)
+        // M6 step 654: next-focus-left
+        // was unset anywhere in this
+        // source, so a theme or platform
+        // style setting
+        // android:nextFocusLeft could
+        // send D-pad-left focus leaving
+        // the media container to an
+        // arbitrary view instead of the
+        // platform's own traversal. Pin
+        // the platform default; focus
+        // order stays as authored.
+        lockDownNextFocusLeft(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -4132,6 +4154,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 653: same
                 // next-focus-forward lockdown.
                 lockDownNextFocusForward(transport)
+                // M6 step 654: same
+                // next-focus-left lockdown.
+                lockDownNextFocusLeft(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

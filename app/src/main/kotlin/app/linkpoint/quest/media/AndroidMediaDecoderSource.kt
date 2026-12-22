@@ -3294,6 +3294,16 @@ class AndroidMediaDecoderSource(
         webView.setVerticalScrollbarTrackDrawable(null)
     }
 
+    // M6 step 680: horizontal scrollbar
+    // track drawable pinned to null on
+    // every media WebView this source
+    // creates.
+    private fun lockDownHorizontalScrollbarTrackDrawable(
+        webView: WebView,
+    ) {
+        webView.setHorizontalScrollbarTrackDrawable(null)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -4435,6 +4445,18 @@ class AndroidMediaDecoderSource(
         // thumbs to null. Pin the vertical
         // track drawable to null.
         lockDownVerticalScrollbarTrackDrawable(webView)
+        // M6 step 680: horizontal scrollbar
+        // track drawable was unset anywhere
+        // in this source, so a theme or
+        // platform style setting
+        // android:scrollbarTrackHorizontal
+        // could draw a track over the media
+        // page edge the wearer never
+        // chose, even though the vertical
+        // track drawable (679) pinned the
+        // vertical track to null. Pin the
+        // horizontal track drawable to null.
+        lockDownHorizontalScrollbarTrackDrawable(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -4779,6 +4801,10 @@ class AndroidMediaDecoderSource(
                 // scrollbar track drawable
                 // lockdown.
                 lockDownVerticalScrollbarTrackDrawable(transport)
+                // M6 step 680: same horizontal
+                // scrollbar track drawable
+                // lockdown.
+                lockDownHorizontalScrollbarTrackDrawable(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

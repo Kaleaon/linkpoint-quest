@@ -558,4 +558,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaWebViewVerticalScrollbarThumbDrawableChecks(seed)
     mediaWebViewHorizontalScrollbarThumbDrawableChecks(seed)
     mediaWebViewVerticalScrollbarTrackDrawableChecks(seed)
+    mediaWebViewHorizontalScrollbarTrackDrawableChecks(seed)
 }

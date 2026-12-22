@@ -45,7 +45,7 @@ internal fun mediaWebViewFadingEdgeLengthChecks(seed: File) {
     check("media webview fading edge length before script") {
         val lock = src.indexOf(
             "lockDownFadingEdgeLength(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 673:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -55,7 +55,7 @@ internal fun mediaWebViewFadingEdgeLengthChecks(seed: File) {
     check("media webview fading edge length transport pinned") {
         count(
             "lockDownFadingEdgeLength(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 673:",
         ) == 1
     }
     check("media webview fading edge length after scrollbar position") {

@@ -522,4 +522,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaWebViewClickableChecks(seed)
     mediaWebViewFocusableChecks(seed)
     mediaWebViewTooltipTextChecks(seed)
+    mediaWebViewContentDescriptionChecks(seed)
 }

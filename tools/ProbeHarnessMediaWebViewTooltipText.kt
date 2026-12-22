@@ -45,7 +45,7 @@ internal fun mediaWebViewTooltipTextChecks(seed: File) {
     check("media webview tooltip text before script") {
         val lock = src.indexOf(
             "lockDownTooltipText(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 644:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -55,7 +55,7 @@ internal fun mediaWebViewTooltipTextChecks(seed: File) {
     check("media webview tooltip text transport pinned") {
         count(
             "lockDownTooltipText(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 644:",
         ) == 1
     }
     check("media webview tooltip text after focusable") {

@@ -2934,6 +2934,15 @@ class AndroidMediaDecoderSource(
         webView.tooltipText = null
     }
 
+    // M6 step 644: content description
+    // pinned off on every media WebView
+    // this source creates.
+    private fun lockDownContentDescription(
+        webView: WebView,
+    ) {
+        webView.contentDescription = null
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -3650,6 +3659,18 @@ class AndroidMediaDecoderSource(
         // drag-scroll and typing work as
         // before.
         lockDownTooltipText(webView)
+        // M6 step 644: content description
+        // was unset anywhere in this
+        // source, so a theme or platform
+        // style setting
+        // android:contentDescription could
+        // make an accessibility service
+        // announce a stock label for the
+        // prim face itself, ahead of the
+        // page's own content. Pin it off;
+        // the page's descendants stay
+        // readable as before.
+        lockDownContentDescription(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -3872,6 +3893,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 643: same tooltip
                 // text lockdown.
                 lockDownTooltipText(transport)
+                // M6 step 644: same content
+                // description lockdown.
+                lockDownContentDescription(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

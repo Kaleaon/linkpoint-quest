@@ -49,7 +49,7 @@ internal fun mediaWebViewLayerTypeChecks(seed: File) {
     check("media webview layer type before script") {
         val lock = src.indexOf(
             "lockDownLayerType(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 669:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -59,7 +59,7 @@ internal fun mediaWebViewLayerTypeChecks(seed: File) {
     check("media webview layer type transport pinned") {
         count(
             "lockDownLayerType(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 669:",
         ) == 1
     }
     check("media webview layer type after state description") {

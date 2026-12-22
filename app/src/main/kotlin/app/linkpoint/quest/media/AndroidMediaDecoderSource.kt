@@ -3186,6 +3186,17 @@ class AndroidMediaDecoderSource(
         )
     }
 
+    // M6 step 669: scroll bar style
+    // pinned to the platform default on
+    // every media WebView this source
+    // creates.
+    private fun lockDownScrollBarStyle(
+        webView: WebView,
+    ) {
+        webView.scrollBarStyle =
+            View.SCROLLBARS_INSIDE_OVERLAY
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -4203,6 +4214,16 @@ class AndroidMediaDecoderSource(
         // the platform default; no extra
         // layer is forced on the page.
         lockDownLayerType(webView)
+        // M6 step 669: the scroll bar style
+        // was unset anywhere in this
+        // source, so a theme or platform
+        // style setting android:scrollbars
+        // could move the media container's
+        // scroll bars outside the page or
+        // inset them, changing the page's
+        // laid-out width. Pin the platform
+        // default; bars overlay inside.
+        lockDownScrollBarStyle(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -4510,6 +4531,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 668: same
                 // layer-type lockdown.
                 lockDownLayerType(transport)
+                // M6 step 669: same scroll
+                // bar style lockdown.
+                lockDownScrollBarStyle(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

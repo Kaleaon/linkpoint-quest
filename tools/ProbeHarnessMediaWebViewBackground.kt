@@ -40,7 +40,7 @@ internal fun mediaWebViewBackgroundChecks(seed: File) {
     }
     check("media webview background helper once") {
         count("private fun lockDownBackground(") == 1 &&
-            count(".background") == 1
+            count(".background =") == 1
     }
     check("media webview background both webviews") {
         count("lockDownBackground(webView)") == 1 &&

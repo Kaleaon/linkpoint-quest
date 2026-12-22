@@ -3152,6 +3152,17 @@ class AndroidMediaDecoderSource(
             View.TEXT_DIRECTION_INHERIT
     }
 
+    // M6 step 666: text alignment
+    // pinned to the platform default on
+    // every media WebView this source
+    // creates.
+    private fun lockDownTextAlignment(
+        webView: WebView,
+    ) {
+        webView.textAlignment =
+            View.TEXT_ALIGNMENT_INHERIT
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -4135,6 +4146,18 @@ class AndroidMediaDecoderSource(
         // inherits from the viewer as
         // authored.
         lockDownTextDirection(webView)
+        // M6 step 666: the text alignment
+        // was unset anywhere in this
+        // source, so a theme or platform
+        // style setting
+        // android:textAlignment could
+        // force the media container's
+        // text into an alignment the
+        // wearer never chose. Pin the
+        // platform default; alignment
+        // inherits from the viewer as
+        // authored.
+        lockDownTextAlignment(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -4433,6 +4456,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 665: same
                 // text-direction lockdown.
                 lockDownTextDirection(transport)
+                // M6 step 666: same
+                // text-alignment lockdown.
+                lockDownTextAlignment(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

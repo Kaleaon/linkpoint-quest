@@ -48,7 +48,7 @@ internal fun mediaWebViewFocusableChecks(seed: File) {
     check("media webview focusable before script") {
         val lock = src.indexOf(
             "lockDownFocusable(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 643:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -58,7 +58,7 @@ internal fun mediaWebViewFocusableChecks(seed: File) {
     check("media webview focusable transport pinned") {
         count(
             "lockDownFocusable(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 643:",
         ) == 1
     }
     check("media webview focusable after clickable") {

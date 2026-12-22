@@ -2925,6 +2925,15 @@ class AndroidMediaDecoderSource(
         webView.isFocusableInTouchMode = true
     }
 
+    // M6 step 643: tooltip text pinned
+    // off on every media WebView this
+    // source creates.
+    private fun lockDownTooltipText(
+        webView: WebView,
+    ) {
+        webView.tooltipText = null
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -3629,6 +3638,18 @@ class AndroidMediaDecoderSource(
         // drag-scroll and typing work as
         // before.
         lockDownFocusable(webView)
+        // M6 step 643: tooltip text was
+        // unset anywhere in this source,
+        // so a theme or platform style
+        // setting android:tooltipText
+        // could paint a flat tooltip
+        // popup over the prim face on a
+        // long laser hover or press —
+        // chrome that is no part of the
+        // page. Pin it off; taps,
+        // drag-scroll and typing work as
+        // before.
+        lockDownTooltipText(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -3848,6 +3869,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 642: same focusable
                 // lockdown.
                 lockDownFocusable(transport)
+                // M6 step 643: same tooltip
+                // text lockdown.
+                lockDownTooltipText(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

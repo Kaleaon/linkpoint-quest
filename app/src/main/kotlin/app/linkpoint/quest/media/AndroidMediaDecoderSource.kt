@@ -2990,6 +2990,17 @@ class AndroidMediaDecoderSource(
             View.ACCESSIBILITY_LIVE_REGION_NONE
     }
 
+    // M6 step 650: accessibility traversal
+    // before pinned to the platform
+    // default on every media WebView this
+    // source creates.
+    private fun lockDownAccessibilityTraversalBefore(
+        webView: WebView,
+    ) {
+        webView.accessibilityTraversalBefore =
+            View.NO_ID
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -3782,6 +3793,19 @@ class AndroidMediaDecoderSource(
         // own live regions stay announced
         // as before.
         lockDownAccessibilityLiveRegion(webView)
+        // M6 step 650: accessibility
+        // traversal before was unset
+        // anywhere in this source, so a
+        // theme or platform style setting
+        // android:accessibilityTraversalBefore
+        // could reorder accessibility
+        // traversal around the media
+        // container ahead of the page's
+        // own order. Pin the platform
+        // default; the page's own
+        // traversal order stays as
+        // authored.
+        lockDownAccessibilityTraversalBefore(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -4027,6 +4051,10 @@ class AndroidMediaDecoderSource(
                 // accessibility live region
                 // lockdown.
                 lockDownAccessibilityLiveRegion(transport)
+                // M6 step 650: same
+                // accessibility traversal
+                // before lockdown.
+                lockDownAccessibilityTraversalBefore(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

@@ -50,7 +50,7 @@ internal fun mediaWebViewAccessibilityLiveRegionChecks(seed: File) {
     check("media webview accessibility live region before script") {
         val lock = src.indexOf(
             "lockDownAccessibilityLiveRegion(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 650:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -60,7 +60,7 @@ internal fun mediaWebViewAccessibilityLiveRegionChecks(seed: File) {
     check("media webview accessibility live region transport pinned") {
         count(
             "lockDownAccessibilityLiveRegion(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 650:",
         ) == 1
     }
     check("media webview accessibility live region after pane title") {

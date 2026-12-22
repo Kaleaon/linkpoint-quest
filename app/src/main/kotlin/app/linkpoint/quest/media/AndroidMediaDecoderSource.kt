@@ -2879,6 +2879,15 @@ class AndroidMediaDecoderSource(
             ViewGroup.FOCUS_BEFORE_DESCENDANTS
     }
 
+    // M6 step 638: enabled state pinned
+    // on every media WebView this source
+    // creates.
+    private fun lockDownEnabled(
+        webView: WebView,
+    ) {
+        webView.isEnabled = true
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -3530,6 +3539,16 @@ class AndroidMediaDecoderSource(
         // default; taps, drag-scroll and
         // typing work as before.
         lockDownDescendantFocusability(webView)
+        // M6 step 638: a theme or platform
+        // style setting enabled=false would
+        // leave the WebView ignoring every
+        // laser tap, drag-scroll and key
+        // event, so media would render but
+        // never answer. Nothing later
+        // re-enables it. Pin it enabled;
+        // taps, drag-scroll and typing work
+        // as before.
+        lockDownEnabled(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -3734,6 +3753,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 637: same descendant
                 // focusability lockdown.
                 lockDownDescendantFocusability(transport)
+                // M6 step 638: same enabled-state
+                // lockdown.
+                lockDownEnabled(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

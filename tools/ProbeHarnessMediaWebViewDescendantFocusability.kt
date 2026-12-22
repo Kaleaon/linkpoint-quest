@@ -58,7 +58,7 @@ internal fun mediaWebViewDescendantFocusabilityChecks(seed: File) {
     check("media webview descendant focusability before script") {
         val lock = src.indexOf(
             "lockDownDescendantFocusability(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 638:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -68,7 +68,7 @@ internal fun mediaWebViewDescendantFocusabilityChecks(seed: File) {
     check("media webview descendant focusability transport pinned") {
         count(
             "lockDownDescendantFocusability(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 638:",
         ) == 1
     }
     check("media webview descendant focusability after touchscreen") {

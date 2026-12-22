@@ -3264,6 +3264,16 @@ class AndroidMediaDecoderSource(
         webView.setScrollBarDefaultDelayBeforeFade(0)
     }
 
+    // M6 step 677: vertical scrollbar
+    // thumb drawable pinned to null on
+    // every media WebView this source
+    // creates.
+    private fun lockDownVerticalScrollbarThumbDrawable(
+        webView: WebView,
+    ) {
+        webView.setVerticalScrollbarThumbDrawable(null)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -4367,6 +4377,19 @@ class AndroidMediaDecoderSource(
         // pinned the fade itself to zero.
         // Pin the delay to zero.
         lockDownScrollBarDefaultDelayBeforeFade(webView)
+        // M6 step 677: vertical scrollbar
+        // thumb drawable was unset anywhere
+        // in this source, so a theme or
+        // platform style setting
+        // android:scrollbarThumbVertical
+        // could draw a thumb over the media
+        // page edge the wearer never
+        // chose, even though
+        // ScrollBarDefaultDelayBeforeFade
+        // (676) pinned the fade delay to
+        // zero. Pin the thumb drawable to
+        // null.
+        lockDownVerticalScrollbarThumbDrawable(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -4699,6 +4722,10 @@ class AndroidMediaDecoderSource(
                 // default delay before fade
                 // lockdown.
                 lockDownScrollBarDefaultDelayBeforeFade(transport)
+                // M6 step 677: same vertical
+                // scrollbar thumb drawable
+                // lockdown.
+                lockDownVerticalScrollbarThumbDrawable(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

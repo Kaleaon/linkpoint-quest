@@ -50,7 +50,7 @@ internal fun mediaWebViewScrollBarDefaultDelayBeforeFadeChecks(seed: File) {
     check("media webview scroll bar default delay before fade before script") {
         val lock = src.indexOf(
             "lockDownScrollBarDefaultDelayBeforeFade(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 677:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -60,7 +60,7 @@ internal fun mediaWebViewScrollBarDefaultDelayBeforeFadeChecks(seed: File) {
     check("media webview scroll bar default delay before fade transport pinned") {
         count(
             "lockDownScrollBarDefaultDelayBeforeFade(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 677:",
         ) == 1
     }
     check("media webview scroll bar default delay before fade after fade duration") {

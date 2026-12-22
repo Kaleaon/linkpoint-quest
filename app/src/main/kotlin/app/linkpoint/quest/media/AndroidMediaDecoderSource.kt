@@ -2943,6 +2943,16 @@ class AndroidMediaDecoderSource(
         webView.contentDescription = null
     }
 
+    // M6 step 645: accessibility
+    // importance pinned to auto on every
+    // media WebView this source creates.
+    private fun lockDownImportantForAccessibility(
+        webView: WebView,
+    ) {
+        webView.importantForAccessibility =
+            View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -3671,6 +3681,19 @@ class AndroidMediaDecoderSource(
         // the page's descendants stay
         // readable as before.
         lockDownContentDescription(webView)
+        // M6 step 645: accessibility
+        // importance was unset anywhere
+        // in this source, so a theme or
+        // platform style setting
+        // android:importantForAccessibility
+        // to noHideDescendants could hide
+        // the whole page from accessibility
+        // services, or yes could force the
+        // container itself into the tree.
+        // Pin the platform auto default;
+        // the page's descendants stay
+        // readable as before.
+        lockDownImportantForAccessibility(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -3896,6 +3919,10 @@ class AndroidMediaDecoderSource(
                 // M6 step 644: same content
                 // description lockdown.
                 lockDownContentDescription(transport)
+                // M6 step 645: same
+                // accessibility importance
+                // lockdown.
+                lockDownImportantForAccessibility(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

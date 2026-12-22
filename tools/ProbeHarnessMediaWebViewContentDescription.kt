@@ -48,7 +48,7 @@ internal fun mediaWebViewContentDescriptionChecks(seed: File) {
     check("media webview content description before script") {
         val lock = src.indexOf(
             "lockDownContentDescription(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 645:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -58,7 +58,7 @@ internal fun mediaWebViewContentDescriptionChecks(seed: File) {
     check("media webview content description transport pinned") {
         count(
             "lockDownContentDescription(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 645:",
         ) == 1
     }
     check("media webview content description after tooltip") {

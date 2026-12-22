@@ -2906,6 +2906,15 @@ class AndroidMediaDecoderSource(
         webView.stateListAnimator = null
     }
 
+    // M6 step 641: clickable state pinned
+    // on every media WebView this source
+    // creates.
+    private fun lockDownClickable(
+        webView: WebView,
+    ) {
+        webView.isClickable = true
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -3587,6 +3596,18 @@ class AndroidMediaDecoderSource(
         // Pin it null; taps, drag-scroll
         // and typing work as before.
         lockDownStateListAnimator(webView)
+        // M6 step 641: clickable was unset
+        // anywhere in this source, so a
+        // theme or platform style turning
+        // it off would leave the view not
+        // consuming the laser tap's touch
+        // sequence as a click — the page
+        // would see the press but the
+        // click handling the tap relies on
+        // could be swallowed. Pin it on;
+        // taps, drag-scroll and typing work
+        // as before.
+        lockDownClickable(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -3800,6 +3821,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 640: same state-list
                 // animator lockdown.
                 lockDownStateListAnimator(transport)
+                // M6 step 641: same clickable
+                // lockdown.
+                lockDownClickable(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

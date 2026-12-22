@@ -47,7 +47,7 @@ internal fun mediaWebViewStateListAnimatorChecks(seed: File) {
     check("media webview state animator before script") {
         val lock = src.indexOf(
             "lockDownStateListAnimator(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 641:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -57,7 +57,7 @@ internal fun mediaWebViewStateListAnimatorChecks(seed: File) {
     check("media webview state animator transport pinned") {
         count(
             "lockDownStateListAnimator(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 641:",
         ) == 1
     }
     check("media webview state animator after visibility") {

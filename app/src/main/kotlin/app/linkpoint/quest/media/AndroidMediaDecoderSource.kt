@@ -16,6 +16,7 @@ import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.textclassifier.TextClassifier
 import android.webkit.CookieManager
 import android.webkit.WebResourceError
@@ -2867,6 +2868,17 @@ class AndroidMediaDecoderSource(
         webView.setTouchscreenBlocksFocus(false)
     }
 
+    // M6 step 637: descendant focusability
+    // pinned to the platform default on
+    // every media WebView this source
+    // creates.
+    private fun lockDownDescendantFocusability(
+        webView: WebView,
+    ) {
+        webView.descendantFocusability =
+            ViewGroup.FOCUS_BEFORE_DESCENDANTS
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -3507,6 +3519,17 @@ class AndroidMediaDecoderSource(
         // Refuse it; taps, drag-scroll and
         // typing work as before.
         lockDownTouchscreenBlocksFocus(webView)
+        // M6 step 637: a theme or platform
+        // style setting descendantFocusability
+        // to blocksDescendants would keep the
+        // WebView's descendants from ever
+        // taking focus, so a laser tap on a
+        // page field could never land focus
+        // there and the VR keyboard would
+        // type nowhere. Pin the platform
+        // default; taps, drag-scroll and
+        // typing work as before.
+        lockDownDescendantFocusability(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -3708,6 +3731,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 636: same touchscreen
                 // focus-blocking lockdown.
                 lockDownTouchscreenBlocksFocus(transport)
+                // M6 step 637: same descendant
+                // focusability lockdown.
+                lockDownDescendantFocusability(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

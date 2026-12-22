@@ -53,7 +53,7 @@ internal fun mediaWebViewTouchscreenBlocksFocusChecks(seed: File) {
     check("media webview touchscreen blocks focus before script") {
         val lock = src.indexOf(
             "lockDownTouchscreenBlocksFocus(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 637:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -63,7 +63,7 @@ internal fun mediaWebViewTouchscreenBlocksFocusChecks(seed: File) {
     check("media webview touchscreen blocks focus transport pinned") {
         count(
             "lockDownTouchscreenBlocksFocus(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 637:",
         ) == 1
     }
     check("media webview touchscreen blocks focus after splitting") {

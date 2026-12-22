@@ -557,4 +557,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaWebViewScrollBarDefaultDelayBeforeFadeChecks(seed)
     mediaWebViewVerticalScrollbarThumbDrawableChecks(seed)
     mediaWebViewHorizontalScrollbarThumbDrawableChecks(seed)
+    mediaWebViewVerticalScrollbarTrackDrawableChecks(seed)
 }

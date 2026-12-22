@@ -517,4 +517,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaWebViewTouchscreenBlocksFocusChecks(seed)
     mediaWebViewDescendantFocusabilityChecks(seed)
     mediaWebViewEnabledChecks(seed)
+    mediaWebViewVisibilityChecks(seed)
 }

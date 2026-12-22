@@ -2888,6 +2888,15 @@ class AndroidMediaDecoderSource(
         webView.isEnabled = true
     }
 
+    // M6 step 639: visibility pinned on
+    // every media WebView this source
+    // creates.
+    private fun lockDownVisibility(
+        webView: WebView,
+    ) {
+        webView.visibility = View.VISIBLE
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -3549,6 +3558,15 @@ class AndroidMediaDecoderSource(
         // taps, drag-scroll and typing work
         // as before.
         lockDownEnabled(webView)
+        // M6 step 639: a theme or platform
+        // style setting visibility=gone or
+        // invisible would leave the prim
+        // face blank — the page loads and
+        // answers but never paints, and
+        // nothing later makes it visible.
+        // Pin it visible; taps, drag-scroll
+        // and typing work as before.
+        lockDownVisibility(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -3756,6 +3774,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 638: same enabled-state
                 // lockdown.
                 lockDownEnabled(transport)
+                // M6 step 639: same visibility
+                // lockdown.
+                lockDownVisibility(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

@@ -3254,6 +3254,16 @@ class AndroidMediaDecoderSource(
         webView.setScrollBarFadeDuration(0)
     }
 
+    // M6 step 676: scroll bar default
+    // delay before fade pinned to zero
+    // on every media WebView this source
+    // creates.
+    private fun lockDownScrollBarDefaultDelayBeforeFade(
+        webView: WebView,
+    ) {
+        webView.setScrollBarDefaultDelayBeforeFade(0)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -4345,6 +4355,18 @@ class AndroidMediaDecoderSource(
         // fading off. Pin the duration
         // to zero.
         lockDownScrollBarFadeDuration(webView)
+        // M6 step 676: scroll bar default
+        // delay before fade was unset
+        // anywhere in this source, so a
+        // theme or platform style setting
+        // android:scrollbarDefaultDelayBeforeFade
+        // could hold a bar over the media
+        // page edge the wearer never
+        // chose, even though
+        // ScrollBarFadeDuration (675)
+        // pinned the fade itself to zero.
+        // Pin the delay to zero.
+        lockDownScrollBarDefaultDelayBeforeFade(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -4673,6 +4695,10 @@ class AndroidMediaDecoderSource(
                 // M6 step 675: same scroll bar
                 // fade duration lockdown.
                 lockDownScrollBarFadeDuration(transport)
+                // M6 step 676: same scroll bar
+                // default delay before fade
+                // lockdown.
+                lockDownScrollBarDefaultDelayBeforeFade(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

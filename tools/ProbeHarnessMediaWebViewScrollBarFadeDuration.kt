@@ -46,7 +46,7 @@ internal fun mediaWebViewScrollBarFadeDurationChecks(seed: File) {
     check("media webview scroll bar fade duration before script") {
         val lock = src.indexOf(
             "lockDownScrollBarFadeDuration(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 676:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -56,7 +56,7 @@ internal fun mediaWebViewScrollBarFadeDurationChecks(seed: File) {
     check("media webview scroll bar fade duration transport pinned") {
         count(
             "lockDownScrollBarFadeDuration(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 676:",
         ) == 1
     }
     check("media webview scroll bar fade duration after scrollbar fading") {

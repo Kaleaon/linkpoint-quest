@@ -35,7 +35,7 @@ internal fun mediaWebViewLabelForChecks(seed: File) {
         src.split(needle).size - 1
     check("media webview label for pinned") {
         count("webView.labelFor =") == 1 &&
-            count("View.NO_ID") == 6
+            count("View.NO_ID") == 7
     }
     check("media webview label for helper once") {
         count("private fun lockDownLabelFor(") == 1 &&

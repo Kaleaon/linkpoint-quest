@@ -3051,6 +3051,16 @@ class AndroidMediaDecoderSource(
         webView.nextFocusRightId = View.NO_ID
     }
 
+    // M6 step 656: next-focus-up
+    // pinned to the platform default on
+    // every media WebView this source
+    // creates.
+    private fun lockDownNextFocusUp(
+        webView: WebView,
+    ) {
+        webView.nextFocusUpId = View.NO_ID
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -3917,6 +3927,18 @@ class AndroidMediaDecoderSource(
         // the platform default; focus
         // order stays as authored.
         lockDownNextFocusRight(webView)
+        // M6 step 656: next-focus-up
+        // was unset anywhere in this
+        // source, so a theme or platform
+        // style setting
+        // android:nextFocusUp could
+        // send D-pad-up focus leaving
+        // the media container to an
+        // arbitrary view instead of the
+        // platform's own traversal. Pin
+        // the platform default; focus
+        // order stays as authored.
+        lockDownNextFocusUp(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -4182,6 +4204,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 655: same
                 // next-focus-right lockdown.
                 lockDownNextFocusRight(transport)
+                // M6 step 656: same
+                // next-focus-up lockdown.
+                lockDownNextFocusUp(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

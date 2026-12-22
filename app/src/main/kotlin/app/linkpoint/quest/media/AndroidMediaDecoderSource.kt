@@ -2971,6 +2971,15 @@ class AndroidMediaDecoderSource(
         webView.isAccessibilityHeading = false
     }
 
+    // M6 step 648: accessibility pane
+    // title pinned off on every media
+    // WebView this source creates.
+    private fun lockDownAccessibilityPaneTitle(
+        webView: WebView,
+    ) {
+        webView.accessibilityPaneTitle = null
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -3737,6 +3746,19 @@ class AndroidMediaDecoderSource(
         // headings stay navigable as
         // before.
         lockDownAccessibilityHeading(webView)
+        // M6 step 648: accessibility pane
+        // title was unset anywhere in
+        // this source, so a theme or
+        // platform style setting
+        // android:accessibilityPaneTitle
+        // could make an accessibility
+        // service announce a stock pane
+        // title for the container itself
+        // ahead of the page's own title.
+        // Pin the platform default off;
+        // the page's own title stays
+        // readable as before.
+        lockDownAccessibilityPaneTitle(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -3974,6 +3996,10 @@ class AndroidMediaDecoderSource(
                 // accessibility heading
                 // lockdown.
                 lockDownAccessibilityHeading(transport)
+                // M6 step 648: same
+                // accessibility pane title
+                // lockdown.
+                lockDownAccessibilityPaneTitle(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

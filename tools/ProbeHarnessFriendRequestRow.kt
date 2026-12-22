@@ -526,4 +526,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaWebViewImportantForAccessibilityChecks(seed)
     mediaWebViewScreenReaderFocusableChecks(seed)
     mediaWebViewAccessibilityHeadingChecks(seed)
+    mediaWebViewAccessibilityPaneTitleChecks(seed)
 }

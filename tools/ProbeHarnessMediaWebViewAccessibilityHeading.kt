@@ -49,7 +49,7 @@ internal fun mediaWebViewAccessibilityHeadingChecks(seed: File) {
     check("media webview accessibility heading before script") {
         val lock = src.indexOf(
             "lockDownAccessibilityHeading(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 648:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -59,7 +59,7 @@ internal fun mediaWebViewAccessibilityHeadingChecks(seed: File) {
     check("media webview accessibility heading transport pinned") {
         count(
             "lockDownAccessibilityHeading(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 648:",
         ) == 1
     }
     check("media webview accessibility heading after screen reader focusable") {

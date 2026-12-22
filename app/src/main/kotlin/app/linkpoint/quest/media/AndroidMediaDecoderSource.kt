@@ -3081,6 +3081,16 @@ class AndroidMediaDecoderSource(
         webView.isKeyboardNavigationCluster = false
     }
 
+    // M6 step 659: focused-by-default
+    // pinned to the platform default
+    // on every media WebView this
+    // source creates.
+    private fun lockDownFocusedByDefault(
+        webView: WebView,
+    ) {
+        webView.isFocusedByDefault = false
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -3983,6 +3993,18 @@ class AndroidMediaDecoderSource(
         // default; focus order stays as
         // authored.
         lockDownKeyboardNavigationCluster(webView)
+        // M6 step 659: focused-by-default
+        // was unset anywhere in this
+        // source, so a theme or platform
+        // style setting
+        // android:focusedByDefault could
+        // make the media container the
+        // default focus target and steal
+        // initial focus from the page /
+        // viewer. Pin the platform
+        // default; focus stays as
+        // authored / requested.
+        lockDownFocusedByDefault(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -4258,6 +4280,10 @@ class AndroidMediaDecoderSource(
                 // keyboard-navigation-cluster
                 // lockdown.
                 lockDownKeyboardNavigationCluster(transport)
+                // M6 step 659: same
+                // focused-by-default
+                // lockdown.
+                lockDownFocusedByDefault(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

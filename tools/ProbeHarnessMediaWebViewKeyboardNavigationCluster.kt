@@ -49,7 +49,7 @@ internal fun mediaWebViewKeyboardNavigationClusterChecks(seed: File) {
     check("media webview keyboard navigation cluster before script") {
         val lock = src.indexOf(
             "lockDownKeyboardNavigationCluster(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 659:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -59,7 +59,7 @@ internal fun mediaWebViewKeyboardNavigationClusterChecks(seed: File) {
     check("media webview keyboard navigation cluster transport pinned") {
         count(
             "lockDownKeyboardNavigationCluster(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 659:",
         ) == 1
     }
     check("media webview keyboard navigation cluster after next focus down") {

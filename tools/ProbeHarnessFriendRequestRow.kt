@@ -537,4 +537,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaWebViewNextFocusUpChecks(seed)
     mediaWebViewNextFocusDownChecks(seed)
     mediaWebViewKeyboardNavigationClusterChecks(seed)
+    mediaWebViewFocusedByDefaultChecks(seed)
 }

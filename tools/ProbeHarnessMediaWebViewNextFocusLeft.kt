@@ -35,7 +35,7 @@ internal fun mediaWebViewNextFocusLeftChecks(seed: File) {
         src.split(needle).size - 1
     check("media webview next focus left pinned") {
         count("webView.nextFocusLeftId =") == 1 &&
-            count("View.NO_ID") == 7
+            count("View.NO_ID") == 8
     }
     check("media webview next focus left helper once") {
         count("private fun lockDownNextFocusLeft(") == 1 &&

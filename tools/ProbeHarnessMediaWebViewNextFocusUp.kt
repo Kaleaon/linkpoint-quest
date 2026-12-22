@@ -35,7 +35,7 @@ internal fun mediaWebViewNextFocusUpChecks(seed: File) {
         src.split(needle).size - 1
     check("media webview next focus up pinned") {
         count("webView.nextFocusUpId =") == 1 &&
-            count("View.NO_ID") == 7
+            count("View.NO_ID") == 8
     }
     check("media webview next focus up helper once") {
         count("private fun lockDownNextFocusUp(") == 1 &&
@@ -48,7 +48,7 @@ internal fun mediaWebViewNextFocusUpChecks(seed: File) {
     check("media webview next focus up before script") {
         val lock = src.indexOf(
             "lockDownNextFocusUp(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 657:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -58,7 +58,7 @@ internal fun mediaWebViewNextFocusUpChecks(seed: File) {
     check("media webview next focus up transport pinned") {
         count(
             "lockDownNextFocusUp(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 657:",
         ) == 1
     }
     check("media webview next focus up after next focus right") {

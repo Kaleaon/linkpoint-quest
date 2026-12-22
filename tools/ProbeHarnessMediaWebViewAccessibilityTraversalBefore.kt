@@ -37,7 +37,7 @@ internal fun mediaWebViewAccessibilityTraversalBeforeChecks(seed: File) {
         src.split(needle).size - 1
     check("media webview accessibility traversal before pinned") {
         count("webView.accessibilityTraversalBefore =") == 1 &&
-            count("View.NO_ID") == 7
+            count("View.NO_ID") == 8
     }
     check("media webview accessibility traversal before helper once") {
         count("private fun lockDownAccessibilityTraversalBefore(") == 1 &&

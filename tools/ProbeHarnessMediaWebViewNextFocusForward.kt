@@ -35,7 +35,7 @@ internal fun mediaWebViewNextFocusForwardChecks(seed: File) {
         src.split(needle).size - 1
     check("media webview next focus forward pinned") {
         count("webView.nextFocusForwardId =") == 1 &&
-            count("View.NO_ID") == 5
+            count("View.NO_ID") == 6
     }
     check("media webview next focus forward helper once") {
         count("private fun lockDownNextFocusForward(") == 1 &&

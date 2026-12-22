@@ -3218,6 +3218,15 @@ class AndroidMediaDecoderSource(
             View.SCROLLBAR_POSITION_DEFAULT
     }
 
+    // M6 step 672: fading edge length
+    // pinned to zero on every media
+    // WebView this source creates.
+    private fun lockDownFadingEdgeLength(
+        webView: WebView,
+    ) {
+        webView.setFadingEdgeLength(0)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -4264,6 +4273,17 @@ class AndroidMediaDecoderSource(
         // the wearer never chose. Pin the
         // platform default position.
         lockDownVerticalScrollbarPosition(webView)
+        // M6 step 672: the fading edge
+        // length was unset anywhere in
+        // this source, so a theme or
+        // platform style setting
+        // android:fadingEdgeLength could
+        // size a fade over the media page
+        // edges the wearer never chose,
+        // even though FadingEdges (610)
+        // disabled the fades themselves.
+        // Pin the length to zero.
+        lockDownFadingEdgeLength(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -4580,6 +4600,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 671: same vertical
                 // scrollbar position lockdown.
                 lockDownVerticalScrollbarPosition(transport)
+                // M6 step 672: same fading
+                // edge length lockdown.
+                lockDownFadingEdgeLength(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

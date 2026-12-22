@@ -45,7 +45,7 @@ internal fun mediaWebViewVerticalScrollbarPositionChecks(seed: File) {
     check("media webview vertical scrollbar position before script") {
         val lock = src.indexOf(
             "lockDownVerticalScrollbarPosition(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 672:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -55,7 +55,7 @@ internal fun mediaWebViewVerticalScrollbarPositionChecks(seed: File) {
     check("media webview vertical scrollbar position transport pinned") {
         count(
             "lockDownVerticalScrollbarPosition(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 672:",
         ) == 1
     }
     check("media webview vertical scrollbar position after indicators") {

@@ -48,7 +48,7 @@ internal fun mediaWebViewNextFocusDownChecks(seed: File) {
     check("media webview next focus down before script") {
         val lock = src.indexOf(
             "lockDownNextFocusDown(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 658:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -58,7 +58,7 @@ internal fun mediaWebViewNextFocusDownChecks(seed: File) {
     check("media webview next focus down transport pinned") {
         count(
             "lockDownNextFocusDown(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 658:",
         ) == 1
     }
     check("media webview next focus down after next focus up") {

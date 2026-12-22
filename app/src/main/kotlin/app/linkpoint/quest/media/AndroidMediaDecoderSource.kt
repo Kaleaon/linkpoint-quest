@@ -3071,6 +3071,16 @@ class AndroidMediaDecoderSource(
         webView.nextFocusDownId = View.NO_ID
     }
 
+    // M6 step 658: keyboard-navigation
+    // cluster pinned to the platform
+    // default on every media WebView
+    // this source creates.
+    private fun lockDownKeyboardNavigationCluster(
+        webView: WebView,
+    ) {
+        webView.isKeyboardNavigationCluster = false
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -3961,6 +3971,18 @@ class AndroidMediaDecoderSource(
         // the platform default; focus
         // order stays as authored.
         lockDownNextFocusDown(webView)
+        // M6 step 658: keyboard-navigation
+        // cluster was unset anywhere in
+        // this source, so a theme or
+        // platform style setting
+        // android:keyboardNavigationCluster
+        // could make the media container a
+        // keyboard navigation cluster and
+        // change cluster traversal around
+        // the page. Pin the platform
+        // default; focus order stays as
+        // authored.
+        lockDownKeyboardNavigationCluster(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -4232,6 +4254,10 @@ class AndroidMediaDecoderSource(
                 // M6 step 657: same
                 // next-focus-down lockdown.
                 lockDownNextFocusDown(transport)
+                // M6 step 658: same
+                // keyboard-navigation-cluster
+                // lockdown.
+                lockDownKeyboardNavigationCluster(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

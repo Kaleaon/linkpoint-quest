@@ -45,7 +45,7 @@ internal fun mediaWebViewScrollIndicatorsChecks(seed: File) {
     check("media webview scroll indicators before script") {
         val lock = src.indexOf(
             "lockDownScrollIndicators(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 671:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -55,7 +55,7 @@ internal fun mediaWebViewScrollIndicatorsChecks(seed: File) {
     check("media webview scroll indicators transport pinned") {
         count(
             "lockDownScrollIndicators(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 671:",
         ) == 1
     }
     check("media webview scroll indicators after scroll bar style") {

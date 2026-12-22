@@ -3207,6 +3207,17 @@ class AndroidMediaDecoderSource(
         webView.scrollIndicators = 0
     }
 
+    // M6 step 671: vertical scrollbar
+    // position pinned to the platform
+    // default on every media WebView
+    // this source creates.
+    private fun lockDownVerticalScrollbarPosition(
+        webView: WebView,
+    ) {
+        webView.verticalScrollbarPosition =
+            View.SCROLLBAR_POSITION_DEFAULT
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -4244,6 +4255,15 @@ class AndroidMediaDecoderSource(
         // chose. Pin the platform
         // default; no indicators show.
         lockDownScrollIndicators(webView)
+        // M6 step 671: the vertical
+        // scrollbar position was unset
+        // anywhere in this source, so a
+        // theme or platform style setting
+        // android:verticalScrollbarPosition
+        // could move the bar to an edge
+        // the wearer never chose. Pin the
+        // platform default position.
+        lockDownVerticalScrollbarPosition(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -4557,6 +4577,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 670: same scroll
                 // indicators lockdown.
                 lockDownScrollIndicators(transport)
+                // M6 step 671: same vertical
+                // scrollbar position lockdown.
+                lockDownVerticalScrollbarPosition(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

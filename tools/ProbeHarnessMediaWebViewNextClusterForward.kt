@@ -38,7 +38,7 @@ internal fun mediaWebViewNextClusterForwardChecks(seed: File) {
         src.split(needle).size - 1
     check("media webview next cluster forward pinned") {
         count("webView.nextClusterForwardId =") == 1 &&
-            count("View.NO_ID") == 9
+            count("View.NO_ID") == 10
     }
     check("media webview next cluster forward helper once") {
         count("private fun lockDownNextClusterForward(") == 1 &&
@@ -51,7 +51,7 @@ internal fun mediaWebViewNextClusterForwardChecks(seed: File) {
     check("media webview next cluster forward before script") {
         val lock = src.indexOf(
             "lockDownNextClusterForward(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 661:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -61,7 +61,7 @@ internal fun mediaWebViewNextClusterForwardChecks(seed: File) {
     check("media webview next cluster forward transport pinned") {
         count(
             "lockDownNextClusterForward(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 661:",
         ) == 1
     }
     check("media webview next cluster forward after focused by default") {

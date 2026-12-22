@@ -3101,6 +3101,16 @@ class AndroidMediaDecoderSource(
         webView.nextClusterForwardId = View.NO_ID
     }
 
+    // M6 step 661: view id pinned to
+    // the platform default on every
+    // media WebView this source
+    // creates.
+    private fun lockDownViewId(
+        webView: WebView,
+    ) {
+        webView.id = View.NO_ID
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -4027,6 +4037,16 @@ class AndroidMediaDecoderSource(
         // Pin the platform default; focus
         // order stays as authored.
         lockDownNextClusterForward(webView)
+        // M6 step 661: the view id was
+        // unset anywhere in this source,
+        // so a theme or platform style
+        // setting android:id could give
+        // the media container an id that
+        // collides with a focus-traversal
+        // target elsewhere in the viewer.
+        // Pin the platform default; focus
+        // order stays as authored.
+        lockDownViewId(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -4310,6 +4330,9 @@ class AndroidMediaDecoderSource(
                 // next-cluster-forward
                 // lockdown.
                 lockDownNextClusterForward(transport)
+                // M6 step 661: same view-id
+                // lockdown.
+                lockDownViewId(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

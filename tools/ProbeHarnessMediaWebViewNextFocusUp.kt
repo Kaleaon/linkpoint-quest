@@ -35,7 +35,7 @@ internal fun mediaWebViewNextFocusUpChecks(seed: File) {
         src.split(needle).size - 1
     check("media webview next focus up pinned") {
         count("webView.nextFocusUpId =") == 1 &&
-            count("View.NO_ID") == 9
+            count("View.NO_ID") == 10
     }
     check("media webview next focus up helper once") {
         count("private fun lockDownNextFocusUp(") == 1 &&

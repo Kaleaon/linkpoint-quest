@@ -48,7 +48,7 @@ internal fun mediaWebViewTextAlignmentChecks(seed: File) {
     check("media webview text alignment before script") {
         val lock = src.indexOf(
             "lockDownTextAlignment(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 667:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -58,7 +58,7 @@ internal fun mediaWebViewTextAlignmentChecks(seed: File) {
     check("media webview text alignment transport pinned") {
         count(
             "lockDownTextAlignment(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 667:",
         ) == 1
     }
     check("media webview text alignment after text direction") {

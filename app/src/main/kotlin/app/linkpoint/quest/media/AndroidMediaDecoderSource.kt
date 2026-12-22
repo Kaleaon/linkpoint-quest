@@ -3163,6 +3163,16 @@ class AndroidMediaDecoderSource(
             View.TEXT_ALIGNMENT_INHERIT
     }
 
+    // M6 step 667: state description
+    // pinned to the platform default on
+    // every media WebView this source
+    // creates.
+    private fun lockDownStateDescription(
+        webView: WebView,
+    ) {
+        webView.stateDescription = null
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -4158,6 +4168,17 @@ class AndroidMediaDecoderSource(
         // inherits from the viewer as
         // authored.
         lockDownTextAlignment(webView)
+        // M6 step 667: the state
+        // description was unset anywhere
+        // in this source, so a theme or
+        // platform style setting
+        // android:stateDescription could
+        // make accessibility announce a
+        // state for the media container
+        // the wearer never chose. Pin the
+        // platform default; no state is
+        // announced for the container.
+        lockDownStateDescription(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -4459,6 +4480,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 666: same
                 // text-alignment lockdown.
                 lockDownTextAlignment(transport)
+                // M6 step 667: same
+                // state-description lockdown.
+                lockDownStateDescription(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

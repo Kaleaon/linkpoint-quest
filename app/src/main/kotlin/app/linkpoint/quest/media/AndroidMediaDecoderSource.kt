@@ -3772,6 +3772,24 @@ class AndroidMediaDecoderSource(
         }
     }
 
+    // M6 step 720: handwriting delegator
+    // callback pinned to null (the
+    // platform default) on every media
+    // WebView this source creates
+    // (API 34+; older runtimes have no
+    // such callback).
+    private fun lockDownHandwritingDelegatorCallback(
+        webView: WebView,
+    ) {
+        if (Build.VERSION.SDK_INT >=
+            Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+        ) {
+            webView.setHandwritingDelegatorCallback(
+                null,
+            )
+        }
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -5389,6 +5407,19 @@ class AndroidMediaDecoderSource(
         // it. Pin it to null, the
         // platform default.
         lockDownAllowedHandwritingDelegatorPackage(webView)
+        // M6 step 720: handwriting
+        // delegator callback was unset
+        // anywhere in this source, so
+        // nothing refused a callback
+        // that would notify a stylus
+        // handwriting delegator the
+        // wearer never chose; the allowed
+        // handwriting delegator package
+        // pin (719) and the auto-
+        // handwriting pin (615) did not
+        // cover it. Pin it to null, the
+        // platform default.
+        lockDownHandwritingDelegatorCallback(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -5863,6 +5894,9 @@ class AndroidMediaDecoderSource(
                 // handwriting delegator package
                 // lockdown.
                 lockDownAllowedHandwritingDelegatorPackage(transport)
+                // M6 step 720: same handwriting
+                // delegator callback lockdown.
+                lockDownHandwritingDelegatorCallback(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

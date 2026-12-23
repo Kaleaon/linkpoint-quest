@@ -43,7 +43,7 @@ internal fun mediaWebViewIsHandwritingDelegateChecks(seed: File) {
                 "                false,",
         ) == 1 &&
             count("setIsHandwritingDelegate") == 1 &&
-            count("UPSIDE_DOWN_CAKE") == 6
+            count("UPSIDE_DOWN_CAKE") == 7
     }
     check("media webview is handwriting delegate helper once") {
         count("private fun lockDownIsHandwritingDelegate(") == 1 &&

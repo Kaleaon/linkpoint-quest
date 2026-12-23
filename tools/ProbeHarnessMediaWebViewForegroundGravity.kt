@@ -49,7 +49,7 @@ internal fun mediaWebViewForegroundGravityChecks(seed: File) {
     check("media webview foreground gravity before script") {
         val lock = src.indexOf(
             "lockDownForegroundGravity(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 711:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -59,7 +59,7 @@ internal fun mediaWebViewForegroundGravityChecks(seed: File) {
     check("media webview foreground gravity transport pinned") {
         count(
             "lockDownForegroundGravity(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 711:",
         ) == 1
     }
     check("media webview foreground gravity after camera distance") {

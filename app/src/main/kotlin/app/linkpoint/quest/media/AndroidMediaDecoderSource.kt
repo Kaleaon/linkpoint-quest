@@ -3615,6 +3615,21 @@ class AndroidMediaDecoderSource(
             android.view.Gravity.FILL
     }
 
+    // M6 step 711: credential-field mark
+    // pinned off (the platform default)
+    // on every media WebView this source
+    // creates (API 34+; older runtimes
+    // have no such switch).
+    private fun lockDownIsCredential(
+        webView: WebView,
+    ) {
+        if (Build.VERSION.SDK_INT >=
+            Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+        ) {
+            webView.setIsCredential(false)
+        }
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -5108,6 +5123,18 @@ class AndroidMediaDecoderSource(
         // it. Pin it to FILL, the
         // platform default.
         lockDownForegroundGravity(webView)
+        // M6 step 711: credential-field mark
+        // was unset anywhere in this source,
+        // so a theme or platform style
+        // setting android:isCredential could
+        // mark the container as a credential
+        // field inviting credential-manager
+        // prompts the wearer never chose;
+        // the foreground gravity pin (710)
+        // and the autofill pin did not cover
+        // it. Pin it off, the platform
+        // default.
+        lockDownIsCredential(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -5552,6 +5579,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 710: same foreground
                 // gravity lockdown.
                 lockDownForegroundGravity(transport)
+                // M6 step 711: same credential
+                // field lockdown.
+                lockDownIsCredential(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

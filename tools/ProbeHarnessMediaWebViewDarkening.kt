@@ -57,7 +57,7 @@ internal fun mediaWebViewDarkeningChecks(seed: File) {
         lock >= 0 && script > lock
     }
     check("media webview darkening api guard") {
-        count("Build.VERSION_CODES.TIRAMISU") == 2
+        count("Build.VERSION_CODES.TIRAMISU") == 3
     }
     check("media webview darkening prior pins stand") {
         count("lockDownDragDrop(webView)") == 1 &&

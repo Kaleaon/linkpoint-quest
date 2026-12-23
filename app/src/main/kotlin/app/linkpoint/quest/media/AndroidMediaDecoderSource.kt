@@ -3435,6 +3435,21 @@ class AndroidMediaDecoderSource(
         webView.setAutofillHints()
     }
 
+    // M6 step 694: prefer-keep-clear
+    // pinned off (the platform default)
+    // on every media WebView this source
+    // creates (API 33+; older runtimes
+    // have no such switch).
+    private fun lockDownPreferKeepClear(
+        webView: WebView,
+    ) {
+        if (Build.VERSION.SDK_INT >=
+            Build.VERSION_CODES.TIRAMISU
+        ) {
+            webView.setPreferKeepClear(false)
+        }
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -4735,6 +4750,17 @@ class AndroidMediaDecoderSource(
         // hints empty, the platform
         // default.
         lockDownAutofillHints(webView)
+        // M6 step 694: prefer-keep-clear was
+        // unset anywhere in this source, so
+        // a theme or platform style setting
+        // android:preferKeepClearOnScreen
+        // could ask the system to keep
+        // floating windows clear of the
+        // container in a way the wearer
+        // never chose; the autofill hints
+        // pin (693) did not cover it. Pin
+        // it off, the platform default.
+        lockDownPreferKeepClear(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -5123,6 +5149,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 693: same autofill
                 // hints lockdown.
                 lockDownAutofillHints(transport)
+                // M6 step 694: same
+                // prefer-keep-clear lockdown.
+                lockDownPreferKeepClear(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

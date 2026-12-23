@@ -49,7 +49,7 @@ internal fun mediaWebViewAutofillHintsChecks(seed: File) {
     check("media webview autofill hints before script") {
         val lock = src.indexOf(
             "lockDownAutofillHints(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 694:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -59,7 +59,7 @@ internal fun mediaWebViewAutofillHintsChecks(seed: File) {
     check("media webview autofill hints transport pinned") {
         count(
             "lockDownAutofillHints(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 694:",
         ) == 1
     }
     check("media webview autofill hints after foreground blend") {

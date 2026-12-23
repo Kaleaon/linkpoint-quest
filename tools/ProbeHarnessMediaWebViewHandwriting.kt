@@ -80,7 +80,7 @@ internal fun mediaWebViewHandwritingChecks(seed: File) {
             count("WebView(context)") == 2
     }
     check("media webview handwriting api guarded") {
-        count("Build.VERSION_CODES.TIRAMISU") == 2 &&
+        count("Build.VERSION_CODES.TIRAMISU") == 3 &&
             count("settings.javaScriptEnabled = true") == 1
     }
 }

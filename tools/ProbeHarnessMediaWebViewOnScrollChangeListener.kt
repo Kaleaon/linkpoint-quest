@@ -50,7 +50,7 @@ internal fun mediaWebViewOnScrollChangeListenerChecks(seed: File) {
     check("media webview scroll change listener before script") {
         val lock = src.indexOf(
             "lockDownOnScrollChangeListener(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 726:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -60,7 +60,7 @@ internal fun mediaWebViewOnScrollChangeListenerChecks(seed: File) {
     check("media webview scroll change listener transport pinned") {
         count(
             "lockDownOnScrollChangeListener(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 726:",
         ) == 1
     }
     check("media webview scroll change listener after insets anim") {

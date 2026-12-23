@@ -3870,6 +3870,16 @@ class AndroidMediaDecoderSource(
         webView.setOnScrollChangeListener(null)
     }
 
+    // M6 step 726: touch listener
+    // pinned to null (the platform
+    // default) on every media WebView
+    // this source creates.
+    private fun lockDownOnTouchListener(
+        webView: WebView,
+    ) {
+        webView.setOnTouchListener(null)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -5560,6 +5570,17 @@ class AndroidMediaDecoderSource(
         // (721) did not cover it. Pin it
         // to null, the platform default.
         lockDownOnScrollChangeListener(webView)
+        // M6 step 726: touch listener was
+        // unset anywhere in this source,
+        // so nothing refused a listener
+        // that would intercept the
+        // container's touches for code
+        // the wearer never chose; the
+        // scroll change listener pin
+        // (725) and the obscured-touches
+        // pin did not cover it. Pin it
+        // to null, the platform default.
+        lockDownOnTouchListener(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -6054,6 +6075,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 725: same scroll
                 // change listener lockdown.
                 lockDownOnScrollChangeListener(transport)
+                // M6 step 726: same touch
+                // listener lockdown.
+                lockDownOnTouchListener(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

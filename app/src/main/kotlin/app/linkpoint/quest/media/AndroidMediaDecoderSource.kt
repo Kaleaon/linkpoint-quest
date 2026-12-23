@@ -3630,6 +3630,24 @@ class AndroidMediaDecoderSource(
         }
     }
 
+    // M6 step 712: accessibility data
+    // sensitive mark pinned to AUTO
+    // (the platform default) on every
+    // media WebView this source creates
+    // (API 34+; older runtimes have no
+    // such switch).
+    private fun lockDownAccessibilityDataSensitive(
+        webView: WebView,
+    ) {
+        if (Build.VERSION.SDK_INT >=
+            Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+        ) {
+            webView.setAccessibilityDataSensitive(
+                View.ACCESSIBILITY_DATA_SENSITIVE_AUTO,
+            )
+        }
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -5135,6 +5153,20 @@ class AndroidMediaDecoderSource(
         // it. Pin it off, the platform
         // default.
         lockDownIsCredential(webView)
+        // M6 step 712: accessibility data
+        // sensitive mark was unset anywhere
+        // in this source, so a theme or
+        // platform style setting
+        // android:accessibilityDataSensitive
+        // could mark the container's data
+        // sensitive (or not) for
+        // accessibility services in a way
+        // the wearer never chose; the
+        // credential pin (711) and the
+        // important-for-accessibility pin
+        // did not cover it. Pin it to AUTO,
+        // the platform default.
+        lockDownAccessibilityDataSensitive(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -5582,6 +5614,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 711: same credential
                 // field lockdown.
                 lockDownIsCredential(transport)
+                // M6 step 712: same accessibility
+                // data sensitive lockdown.
+                lockDownAccessibilityDataSensitive(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

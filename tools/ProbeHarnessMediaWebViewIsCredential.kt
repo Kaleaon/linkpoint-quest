@@ -50,7 +50,7 @@ internal fun mediaWebViewIsCredentialChecks(seed: File) {
     check("media webview is credential before script") {
         val lock = src.indexOf(
             "lockDownIsCredential(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 712:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -60,7 +60,7 @@ internal fun mediaWebViewIsCredentialChecks(seed: File) {
     check("media webview is credential transport pinned") {
         count(
             "lockDownIsCredential(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 712:",
         ) == 1
     }
     check("media webview is credential after foreground gravity") {

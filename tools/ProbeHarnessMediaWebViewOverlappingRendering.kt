@@ -57,7 +57,7 @@ internal fun mediaWebViewOverlappingRenderingChecks(seed: File) {
     check("media webview overlapping rendering before script") {
         val lock = src.indexOf(
             "lockDownOverlappingRendering(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 716:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -67,7 +67,7 @@ internal fun mediaWebViewOverlappingRenderingChecks(seed: File) {
     check("media webview overlapping rendering transport pinned") {
         count(
             "lockDownOverlappingRendering(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 716:",
         ) == 1
     }
     check("media webview overlapping rendering after click when disabled") {

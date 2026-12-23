@@ -594,4 +594,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaWebViewScrollCaptureHintChecks(seed)
     mediaWebViewAllowClickWhenDisabledChecks(seed)
     mediaWebViewOverlappingRenderingChecks(seed)
+    mediaWebViewHandwritingBoundsChecks(seed)
 }

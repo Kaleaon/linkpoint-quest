@@ -3701,6 +3701,24 @@ class AndroidMediaDecoderSource(
         )
     }
 
+    // M6 step 716: handwriting bounds
+    // offsets pinned to zero (the
+    // platform default) on every media
+    // WebView this source creates
+    // (API 34+; older runtimes have no
+    // such offsets).
+    private fun lockDownHandwritingBounds(
+        webView: WebView,
+    ) {
+        if (Build.VERSION.SDK_INT >=
+            Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+        ) {
+            webView.setHandwritingBoundsOffsets(
+                0f, 0f, 0f, 0f,
+            )
+        }
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -5260,6 +5278,22 @@ class AndroidMediaDecoderSource(
         // did not cover it. Pin it on,
         // the platform default.
         lockDownOverlappingRendering(webView)
+        // M6 step 716: handwriting bounds
+        // offsets were unset anywhere in
+        // this source, so a theme or
+        // platform style setting
+        // android:handwritingBoundsOffsetLeft
+        // (or its top / right / bottom
+        // siblings) could expand the
+        // container's stylus handwriting
+        // area beyond its bounds in a way
+        // the wearer never chose; the
+        // overlapping-rendering pin (715)
+        // and the auto-handwriting pin
+        // (615) did not cover it. Pin the
+        // offsets to zero, the platform
+        // default.
+        lockDownHandwritingBounds(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -5719,6 +5753,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 715: same
                 // overlapping-rendering lockdown.
                 lockDownOverlappingRendering(transport)
+                // M6 step 716: same
+                // handwriting-bounds lockdown.
+                lockDownHandwritingBounds(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

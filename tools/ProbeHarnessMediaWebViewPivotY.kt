@@ -51,7 +51,7 @@ internal fun mediaWebViewPivotYChecks(seed: File) {
     check("media webview pivot y before script") {
         val lock = src.indexOf(
             "lockDownPivotY(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 699:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -61,7 +61,7 @@ internal fun mediaWebViewPivotYChecks(seed: File) {
     check("media webview pivot y transport pinned") {
         count(
             "lockDownPivotY(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 699:",
         ) == 1
     }
     check("media webview pivot y after pivot x") {

@@ -3492,6 +3492,16 @@ class AndroidMediaDecoderSource(
         webView.pivotY = 0f
     }
 
+    // M6 step 699: reveal-on-focus hint
+    // pinned to true (the platform
+    // default) on every media WebView
+    // this source creates.
+    private fun lockDownRevealOnFocusHint(
+        webView: WebView,
+    ) {
+        webView.revealOnFocusHint = true
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -4847,6 +4857,18 @@ class AndroidMediaDecoderSource(
         // identity transform pin did not
         // cover it. Pin it to 0.
         lockDownPivotY(webView)
+        // M6 step 699: reveal-on-focus
+        // hint was unset anywhere in this
+        // source, so a theme or platform
+        // style setting
+        // android:revealOnFocusHint could
+        // stop the container revealing
+        // itself on focus in a way the
+        // wearer never chose; the pivot-y
+        // pin (698) did not cover it. Pin
+        // it to true, the platform
+        // default.
+        lockDownRevealOnFocusHint(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -5251,6 +5273,10 @@ class AndroidMediaDecoderSource(
                 // M6 step 698: same vertical
                 // transform pivot lockdown.
                 lockDownPivotY(transport)
+                // M6 step 699: same
+                // reveal-on-focus hint
+                // lockdown.
+                lockDownRevealOnFocusHint(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

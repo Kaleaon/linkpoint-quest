@@ -3991,6 +3991,16 @@ class AndroidMediaDecoderSource(
         }
     }
 
+    // M6 step 737: clip bounds pinned
+    // to null (the platform default) on
+    // every media WebView this source
+    // creates.
+    private fun lockDownClipBounds(
+        webView: WebView,
+    ) {
+        webView.clipBounds = null
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -5806,6 +5816,17 @@ class AndroidMediaDecoderSource(
         // not cover it. Pin it to null,
         // the platform default.
         lockDownOnReceiveContentListener(webView)
+        // M6 step 737: clip bounds were
+        // unset anywhere in this source,
+        // so nothing refused clip bounds
+        // that would crop the container
+        // in a way the wearer never chose;
+        // the receive content listener pin
+        // (736) and the picture listener
+        // pin (735) did not cover it. Pin
+        // them to null, the platform
+        // default.
+        lockDownClipBounds(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -6336,6 +6357,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 736: same receive
                 // content listener lockdown.
                 lockDownOnReceiveContentListener(transport)
+                // M6 step 737: same clip
+                // bounds lockdown.
+                lockDownClipBounds(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

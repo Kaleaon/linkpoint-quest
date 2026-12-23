@@ -52,7 +52,7 @@ internal fun mediaWebViewOnReceiveContentListenerChecks(seed: File) {
     check("media webview receive content listener before script") {
         val lock = src.indexOf(
             "lockDownOnReceiveContentListener(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 737:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -62,7 +62,7 @@ internal fun mediaWebViewOnReceiveContentListenerChecks(seed: File) {
     check("media webview receive content listener transport pinned") {
         count(
             "lockDownOnReceiveContentListener(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 737:",
         ) == 1
     }
     check("media webview receive content listener after picture") {

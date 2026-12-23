@@ -55,7 +55,7 @@ internal fun mediaWebViewWindowInsetsAnimationCallbackChecks(seed: File) {
     check("media webview window insets animation callback before script") {
         val lock = src.indexOf(
             "lockDownWindowInsetsAnimationCallback(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 725:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -65,7 +65,7 @@ internal fun mediaWebViewWindowInsetsAnimationCallbackChecks(seed: File) {
     check("media webview window insets animation callback transport pinned") {
         count(
             "lockDownWindowInsetsAnimationCallback(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 725:",
         ) == 1
     }
     check("media webview window insets animation callback after translation") {

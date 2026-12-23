@@ -3860,6 +3860,16 @@ class AndroidMediaDecoderSource(
         }
     }
 
+    // M6 step 725: scroll change
+    // listener pinned to null (the
+    // platform default) on every media
+    // WebView this source creates.
+    private fun lockDownOnScrollChangeListener(
+        webView: WebView,
+    ) {
+        webView.setOnScrollChangeListener(null)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -5538,6 +5548,18 @@ class AndroidMediaDecoderSource(
         // it. Pin it to null, the
         // platform default.
         lockDownWindowInsetsAnimationCallback(webView)
+        // M6 step 725: scroll change
+        // listener was unset anywhere in
+        // this source, so nothing refused
+        // a listener that would report
+        // the container's scrolling to
+        // code the wearer never chose;
+        // the window insets animation
+        // callback pin (724) and the
+        // scroll capture callback pin
+        // (721) did not cover it. Pin it
+        // to null, the platform default.
+        lockDownOnScrollChangeListener(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -6029,6 +6051,9 @@ class AndroidMediaDecoderSource(
                 // insets animation callback
                 // lockdown.
                 lockDownWindowInsetsAnimationCallback(transport)
+                // M6 step 725: same scroll
+                // change listener lockdown.
+                lockDownOnScrollChangeListener(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

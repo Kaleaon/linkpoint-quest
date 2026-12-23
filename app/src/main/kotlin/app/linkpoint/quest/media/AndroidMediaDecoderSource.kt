@@ -3808,6 +3808,24 @@ class AndroidMediaDecoderSource(
         }
     }
 
+    // M6 step 722: content capture
+    // session pinned to null (the
+    // platform default) on every media
+    // WebView this source creates
+    // (API 29+; older runtimes have no
+    // such session).
+    private fun lockDownContentCaptureSession(
+        webView: WebView,
+    ) {
+        if (Build.VERSION.SDK_INT >=
+            Build.VERSION_CODES.Q
+        ) {
+            webView.setContentCaptureSession(
+                null,
+            )
+        }
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -5450,6 +5468,18 @@ class AndroidMediaDecoderSource(
         // not cover it. Pin it to null,
         // the platform default.
         lockDownScrollCaptureCallback(webView)
+        // M6 step 722: content capture
+        // session was unset anywhere in
+        // this source, so nothing refused
+        // a session that would hand the
+        // container's content to a content
+        // capture service the wearer never
+        // chose; the content capture
+        // importance pin (601) and the
+        // scroll capture callback pin
+        // (721) did not cover it. Pin it
+        // to null, the platform default.
+        lockDownContentCaptureSession(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -5930,6 +5960,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 721: same scroll
                 // capture callback lockdown.
                 lockDownScrollCaptureCallback(transport)
+                // M6 step 722: same content
+                // capture session lockdown.
+                lockDownContentCaptureSession(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

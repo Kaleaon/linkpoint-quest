@@ -55,7 +55,7 @@ internal fun mediaWebViewScrollCaptureCallbackChecks(seed: File) {
     check("media webview scroll capture callback before script") {
         val lock = src.indexOf(
             "lockDownScrollCaptureCallback(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 722:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -65,7 +65,7 @@ internal fun mediaWebViewScrollCaptureCallbackChecks(seed: File) {
     check("media webview scroll capture callback transport pinned") {
         count(
             "lockDownScrollCaptureCallback(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 722:",
         ) == 1
     }
     check("media webview scroll capture callback after delegator callback") {

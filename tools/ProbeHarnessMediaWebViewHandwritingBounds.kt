@@ -46,7 +46,7 @@ internal fun mediaWebViewHandwritingBoundsChecks(seed: File) {
                 "                0f, 0f, 0f, 0f,",
         ) == 1 &&
             count("setHandwritingBoundsOffsets") == 1 &&
-            count("UPSIDE_DOWN_CAKE") == 3
+            count("UPSIDE_DOWN_CAKE") == 4
     }
     check("media webview handwriting bounds helper once") {
         count("private fun lockDownHandwritingBounds(") == 1 &&
@@ -59,7 +59,7 @@ internal fun mediaWebViewHandwritingBoundsChecks(seed: File) {
     check("media webview handwriting bounds before script") {
         val lock = src.indexOf(
             "lockDownHandwritingBounds(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 717:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -69,7 +69,7 @@ internal fun mediaWebViewHandwritingBoundsChecks(seed: File) {
     check("media webview handwriting bounds transport pinned") {
         count(
             "lockDownHandwritingBounds(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 717:",
         ) == 1
     }
     check("media webview handwriting bounds after overlapping rendering") {

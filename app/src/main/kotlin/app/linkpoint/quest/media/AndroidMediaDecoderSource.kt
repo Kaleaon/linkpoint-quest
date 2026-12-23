@@ -3719,6 +3719,24 @@ class AndroidMediaDecoderSource(
         }
     }
 
+    // M6 step 717: allowed handwriting
+    // delegate package pinned to null
+    // (the platform default) on every
+    // media WebView this source creates
+    // (API 34+; older runtimes have no
+    // such package).
+    private fun lockDownAllowedHandwritingDelegatePackage(
+        webView: WebView,
+    ) {
+        if (Build.VERSION.SDK_INT >=
+            Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+        ) {
+            webView.setAllowedHandwritingDelegatePackage(
+                null,
+            )
+        }
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -5294,6 +5312,20 @@ class AndroidMediaDecoderSource(
         // offsets to zero, the platform
         // default.
         lockDownHandwritingBounds(webView)
+        // M6 step 717: allowed handwriting
+        // delegate package was unset
+        // anywhere in this source, so a
+        // theme or platform style setting
+        // android:allowedHandwritingDelegatePackage
+        // could name a package allowed to
+        // act as the container's stylus
+        // handwriting delegate in a way
+        // the wearer never chose; the
+        // handwriting-bounds pin (716)
+        // and the auto-handwriting pin
+        // (615) did not cover it. Pin it
+        // to null, the platform default.
+        lockDownAllowedHandwritingDelegatePackage(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -5756,6 +5788,10 @@ class AndroidMediaDecoderSource(
                 // M6 step 716: same
                 // handwriting-bounds lockdown.
                 lockDownHandwritingBounds(transport)
+                // M6 step 717: same allowed
+                // handwriting delegate package
+                // lockdown.
+                lockDownAllowedHandwritingDelegatePackage(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

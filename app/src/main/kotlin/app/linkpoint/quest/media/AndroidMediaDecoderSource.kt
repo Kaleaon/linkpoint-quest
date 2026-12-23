@@ -3920,6 +3920,16 @@ class AndroidMediaDecoderSource(
         webView.setOnCreateContextMenuListener(null)
     }
 
+    // M6 step 731: touch delegate pinned
+    // to null (the platform default) on
+    // every media WebView this source
+    // creates.
+    private fun lockDownTouchDelegate(
+        webView: WebView,
+    ) {
+        webView.touchDelegate = null
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -5666,6 +5676,17 @@ class AndroidMediaDecoderSource(
         // Pin it to null, the platform
         // default.
         lockDownOnCreateContextMenuListener(webView)
+        // M6 step 731: touch delegate was
+        // unset anywhere in this source,
+        // so nothing refused a delegate
+        // that would expand the container's
+        // touch area beyond its bounds
+        // the wearer never chose; the
+        // create context menu listener pin
+        // (730) and the touch listener pin
+        // (726) did not cover it. Pin it
+        // to null, the platform default.
+        lockDownTouchDelegate(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -6176,6 +6197,9 @@ class AndroidMediaDecoderSource(
                 // context menu listener
                 // lockdown.
                 lockDownOnCreateContextMenuListener(transport)
+                // M6 step 731: same touch
+                // delegate lockdown.
+                lockDownTouchDelegate(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

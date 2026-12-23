@@ -50,7 +50,7 @@ internal fun mediaWebViewOnCreateContextMenuListenerChecks(seed: File) {
     check("media webview create context menu listener before script") {
         val lock = src.indexOf(
             "lockDownOnCreateContextMenuListener(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 731:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -60,7 +60,7 @@ internal fun mediaWebViewOnCreateContextMenuListenerChecks(seed: File) {
     check("media webview create context menu listener transport pinned") {
         count(
             "lockDownOnCreateContextMenuListener(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 731:",
         ) == 1
     }
     check("media webview create context menu listener after focus") {

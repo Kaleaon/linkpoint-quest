@@ -43,7 +43,7 @@ internal fun mediaWebViewViewTranslationCallbackChecks(seed: File) {
         ) == 1 &&
             count("clearViewTranslationCallback") == 1 &&
             count("setViewTranslationCallback") == 0 &&
-            count("Build.VERSION_CODES.S\n") == 4
+            count("Build.VERSION_CODES.S\n") == 5
     }
     check("media webview view translation callback helper once") {
         count("private fun lockDownViewTranslationCallback(") == 1 &&

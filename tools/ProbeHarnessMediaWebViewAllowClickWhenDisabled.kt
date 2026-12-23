@@ -49,7 +49,7 @@ internal fun mediaWebViewAllowClickWhenDisabledChecks(seed: File) {
             "webView.setAllowClickWhenDisabled(\n" +
                 "                false,",
         ) == 1 &&
-            count("Build.VERSION_CODES.S\n") == 4
+            count("Build.VERSION_CODES.S\n") == 5
     }
     check("media webview click when disabled helper once") {
         count("private fun lockDownAllowClickWhenDisabled(") == 1 &&

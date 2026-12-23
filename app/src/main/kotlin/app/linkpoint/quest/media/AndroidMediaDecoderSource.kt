@@ -3972,6 +3972,25 @@ class AndroidMediaDecoderSource(
         webView.setPictureListener(null)
     }
 
+    // M6 step 736: receive content
+    // listener pinned to null (the
+    // platform default) on every media
+    // WebView this source creates
+    // (API 31+; older runtimes have no
+    // such listener).
+    private fun lockDownOnReceiveContentListener(
+        webView: WebView,
+    ) {
+        if (Build.VERSION.SDK_INT >=
+            Build.VERSION_CODES.S
+        ) {
+            webView.setOnReceiveContentListener(
+                null,
+                null,
+            )
+        }
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -5776,6 +5795,17 @@ class AndroidMediaDecoderSource(
         // did not cover it. Pin it to
         // null, the platform default.
         lockDownPictureListener(webView)
+        // M6 step 736: receive content
+        // listener was unset anywhere in
+        // this source, so nothing refused
+        // a listener that would receive
+        // content for the container for
+        // code the wearer never chose; the
+        // picture listener pin (735) and
+        // the find listener pin (734) did
+        // not cover it. Pin it to null,
+        // the platform default.
+        lockDownOnReceiveContentListener(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -6303,6 +6333,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 735: same picture
                 // listener lockdown.
                 lockDownPictureListener(transport)
+                // M6 step 736: same receive
+                // content listener lockdown.
+                lockDownOnReceiveContentListener(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

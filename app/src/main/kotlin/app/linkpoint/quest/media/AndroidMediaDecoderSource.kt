@@ -3512,6 +3512,16 @@ class AndroidMediaDecoderSource(
         webView.isTransitionGroup = false
     }
 
+    // M6 step 701: layout animation
+    // pinned to null (the platform
+    // default) on every media WebView
+    // this source creates.
+    private fun lockDownLayoutAnimation(
+        webView: WebView,
+    ) {
+        webView.layoutAnimation = null
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -4891,6 +4901,18 @@ class AndroidMediaDecoderSource(
         // it to false, the platform
         // default.
         lockDownTransitionGroup(webView)
+        // M6 step 701: layout animation
+        // was unset anywhere in this
+        // source, so a theme or platform
+        // style setting
+        // android:layoutAnimation could
+        // animate the container's children
+        // in a way the wearer never
+        // chose; the transition group
+        // pin (700) did not cover it. Pin
+        // it to null, the platform
+        // default.
+        lockDownLayoutAnimation(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -5303,6 +5325,10 @@ class AndroidMediaDecoderSource(
                 // transition group
                 // lockdown.
                 lockDownTransitionGroup(transport)
+                // M6 step 701: same
+                // layout animation
+                // lockdown.
+                lockDownLayoutAnimation(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

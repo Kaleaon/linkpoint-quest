@@ -50,7 +50,7 @@ internal fun mediaWebViewTransitionGroupChecks(seed: File) {
     check("media webview transition group before script") {
         val lock = src.indexOf(
             "lockDownTransitionGroup(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 701:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -60,7 +60,7 @@ internal fun mediaWebViewTransitionGroupChecks(seed: File) {
     check("media webview transition group transport pinned") {
         count(
             "lockDownTransitionGroup(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 701:",
         ) == 1
     }
     check("media webview transition group after reveal on focus hint") {

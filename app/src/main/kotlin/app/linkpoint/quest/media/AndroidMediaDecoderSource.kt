@@ -3502,6 +3502,16 @@ class AndroidMediaDecoderSource(
         webView.revealOnFocusHint = true
     }
 
+    // M6 step 700: transition group
+    // pinned to false (the platform
+    // default) on every media WebView
+    // this source creates.
+    private fun lockDownTransitionGroup(
+        webView: WebView,
+    ) {
+        webView.isTransitionGroup = false
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -4869,6 +4879,18 @@ class AndroidMediaDecoderSource(
         // it to true, the platform
         // default.
         lockDownRevealOnFocusHint(webView)
+        // M6 step 700: transition group
+        // was unset anywhere in this
+        // source, so a theme or platform
+        // style setting
+        // android:transitionGroup could
+        // make the container a transition
+        // group in a way the wearer never
+        // chose; the reveal-on-focus hint
+        // pin (699) did not cover it. Pin
+        // it to false, the platform
+        // default.
+        lockDownTransitionGroup(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -5277,6 +5299,10 @@ class AndroidMediaDecoderSource(
                 // reveal-on-focus hint
                 // lockdown.
                 lockDownRevealOnFocusHint(transport)
+                // M6 step 700: same
+                // transition group
+                // lockdown.
+                lockDownTransitionGroup(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

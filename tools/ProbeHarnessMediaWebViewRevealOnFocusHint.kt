@@ -50,7 +50,7 @@ internal fun mediaWebViewRevealOnFocusHintChecks(seed: File) {
     check("media webview reveal on focus hint before script") {
         val lock = src.indexOf(
             "lockDownRevealOnFocusHint(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 700:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -60,7 +60,7 @@ internal fun mediaWebViewRevealOnFocusHintChecks(seed: File) {
     check("media webview reveal on focus hint transport pinned") {
         count(
             "lockDownRevealOnFocusHint(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 700:",
         ) == 1
     }
     check("media webview reveal on focus hint after pivot y") {

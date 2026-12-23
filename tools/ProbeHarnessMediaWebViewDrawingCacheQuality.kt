@@ -49,7 +49,7 @@ internal fun mediaWebViewDrawingCacheQualityChecks(seed: File) {
     check("media webview drawing cache quality before script") {
         val lock = src.indexOf(
             "lockDownDrawingCacheQuality(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 706:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -59,7 +59,7 @@ internal fun mediaWebViewDrawingCacheQualityChecks(seed: File) {
     check("media webview drawing cache quality transport pinned") {
         count(
             "lockDownDrawingCacheQuality(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 706:",
         ) == 1
     }
     check("media webview drawing cache quality after animation cache") {

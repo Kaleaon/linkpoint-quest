@@ -3562,6 +3562,17 @@ class AndroidMediaDecoderSource(
         webView.drawingCacheQuality = android.view.View.DRAWING_CACHE_QUALITY_AUTO
     }
 
+    // M6 step 706: drawing cache
+    // background colour pinned to
+    // transparent (the platform
+    // default) on every media
+    // WebView this source creates.
+    private fun lockDownDrawingCacheBackgroundColor(
+        webView: WebView,
+    ) {
+        webView.drawingCacheBackgroundColor = 0
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -4996,6 +5007,18 @@ class AndroidMediaDecoderSource(
         // (704) did not cover it. Pin it
         // to auto, the platform default.
         lockDownDrawingCacheQuality(webView)
+        // M6 step 706: drawing cache
+        // background colour was unset
+        // anywhere in this source, so a
+        // theme or platform style setting
+        // android:drawingCacheBackgroundColor
+        // could change container drawing
+        // cache background colour the
+        // wearer never chose; the drawing
+        // cache quality pin (705) did not
+        // cover it. Pin it to transparent,
+        // the platform default.
+        lockDownDrawingCacheBackgroundColor(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -5424,6 +5447,10 @@ class AndroidMediaDecoderSource(
                 // M6 step 705: same drawing
                 // cache quality lockdown.
                 lockDownDrawingCacheQuality(transport)
+                // M6 step 706: same drawing
+                // cache background colour
+                // lockdown.
+                lockDownDrawingCacheBackgroundColor(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

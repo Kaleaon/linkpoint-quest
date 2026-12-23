@@ -60,7 +60,7 @@ internal fun mediaWebViewHandwritingDelegatorCallbackChecks(seed: File) {
     check("media webview handwriting delegator callback before script") {
         val lock = src.indexOf(
             "lockDownHandwritingDelegatorCallback(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 721:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -70,7 +70,7 @@ internal fun mediaWebViewHandwritingDelegatorCallbackChecks(seed: File) {
     check("media webview handwriting delegator callback transport pinned") {
         count(
             "lockDownHandwritingDelegatorCallback(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 721:",
         ) == 1
     }
     check("media webview handwriting delegator callback after delegator package") {

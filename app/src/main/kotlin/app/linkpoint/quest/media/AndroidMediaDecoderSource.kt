@@ -3790,6 +3790,24 @@ class AndroidMediaDecoderSource(
         }
     }
 
+    // M6 step 721: scroll capture
+    // callback pinned to null (the
+    // platform default) on every media
+    // WebView this source creates
+    // (API 31+; older runtimes have no
+    // such callback).
+    private fun lockDownScrollCaptureCallback(
+        webView: WebView,
+    ) {
+        if (Build.VERSION.SDK_INT >=
+            Build.VERSION_CODES.S
+        ) {
+            webView.setScrollCaptureCallback(
+                null,
+            )
+        }
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -5420,6 +5438,18 @@ class AndroidMediaDecoderSource(
         // cover it. Pin it to null, the
         // platform default.
         lockDownHandwritingDelegatorCallback(webView)
+        // M6 step 721: scroll capture
+        // callback was unset anywhere in
+        // this source, so nothing refused
+        // a callback that would hand the
+        // container's scrolled content to
+        // scroll capture the wearer never
+        // chose; the scroll capture hint
+        // pin (713) and the handwriting
+        // delegator callback pin (720) did
+        // not cover it. Pin it to null,
+        // the platform default.
+        lockDownScrollCaptureCallback(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -5897,6 +5927,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 720: same handwriting
                 // delegator callback lockdown.
                 lockDownHandwritingDelegatorCallback(transport)
+                // M6 step 721: same scroll
+                // capture callback lockdown.
+                lockDownScrollCaptureCallback(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

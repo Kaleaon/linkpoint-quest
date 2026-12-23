@@ -43,7 +43,7 @@ internal fun mediaWebViewScrollCaptureHintChecks(seed: File) {
             "webView.setScrollCaptureHint(\n" +
                 "                View.SCROLL_CAPTURE_HINT_AUTO,",
         ) == 1 &&
-            count("Build.VERSION_CODES.S\n") == 2
+            count("Build.VERSION_CODES.S\n") == 3
     }
     check("media webview scroll capture hint helper once") {
         count("private fun lockDownScrollCaptureHint(") == 1 &&

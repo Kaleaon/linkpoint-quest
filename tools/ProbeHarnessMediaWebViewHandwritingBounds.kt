@@ -46,7 +46,7 @@ internal fun mediaWebViewHandwritingBoundsChecks(seed: File) {
                 "                0f, 0f, 0f, 0f,",
         ) == 1 &&
             count("setHandwritingBoundsOffsets") == 1 &&
-            count("UPSIDE_DOWN_CAKE") == 4
+            count("UPSIDE_DOWN_CAKE") == 5
     }
     check("media webview handwriting bounds helper once") {
         count("private fun lockDownHandwritingBounds(") == 1 &&

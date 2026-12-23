@@ -3737,6 +3737,23 @@ class AndroidMediaDecoderSource(
         }
     }
 
+    // M6 step 718: handwriting-delegate
+    // mark pinned off (the platform
+    // default) on every media WebView
+    // this source creates (API 34+;
+    // older runtimes have no such mark).
+    private fun lockDownIsHandwritingDelegate(
+        webView: WebView,
+    ) {
+        if (Build.VERSION.SDK_INT >=
+            Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+        ) {
+            webView.setIsHandwritingDelegate(
+                false,
+            )
+        }
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -5326,6 +5343,19 @@ class AndroidMediaDecoderSource(
         // (615) did not cover it. Pin it
         // to null, the platform default.
         lockDownAllowedHandwritingDelegatePackage(webView)
+        // M6 step 718: handwriting-delegate
+        // mark was unset anywhere in this
+        // source, so a theme or platform
+        // style setting
+        // android:isHandwritingDelegate
+        // could mark the container as a
+        // stylus handwriting delegate in a
+        // way the wearer never chose; the
+        // allowed-delegate-package pin
+        // (717) and the auto-handwriting
+        // pin (615) did not cover it. Pin
+        // it off, the platform default.
+        lockDownIsHandwritingDelegate(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -5792,6 +5822,10 @@ class AndroidMediaDecoderSource(
                 // handwriting delegate package
                 // lockdown.
                 lockDownAllowedHandwritingDelegatePackage(transport)
+                // M6 step 718: same
+                // handwriting-delegate mark
+                // lockdown.
+                lockDownIsHandwritingDelegate(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

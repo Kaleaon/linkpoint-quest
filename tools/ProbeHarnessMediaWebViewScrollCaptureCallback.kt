@@ -42,7 +42,7 @@ internal fun mediaWebViewScrollCaptureCallbackChecks(seed: File) {
                 "                null,",
         ) == 1 &&
             count("setScrollCaptureCallback") == 1 &&
-            count("Build.VERSION_CODES.S\n") == 3
+            count("Build.VERSION_CODES.S\n") == 4
     }
     check("media webview scroll capture callback helper once") {
         count("private fun lockDownScrollCaptureCallback(") == 1 &&

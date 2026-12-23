@@ -3826,6 +3826,22 @@ class AndroidMediaDecoderSource(
         }
     }
 
+    // M6 step 723: view translation
+    // callback cleared (no callback,
+    // the platform default) on every media
+    // WebView this source creates
+    // (API 31+; older runtimes have no
+    // such callback).
+    private fun lockDownViewTranslationCallback(
+        webView: WebView,
+    ) {
+        if (Build.VERSION.SDK_INT >=
+            Build.VERSION_CODES.S
+        ) {
+            webView.clearViewTranslationCallback()
+        }
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -5480,6 +5496,18 @@ class AndroidMediaDecoderSource(
         // (721) did not cover it. Pin it
         // to null, the platform default.
         lockDownContentCaptureSession(webView)
+        // M6 step 723: view translation
+        // callback was unset anywhere in
+        // this source, so nothing refused
+        // a callback that would hand the
+        // container's content to a
+        // translation service the wearer
+        // never chose; the content
+        // capture session pin (722) and
+        // the scroll capture callback pin
+        // (721) did not cover it. Clear
+        // it; no callback is the default.
+        lockDownViewTranslationCallback(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -5963,6 +5991,10 @@ class AndroidMediaDecoderSource(
                 // M6 step 722: same content
                 // capture session lockdown.
                 lockDownContentCaptureSession(transport)
+                // M6 step 723: same view
+                // translation callback
+                // lockdown.
+                lockDownViewTranslationCallback(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

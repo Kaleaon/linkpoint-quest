@@ -56,7 +56,7 @@ internal fun mediaWebViewContentCaptureSessionChecks(seed: File) {
     check("media webview content capture session before script") {
         val lock = src.indexOf(
             "lockDownContentCaptureSession(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 723:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -66,7 +66,7 @@ internal fun mediaWebViewContentCaptureSessionChecks(seed: File) {
     check("media webview content capture session transport pinned") {
         count(
             "lockDownContentCaptureSession(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 723:",
         ) == 1
     }
     check("media webview content capture session after scroll callback") {

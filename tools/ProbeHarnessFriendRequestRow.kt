@@ -610,4 +610,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaWebViewOnFocusChangeListenerChecks(seed)
     mediaWebViewOnCreateContextMenuListenerChecks(seed)
     mediaWebViewTouchDelegateChecks(seed)
+    mediaWebViewAccessibilityDelegateChecks(seed)
 }

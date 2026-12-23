@@ -47,7 +47,7 @@ internal fun mediaWebViewTouchDelegateChecks(seed: File) {
     check("media webview touch delegate before script") {
         val lock = src.indexOf(
             "lockDownTouchDelegate(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 732:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -57,7 +57,7 @@ internal fun mediaWebViewTouchDelegateChecks(seed: File) {
     check("media webview touch delegate transport pinned") {
         count(
             "lockDownTouchDelegate(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 732:",
         ) == 1
     }
     check("media webview touch delegate after context menu") {

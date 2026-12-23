@@ -3930,6 +3930,16 @@ class AndroidMediaDecoderSource(
         webView.touchDelegate = null
     }
 
+    // M6 step 732: accessibility delegate
+    // pinned to null (the platform
+    // default) on every media WebView
+    // this source creates.
+    private fun lockDownAccessibilityDelegate(
+        webView: WebView,
+    ) {
+        webView.accessibilityDelegate = null
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -5687,6 +5697,18 @@ class AndroidMediaDecoderSource(
         // (726) did not cover it. Pin it
         // to null, the platform default.
         lockDownTouchDelegate(webView)
+        // M6 step 732: accessibility
+        // delegate was unset anywhere in
+        // this source, so nothing refused
+        // a delegate that would intercept
+        // the container's accessibility
+        // events and node info the wearer
+        // never chose; the touch delegate
+        // pin (731) and the important-for-
+        // accessibility pin did not cover
+        // it. Pin it to null, the
+        // platform default.
+        lockDownAccessibilityDelegate(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -6200,6 +6222,10 @@ class AndroidMediaDecoderSource(
                 // M6 step 731: same touch
                 // delegate lockdown.
                 lockDownTouchDelegate(transport)
+                // M6 step 732: same
+                // accessibility delegate
+                // lockdown.
+                lockDownAccessibilityDelegate(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

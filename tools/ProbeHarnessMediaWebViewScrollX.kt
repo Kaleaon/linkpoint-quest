@@ -49,7 +49,7 @@ internal fun mediaWebViewScrollXChecks(seed: File) {
     check("media webview scroll x before script") {
         val lock = src.indexOf(
             "lockDownScrollX(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 696:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -59,7 +59,7 @@ internal fun mediaWebViewScrollXChecks(seed: File) {
     check("media webview scroll x transport pinned") {
         count(
             "lockDownScrollX(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 696:",
         ) == 1
     }
     check("media webview scroll x after prefer keep clear") {

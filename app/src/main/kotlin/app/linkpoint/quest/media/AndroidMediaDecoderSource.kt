@@ -3460,6 +3460,16 @@ class AndroidMediaDecoderSource(
         webView.scrollX = 0
     }
 
+    // M6 step 696: vertical scroll
+    // offset pinned to 0 (the platform
+    // default) on every media WebView
+    // this source creates.
+    private fun lockDownScrollY(
+        webView: WebView,
+    ) {
+        webView.scrollY = 0
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -4782,6 +4792,17 @@ class AndroidMediaDecoderSource(
         // did not cover it. Pin it to 0,
         // the platform default.
         lockDownScrollX(webView)
+        // M6 step 696: vertical scroll
+        // offset was unset anywhere in
+        // this source, so a theme or
+        // platform style setting
+        // android:scrollY could shift the
+        // container's content vertically
+        // in a way the wearer never chose;
+        // the scroll-x pin (695) did not
+        // cover it. Pin it to 0, the
+        // platform default.
+        lockDownScrollY(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -5177,6 +5198,9 @@ class AndroidMediaDecoderSource(
                 // horizontal scroll offset
                 // lockdown.
                 lockDownScrollX(transport)
+                // M6 step 696: same vertical
+                // scroll offset lockdown.
+                lockDownScrollY(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

@@ -3414,6 +3414,17 @@ class AndroidMediaDecoderSource(
             android.graphics.BlendMode.SRC_ATOP
     }
 
+    // M6 step 692: foreground tint blend
+    // mode pinned to SRC_ATOP (the
+    // platform default) on every media
+    // WebView this source creates.
+    private fun lockDownForegroundTintBlendMode(
+        webView: WebView,
+    ) {
+        webView.foregroundTintBlendMode =
+            android.graphics.BlendMode.SRC_ATOP
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -4690,6 +4701,18 @@ class AndroidMediaDecoderSource(
         // blend mode to SRC_ATOP, the
         // platform default.
         lockDownBackgroundTintBlendMode(webView)
+        // M6 step 692: foreground tint
+        // blend mode was unset anywhere in
+        // this source, so a theme or
+        // platform style setting
+        // android:foregroundTintBlendMode
+        // could blend the container tint
+        // in a mode the wearer never chose;
+        // the background blend pin (691)
+        // did not cover it. Pin the blend
+        // mode to SRC_ATOP, the platform
+        // default.
+        lockDownForegroundTintBlendMode(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -5072,6 +5095,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 691: same background
                 // tint blend mode lockdown.
                 lockDownBackgroundTintBlendMode(transport)
+                // M6 step 692: same foreground
+                // tint blend mode lockdown.
+                lockDownForegroundTintBlendMode(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

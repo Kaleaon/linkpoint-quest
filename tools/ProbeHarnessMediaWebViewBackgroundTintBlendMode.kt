@@ -35,7 +35,7 @@ internal fun mediaWebViewBackgroundTintBlendModeChecks(seed: File) {
     fun count(needle: String): Int =
         src.split(needle).size - 1
     check("media webview background tint blend mode pinned") {
-        count("android.graphics.BlendMode.SRC_ATOP") == 1
+        count("webView.backgroundTintBlendMode =") == 1
     }
     check("media webview background tint blend mode helper once") {
         count("private fun lockDownBackgroundTintBlendMode(") == 1 &&
@@ -48,7 +48,7 @@ internal fun mediaWebViewBackgroundTintBlendModeChecks(seed: File) {
     check("media webview background tint blend mode before script") {
         val lock = src.indexOf(
             "lockDownBackgroundTintBlendMode(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 692:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -58,7 +58,7 @@ internal fun mediaWebViewBackgroundTintBlendModeChecks(seed: File) {
     check("media webview background tint blend mode transport pinned") {
         count(
             "lockDownBackgroundTintBlendMode(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 692:",
         ) == 1
     }
     check("media webview background tint blend mode after minimum height") {

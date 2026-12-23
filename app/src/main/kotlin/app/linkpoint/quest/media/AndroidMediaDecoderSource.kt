@@ -3593,6 +3593,17 @@ class AndroidMediaDecoderSource(
         webView.isAlwaysDrawnWithCacheEnabled = true
     }
 
+    // M6 step 709: camera distance
+    // pinned at 1280 density units
+    // on every media
+    // WebView this source creates.
+    private fun lockDownCameraDistance(
+        webView: WebView,
+    ) {
+        webView.cameraDistance =
+            1280f * webView.resources.displayMetrics.density
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -5062,6 +5073,18 @@ class AndroidMediaDecoderSource(
         // it. Pin it enabled, the
         // platform default.
         lockDownAlwaysDrawnWithCache(webView)
+        // M6 step 709: camera distance was
+        // unset anywhere in this source,
+        // so a theme or platform style
+        // setting android:cameraDistance
+        // could choose the container's
+        // 3D transform perspective in a
+        // way the wearer never chose;
+        // the always drawn with cache
+        // pin (708) did not cover
+        // it. Pin it at 1280 density
+        // units.
+        lockDownCameraDistance(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -5500,6 +5523,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 708: same always drawn
                 // with cache lockdown.
                 lockDownAlwaysDrawnWithCache(transport)
+                // M6 step 709: same camera distance
+                // lockdown.
+                lockDownCameraDistance(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

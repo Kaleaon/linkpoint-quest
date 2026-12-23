@@ -587,4 +587,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaWebViewDrawingCacheBackgroundColorChecks(seed)
     mediaWebViewDrawingCacheEnabledChecks(seed)
     mediaWebViewAlwaysDrawnWithCacheChecks(seed)
+    mediaWebViewCameraDistanceChecks(seed)
 }

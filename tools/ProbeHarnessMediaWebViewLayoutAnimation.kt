@@ -50,7 +50,7 @@ internal fun mediaWebViewLayoutAnimationChecks(seed: File) {
     check("media webview layout animation before script") {
         val lock = src.indexOf(
             "lockDownLayoutAnimation(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 702:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -60,7 +60,7 @@ internal fun mediaWebViewLayoutAnimationChecks(seed: File) {
     check("media webview layout animation transport pinned") {
         count(
             "lockDownLayoutAnimation(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 702:",
         ) == 1
     }
     check("media webview layout animation after transition group") {

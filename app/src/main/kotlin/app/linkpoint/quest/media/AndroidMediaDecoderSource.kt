@@ -3522,6 +3522,16 @@ class AndroidMediaDecoderSource(
         webView.layoutAnimation = null
     }
 
+    // M6 step 702: layout mode pinned
+    // to clip bounds (the platform
+    // default) on every media WebView
+    // this source creates.
+    private fun lockDownLayoutMode(
+        webView: WebView,
+    ) {
+        webView.layoutMode = android.view.ViewGroup.LAYOUT_MODE_CLIP_BOUNDS
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -4913,6 +4923,17 @@ class AndroidMediaDecoderSource(
         // it to null, the platform
         // default.
         lockDownLayoutAnimation(webView)
+        // M6 step 702: layout mode was
+        // unset anywhere in this source,
+        // so a theme or platform style
+        // setting android:layoutMode
+        // could switch the container to
+        // optical-bounds layout the
+        // wearer never chose; the layout
+        // animation pin (701) did not
+        // cover it. Pin it to clip
+        // bounds, the platform default.
+        lockDownLayoutMode(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -5329,6 +5350,9 @@ class AndroidMediaDecoderSource(
                 // layout animation
                 // lockdown.
                 lockDownLayoutAnimation(transport)
+                // M6 step 702: same layout
+                // mode lockdown.
+                lockDownLayoutMode(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

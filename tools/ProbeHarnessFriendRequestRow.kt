@@ -580,4 +580,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaWebViewRevealOnFocusHintChecks(seed)
     mediaWebViewTransitionGroupChecks(seed)
     mediaWebViewLayoutAnimationChecks(seed)
+    mediaWebViewLayoutModeChecks(seed)
 }

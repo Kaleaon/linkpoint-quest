@@ -56,7 +56,7 @@ internal fun mediaWebViewViewTranslationCallbackChecks(seed: File) {
     check("media webview view translation callback before script") {
         val lock = src.indexOf(
             "lockDownViewTranslationCallback(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 724:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -66,7 +66,7 @@ internal fun mediaWebViewViewTranslationCallbackChecks(seed: File) {
     check("media webview view translation callback transport pinned") {
         count(
             "lockDownViewTranslationCallback(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 724:",
         ) == 1
     }
     check("media webview view translation callback after content session") {

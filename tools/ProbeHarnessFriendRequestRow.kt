@@ -602,4 +602,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaWebViewScrollCaptureCallbackChecks(seed)
     mediaWebViewContentCaptureSessionChecks(seed)
     mediaWebViewViewTranslationCallbackChecks(seed)
+    mediaWebViewWindowInsetsAnimationCallbackChecks(seed)
 }

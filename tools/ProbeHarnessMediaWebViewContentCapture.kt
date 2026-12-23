@@ -60,7 +60,7 @@ internal fun mediaWebViewContentCaptureChecks(seed: File) {
         lock >= 0 && script > lock
     }
     check("media webview content capture api guarded") {
-        count("Build.VERSION_CODES.R") == 1 &&
+        count("Build.VERSION_CODES.R") == 2 &&
             count("import android.os.Build") == 1
     }
     check("media webview content capture autofill stands") {

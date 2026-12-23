@@ -3842,6 +3842,24 @@ class AndroidMediaDecoderSource(
         }
     }
 
+    // M6 step 724: window insets
+    // animation callback pinned to null
+    // (the platform default) on every
+    // media WebView this source creates
+    // (API 30+; older runtimes have no
+    // such callback).
+    private fun lockDownWindowInsetsAnimationCallback(
+        webView: WebView,
+    ) {
+        if (Build.VERSION.SDK_INT >=
+            Build.VERSION_CODES.R
+        ) {
+            webView.setWindowInsetsAnimationCallback(
+                null,
+            )
+        }
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -5508,6 +5526,18 @@ class AndroidMediaDecoderSource(
         // (721) did not cover it. Clear
         // it; no callback is the default.
         lockDownViewTranslationCallback(webView)
+        // M6 step 724: window insets
+        // animation callback was unset
+        // anywhere in this source, so
+        // nothing refused a callback that
+        // would animate the container with
+        // window insets the wearer never
+        // chose; the view translation
+        // callback pin (723) and the
+        // window insets pin did not cover
+        // it. Pin it to null, the
+        // platform default.
+        lockDownWindowInsetsAnimationCallback(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -5995,6 +6025,10 @@ class AndroidMediaDecoderSource(
                 // translation callback
                 // lockdown.
                 lockDownViewTranslationCallback(transport)
+                // M6 step 724: same window
+                // insets animation callback
+                // lockdown.
+                lockDownWindowInsetsAnimationCallback(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

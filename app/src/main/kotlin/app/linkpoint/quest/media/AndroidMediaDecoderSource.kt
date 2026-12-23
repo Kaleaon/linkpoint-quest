@@ -3393,6 +3393,16 @@ class AndroidMediaDecoderSource(
         webView.minimumWidth = 0
     }
 
+    // M6 step 690: minimum height pinned
+    // to 0 (the platform default) on
+    // every media WebView this source
+    // creates.
+    private fun lockDownMinimumHeight(
+        webView: WebView,
+    ) {
+        webView.minimumHeight = 0
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -4647,6 +4657,16 @@ class AndroidMediaDecoderSource(
         // Pin the minimum width to 0, the
         // platform default.
         lockDownMinimumWidth(webView)
+        // M6 step 690: minimum height was
+        // unset anywhere in this source, so
+        // a theme or platform style setting
+        // android:minHeight could size the
+        // container taller than the face the
+        // wearer never chose; the minimum
+        // width pin (689) did not cover it.
+        // Pin the minimum height to 0, the
+        // platform default.
+        lockDownMinimumHeight(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -5023,6 +5043,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 689: same minimum
                 // width lockdown.
                 lockDownMinimumWidth(transport)
+                // M6 step 690: same minimum
+                // height lockdown.
+                lockDownMinimumHeight(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

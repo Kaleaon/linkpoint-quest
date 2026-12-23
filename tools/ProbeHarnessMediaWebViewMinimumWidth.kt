@@ -47,7 +47,7 @@ internal fun mediaWebViewMinimumWidthChecks(seed: File) {
     check("media webview minimum width before script") {
         val lock = src.indexOf(
             "lockDownMinimumWidth(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 690:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -57,7 +57,7 @@ internal fun mediaWebViewMinimumWidthChecks(seed: File) {
     check("media webview minimum width transport pinned") {
         count(
             "lockDownMinimumWidth(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 690:",
         ) == 1
     }
     check("media webview minimum width after pointer icon") {

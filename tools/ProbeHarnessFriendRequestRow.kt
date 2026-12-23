@@ -567,4 +567,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaWebViewOutlineSpotShadowColorChecks(seed)
     mediaWebViewOutlineProviderChecks(seed)
     mediaWebViewPointerIconChecks(seed)
+    mediaWebViewMinimumWidthChecks(seed)
 }

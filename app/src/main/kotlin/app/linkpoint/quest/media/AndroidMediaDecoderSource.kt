@@ -3383,6 +3383,16 @@ class AndroidMediaDecoderSource(
         webView.pointerIcon = null
     }
 
+    // M6 step 689: minimum width pinned
+    // to 0 (the platform default) on
+    // every media WebView this source
+    // creates.
+    private fun lockDownMinimumWidth(
+        webView: WebView,
+    ) {
+        webView.minimumWidth = 0
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -4627,6 +4637,16 @@ class AndroidMediaDecoderSource(
         // icon to null, the platform
         // default.
         lockDownPointerIcon(webView)
+        // M6 step 689: minimum width was
+        // unset anywhere in this source, so
+        // a theme or platform style setting
+        // android:minWidth could size the
+        // container wider than the face the
+        // wearer never chose; the pointer
+        // icon pin (688) did not cover it.
+        // Pin the minimum width to 0, the
+        // platform default.
+        lockDownMinimumWidth(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -5000,6 +5020,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 688: same pointer
                 // icon lockdown.
                 lockDownPointerIcon(transport)
+                // M6 step 689: same minimum
+                // width lockdown.
+                lockDownMinimumWidth(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

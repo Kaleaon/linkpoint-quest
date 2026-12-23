@@ -47,7 +47,7 @@ internal fun mediaWebViewPointerIconChecks(seed: File) {
     check("media webview pointer icon before script") {
         val lock = src.indexOf(
             "lockDownPointerIcon(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 689:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -57,7 +57,7 @@ internal fun mediaWebViewPointerIconChecks(seed: File) {
     check("media webview pointer icon transport pinned") {
         count(
             "lockDownPointerIcon(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 689:",
         ) == 1
     }
     check("media webview pointer icon after outline provider") {

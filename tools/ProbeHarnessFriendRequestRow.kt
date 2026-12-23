@@ -562,4 +562,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaWebViewBackgroundTintListChecks(seed)
     mediaWebViewForegroundTintListChecks(seed)
     mediaWebViewBackgroundTintModeChecks(seed)
+    mediaWebViewForegroundTintModeChecks(seed)
 }

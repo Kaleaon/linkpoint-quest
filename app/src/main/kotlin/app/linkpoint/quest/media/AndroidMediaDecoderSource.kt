@@ -3470,6 +3470,17 @@ class AndroidMediaDecoderSource(
         webView.scrollY = 0
     }
 
+    // M6 step 697: horizontal transform
+    // pivot pinned to 0 on every media
+    // WebView this source creates (the
+    // container transform is identity, so
+    // the pivot cannot move the face).
+    private fun lockDownPivotX(
+        webView: WebView,
+    ) {
+        webView.pivotX = 0f
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -4803,6 +4814,17 @@ class AndroidMediaDecoderSource(
         // cover it. Pin it to 0, the
         // platform default.
         lockDownScrollY(webView)
+        // M6 step 697: horizontal transform
+        // pivot was unset anywhere in this
+        // source, so a theme or platform
+        // style setting
+        // android:transformPivotX could
+        // choose a rotation/scale centre
+        // the wearer never chose; the
+        // scroll-y pin (696) and the
+        // identity transform pin did not
+        // cover it. Pin it to 0.
+        lockDownPivotX(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -5201,6 +5223,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 696: same vertical
                 // scroll offset lockdown.
                 lockDownScrollY(transport)
+                // M6 step 697: same horizontal
+                // transform pivot lockdown.
+                lockDownPivotX(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

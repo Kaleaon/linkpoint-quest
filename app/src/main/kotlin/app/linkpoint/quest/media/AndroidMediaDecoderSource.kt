@@ -3604,6 +3604,17 @@ class AndroidMediaDecoderSource(
             1280f * webView.resources.displayMetrics.density
     }
 
+    // M6 step 710: foreground gravity
+    // pinned to FILL (the platform
+    // default) on every media
+    // WebView this source creates.
+    private fun lockDownForegroundGravity(
+        webView: WebView,
+    ) {
+        webView.foregroundGravity =
+            android.view.Gravity.FILL
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -5085,6 +5096,18 @@ class AndroidMediaDecoderSource(
         // it. Pin it at 1280 density
         // units.
         lockDownCameraDistance(webView)
+        // M6 step 710: foreground gravity was
+        // unset anywhere in this source,
+        // so a theme or platform style
+        // setting android:foregroundGravity
+        // could place the container's
+        // foreground drawable in a way the
+        // wearer never chose; the camera
+        // distance pin (709) and the
+        // foreground pin did not cover
+        // it. Pin it to FILL, the
+        // platform default.
+        lockDownForegroundGravity(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -5526,6 +5549,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 709: same camera distance
                 // lockdown.
                 lockDownCameraDistance(transport)
+                // M6 step 710: same foreground
+                // gravity lockdown.
+                lockDownForegroundGravity(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

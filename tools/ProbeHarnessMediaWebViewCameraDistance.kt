@@ -50,7 +50,7 @@ internal fun mediaWebViewCameraDistanceChecks(seed: File) {
     check("media webview camera distance before script") {
         val lock = src.indexOf(
             "lockDownCameraDistance(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 710:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -60,7 +60,7 @@ internal fun mediaWebViewCameraDistanceChecks(seed: File) {
     check("media webview camera distance transport pinned") {
         count(
             "lockDownCameraDistance(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 710:",
         ) == 1
     }
     check("media webview camera distance after always drawn with cache") {

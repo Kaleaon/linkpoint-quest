@@ -3688,6 +3688,19 @@ class AndroidMediaDecoderSource(
         }
     }
 
+    // M6 step 715: overlapping
+    // rendering pinned on (the
+    // platform default) on every
+    // media WebView this source
+    // creates.
+    private fun lockDownOverlappingRendering(
+        webView: WebView,
+    ) {
+        webView.forceHasOverlappingRendering(
+            true,
+        )
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -5232,6 +5245,21 @@ class AndroidMediaDecoderSource(
         // did not cover it. Pin it off,
         // the platform default.
         lockDownAllowClickWhenDisabled(webView)
+        // M6 step 715: overlapping
+        // rendering was unset anywhere
+        // in this source, so a theme or
+        // platform style setting
+        // android:forceHasOverlappingRendering
+        // could force the container to
+        // composite as if nothing in it
+        // overlaps, changing alpha
+        // blending in a way the wearer
+        // never chose; the
+        // click-when-disabled pin (714)
+        // and the alpha / layer-type pins
+        // did not cover it. Pin it on,
+        // the platform default.
+        lockDownOverlappingRendering(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -5688,6 +5716,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 714: same
                 // click-when-disabled lockdown.
                 lockDownAllowClickWhenDisabled(transport)
+                // M6 step 715: same
+                // overlapping-rendering lockdown.
+                lockDownOverlappingRendering(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

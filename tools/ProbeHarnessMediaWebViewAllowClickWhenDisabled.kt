@@ -62,7 +62,7 @@ internal fun mediaWebViewAllowClickWhenDisabledChecks(seed: File) {
     check("media webview click when disabled before script") {
         val lock = src.indexOf(
             "lockDownAllowClickWhenDisabled(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 715:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -72,7 +72,7 @@ internal fun mediaWebViewAllowClickWhenDisabledChecks(seed: File) {
     check("media webview click when disabled transport pinned") {
         count(
             "lockDownAllowClickWhenDisabled(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 715:",
         ) == 1
     }
     check("media webview click when disabled after scroll capture hint") {

@@ -3648,6 +3648,24 @@ class AndroidMediaDecoderSource(
         }
     }
 
+    // M6 step 713: scroll capture hint
+    // pinned to AUTO (the platform
+    // default) on every media WebView
+    // this source creates (API 31+;
+    // older runtimes have no such
+    // switch).
+    private fun lockDownScrollCaptureHint(
+        webView: WebView,
+    ) {
+        if (Build.VERSION.SDK_INT >=
+            Build.VERSION_CODES.S
+        ) {
+            webView.setScrollCaptureHint(
+                View.SCROLL_CAPTURE_HINT_AUTO,
+            )
+        }
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -5167,6 +5185,18 @@ class AndroidMediaDecoderSource(
         // did not cover it. Pin it to AUTO,
         // the platform default.
         lockDownAccessibilityDataSensitive(webView)
+        // M6 step 713: scroll capture hint
+        // was unset anywhere in this source,
+        // so a theme or platform style
+        // setting android:scrollCaptureHint
+        // could include or exclude the
+        // container from scroll capture in
+        // a way the wearer never chose; the
+        // accessibility data sensitive pin
+        // (712) and the scroll pins did not
+        // cover it. Pin it to AUTO, the
+        // platform default.
+        lockDownScrollCaptureHint(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -5617,6 +5647,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 712: same accessibility
                 // data sensitive lockdown.
                 lockDownAccessibilityDataSensitive(transport)
+                // M6 step 713: same scroll
+                // capture hint lockdown.
+                lockDownScrollCaptureHint(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

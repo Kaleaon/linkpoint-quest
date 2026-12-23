@@ -56,7 +56,7 @@ internal fun mediaWebViewAccessibilityDataSensitiveChecks(seed: File) {
     check("media webview accessibility data sensitive before script") {
         val lock = src.indexOf(
             "lockDownAccessibilityDataSensitive(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 713:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -66,7 +66,7 @@ internal fun mediaWebViewAccessibilityDataSensitiveChecks(seed: File) {
     check("media webview accessibility data sensitive transport pinned") {
         count(
             "lockDownAccessibilityDataSensitive(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 713:",
         ) == 1
     }
     check("media webview accessibility data sensitive after is credential") {

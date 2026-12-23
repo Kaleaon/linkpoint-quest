@@ -3890,6 +3890,16 @@ class AndroidMediaDecoderSource(
         webView.setOnClickListener(null)
     }
 
+    // M6 step 728: key listener
+    // pinned to null (the platform
+    // default) on every media WebView
+    // this source creates.
+    private fun lockDownOnKeyListener(
+        webView: WebView,
+    ) {
+        webView.setOnKeyListener(null)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -5602,6 +5612,17 @@ class AndroidMediaDecoderSource(
         // cover it. Pin it to null, the
         // platform default.
         lockDownOnClickListener(webView)
+        // M6 step 728: key listener was
+        // unset anywhere in this source,
+        // so nothing refused a listener
+        // that would receive the
+        // container's key events for code
+        // the wearer never chose; the
+        // click listener pin (727) and
+        // the focusable pin did not
+        // cover it. Pin it to null, the
+        // platform default.
+        lockDownOnKeyListener(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -6102,6 +6123,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 727: same click
                 // listener lockdown.
                 lockDownOnClickListener(transport)
+                // M6 step 728: same key
+                // listener lockdown.
+                lockDownOnKeyListener(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

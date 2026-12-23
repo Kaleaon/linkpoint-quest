@@ -3552,6 +3552,16 @@ class AndroidMediaDecoderSource(
         webView.isAnimationCacheEnabled = true
     }
 
+    // M6 step 705: drawing cache
+    // quality pinned to auto (the
+    // platform default) on every media
+    // WebView this source creates.
+    private fun lockDownDrawingCacheQuality(
+        webView: WebView,
+    ) {
+        webView.drawingCacheQuality = android.view.View.DRAWING_CACHE_QUALITY_AUTO
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -4975,6 +4985,17 @@ class AndroidMediaDecoderSource(
         // (703) did not cover it. Pin it
         // on, the platform default.
         lockDownAnimationCache(webView)
+        // M6 step 705: drawing cache
+        // quality was unset anywhere in
+        // this source, so a theme or
+        // platform style setting
+        // android:drawingCacheQuality
+        // could change container drawing
+        // cache quality the wearer never
+        // chose; the animation cache pin
+        // (704) did not cover it. Pin it
+        // to auto, the platform default.
+        lockDownDrawingCacheQuality(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -5400,6 +5421,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 704: same animation
                 // cache lockdown.
                 lockDownAnimationCache(transport)
+                // M6 step 705: same drawing
+                // cache quality lockdown.
+                lockDownDrawingCacheQuality(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

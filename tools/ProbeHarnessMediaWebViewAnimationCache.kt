@@ -49,7 +49,7 @@ internal fun mediaWebViewAnimationCacheChecks(seed: File) {
     check("media webview animation cache before script") {
         val lock = src.indexOf(
             "lockDownAnimationCache(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 705:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -59,7 +59,7 @@ internal fun mediaWebViewAnimationCacheChecks(seed: File) {
     check("media webview animation cache transport pinned") {
         count(
             "lockDownAnimationCache(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 705:",
         ) == 1
     }
     check("media webview animation cache after persistent drawing cache") {

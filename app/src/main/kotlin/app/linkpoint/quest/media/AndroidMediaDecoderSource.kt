@@ -3910,6 +3910,16 @@ class AndroidMediaDecoderSource(
         webView.setOnFocusChangeListener(null)
     }
 
+    // M6 step 730: create context menu
+    // listener pinned to null (the
+    // platform default) on every media
+    // WebView this source creates.
+    private fun lockDownOnCreateContextMenuListener(
+        webView: WebView,
+    ) {
+        webView.setOnCreateContextMenuListener(null)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -5644,6 +5654,18 @@ class AndroidMediaDecoderSource(
         // cover it. Pin it to null, the
         // platform default.
         lockDownOnFocusChangeListener(webView)
+        // M6 step 730: create context menu
+        // listener was unset anywhere in
+        // this source, so nothing refused
+        // a listener that would build a
+        // context menu for the container
+        // the wearer never chose; the
+        // focus change listener pin (729)
+        // and the long-press / context
+        // click pins did not cover it.
+        // Pin it to null, the platform
+        // default.
+        lockDownOnCreateContextMenuListener(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -6150,6 +6172,10 @@ class AndroidMediaDecoderSource(
                 // M6 step 729: same focus
                 // change listener lockdown.
                 lockDownOnFocusChangeListener(transport)
+                // M6 step 730: same create
+                // context menu listener
+                // lockdown.
+                lockDownOnCreateContextMenuListener(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

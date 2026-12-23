@@ -50,7 +50,7 @@ internal fun mediaWebViewOutlineProviderChecks(seed: File) {
     check("media webview outline provider before script") {
         val lock = src.indexOf(
             "lockDownOutlineProvider(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 688:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -60,7 +60,7 @@ internal fun mediaWebViewOutlineProviderChecks(seed: File) {
     check("media webview outline provider transport pinned") {
         count(
             "lockDownOutlineProvider(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 688:",
         ) == 1
     }
     check("media webview outline provider after outline spot shadow color") {

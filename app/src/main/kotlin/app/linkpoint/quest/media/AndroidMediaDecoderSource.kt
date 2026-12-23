@@ -3373,6 +3373,16 @@ class AndroidMediaDecoderSource(
             android.view.ViewOutlineProvider.BACKGROUND
     }
 
+    // M6 step 688: pointer icon pinned
+    // to null (the platform default) on
+    // every media WebView this source
+    // creates.
+    private fun lockDownPointerIcon(
+        webView: WebView,
+    ) {
+        webView.pointerIcon = null
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -4606,6 +4616,17 @@ class AndroidMediaDecoderSource(
         // provider to the background
         // provider, the platform default.
         lockDownOutlineProvider(webView)
+        // M6 step 688: pointer icon was
+        // unset anywhere in this source, so
+        // a theme or platform style setting
+        // android:pointerIcon could supply
+        // a custom pointer over the
+        // container the wearer never chose;
+        // the outline pins (685-687) did
+        // not cover it. Pin the pointer
+        // icon to null, the platform
+        // default.
+        lockDownPointerIcon(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -4976,6 +4997,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 687: same outline
                 // provider lockdown.
                 lockDownOutlineProvider(transport)
+                // M6 step 688: same pointer
+                // icon lockdown.
+                lockDownPointerIcon(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

@@ -43,7 +43,7 @@ internal fun mediaWebViewScrollCaptureHintChecks(seed: File) {
             "webView.setScrollCaptureHint(\n" +
                 "                View.SCROLL_CAPTURE_HINT_AUTO,",
         ) == 1 &&
-            count("Build.VERSION_CODES.S\n") == 1
+            count("Build.VERSION_CODES.S\n") == 2
     }
     check("media webview scroll capture hint helper once") {
         count("private fun lockDownScrollCaptureHint(") == 1 &&
@@ -56,7 +56,7 @@ internal fun mediaWebViewScrollCaptureHintChecks(seed: File) {
     check("media webview scroll capture hint before script") {
         val lock = src.indexOf(
             "lockDownScrollCaptureHint(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 714:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -66,7 +66,7 @@ internal fun mediaWebViewScrollCaptureHintChecks(seed: File) {
     check("media webview scroll capture hint transport pinned") {
         count(
             "lockDownScrollCaptureHint(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 714:",
         ) == 1
     }
     check("media webview scroll capture hint after accessibility data sensitive") {

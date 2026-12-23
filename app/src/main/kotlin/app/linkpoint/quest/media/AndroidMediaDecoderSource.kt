@@ -3666,6 +3666,28 @@ class AndroidMediaDecoderSource(
         }
     }
 
+    // M6 step 714: click-when-disabled
+    // pinned off (the platform
+    // default) on every media WebView
+    // this source creates (API 31+;
+    // older runtimes have no such
+    // switch). First candidate,
+    // scrollbarAlwaysDrawHorizontalTrack,
+    // has no public setter in the
+    // API-34 android.jar verify
+    // compiles against.
+    private fun lockDownAllowClickWhenDisabled(
+        webView: WebView,
+    ) {
+        if (Build.VERSION.SDK_INT >=
+            Build.VERSION_CODES.S
+        ) {
+            webView.setAllowClickWhenDisabled(
+                false,
+            )
+        }
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -5197,6 +5219,19 @@ class AndroidMediaDecoderSource(
         // cover it. Pin it to AUTO, the
         // platform default.
         lockDownScrollCaptureHint(webView)
+        // M6 step 714: click-when-disabled
+        // was unset anywhere in this
+        // source, so a theme or platform
+        // style setting
+        // android:allowClickWhenDisabled
+        // could let the container take
+        // clicks while disabled in a way
+        // the wearer never chose; the
+        // scroll capture hint pin (713)
+        // and the clickable / enabled pins
+        // did not cover it. Pin it off,
+        // the platform default.
+        lockDownAllowClickWhenDisabled(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -5650,6 +5685,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 713: same scroll
                 // capture hint lockdown.
                 lockDownScrollCaptureHint(transport)
+                // M6 step 714: same
+                // click-when-disabled lockdown.
+                lockDownAllowClickWhenDisabled(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

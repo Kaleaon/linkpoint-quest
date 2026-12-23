@@ -3425,6 +3425,16 @@ class AndroidMediaDecoderSource(
             android.graphics.BlendMode.SRC_ATOP
     }
 
+    // M6 step 693: autofill hints pinned
+    // empty (the platform default) on
+    // every media WebView this source
+    // creates.
+    private fun lockDownAutofillHints(
+        webView: WebView,
+    ) {
+        webView.setAutofillHints()
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -4713,6 +4723,18 @@ class AndroidMediaDecoderSource(
         // mode to SRC_ATOP, the platform
         // default.
         lockDownForegroundTintBlendMode(webView)
+        // M6 step 693: autofill hints were
+        // unset anywhere in this source, so
+        // a theme or platform style setting
+        // android:autofillHints could label
+        // the container for an autofill
+        // service the wearer never chose;
+        // the autofill pin (600) excluded
+        // the container but did not clear
+        // the hints themselves. Pin the
+        // hints empty, the platform
+        // default.
+        lockDownAutofillHints(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -5098,6 +5120,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 692: same foreground
                 // tint blend mode lockdown.
                 lockDownForegroundTintBlendMode(transport)
+                // M6 step 693: same autofill
+                // hints lockdown.
+                lockDownAutofillHints(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

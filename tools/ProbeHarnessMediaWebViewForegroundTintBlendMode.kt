@@ -49,7 +49,7 @@ internal fun mediaWebViewForegroundTintBlendModeChecks(seed: File) {
     check("media webview foreground tint blend mode before script") {
         val lock = src.indexOf(
             "lockDownForegroundTintBlendMode(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 693:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -59,7 +59,7 @@ internal fun mediaWebViewForegroundTintBlendModeChecks(seed: File) {
     check("media webview foreground tint blend mode transport pinned") {
         count(
             "lockDownForegroundTintBlendMode(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 693:",
         ) == 1
     }
     check("media webview foreground tint blend mode after background blend") {

@@ -3573,6 +3573,16 @@ class AndroidMediaDecoderSource(
         webView.drawingCacheBackgroundColor = 0
     }
 
+    // M6 step 707: drawing cache enabled
+    // pinned disabled (the platform
+    // default) on every media
+    // WebView this source creates.
+    private fun lockDownDrawingCacheEnabled(
+        webView: WebView,
+    ) {
+        webView.isDrawingCacheEnabled = false
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -5019,6 +5029,17 @@ class AndroidMediaDecoderSource(
         // cover it. Pin it to transparent,
         // the platform default.
         lockDownDrawingCacheBackgroundColor(webView)
+        // M6 step 707: drawing cache enabled was
+        // unset anywhere in this source,
+        // so a theme or platform style
+        // setting android:drawingCacheEnabled
+        // could enable the container
+        // drawing cache the wearer never chose;
+        // the drawing cache background
+        // color pin (706) did not cover
+        // it. Pin it disabled, the
+        // platform default.
+        lockDownDrawingCacheEnabled(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -5451,6 +5472,9 @@ class AndroidMediaDecoderSource(
                 // cache background colour
                 // lockdown.
                 lockDownDrawingCacheBackgroundColor(transport)
+                // M6 step 707: same drawing cache
+                // enabled lockdown.
+                lockDownDrawingCacheEnabled(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

@@ -576,4 +576,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaWebViewScrollXChecks(seed)
     mediaWebViewScrollYChecks(seed)
     mediaWebViewPivotXChecks(seed)
+    mediaWebViewPivotYChecks(seed)
 }

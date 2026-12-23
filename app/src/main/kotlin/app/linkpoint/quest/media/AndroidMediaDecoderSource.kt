@@ -3583,6 +3583,16 @@ class AndroidMediaDecoderSource(
         webView.isDrawingCacheEnabled = false
     }
 
+    // M6 step 708: always drawn with
+    // cache pinned enabled (the platform
+    // default) on every media
+    // WebView this source creates.
+    private fun lockDownAlwaysDrawnWithCache(
+        webView: WebView,
+    ) {
+        webView.isAlwaysDrawnWithCacheEnabled = true
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -5040,6 +5050,18 @@ class AndroidMediaDecoderSource(
         // it. Pin it disabled, the
         // platform default.
         lockDownDrawingCacheEnabled(webView)
+        // M6 step 708: always drawn with cache was
+        // unset anywhere in this source,
+        // so a theme or platform style
+        // setting android:alwaysDrawnWithCache
+        // could stop the container always
+        // drawing its children with their
+        // drawing cache the wearer never chose;
+        // the drawing cache enabled
+        // pin (707) did not cover
+        // it. Pin it enabled, the
+        // platform default.
+        lockDownAlwaysDrawnWithCache(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -5475,6 +5497,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 707: same drawing cache
                 // enabled lockdown.
                 lockDownDrawingCacheEnabled(transport)
+                // M6 step 708: same always drawn
+                // with cache lockdown.
+                lockDownAlwaysDrawnWithCache(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

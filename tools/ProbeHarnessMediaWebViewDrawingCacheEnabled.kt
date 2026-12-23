@@ -49,7 +49,7 @@ internal fun mediaWebViewDrawingCacheEnabledChecks(seed: File) {
     check("media webview drawing cache enabled before script") {
         val lock = src.indexOf(
             "lockDownDrawingCacheEnabled(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 708:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -59,7 +59,7 @@ internal fun mediaWebViewDrawingCacheEnabledChecks(seed: File) {
     check("media webview drawing cache enabled transport pinned") {
         count(
             "lockDownDrawingCacheEnabled(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 708:",
         ) == 1
     }
     check("media webview drawing cache enabled after drawing cache background color") {

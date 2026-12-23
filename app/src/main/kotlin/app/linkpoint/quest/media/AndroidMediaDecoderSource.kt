@@ -3900,6 +3900,16 @@ class AndroidMediaDecoderSource(
         webView.setOnKeyListener(null)
     }
 
+    // M6 step 729: focus change listener
+    // pinned to null (the platform
+    // default) on every media WebView
+    // this source creates.
+    private fun lockDownOnFocusChangeListener(
+        webView: WebView,
+    ) {
+        webView.setOnFocusChangeListener(null)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -5623,6 +5633,17 @@ class AndroidMediaDecoderSource(
         // cover it. Pin it to null, the
         // platform default.
         lockDownOnKeyListener(webView)
+        // M6 step 729: focus change listener
+        // was unset anywhere in this source,
+        // so nothing refused a listener
+        // that would receive the
+        // container's focus changes for code
+        // the wearer never chose; the
+        // key listener pin (728) and
+        // the focusable pin did not
+        // cover it. Pin it to null, the
+        // platform default.
+        lockDownOnFocusChangeListener(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -6126,6 +6147,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 728: same key
                 // listener lockdown.
                 lockDownOnKeyListener(transport)
+                // M6 step 729: same focus
+                // change listener lockdown.
+                lockDownOnFocusChangeListener(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

@@ -49,7 +49,7 @@ internal fun mediaWebViewOnKeyListenerChecks(seed: File) {
     check("media webview key listener before script") {
         val lock = src.indexOf(
             "lockDownOnKeyListener(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 729:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -59,7 +59,7 @@ internal fun mediaWebViewOnKeyListenerChecks(seed: File) {
     check("media webview key listener transport pinned") {
         count(
             "lockDownOnKeyListener(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 729:",
         ) == 1
     }
     check("media webview key listener after click") {

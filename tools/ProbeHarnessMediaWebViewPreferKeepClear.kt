@@ -49,7 +49,7 @@ internal fun mediaWebViewPreferKeepClearChecks(seed: File) {
     check("media webview prefer keep clear before script") {
         val lock = src.indexOf(
             "lockDownPreferKeepClear(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 695:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -59,7 +59,7 @@ internal fun mediaWebViewPreferKeepClearChecks(seed: File) {
     check("media webview prefer keep clear transport pinned") {
         count(
             "lockDownPreferKeepClear(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 695:",
         ) == 1
     }
     check("media webview prefer keep clear after autofill hints") {

@@ -48,7 +48,7 @@ internal fun mediaWebViewAccessibilityDelegateChecks(seed: File) {
     check("media webview accessibility delegate before script") {
         val lock = src.indexOf(
             "lockDownAccessibilityDelegate(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 733:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -58,7 +58,7 @@ internal fun mediaWebViewAccessibilityDelegateChecks(seed: File) {
     check("media webview accessibility delegate transport pinned") {
         count(
             "lockDownAccessibilityDelegate(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 733:",
         ) == 1
     }
     check("media webview accessibility delegate after touch delegate") {

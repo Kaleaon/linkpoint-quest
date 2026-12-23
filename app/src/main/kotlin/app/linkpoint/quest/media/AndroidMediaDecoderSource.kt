@@ -3940,6 +3940,17 @@ class AndroidMediaDecoderSource(
         webView.accessibilityDelegate = null
     }
 
+    // M6 step 733: system UI visibility
+    // change listener pinned to null
+    // (the platform default) on every
+    // media WebView this source creates.
+    private fun lockDownOnSystemUiVisibilityChangeListener(
+        webView: WebView,
+    ) {
+        @Suppress("DEPRECATION")
+        webView.setOnSystemUiVisibilityChangeListener(null)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -5709,6 +5720,19 @@ class AndroidMediaDecoderSource(
         // it. Pin it to null, the
         // platform default.
         lockDownAccessibilityDelegate(webView)
+        // M6 step 733: system UI visibility
+        // change listener was unset
+        // anywhere in this source, so
+        // nothing refused a listener that
+        // would report the container's
+        // system UI visibility changes to
+        // code the wearer never chose; the
+        // accessibility delegate pin (732)
+        // and the focus change listener
+        // pin (729) did not cover it. Pin
+        // it to null, the platform
+        // default.
+        lockDownOnSystemUiVisibilityChangeListener(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -6226,6 +6250,10 @@ class AndroidMediaDecoderSource(
                 // accessibility delegate
                 // lockdown.
                 lockDownAccessibilityDelegate(transport)
+                // M6 step 733: same system UI
+                // visibility change listener
+                // lockdown.
+                lockDownOnSystemUiVisibilityChangeListener(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

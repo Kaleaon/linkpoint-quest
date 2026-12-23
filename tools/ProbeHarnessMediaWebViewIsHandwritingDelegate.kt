@@ -43,7 +43,7 @@ internal fun mediaWebViewIsHandwritingDelegateChecks(seed: File) {
                 "                false,",
         ) == 1 &&
             count("setIsHandwritingDelegate") == 1 &&
-            count("UPSIDE_DOWN_CAKE") == 5
+            count("UPSIDE_DOWN_CAKE") == 6
     }
     check("media webview is handwriting delegate helper once") {
         count("private fun lockDownIsHandwritingDelegate(") == 1 &&
@@ -56,7 +56,7 @@ internal fun mediaWebViewIsHandwritingDelegateChecks(seed: File) {
     check("media webview is handwriting delegate before script") {
         val lock = src.indexOf(
             "lockDownIsHandwritingDelegate(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 719:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -66,7 +66,7 @@ internal fun mediaWebViewIsHandwritingDelegateChecks(seed: File) {
     check("media webview is handwriting delegate transport pinned") {
         count(
             "lockDownIsHandwritingDelegate(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 719:",
         ) == 1
     }
     check("media webview is handwriting delegate after allowed package") {

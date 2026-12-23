@@ -49,7 +49,7 @@ internal fun mediaWebViewOnTouchListenerChecks(seed: File) {
     check("media webview touch listener before script") {
         val lock = src.indexOf(
             "lockDownOnTouchListener(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 727:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -59,7 +59,7 @@ internal fun mediaWebViewOnTouchListenerChecks(seed: File) {
     check("media webview touch listener transport pinned") {
         count(
             "lockDownOnTouchListener(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 727:",
         ) == 1
     }
     check("media webview touch listener after scroll change") {

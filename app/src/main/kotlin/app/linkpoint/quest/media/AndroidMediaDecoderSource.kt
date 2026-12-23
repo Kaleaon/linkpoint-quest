@@ -3340,6 +3340,17 @@ class AndroidMediaDecoderSource(
         webView.foregroundTintMode = null
     }
 
+    // M6 step 685: outline ambient shadow
+    // color pinned to black (the platform
+    // default) on every media WebView
+    // this source creates.
+    private fun lockDownOutlineAmbientShadowColor(
+        webView: WebView,
+    ) {
+        webView.outlineAmbientShadowColor =
+            android.graphics.Color.BLACK
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -4539,6 +4550,17 @@ class AndroidMediaDecoderSource(
         // pinned to null. Pin the
         // foreground tint mode to null.
         lockDownForegroundTintMode(webView)
+        // M6 step 685: outline ambient
+        // shadow color was unset anywhere
+        // in this source, so a theme or
+        // platform style setting
+        // android:outlineAmbientShadowColor
+        // could tint the container's
+        // ambient shadow the wearer never
+        // chose. Pin the outline ambient
+        // shadow color to black, the
+        // platform default.
+        lockDownOutlineAmbientShadowColor(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -4899,6 +4921,10 @@ class AndroidMediaDecoderSource(
                 // M6 step 684: same foreground
                 // tint mode lockdown.
                 lockDownForegroundTintMode(transport)
+                // M6 step 685: same outline
+                // ambient shadow color
+                // lockdown.
+                lockDownOutlineAmbientShadowColor(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

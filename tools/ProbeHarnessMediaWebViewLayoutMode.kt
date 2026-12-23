@@ -50,7 +50,7 @@ internal fun mediaWebViewLayoutModeChecks(seed: File) {
     check("media webview layout mode before script") {
         val lock = src.indexOf(
             "lockDownLayoutMode(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 703:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -60,7 +60,7 @@ internal fun mediaWebViewLayoutModeChecks(seed: File) {
     check("media webview layout mode transport pinned") {
         count(
             "lockDownLayoutMode(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 703:",
         ) == 1
     }
     check("media webview layout mode after layout animation") {

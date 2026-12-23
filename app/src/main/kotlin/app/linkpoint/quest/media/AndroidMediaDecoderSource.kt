@@ -3532,6 +3532,16 @@ class AndroidMediaDecoderSource(
         webView.layoutMode = android.view.ViewGroup.LAYOUT_MODE_CLIP_BOUNDS
     }
 
+    // M6 step 703: persistent drawing
+    // cache pinned to scrolling cache
+    // (the platform default) on every
+    // media WebView this source creates.
+    private fun lockDownPersistentDrawingCache(
+        webView: WebView,
+    ) {
+        webView.persistentDrawingCache = android.view.ViewGroup.PERSISTENT_SCROLLING_CACHE
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -4934,6 +4944,17 @@ class AndroidMediaDecoderSource(
         // cover it. Pin it to clip
         // bounds, the platform default.
         lockDownLayoutMode(webView)
+        // M6 step 703: persistent drawing
+        // cache was unset anywhere in this
+        // source, so a theme or platform
+        // style setting
+        // android:persistentDrawingCache
+        // could keep container drawing
+        // caches the wearer never chose;
+        // the layout mode pin (702) did not
+        // cover it. Pin it to scrolling
+        // cache, the platform default.
+        lockDownPersistentDrawingCache(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -5353,6 +5374,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 702: same layout
                 // mode lockdown.
                 lockDownLayoutMode(transport)
+                // M6 step 703: same persistent
+                // drawing cache lockdown.
+                lockDownPersistentDrawingCache(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

@@ -47,7 +47,7 @@ internal fun mediaWebViewFindListenerChecks(seed: File) {
     check("media webview find listener before script") {
         val lock = src.indexOf(
             "lockDownFindListener(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 735:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -57,7 +57,7 @@ internal fun mediaWebViewFindListenerChecks(seed: File) {
     check("media webview find listener transport pinned") {
         count(
             "lockDownFindListener(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 735:",
         ) == 1
     }
     check("media webview find listener after system ui visibility") {

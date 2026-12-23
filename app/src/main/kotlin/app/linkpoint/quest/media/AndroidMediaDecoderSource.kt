@@ -3403,6 +3403,17 @@ class AndroidMediaDecoderSource(
         webView.minimumHeight = 0
     }
 
+    // M6 step 691: background tint blend
+    // mode pinned to SRC_ATOP (the
+    // platform default) on every media
+    // WebView this source creates.
+    private fun lockDownBackgroundTintBlendMode(
+        webView: WebView,
+    ) {
+        webView.backgroundTintBlendMode =
+            android.graphics.BlendMode.SRC_ATOP
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -4667,6 +4678,18 @@ class AndroidMediaDecoderSource(
         // Pin the minimum height to 0, the
         // platform default.
         lockDownMinimumHeight(webView)
+        // M6 step 691: background tint
+        // blend mode was unset anywhere in
+        // this source, so a theme or
+        // platform style setting
+        // android:backgroundTintBlendMode
+        // could blend the container tint
+        // in a mode the wearer never chose;
+        // the tint mode pin (683) covered
+        // only the PorterDuff mode. Pin the
+        // blend mode to SRC_ATOP, the
+        // platform default.
+        lockDownBackgroundTintBlendMode(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -5046,6 +5069,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 690: same minimum
                 // height lockdown.
                 lockDownMinimumHeight(transport)
+                // M6 step 691: same background
+                // tint blend mode lockdown.
+                lockDownBackgroundTintBlendMode(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

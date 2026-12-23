@@ -51,7 +51,7 @@ internal fun mediaWebViewOutlineAmbientShadowColorChecks(seed: File) {
     check("media webview outline ambient shadow color before script") {
         val lock = src.indexOf(
             "lockDownOutlineAmbientShadowColor(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 686:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -61,7 +61,7 @@ internal fun mediaWebViewOutlineAmbientShadowColorChecks(seed: File) {
     check("media webview outline ambient shadow color transport pinned") {
         count(
             "lockDownOutlineAmbientShadowColor(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 686:",
         ) == 1
     }
     check("media webview outline ambient shadow color after foreground tint mode") {

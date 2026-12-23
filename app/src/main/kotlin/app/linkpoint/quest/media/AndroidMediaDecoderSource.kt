@@ -3351,6 +3351,17 @@ class AndroidMediaDecoderSource(
             android.graphics.Color.BLACK
     }
 
+    // M6 step 686: outline spot shadow
+    // color pinned to black (the platform
+    // default) on every media WebView
+    // this source creates.
+    private fun lockDownOutlineSpotShadowColor(
+        webView: WebView,
+    ) {
+        webView.outlineSpotShadowColor =
+            android.graphics.Color.BLACK
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -4561,6 +4572,18 @@ class AndroidMediaDecoderSource(
         // shadow color to black, the
         // platform default.
         lockDownOutlineAmbientShadowColor(webView)
+        // M6 step 686: outline spot shadow
+        // color was unset anywhere in this
+        // source, so a theme or platform
+        // style setting
+        // android:outlineSpotShadowColor
+        // could tint the container's spot
+        // shadow the wearer never chose;
+        // the ambient pin (685) did not
+        // cover it. Pin the outline spot
+        // shadow color to black, the
+        // platform default.
+        lockDownOutlineSpotShadowColor(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -4925,6 +4948,9 @@ class AndroidMediaDecoderSource(
                 // ambient shadow color
                 // lockdown.
                 lockDownOutlineAmbientShadowColor(transport)
+                // M6 step 686: same outline
+                // spot shadow color lockdown.
+                lockDownOutlineSpotShadowColor(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

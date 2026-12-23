@@ -3951,6 +3951,16 @@ class AndroidMediaDecoderSource(
         webView.setOnSystemUiVisibilityChangeListener(null)
     }
 
+    // M6 step 734: find listener pinned
+    // to null (the platform default) on
+    // every media WebView this source
+    // creates.
+    private fun lockDownFindListener(
+        webView: WebView,
+    ) {
+        webView.setFindListener(null)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -5733,6 +5743,17 @@ class AndroidMediaDecoderSource(
         // it to null, the platform
         // default.
         lockDownOnSystemUiVisibilityChangeListener(webView)
+        // M6 step 734: find listener was
+        // unset anywhere in this source,
+        // so nothing refused a listener
+        // that would report find-in-page
+        // results for the container to
+        // code the wearer never chose; the
+        // system UI visibility pin (733)
+        // and the focus change pin (729)
+        // did not cover it. Pin it to
+        // null, the platform default.
+        lockDownFindListener(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -6254,6 +6275,9 @@ class AndroidMediaDecoderSource(
                 // visibility change listener
                 // lockdown.
                 lockDownOnSystemUiVisibilityChangeListener(transport)
+                // M6 step 734: same find
+                // listener lockdown.
+                lockDownFindListener(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

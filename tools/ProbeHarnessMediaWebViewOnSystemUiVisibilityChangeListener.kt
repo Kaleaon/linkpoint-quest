@@ -50,7 +50,7 @@ internal fun mediaWebViewOnSystemUiVisibilityChangeListenerChecks(seed: File) {
     check("media webview system ui visibility listener before script") {
         val lock = src.indexOf(
             "lockDownOnSystemUiVisibilityChangeListener(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 734:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -60,7 +60,7 @@ internal fun mediaWebViewOnSystemUiVisibilityChangeListenerChecks(seed: File) {
     check("media webview system ui visibility listener transport pinned") {
         count(
             "lockDownOnSystemUiVisibilityChangeListener(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 734:",
         ) == 1
     }
     check("media webview system ui visibility listener after accessibility delegate") {

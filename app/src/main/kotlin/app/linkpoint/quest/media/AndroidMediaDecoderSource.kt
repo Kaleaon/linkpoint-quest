@@ -3362,6 +3362,17 @@ class AndroidMediaDecoderSource(
             android.graphics.Color.BLACK
     }
 
+    // M6 step 687: outline provider pinned
+    // to the background provider (the
+    // platform default) on every media
+    // WebView this source creates.
+    private fun lockDownOutlineProvider(
+        webView: WebView,
+    ) {
+        webView.outlineProvider =
+            android.view.ViewOutlineProvider.BACKGROUND
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -4584,6 +4595,17 @@ class AndroidMediaDecoderSource(
         // shadow color to black, the
         // platform default.
         lockDownOutlineSpotShadowColor(webView)
+        // M6 step 687: outline provider was
+        // unset anywhere in this source, so
+        // a theme or platform style could
+        // supply a custom outline shaping
+        // the container's shadow and clip
+        // the wearer never chose; the
+        // shadow-color pins (685-686) did
+        // not cover it. Pin the outline
+        // provider to the background
+        // provider, the platform default.
+        lockDownOutlineProvider(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -4951,6 +4973,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 686: same outline
                 // spot shadow color lockdown.
                 lockDownOutlineSpotShadowColor(transport)
+                // M6 step 687: same outline
+                // provider lockdown.
+                lockDownOutlineProvider(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

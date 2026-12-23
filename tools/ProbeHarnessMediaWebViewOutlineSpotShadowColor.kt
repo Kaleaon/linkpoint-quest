@@ -51,7 +51,7 @@ internal fun mediaWebViewOutlineSpotShadowColorChecks(seed: File) {
     check("media webview outline spot shadow color before script") {
         val lock = src.indexOf(
             "lockDownOutlineSpotShadowColor(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 687:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -61,7 +61,7 @@ internal fun mediaWebViewOutlineSpotShadowColorChecks(seed: File) {
     check("media webview outline spot shadow color transport pinned") {
         count(
             "lockDownOutlineSpotShadowColor(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 687:",
         ) == 1
     }
     check("media webview outline spot shadow color after outline ambient shadow color") {

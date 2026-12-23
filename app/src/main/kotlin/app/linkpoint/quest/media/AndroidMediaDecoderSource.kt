@@ -3542,6 +3542,16 @@ class AndroidMediaDecoderSource(
         webView.persistentDrawingCache = android.view.ViewGroup.PERSISTENT_SCROLLING_CACHE
     }
 
+    // M6 step 704: animation cache
+    // pinned on (the platform default)
+    // on every media WebView this
+    // source creates.
+    private fun lockDownAnimationCache(
+        webView: WebView,
+    ) {
+        webView.isAnimationCacheEnabled = true
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -4955,6 +4965,16 @@ class AndroidMediaDecoderSource(
         // cover it. Pin it to scrolling
         // cache, the platform default.
         lockDownPersistentDrawingCache(webView)
+        // M6 step 704: animation cache was
+        // unset anywhere in this source, so
+        // a theme or platform style setting
+        // android:animationCache could
+        // change container child animation
+        // caching the wearer never chose;
+        // the persistent drawing cache pin
+        // (703) did not cover it. Pin it
+        // on, the platform default.
+        lockDownAnimationCache(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -5377,6 +5397,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 703: same persistent
                 // drawing cache lockdown.
                 lockDownPersistentDrawingCache(transport)
+                // M6 step 704: same animation
+                // cache lockdown.
+                lockDownAnimationCache(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

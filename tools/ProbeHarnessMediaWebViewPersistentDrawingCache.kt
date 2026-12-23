@@ -48,7 +48,7 @@ internal fun mediaWebViewPersistentDrawingCacheChecks(seed: File) {
     check("media webview persistent drawing cache before script") {
         val lock = src.indexOf(
             "lockDownPersistentDrawingCache(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 704:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -58,7 +58,7 @@ internal fun mediaWebViewPersistentDrawingCacheChecks(seed: File) {
     check("media webview persistent drawing cache transport pinned") {
         count(
             "lockDownPersistentDrawingCache(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 704:",
         ) == 1
     }
     check("media webview persistent drawing cache after layout mode") {

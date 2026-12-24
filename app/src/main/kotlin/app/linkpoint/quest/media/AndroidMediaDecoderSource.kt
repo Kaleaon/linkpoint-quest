@@ -4539,6 +4539,25 @@ class AndroidMediaDecoderSource(
         )
     }
 
+    // M6 step 784: safe browsing
+    // whitelist pinned empty on every
+    // media WebView this source
+    // creates. No host is exempt from
+    // safe browsing by default, so
+    // this pin refuses a preset list
+    // of exempt hosts the wearer
+    // never chose without changing
+    // behaviour; the safe browsing
+    // enabled pin and the background
+    // colour pin (783) did not cover
+    // whitelist exemptions.
+    // App-global, idempotent.
+    private fun lockDownSafeBrowsingWhitelist() {
+        WebView.setSafeBrowsingWhitelist(
+            emptyList(),
+        ) { }
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -6816,6 +6835,19 @@ class AndroidMediaDecoderSource(
         // cover it. Pin it to white,
         // the platform default.
         lockDownBackgroundColor(webView)
+        // M6 step 784: safe browsing
+        // whitelist was unset anywhere
+        // in this source, so nothing
+        // refused a preset list of
+        // hosts exempt from safe
+        // browsing the wearer never
+        // chose; the background colour
+        // pin (783) and the safe
+        // browsing enabled pin did not
+        // cover it. Pin it empty, the
+        // platform default
+        // (app-global, idempotent).
+        lockDownSafeBrowsingWhitelist()
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -7493,6 +7525,11 @@ class AndroidMediaDecoderSource(
                 // M6 step 783: same background
                 // colour lockdown.
                 lockDownBackgroundColor(transport)
+                // M6 step 784: same safe
+                // browsing whitelist
+                // lockdown (app-global,
+                // idempotent).
+                lockDownSafeBrowsingWhitelist()
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

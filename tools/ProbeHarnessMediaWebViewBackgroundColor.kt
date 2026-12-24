@@ -51,17 +51,17 @@ internal fun mediaWebViewBackgroundColorChecks(
     check("media webview background color both paths") {
         count(
             "lockDownBackgroundColor(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 784:",
         ) == 1 &&
             count(
                 "lockDownBackgroundColor(transport)\n" +
-                    "                // M6 step 608:",
+                    "                // M6 step 784:",
             ) == 1
     }
     check("media webview background color before script") {
         val lock = src.indexOf(
             "lockDownBackgroundColor(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 784:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",

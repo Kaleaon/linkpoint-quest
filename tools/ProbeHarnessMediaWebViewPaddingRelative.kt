@@ -53,17 +53,17 @@ internal fun mediaWebViewPaddingRelativeChecks(
     check("media webview padding relative both paths") {
         count(
             "lockDownPaddingRelative(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 783:",
         ) == 1 &&
             count(
                 "lockDownPaddingRelative(transport)\n" +
-                    "                // M6 step 608:",
+                    "                // M6 step 783:",
             ) == 1
     }
     check("media webview padding relative before script") {
         val lock = src.indexOf(
             "lockDownPaddingRelative(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 783:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",

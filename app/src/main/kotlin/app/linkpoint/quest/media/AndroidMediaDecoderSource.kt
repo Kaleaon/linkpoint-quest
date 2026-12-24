@@ -4517,6 +4517,28 @@ class AndroidMediaDecoderSource(
         )
     }
 
+    // M6 step 783: background colour
+    // pinned to the platform default
+    // on every media WebView this
+    // source creates. White is the
+    // platform default ("It's white
+    // by default"), so this pin
+    // refuses a preset background
+    // colour the wearer never chose
+    // without changing behaviour; the
+    // background drawable pin (627)
+    // and the drawing-cache
+    // background colour pin did not
+    // cover the WebView's own base
+    // background colour.
+    private fun lockDownBackgroundColor(
+        webView: WebView,
+    ) {
+        webView.setBackgroundColor(
+            android.graphics.Color.WHITE,
+        )
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -6782,6 +6804,18 @@ class AndroidMediaDecoderSource(
         // Pin it to zero on every side,
         // the platform default.
         lockDownPaddingRelative(webView)
+        // M6 step 783: background colour
+        // was unset anywhere in this
+        // source, so nothing refused a
+        // preset background colour the
+        // wearer never chose; the
+        // relative padding pin (782),
+        // the background drawable pin
+        // (627) and the drawing-cache
+        // background colour pin did not
+        // cover it. Pin it to white,
+        // the platform default.
+        lockDownBackgroundColor(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -7456,6 +7490,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 782: same relative
                 // padding lockdown.
                 lockDownPaddingRelative(transport)
+                // M6 step 783: same background
+                // colour lockdown.
+                lockDownBackgroundColor(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

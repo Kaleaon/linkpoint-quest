@@ -3,6 +3,11 @@
 UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
+Landed as remote `b6b2b4376dc6e3d03377a6e98577357ea0640d43`
+(local `a474bbb7846df8cc4270b623a82867bd89de9570`,
+tree `f3843d08200951b4ab0a7312d10c2a045f4c5703`
+verified local = remote).
+
 ## The gap
 
 Smooth transition was unset anywhere in
@@ -59,3 +64,7 @@ harness file joins the compile line).
 Section 825 adjacency moved to the
 step-772 call that now follows the
 render priority pin.
+Verify whole `verify.sh` — section 826
+PASS (all 8), harness PASS (no FAIL),
+Android compile passed, native 127
+(NDK gone).

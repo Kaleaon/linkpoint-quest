@@ -55,7 +55,7 @@ internal fun mediaWebViewTextSizeChecks(
     check("media webview text size before script") {
         val lock = src.indexOf(
             "lockDownTextSize(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 779:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -65,7 +65,7 @@ internal fun mediaWebViewTextSizeChecks(
     check("media webview text size transport pinned") {
         count(
             "lockDownTextSize(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 779:",
         ) == 1
     }
     check("media webview text size after layout algorithm") {

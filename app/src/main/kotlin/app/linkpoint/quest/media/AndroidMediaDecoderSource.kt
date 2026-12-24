@@ -4431,6 +4431,26 @@ class AndroidMediaDecoderSource(
         )
     }
 
+    // M6 step 779: light touch pinned
+    // to the platform default on
+    // every media WebView this source
+    // creates. false is the platform
+    // default; setLightTouchEnabled
+    // is deprecated/obsolete since
+    // Jelly Bean and has no effect,
+    // so this pin refuses a preset
+    // light-touch behaviour the
+    // wearer never chose without
+    // changing behaviour.
+    private fun lockDownLightTouch(
+        webView: WebView,
+    ) {
+        @Suppress("DEPRECATION")
+        webView.settings.setLightTouchEnabled(
+            false,
+        )
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -6653,6 +6673,16 @@ class AndroidMediaDecoderSource(
         // Pin it to NORMAL, the platform
         // default.
         lockDownTextSize(webView)
+        // M6 step 779: light touch was
+        // unset anywhere in this source,
+        // so nothing refused a preset
+        // light-touch behaviour the
+        // wearer never chose; the text
+        // size pin (778) and the touch
+        // pins did not cover it. Pin it
+        // to false, the platform
+        // default.
+        lockDownLightTouch(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -7312,6 +7342,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 778: same text
                 // size lockdown.
                 lockDownTextSize(transport)
+                // M6 step 779: same light
+                // touch lockdown.
+                lockDownLightTouch(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

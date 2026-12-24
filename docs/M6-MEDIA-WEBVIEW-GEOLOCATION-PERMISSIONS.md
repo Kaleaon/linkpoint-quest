@@ -3,6 +3,11 @@
 UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
+Landed as remote `e65af21fbf930da1e9495ab1e46377c6c296b9cd`
+(local `fa5ed8fb0d6680fa30e3c3e278008810f391204c`,
+tree `b02f02a7dc828cf329eeee53e5bf447e5a70ca93`
+verified local = remote).
+
 ## The gap
 
 Stored geolocation permissions were

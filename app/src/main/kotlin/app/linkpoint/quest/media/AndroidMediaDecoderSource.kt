@@ -4609,6 +4609,22 @@ class AndroidMediaDecoderSource(
         }
     }
 
+    // M6 step 787: stored client-cert
+    // preferences cleared on every
+    // media WebView this source
+    // creates. Client-cert requests
+    // are already cancelled, so this
+    // pin refuses preset stored
+    // client-cert choices the wearer
+    // never chose to keep without
+    // changing behaviour; the stored
+    // database pin (786) did not
+    // cover it. App-global,
+    // idempotent.
+    private fun lockDownClientCertPreferences() {
+        WebView.clearClientCertPreferences(null)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -6919,6 +6935,16 @@ class AndroidMediaDecoderSource(
         // cover it. Clear them
         // (app-global, idempotent).
         lockDownWebViewDatabase()
+        // M6 step 787: stored client-cert
+        // preferences were unset anywhere
+        // in this source, so nothing
+        // refused preset stored
+        // client-cert choices the wearer
+        // never chose to keep; the stored
+        // database pin (786) did not
+        // cover it. Clear them
+        // (app-global, idempotent).
+        lockDownClientCertPreferences()
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -7609,6 +7635,11 @@ class AndroidMediaDecoderSource(
                 // database lockdown
                 // (app-global, idempotent).
                 lockDownWebViewDatabase()
+                // M6 step 787: same stored
+                // client-cert preferences
+                // lockdown (app-global,
+                // idempotent).
+                lockDownClientCertPreferences()
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

@@ -63,17 +63,17 @@ internal fun mediaWebViewDatabaseChecks(
     check("media webview database both paths") {
         count(
             "lockDownWebViewDatabase()\n" +
-                "        // M6 step 608:",
+                "        // M6 step 787:",
         ) == 1 &&
             count(
                 "lockDownWebViewDatabase()\n" +
-                    "                // M6 step 608:",
+                    "                // M6 step 787:",
             ) == 1
     }
     check("media webview database before script") {
         val lock = src.indexOf(
             "lockDownWebViewDatabase()\n" +
-                "        // M6 step 608:",
+                "        // M6 step 787:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",

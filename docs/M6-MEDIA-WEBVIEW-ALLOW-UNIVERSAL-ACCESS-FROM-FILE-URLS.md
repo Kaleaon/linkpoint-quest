@@ -3,6 +3,11 @@
 UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
+Landed as remote `773393bab18117f5f4f1c699c63c2897852215e2`
+(local `f53ebc5b572b4082e2153df7edc701feb7219b01`,
+tree `fd3aaff626fb511797c34c494dc45a3e670ec4ae`
+verified local = remote).
+
 ## The gap
 
 Allow-universal-access-from-file-URLs
@@ -61,3 +66,7 @@ harness file joins the compile line).
 Section 822 adjacency moved to the
 step-769 call that now follows the
 offscreen-pre-raster pin.
+Verify whole `verify.sh` — section
+823 PASS (all 8), harness PASS (no
+FAIL), Android compile passed, native
+127 (NDK gone).

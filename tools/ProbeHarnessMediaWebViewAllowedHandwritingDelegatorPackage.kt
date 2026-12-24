@@ -45,7 +45,7 @@ internal fun mediaWebViewAllowedHandwritingDelegatorPackageChecks(seed: File) {
                 "                null,",
         ) == 1 &&
             count("setAllowedHandwritingDelegatorPackage") == 1 &&
-            count("UPSIDE_DOWN_CAKE") == 7
+            count("UPSIDE_DOWN_CAKE") == 8
     }
     check("media webview allowed handwriting delegator package helper once") {
         count("private fun lockDownAllowedHandwritingDelegatorPackage(") == 1 &&

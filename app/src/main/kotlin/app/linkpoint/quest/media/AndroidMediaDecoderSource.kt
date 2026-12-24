@@ -4133,6 +4133,21 @@ class AndroidMediaDecoderSource(
         webView.setAnimationMatrix(null)
     }
 
+    // M6 step 751: prefer-keep-clear
+    // rects pinned to empty on every
+    // media WebView this source creates
+    // (API 34+; older runtimes have no
+    // such list).
+    private fun lockDownPreferKeepClearRects(
+        webView: WebView,
+    ) {
+        if (Build.VERSION.SDK_INT >=
+            Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+        ) {
+            webView.setPreferKeepClearRects(emptyList())
+        }
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -6089,6 +6104,19 @@ class AndroidMediaDecoderSource(
         // did not cover it. Pin it to
         // none, the platform default.
         lockDownAnimationMatrix(webView)
+        // M6 step 751: prefer-keep-clear
+        // rects were unset anywhere in
+        // this source, so nothing refused
+        // keep-clear rects asking the
+        // system to keep floating windows
+        // clear of parts of the container
+        // wearer never chose; the
+        // prefer-keep-clear pin (694)
+        // covered only the boolean, and
+        // the animation-matrix pin (750)
+        // did not cover it. Pin them to
+        // empty, the platform default.
+        lockDownPreferKeepClearRects(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -6662,6 +6690,10 @@ class AndroidMediaDecoderSource(
                 // M6 step 750: same animation
                 // matrix lockdown.
                 lockDownAnimationMatrix(transport)
+                // M6 step 751: same
+                // prefer-keep-clear rects
+                // lockdown.
+                lockDownPreferKeepClearRects(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

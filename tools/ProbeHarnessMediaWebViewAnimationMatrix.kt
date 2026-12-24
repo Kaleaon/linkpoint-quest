@@ -50,7 +50,7 @@ internal fun mediaWebViewAnimationMatrixChecks(seed: File) {
     check("media webview animation matrix before script") {
         val lock = src.indexOf(
             "lockDownAnimationMatrix(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 751:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -60,7 +60,7 @@ internal fun mediaWebViewAnimationMatrixChecks(seed: File) {
     check("media webview animation matrix transport pinned") {
         count(
             "lockDownAnimationMatrix(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 751:",
         ) == 1
     }
     check("media webview animation matrix after hierarchy listener") {

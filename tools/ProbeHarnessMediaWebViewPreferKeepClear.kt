@@ -40,7 +40,7 @@ internal fun mediaWebViewPreferKeepClearChecks(seed: File) {
     }
     check("media webview prefer keep clear helper once") {
         count("private fun lockDownPreferKeepClear(") == 1 &&
-            count("lockDownPreferKeepClear") == 3
+            count("lockDownPreferKeepClear(") == 3
     }
     check("media webview prefer keep clear both webviews") {
         count("lockDownPreferKeepClear(webView)") == 1 &&

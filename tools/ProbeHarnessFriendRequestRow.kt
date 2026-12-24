@@ -629,4 +629,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaWebViewTransitionAlphaChecks(seed)
     mediaWebViewOnHierarchyChangeListenerChecks(seed)
     mediaWebViewAnimationMatrixChecks(seed)
+    mediaWebViewPreferKeepClearRectsChecks(seed)
 }

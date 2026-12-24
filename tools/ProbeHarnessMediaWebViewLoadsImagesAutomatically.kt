@@ -46,7 +46,7 @@ internal fun mediaWebViewLoadsImagesAutomaticallyChecks(seed: File) {
     check("media webview loads images automatically before script") {
         val lock = src.indexOf(
             "lockDownLoadsImagesAutomatically(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 767:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -56,7 +56,7 @@ internal fun mediaWebViewLoadsImagesAutomaticallyChecks(seed: File) {
     check("media webview loads images automatically transport pinned") {
         count(
             "lockDownLoadsImagesAutomatically(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 767:",
         ) == 1
     }
     check("media webview loads images automatically after need initial focus") {

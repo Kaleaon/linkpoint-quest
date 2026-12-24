@@ -4290,6 +4290,15 @@ class AndroidMediaDecoderSource(
         webView.settings.setLoadsImagesAutomatically(true)
     }
 
+    // M6 step 767: block-network-image
+    // pinned off on every media WebView
+    // this source creates.
+    private fun lockDownBlockNetworkImage(
+        webView: WebView,
+    ) {
+        webView.settings.setBlockNetworkImage(false)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -6400,6 +6409,16 @@ class AndroidMediaDecoderSource(
         // the network pins did not cover it.
         // Pin it on, the platform default.
         lockDownLoadsImagesAutomatically(webView)
+        // M6 step 767: block-network-image
+        // was unset anywhere in this source,
+        // so nothing refused a preset
+        // network-image blocking behaviour
+        // the wearer never chose; the
+        // loads-images-automatically pin
+        // (766) and the network pins did not
+        // cover it. Pin it off, the platform
+        // default.
+        lockDownBlockNetworkImage(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -7022,6 +7041,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 766: same loads-images-
                 // automatically lockdown.
                 lockDownLoadsImagesAutomatically(transport)
+                // M6 step 767: same
+                // block-network-image lockdown.
+                lockDownBlockNetworkImage(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

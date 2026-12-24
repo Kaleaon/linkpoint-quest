@@ -50,7 +50,7 @@ internal fun mediaWebViewActivatedChecks(seed: File) {
     check("media webview activated before script") {
         val lock = src.indexOf(
             "lockDownActivated(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 745:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -60,7 +60,7 @@ internal fun mediaWebViewActivatedChecks(seed: File) {
     check("media webview activated transport pinned") {
         count(
             "lockDownActivated(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 745:",
         ) == 1
     }
     check("media webview activated after hovered") {

@@ -623,4 +623,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaWebViewPressedChecks(seed)
     mediaWebViewHoveredChecks(seed)
     mediaWebViewActivatedChecks(seed)
+    mediaWebViewHasTransientStateChecks(seed)
 }

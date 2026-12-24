@@ -4078,6 +4078,16 @@ class AndroidMediaDecoderSource(
         webView.isActivated = false
     }
 
+    // M6 step 745: transient state
+    // pinned to false (the platform
+    // default) on every media WebView
+    // this source creates.
+    private fun lockDownHasTransientState(
+        webView: WebView,
+    ) {
+        webView.setHasTransientState(false)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -5977,6 +5987,16 @@ class AndroidMediaDecoderSource(
         // it to false, the platform
         // default.
         lockDownActivated(webView)
+        // M6 step 745: transient state was
+        // unset anywhere in this source,
+        // so nothing refused a transient
+        // container state the wearer never
+        // chose; the activated pin (744)
+        // and the hovered pin (743)
+        // did not cover it. Pin
+        // it to false, the platform
+        // default.
+        lockDownHasTransientState(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -6532,6 +6552,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 744: same activated
                 // state lockdown.
                 lockDownActivated(transport)
+                // M6 step 745: same transient
+                // state lockdown.
+                lockDownHasTransientState(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

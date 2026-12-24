@@ -47,7 +47,7 @@ internal fun mediaWebViewInitialScaleChecks(seed: File) {
     check("media webview initial scale before script") {
         val lock = src.indexOf(
             "lockDownInitialScale(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 754:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -57,7 +57,7 @@ internal fun mediaWebViewInitialScaleChecks(seed: File) {
     check("media webview initial scale transport pinned") {
         count(
             "lockDownInitialScale(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 754:",
         ) == 1
     }
     check("media webview initial scale after layout animation listener") {

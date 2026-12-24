@@ -4166,6 +4166,15 @@ class AndroidMediaDecoderSource(
         webView.setInitialScale(0)
     }
 
+    // M6 step 754: certificate pinned
+    // to none on every media WebView
+    // this source creates.
+    private fun lockDownCertificate(
+        webView: WebView,
+    ) {
+        webView.setCertificate(null)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -6157,6 +6166,14 @@ class AndroidMediaDecoderSource(
         // did not cover it. Pin it to
         // zero, the platform default.
         lockDownInitialScale(webView)
+        // M6 step 754: certificate was
+        // unset anywhere in this source,
+        // so nothing refused a preset SSL
+        // certificate wearer never chose;
+        // the initial scale pin (753) did
+        // not cover it. Pin it to none,
+        // the platform default.
+        lockDownCertificate(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -6740,6 +6757,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 753: same initial
                 // scale lockdown.
                 lockDownInitialScale(transport)
+                // M6 step 754: same
+                // certificate lockdown.
+                lockDownCertificate(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

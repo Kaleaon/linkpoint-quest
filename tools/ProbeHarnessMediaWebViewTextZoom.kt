@@ -51,7 +51,7 @@ internal fun mediaWebViewTextZoomChecks(
     check("media webview text zoom before script") {
         val lock = src.indexOf(
             "lockDownTextZoom(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 776:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -61,7 +61,7 @@ internal fun mediaWebViewTextZoomChecks(
     check("media webview text zoom transport pinned") {
         count(
             "lockDownTextZoom(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 776:",
         ) == 1
     }
     check("media webview text zoom after plugin state") {

@@ -654,4 +654,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaWebViewDefaultTextEncodingNameChecks(seed)
     mediaWebViewPluginStateChecks(seed)
     mediaWebViewTextZoomChecks(seed)
+    mediaWebViewDefaultZoomChecks(seed)
 }

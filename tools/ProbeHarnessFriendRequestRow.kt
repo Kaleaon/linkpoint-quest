@@ -663,4 +663,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaWebViewPaddingRelativeChecks(seed)
     mediaWebViewBackgroundColorChecks(seed)
     mediaWebViewSafeBrowsingWhitelistChecks(seed)
+    mediaWebViewTracingChecks(seed)
 }

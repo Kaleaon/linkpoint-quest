@@ -57,17 +57,17 @@ internal fun mediaWebViewSafeBrowsingWhitelistChecks(
     check("media webview safe browsing whitelist both paths") {
         count(
             "lockDownSafeBrowsingWhitelist()\n" +
-                "        // M6 step 608:",
+                "        // M6 step 785:",
         ) == 1 &&
             count(
                 "lockDownSafeBrowsingWhitelist()\n" +
-                    "                // M6 step 608:",
+                    "                // M6 step 785:",
             ) == 1
     }
     check("media webview safe browsing whitelist before script") {
         val lock = src.indexOf(
             "lockDownSafeBrowsingWhitelist()\n" +
-                "        // M6 step 608:",
+                "        // M6 step 785:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",

@@ -32,6 +32,7 @@ import android.webkit.ClientCertRequest
 import android.webkit.ConsoleMessage
 import android.webkit.SafeBrowsingResponse
 import android.webkit.ServiceWorkerController
+import android.webkit.TracingController
 import android.webkit.HttpAuthHandler
 import android.webkit.SslErrorHandler
 import android.webkit.ValueCallback
@@ -4558,6 +4559,29 @@ class AndroidMediaDecoderSource(
         ) { }
     }
 
+    // M6 step 785: WebView tracing
+    // pinned off on every media
+    // WebView this source creates.
+    // Tracing is off by default, so
+    // this pin refuses a preset
+    // tracing session the wearer
+    // never chose (a trace can
+    // capture page activity) without
+    // changing behaviour; the safe
+    // browsing whitelist pin (784)
+    // did not cover it. A stopped
+    // trace is discarded unread.
+    // App-global, idempotent.
+    private fun lockDownTracing() {
+        val controller =
+            TracingController.getInstance()
+        if (controller.isTracing) {
+            controller.stop(
+                java.io.ByteArrayOutputStream(),
+            ) { task -> task.run() }
+        }
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -6848,6 +6872,16 @@ class AndroidMediaDecoderSource(
         // platform default
         // (app-global, idempotent).
         lockDownSafeBrowsingWhitelist()
+        // M6 step 785: WebView tracing
+        // was unset anywhere in this
+        // source, so nothing refused a
+        // preset tracing session the
+        // wearer never chose; the safe
+        // browsing whitelist pin (784)
+        // did not cover it. Pin it off,
+        // the platform default
+        // (app-global, idempotent).
+        lockDownTracing()
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -7530,6 +7564,10 @@ class AndroidMediaDecoderSource(
                 // lockdown (app-global,
                 // idempotent).
                 lockDownSafeBrowsingWhitelist()
+                // M6 step 785: same tracing
+                // lockdown (app-global,
+                // idempotent).
+                lockDownTracing()
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

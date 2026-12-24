@@ -4202,6 +4202,19 @@ class AndroidMediaDecoderSource(
         webView.setNetworkAvailable(true)
     }
 
+    // M6 step 758: renderer priority
+    // policy pinned to important, not
+    // waived when hidden, on every media
+    // WebView this source creates.
+    private fun lockDownRendererPriorityPolicy(
+        webView: WebView,
+    ) {
+        webView.setRendererPriorityPolicy(
+            WebView.RENDERER_PRIORITY_IMPORTANT,
+            false,
+        )
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -6228,6 +6241,16 @@ class AndroidMediaDecoderSource(
         // Pin it to available, the platform
         // default.
         lockDownNetworkAvailable(webView)
+        // M6 step 758: renderer priority
+        // policy was unset anywhere in
+        // this source, so nothing refused
+        // a preset renderer priority the
+        // wearer never chose; the network
+        // availability pin (757) did not
+        // cover it. Pin it to important,
+        // not waived when hidden, the
+        // platform default.
+        lockDownRendererPriorityPolicy(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -6823,6 +6846,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 757: same network
                 // availability lockdown.
                 lockDownNetworkAvailable(transport)
+                // M6 step 758: same renderer
+                // priority policy lockdown.
+                lockDownRendererPriorityPolicy(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

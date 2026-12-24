@@ -46,7 +46,7 @@ internal fun mediaWebViewNetworkAvailableChecks(seed: File) {
     check("media webview network available before script") {
         val lock = src.indexOf(
             "lockDownNetworkAvailable(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 758:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -56,7 +56,7 @@ internal fun mediaWebViewNetworkAvailableChecks(seed: File) {
     check("media webview network available transport pinned") {
         count(
             "lockDownNetworkAvailable(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 758:",
         ) == 1
     }
     check("media webview network available after layer paint") {

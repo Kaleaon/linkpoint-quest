@@ -3,6 +3,11 @@
 UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
+Landed as remote `9cc077fb392a00d8180a157874332151d52a09b2`
+(local `3d608f038422fd9e92713a59255df4ece80aa134`,
+tree `3063a773d7142860757cecee2df67a69b6716c2e`
+verified local = remote).
+
 ## The gap
 
 Light touch was unset anywhere in the
@@ -79,3 +84,7 @@ harness file joins the compile line).
 Section 832 adjacency moved to the
 step-779 call that now follows the
 text size pin.
+Verify whole `verify.sh` — section
+833 PASS (all 8), harness PASS (no
+FAIL), Android compile passed, native
+127 (NDK gone).

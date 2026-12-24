@@ -4254,6 +4254,15 @@ class AndroidMediaDecoderSource(
         webView.setSystemUiVisibility(0)
     }
 
+    // M6 step 763: fits-system-windows
+    // pinned off on every media
+    // WebView this source creates.
+    private fun lockDownFitsSystemWindows(
+        webView: WebView,
+    ) {
+        webView.setFitsSystemWindows(false)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -6327,6 +6336,16 @@ class AndroidMediaDecoderSource(
         // cover it. Pin it to zero, the
         // platform default.
         lockDownSystemUiVisibility(webView)
+        // M6 step 763: fits-system-windows
+        // was unset anywhere in this source,
+        // so nothing refused a preset
+        // system-window insets fitting the
+        // wearer never chose; the system UI
+        // visibility pin (762) and the
+        // window-insets listener pin did not
+        // cover it. Pin it off, the
+        // platform default.
+        lockDownFitsSystemWindows(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -6937,6 +6956,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 762: same system UI
                 // visibility lockdown.
                 lockDownSystemUiVisibility(transport)
+                // M6 step 763: same
+                // fits-system-windows lockdown.
+                lockDownFitsSystemWindows(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

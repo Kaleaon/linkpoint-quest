@@ -3,6 +3,11 @@
 UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
+Landed as remote `7cb92f321065561cc15c0fb8cea7076d1edec700`
+(local `b1ccff8e1af20e8d88f33aa17b1d780674a05dbe`,
+tree `caad4b3651a3b628b5eda1788bcd42bc5d468ad7`
+verified local = remote).
+
 ## The gap
 
 Loads-images-automatically was unset
@@ -59,3 +64,7 @@ harness file joins the compile line).
 Section 819 adjacency moved to the
 step-766 call that now follows the
 need-initial-focus pin.
+Verify whole `verify.sh` — section
+820 PASS (all 8), harness PASS (no
+FAIL), Android compile passed, native
+127 (NDK gone).

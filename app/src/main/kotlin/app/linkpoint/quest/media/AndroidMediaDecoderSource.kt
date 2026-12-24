@@ -4235,6 +4235,15 @@ class AndroidMediaDecoderSource(
         webView.setVerticalScrollbarOverlay(false)
     }
 
+    // M6 step 761: transition visibility
+    // pinned visible on every media
+    // WebView this source creates.
+    private fun lockDownTransitionVisibility(
+        webView: WebView,
+    ) {
+        webView.setTransitionVisibility(View.VISIBLE)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -6289,6 +6298,16 @@ class AndroidMediaDecoderSource(
         // cover it. Pin it off, the
         // platform default.
         lockDownVerticalScrollbarOverlay(webView)
+        // M6 step 761: transition visibility
+        // was unset anywhere in this source,
+        // so nothing refused a preset
+        // transition-hidden container the
+        // wearer never chose; the vertical
+        // scrollbar overlay pin (760) and
+        // the visibility pin did not cover
+        // it. Pin it visible, the platform
+        // default.
+        lockDownTransitionVisibility(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -6893,6 +6912,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 760: same vertical
                 // scrollbar overlay lockdown.
                 lockDownVerticalScrollbarOverlay(transport)
+                // M6 step 761: same transition
+                // visibility lockdown.
+                lockDownTransitionVisibility(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

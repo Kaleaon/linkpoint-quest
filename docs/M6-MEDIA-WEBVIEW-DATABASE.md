@@ -3,6 +3,11 @@
 UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
+Landed as remote `ffd48731df2b0d7a82a61295b259685948e71678`
+(local `42fb0943001f122cbb942ee387316c5d5ca6c98e`,
+tree `bce88291a181f64af3ba5f2e61f5f81ab35f3ebd`
+verified local = remote).
+
 ## The gap
 
 Stored WebView database entries were
@@ -84,3 +89,10 @@ harness file joins the compile line).
 Section 839 adjacency moved to the
 step-786 call that now follows the
 tracing pin.
+Verify whole `verify.sh` — first run
+section 840 failed one count in the
+new check itself (plus an unrelated
+connect timing failure); fixed, rerun
+section 840 PASS (all 8), harness
+PASS (no FAIL), Android compile
+passed, native 127 (NDK gone).

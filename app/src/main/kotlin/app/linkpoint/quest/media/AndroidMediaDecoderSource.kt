@@ -4263,6 +4263,15 @@ class AndroidMediaDecoderSource(
         webView.setFitsSystemWindows(false)
     }
 
+    // M6 step 764: autofill id pinned
+    // null on every media WebView this
+    // source creates.
+    private fun lockDownAutofillId(
+        webView: WebView,
+    ) {
+        webView.setAutofillId(null)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -6346,6 +6355,15 @@ class AndroidMediaDecoderSource(
         // cover it. Pin it off, the
         // platform default.
         lockDownFitsSystemWindows(webView)
+        // M6 step 764: autofill id was unset
+        // anywhere in this source, so
+        // nothing refused a preset autofill
+        // identity the wearer never chose;
+        // the fits-system-windows pin (763)
+        // and the autofill importance pin
+        // did not cover it. Pin it null,
+        // the platform default.
+        lockDownAutofillId(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -6959,6 +6977,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 763: same
                 // fits-system-windows lockdown.
                 lockDownFitsSystemWindows(transport)
+                // M6 step 764: same autofill id
+                // lockdown.
+                lockDownAutofillId(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

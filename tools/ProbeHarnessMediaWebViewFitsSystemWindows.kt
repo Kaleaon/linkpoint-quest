@@ -47,7 +47,7 @@ internal fun mediaWebViewFitsSystemWindowsChecks(seed: File) {
     check("media webview fits system windows before script") {
         val lock = src.indexOf(
             "lockDownFitsSystemWindows(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 764:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -57,7 +57,7 @@ internal fun mediaWebViewFitsSystemWindowsChecks(seed: File) {
     check("media webview fits system windows transport pinned") {
         count(
             "lockDownFitsSystemWindows(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 764:",
         ) == 1
     }
     check("media webview fits system windows after system ui visibility") {

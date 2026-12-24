@@ -4115,6 +4115,15 @@ class AndroidMediaDecoderSource(
         webView.setTransitionAlpha(1f)
     }
 
+    // M6 step 749: hierarchy change
+    // listener pinned to none on every
+    // media WebView this source creates.
+    private fun lockDownOnHierarchyChangeListener(
+        webView: WebView,
+    ) {
+        webView.setOnHierarchyChangeListener(null)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -6051,6 +6060,16 @@ class AndroidMediaDecoderSource(
         // (746) did not cover it. Pin it
         // opaque, the platform default.
         lockDownTransitionAlpha(webView)
+        // M6 step 749: hierarchy change
+        // listener was unset anywhere in
+        // this source, so nothing refused
+        // a listener reporting container
+        // child changes to code the wearer
+        // never chose; the transition-alpha
+        // pin (748) and the render-effect
+        // pin (747) did not cover it. Pin
+        // it to none, the platform default.
+        lockDownOnHierarchyChangeListener(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -6618,6 +6637,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 748: same transition
                 // alpha lockdown.
                 lockDownTransitionAlpha(transport)
+                // M6 step 749: same hierarchy
+                // change listener lockdown.
+                lockDownOnHierarchyChangeListener(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

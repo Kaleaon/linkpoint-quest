@@ -49,7 +49,7 @@ internal fun mediaWebViewTransitionAlphaChecks(seed: File) {
     check("media webview transition alpha before script") {
         val lock = src.indexOf(
             "lockDownTransitionAlpha(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 749:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -59,7 +59,7 @@ internal fun mediaWebViewTransitionAlphaChecks(seed: File) {
     check("media webview transition alpha transport pinned") {
         count(
             "lockDownTransitionAlpha(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 749:",
         ) == 1
     }
     check("media webview transition alpha after render effect") {

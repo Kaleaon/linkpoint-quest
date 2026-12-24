@@ -51,17 +51,17 @@ internal fun mediaWebViewAcceptCookieChecks(
     check("media webview accept cookie both paths") {
         count(
             "lockDownAcceptCookie()\n" +
-                "        // M6 step 608:",
+                "        // M6 step 782:",
         ) == 1 &&
             count(
                 "lockDownAcceptCookie()\n" +
-                    "                // M6 step 608:",
+                    "                // M6 step 782:",
             ) == 1
     }
     check("media webview accept cookie before script") {
         val lock = src.indexOf(
             "lockDownAcceptCookie()\n" +
-                "        // M6 step 608:",
+                "        // M6 step 782:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",

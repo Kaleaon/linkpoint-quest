@@ -660,4 +660,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaWebViewLightTouchChecks(seed)
     mediaWebViewFileSchemeCookiesChecks(seed)
     mediaWebViewAcceptCookieChecks(seed)
+    mediaWebViewPaddingRelativeChecks(seed)
 }

@@ -4494,6 +4494,29 @@ class AndroidMediaDecoderSource(
             .setAcceptCookie(true)
     }
 
+    // M6 step 782: relative padding
+    // pinned to the platform default
+    // on every media WebView this
+    // source creates. Zero on every
+    // side is the platform default
+    // and matches the absolute
+    // padding pin, so this pin
+    // refuses a preset start/end
+    // relative padding the wearer
+    // never chose without changing
+    // behaviour in either layout
+    // direction.
+    private fun lockDownPaddingRelative(
+        webView: WebView,
+    ) {
+        webView.setPaddingRelative(
+            0,
+            0,
+            0,
+            0,
+        )
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -6748,6 +6771,17 @@ class AndroidMediaDecoderSource(
         // the platform default
         // (app-global, idempotent).
         lockDownAcceptCookie()
+        // M6 step 782: relative padding
+        // was unset anywhere in this
+        // source, so nothing refused a
+        // preset start/end relative
+        // padding the wearer never
+        // chose; the first-party cookie
+        // pin (781) and the absolute
+        // padding pin did not cover it.
+        // Pin it to zero on every side,
+        // the platform default.
+        lockDownPaddingRelative(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -7419,6 +7453,9 @@ class AndroidMediaDecoderSource(
                 // lockdown (app-global,
                 // idempotent).
                 lockDownAcceptCookie()
+                // M6 step 782: same relative
+                // padding lockdown.
+                lockDownPaddingRelative(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

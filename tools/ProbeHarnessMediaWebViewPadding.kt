@@ -38,7 +38,8 @@ internal fun mediaWebViewPaddingChecks(seed: File) {
         count("webView.setPadding(0, 0, 0, 0)") == 1
     }
     check("media webview padding set once") {
-        count("setPadding") == 1
+        count("setPadding(") == 1 &&
+            count("setPaddingRelative(") == 1
     }
     check("media webview padding helper once") {
         count("private fun lockDownPadding(") == 1

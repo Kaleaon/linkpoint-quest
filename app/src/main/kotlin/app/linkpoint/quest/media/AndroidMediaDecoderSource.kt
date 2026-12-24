@@ -4318,6 +4318,15 @@ class AndroidMediaDecoderSource(
             .setAllowUniversalAccessFromFileURLs(false)
     }
 
+    // M6 step 770: user-agent string pinned
+    // to the platform default on every
+    // media WebView this source creates.
+    private fun lockDownUserAgentString(
+        webView: WebView,
+    ) {
+        webView.settings.setUserAgentString(null)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -6458,6 +6467,15 @@ class AndroidMediaDecoderSource(
         // cover it. Pin it off, the platform
         // default.
         lockDownAllowUniversalAccessFromFileURLs(webView)
+        // M6 step 770: user-agent string was
+        // unset anywhere in this source, so
+        // nothing refused a preset user-agent
+        // identity the wearer never chose;
+        // the allow-universal-access-from-
+        // file-URLs pin (769) and the network
+        // pins did not cover it. Pin it to
+        // null, the platform default.
+        lockDownUserAgentString(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -7090,6 +7108,9 @@ class AndroidMediaDecoderSource(
                 // universal-access-from-file-URLs
                 // lockdown.
                 lockDownAllowUniversalAccessFromFileURLs(transport)
+                // M6 step 770: same user-agent
+                // string lockdown.
+                lockDownUserAgentString(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

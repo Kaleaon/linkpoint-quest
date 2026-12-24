@@ -62,7 +62,7 @@ internal fun mediaWebViewAllowUniversalAccessFromFileURLsChecks(
         val lock = src.indexOf(
             "lockDownAllowUniversalAccessFromFileURLs" +
                 "(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 770:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -73,7 +73,7 @@ internal fun mediaWebViewAllowUniversalAccessFromFileURLsChecks(
         count(
             "lockDownAllowUniversalAccessFromFileURLs" +
                 "(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 770:",
         ) == 1
     }
     check("media webview universal file access after offscreen") {

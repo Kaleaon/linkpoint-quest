@@ -58,17 +58,17 @@ internal fun mediaWebViewTracingChecks(
     check("media webview tracing both paths") {
         count(
             "lockDownTracing()\n" +
-                "        // M6 step 608:",
+                "        // M6 step 786:",
         ) == 1 &&
             count(
                 "lockDownTracing()\n" +
-                    "                // M6 step 608:",
+                    "                // M6 step 786:",
             ) == 1
     }
     check("media webview tracing before script") {
         val lock = src.indexOf(
             "lockDownTracing()\n" +
-                "        // M6 step 608:",
+                "        // M6 step 786:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",

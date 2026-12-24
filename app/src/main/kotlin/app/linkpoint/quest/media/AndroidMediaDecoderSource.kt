@@ -33,6 +33,7 @@ import android.webkit.ConsoleMessage
 import android.webkit.SafeBrowsingResponse
 import android.webkit.ServiceWorkerController
 import android.webkit.TracingController
+import android.webkit.WebViewDatabase
 import android.webkit.HttpAuthHandler
 import android.webkit.SslErrorHandler
 import android.webkit.ValueCallback
@@ -4582,6 +4583,32 @@ class AndroidMediaDecoderSource(
         }
     }
 
+    // M6 step 786: stored WebView
+    // database entries cleared on
+    // every media WebView this source
+    // creates. Form-data and password
+    // saving are already pinned off
+    // and HTTP auth is refused, so
+    // this pin refuses preset stored
+    // form data / credentials the
+    // wearer never chose to keep
+    // without changing behaviour; the
+    // tracing pin (785) did not cover
+    // it. App-global, idempotent.
+    private fun lockDownWebViewDatabase() {
+        val database =
+            WebViewDatabase.getInstance(context)
+        if (database.hasFormData()) {
+            database.clearFormData()
+        }
+        if (database.hasUsernamePassword()) {
+            database.clearUsernamePassword()
+        }
+        if (database.hasHttpAuthUsernamePassword()) {
+            database.clearHttpAuthUsernamePassword()
+        }
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -6882,6 +6909,16 @@ class AndroidMediaDecoderSource(
         // the platform default
         // (app-global, idempotent).
         lockDownTracing()
+        // M6 step 786: stored WebView
+        // database entries were unset
+        // anywhere in this source, so
+        // nothing refused preset stored
+        // form data / credentials the
+        // wearer never chose to keep;
+        // the tracing pin (785) did not
+        // cover it. Clear them
+        // (app-global, idempotent).
+        lockDownWebViewDatabase()
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -7568,6 +7605,10 @@ class AndroidMediaDecoderSource(
                 // lockdown (app-global,
                 // idempotent).
                 lockDownTracing()
+                // M6 step 786: same stored
+                // database lockdown
+                // (app-global, idempotent).
+                lockDownWebViewDatabase()
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

@@ -46,7 +46,7 @@ internal fun mediaWebViewBlockNetworkImageChecks(seed: File) {
     check("media webview block network image before script") {
         val lock = src.indexOf(
             "lockDownBlockNetworkImage(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 768:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -56,7 +56,7 @@ internal fun mediaWebViewBlockNetworkImageChecks(seed: File) {
     check("media webview block network image transport pinned") {
         count(
             "lockDownBlockNetworkImage(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 768:",
         ) == 1
     }
     check("media webview block network image after loads images automatically") {

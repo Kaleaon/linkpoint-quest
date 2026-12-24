@@ -646,4 +646,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaWebViewNeedInitialFocusChecks(seed)
     mediaWebViewLoadsImagesAutomaticallyChecks(seed)
     mediaWebViewBlockNetworkImageChecks(seed)
+    mediaWebViewOffscreenPreRasterChecks(seed)
 }

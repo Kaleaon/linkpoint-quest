@@ -4299,6 +4299,15 @@ class AndroidMediaDecoderSource(
         webView.settings.setBlockNetworkImage(false)
     }
 
+    // M6 step 768: offscreen-pre-raster
+    // pinned off on every media WebView
+    // this source creates.
+    private fun lockDownOffscreenPreRaster(
+        webView: WebView,
+    ) {
+        webView.settings.setOffscreenPreRaster(false)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -6419,6 +6428,16 @@ class AndroidMediaDecoderSource(
         // cover it. Pin it off, the platform
         // default.
         lockDownBlockNetworkImage(webView)
+        // M6 step 768: offscreen-pre-raster
+        // was unset anywhere in this source,
+        // so nothing refused a preset
+        // offscreen pre-rastering behaviour
+        // the wearer never chose; the
+        // block-network-image pin (767) and
+        // the rendering pins did not cover
+        // it. Pin it off, the platform
+        // default.
+        lockDownOffscreenPreRaster(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -7044,6 +7063,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 767: same
                 // block-network-image lockdown.
                 lockDownBlockNetworkImage(transport)
+                // M6 step 768: same
+                // offscreen-pre-raster lockdown.
+                lockDownOffscreenPreRaster(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

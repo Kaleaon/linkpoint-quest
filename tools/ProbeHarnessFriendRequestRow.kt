@@ -640,4 +640,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaWebViewHorizontalScrollbarOverlayChecks(seed)
     mediaWebViewVerticalScrollbarOverlayChecks(seed)
     mediaWebViewTransitionVisibilityChecks(seed)
+    mediaWebViewSystemUiVisibilityChecks(seed)
 }

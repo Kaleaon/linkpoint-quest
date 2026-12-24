@@ -4244,6 +4244,16 @@ class AndroidMediaDecoderSource(
         webView.setTransitionVisibility(View.VISIBLE)
     }
 
+    // M6 step 762: system UI visibility
+    // pinned to zero on every media
+    // WebView this source creates.
+    private fun lockDownSystemUiVisibility(
+        webView: WebView,
+    ) {
+        @Suppress("DEPRECATION")
+        webView.setSystemUiVisibility(0)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -6308,6 +6318,15 @@ class AndroidMediaDecoderSource(
         // it. Pin it visible, the platform
         // default.
         lockDownTransitionVisibility(webView)
+        // M6 step 762: system UI visibility
+        // was unset anywhere in this source,
+        // so nothing refused preset system-UI
+        // flags the wearer never chose; the
+        // transition visibility pin (761) and
+        // the system-UI listener pin did not
+        // cover it. Pin it to zero, the
+        // platform default.
+        lockDownSystemUiVisibility(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -6915,6 +6934,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 761: same transition
                 // visibility lockdown.
                 lockDownTransitionVisibility(transport)
+                // M6 step 762: same system UI
+                // visibility lockdown.
+                lockDownSystemUiVisibility(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

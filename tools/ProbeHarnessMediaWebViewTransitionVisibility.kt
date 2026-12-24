@@ -46,7 +46,7 @@ internal fun mediaWebViewTransitionVisibilityChecks(seed: File) {
     check("media webview transition visibility before script") {
         val lock = src.indexOf(
             "lockDownTransitionVisibility(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 762:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -56,7 +56,7 @@ internal fun mediaWebViewTransitionVisibilityChecks(seed: File) {
     check("media webview transition visibility transport pinned") {
         count(
             "lockDownTransitionVisibility(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 762:",
         ) == 1
     }
     check("media webview transition visibility after vertical scrollbar overlay") {

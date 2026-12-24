@@ -4124,6 +4124,15 @@ class AndroidMediaDecoderSource(
         webView.setOnHierarchyChangeListener(null)
     }
 
+    // M6 step 750: animation matrix
+    // pinned to none on every media
+    // WebView this source creates.
+    private fun lockDownAnimationMatrix(
+        webView: WebView,
+    ) {
+        webView.setAnimationMatrix(null)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -6070,6 +6079,16 @@ class AndroidMediaDecoderSource(
         // pin (747) did not cover it. Pin
         // it to none, the platform default.
         lockDownOnHierarchyChangeListener(webView)
+        // M6 step 750: animation matrix
+        // was unset anywhere in this
+        // source, so nothing refused a
+        // matrix transforming the container
+        // wearer never chose; the hierarchy
+        // change listener pin (749) and
+        // the transition-alpha pin (748)
+        // did not cover it. Pin it to
+        // none, the platform default.
+        lockDownAnimationMatrix(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -6640,6 +6659,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 749: same hierarchy
                 // change listener lockdown.
                 lockDownOnHierarchyChangeListener(transport)
+                // M6 step 750: same animation
+                // matrix lockdown.
+                lockDownAnimationMatrix(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

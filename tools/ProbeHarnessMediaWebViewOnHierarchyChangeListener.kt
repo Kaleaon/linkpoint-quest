@@ -50,7 +50,7 @@ internal fun mediaWebViewOnHierarchyChangeListenerChecks(seed: File) {
     check("media webview hierarchy change listener before script") {
         val lock = src.indexOf(
             "lockDownOnHierarchyChangeListener(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 750:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -60,7 +60,7 @@ internal fun mediaWebViewOnHierarchyChangeListenerChecks(seed: File) {
     check("media webview hierarchy change listener transport pinned") {
         count(
             "lockDownOnHierarchyChangeListener(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 750:",
         ) == 1
     }
     check("media webview hierarchy change listener after transition alpha") {

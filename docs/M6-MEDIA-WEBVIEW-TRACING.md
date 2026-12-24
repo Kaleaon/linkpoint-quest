@@ -3,6 +3,11 @@
 UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
+Landed as remote `581a10cd5ca5e5d4c2100a0ac5f48785536f9461`
+(local `be5e527e8e015c5f01ab3219c92d1004dbf2199a`,
+tree `bc56dd42b5102e064b72d8d60230287dbfccc25f`
+verified local = remote).
+
 ## The gap
 
 WebView tracing was unset anywhere in
@@ -98,3 +103,7 @@ harness file joins the compile line).
 Section 838 adjacency moved to the
 step-785 call that now follows the
 safe browsing whitelist pin.
+Verify whole `verify.sh` — section
+839 PASS (all 8), harness PASS
+(no FAIL), Android compile passed,
+native 127 (NDK gone).

@@ -4157,6 +4157,15 @@ class AndroidMediaDecoderSource(
         webView.setLayoutAnimationListener(null)
     }
 
+    // M6 step 753: initial scale pinned
+    // to zero on every media WebView
+    // this source creates.
+    private fun lockDownInitialScale(
+        webView: WebView,
+    ) {
+        webView.setInitialScale(0)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -6138,6 +6147,16 @@ class AndroidMediaDecoderSource(
         // (751) did not cover it. Pin it
         // to none, the platform default.
         lockDownLayoutAnimationListener(webView)
+        // M6 step 753: initial scale was
+        // unset anywhere in this source,
+        // so nothing refused a preset
+        // page scale wearer never chose;
+        // the zoom pin covered only the
+        // zoom controls, and the layout
+        // animation listener pin (752)
+        // did not cover it. Pin it to
+        // zero, the platform default.
+        lockDownInitialScale(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -6718,6 +6737,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 752: same layout
                 // animation listener lockdown.
                 lockDownLayoutAnimationListener(transport)
+                // M6 step 753: same initial
+                // scale lockdown.
+                lockDownInitialScale(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

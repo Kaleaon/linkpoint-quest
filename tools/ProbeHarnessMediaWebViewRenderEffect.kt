@@ -49,7 +49,7 @@ internal fun mediaWebViewRenderEffectChecks(seed: File) {
     check("media webview render effect before script") {
         val lock = src.indexOf(
             "lockDownRenderEffect(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 748:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -59,7 +59,7 @@ internal fun mediaWebViewRenderEffectChecks(seed: File) {
     check("media webview render effect transport pinned") {
         count(
             "lockDownRenderEffect(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 748:",
         ) == 1
     }
     check("media webview render effect after trackball") {

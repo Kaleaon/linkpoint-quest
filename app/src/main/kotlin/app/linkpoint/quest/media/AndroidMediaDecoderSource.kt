@@ -4106,6 +4106,15 @@ class AndroidMediaDecoderSource(
         webView.setRenderEffect(null)
     }
 
+    // M6 step 748: transition alpha pinned
+    // to opaque on every media WebView
+    // this source creates.
+    private fun lockDownTransitionAlpha(
+        webView: WebView,
+    ) {
+        webView.setTransitionAlpha(1f)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -6033,6 +6042,15 @@ class AndroidMediaDecoderSource(
         // (745) did not cover it. Pin it
         // to none, the platform default.
         lockDownRenderEffect(webView)
+        // M6 step 748: transition alpha was
+        // unset anywhere in this source,
+        // so nothing refused a translucent
+        // container transition the wearer
+        // never chose; the render-effect
+        // pin (747) and the trackball pin
+        // (746) did not cover it. Pin it
+        // opaque, the platform default.
+        lockDownTransitionAlpha(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -6597,6 +6615,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 747: same render
                 // effect lockdown.
                 lockDownRenderEffect(transport)
+                // M6 step 748: same transition
+                // alpha lockdown.
+                lockDownTransitionAlpha(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

@@ -3,6 +3,11 @@
 UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
+Landed as remote `a9302ed59b1148886bc825801fe6281bd51324c6`
+(local `9bc6951265ed3e5f04b1f43fc21a826216122921`,
+tree `bb0cc6167e10f6418677b797291507e9719ed2a1`
+verified local = remote).
+
 ## The gap
 
 Relative (start/end) padding was unset
@@ -75,3 +80,10 @@ first-party cookie pin.
 Section 676's set-once check now
 counts the absolute and relative
 setters separately.
+Verify whole `verify.sh` — section
+836 PASS (all 8; first survey pick
+over-scroll rejected as already
+pinned, section 676 count fixed and
+rerun), harness PASS (no FAIL),
+Android compile passed, native 127
+(NDK gone).

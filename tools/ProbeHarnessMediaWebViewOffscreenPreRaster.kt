@@ -46,7 +46,7 @@ internal fun mediaWebViewOffscreenPreRasterChecks(seed: File) {
     check("media webview offscreen pre raster before script") {
         val lock = src.indexOf(
             "lockDownOffscreenPreRaster(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 769:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -56,7 +56,7 @@ internal fun mediaWebViewOffscreenPreRasterChecks(seed: File) {
     check("media webview offscreen pre raster transport pinned") {
         count(
             "lockDownOffscreenPreRaster(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 769:",
         ) == 1
     }
     check("media webview offscreen pre raster after block network image") {

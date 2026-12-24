@@ -4308,6 +4308,16 @@ class AndroidMediaDecoderSource(
         webView.settings.setOffscreenPreRaster(false)
     }
 
+    // M6 step 769: allow-universal-access-
+    // from-file-URLs pinned off on every
+    // media WebView this source creates.
+    private fun lockDownAllowUniversalAccessFromFileURLs(
+        webView: WebView,
+    ) {
+        webView.settings
+            .setAllowUniversalAccessFromFileURLs(false)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -6438,6 +6448,16 @@ class AndroidMediaDecoderSource(
         // it. Pin it off, the platform
         // default.
         lockDownOffscreenPreRaster(webView)
+        // M6 step 769: allow-universal-access-
+        // from-file-URLs was unset anywhere in
+        // this source, so nothing refused a
+        // preset universal file-URL access
+        // behaviour the wearer never chose;
+        // the offscreen-pre-raster pin (768)
+        // and the file-access pins did not
+        // cover it. Pin it off, the platform
+        // default.
+        lockDownAllowUniversalAccessFromFileURLs(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -7066,6 +7086,10 @@ class AndroidMediaDecoderSource(
                 // M6 step 768: same
                 // offscreen-pre-raster lockdown.
                 lockDownOffscreenPreRaster(transport)
+                // M6 step 769: same allow-
+                // universal-access-from-file-URLs
+                // lockdown.
+                lockDownAllowUniversalAccessFromFileURLs(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

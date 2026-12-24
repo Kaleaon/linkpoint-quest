@@ -4472,6 +4472,28 @@ class AndroidMediaDecoderSource(
         )
     }
 
+    // M6 step 781: first-party cookie
+    // acceptance pinned to the platform
+    // default for every media WebView
+    // this source creates. true is the
+    // documented platform default, and
+    // step 592 already relies on it
+    // (first-party cookies still work,
+    // so a media page's own login /
+    // session flow is unchanged); this
+    // pin refuses a preset disabling of
+    // first-party cookies the wearer
+    // never chose without changing
+    // behaviour. Third-party cookies
+    // stay refused (592) and file-scheme
+    // cookies stay refused (780).
+    // App-global and idempotent, like
+    // the service-worker lockdown.
+    private fun lockDownAcceptCookie() {
+        CookieManager.getInstance()
+            .setAcceptCookie(true)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -6715,6 +6737,17 @@ class AndroidMediaDecoderSource(
         // the platform default
         // (app-global, idempotent).
         lockDownFileSchemeCookies()
+        // M6 step 781: first-party cookie
+        // acceptance was unset anywhere in
+        // this source, so nothing refused
+        // a preset disabling of it the
+        // wearer never chose; the file-
+        // scheme cookie pin (780) and the
+        // third-party cookie pin (592) did
+        // not cover it. Pin it to true,
+        // the platform default
+        // (app-global, idempotent).
+        lockDownAcceptCookie()
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -7381,6 +7414,11 @@ class AndroidMediaDecoderSource(
                 // scheme cookie lockdown
                 // (app-global, idempotent).
                 lockDownFileSchemeCookies()
+                // M6 step 781: same first-
+                // party cookie acceptance
+                // lockdown (app-global,
+                // idempotent).
+                lockDownAcceptCookie()
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

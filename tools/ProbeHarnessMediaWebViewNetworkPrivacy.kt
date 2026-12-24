@@ -66,7 +66,7 @@ internal fun mediaWebViewNetworkPrivacyChecks(seed: File) {
         count("WebView(context)") == 2
     }
     check("media webview first party and script unchanged") {
-        count("setAcceptCookie") == 0 &&
+        count("setAcceptCookie(true)") == 1 &&
             count("settings.javaScriptEnabled = true") == 1 &&
             count("settings.domStorageEnabled = true") == 1
     }

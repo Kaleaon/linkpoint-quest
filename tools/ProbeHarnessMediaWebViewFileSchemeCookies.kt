@@ -60,17 +60,17 @@ internal fun mediaWebViewFileSchemeCookiesChecks(
     check("media webview file scheme cookies both paths") {
         count(
             "lockDownFileSchemeCookies()\n" +
-                "        // M6 step 608:",
+                "        // M6 step 781:",
         ) == 1 &&
             count(
                 "lockDownFileSchemeCookies()\n" +
-                    "                // M6 step 608:",
+                    "                // M6 step 781:",
             ) == 1
     }
     check("media webview file scheme cookies before script") {
         val lock = src.indexOf(
             "lockDownFileSchemeCookies()\n" +
-                "        // M6 step 608:",
+                "        // M6 step 781:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",

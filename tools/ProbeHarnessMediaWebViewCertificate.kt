@@ -46,7 +46,7 @@ internal fun mediaWebViewCertificateChecks(seed: File) {
     check("media webview certificate before script") {
         val lock = src.indexOf(
             "lockDownCertificate(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 755:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -56,7 +56,7 @@ internal fun mediaWebViewCertificateChecks(seed: File) {
     check("media webview certificate transport pinned") {
         count(
             "lockDownCertificate(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 755:",
         ) == 1
     }
     check("media webview certificate after initial scale") {

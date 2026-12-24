@@ -633,4 +633,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaWebViewLayoutAnimationListenerChecks(seed)
     mediaWebViewInitialScaleChecks(seed)
     mediaWebViewCertificateChecks(seed)
+    mediaWebViewAnimationChecks(seed)
 }

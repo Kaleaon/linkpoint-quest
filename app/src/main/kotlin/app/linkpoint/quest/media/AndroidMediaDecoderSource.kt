@@ -4175,6 +4175,15 @@ class AndroidMediaDecoderSource(
         webView.setCertificate(null)
     }
 
+    // M6 step 755: animation pinned
+    // to none on every media WebView
+    // this source creates.
+    private fun lockDownAnimation(
+        webView: WebView,
+    ) {
+        webView.setAnimation(null)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -6174,6 +6183,16 @@ class AndroidMediaDecoderSource(
         // not cover it. Pin it to none,
         // the platform default.
         lockDownCertificate(webView)
+        // M6 step 755: animation was
+        // unset anywhere in this source,
+        // so nothing refused a preset
+        // view animation wearer never
+        // chose; the certificate pin
+        // (754) and the animation-matrix
+        // pin (750) did not cover it.
+        // Pin it to none, the platform
+        // default.
+        lockDownAnimation(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -6760,6 +6779,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 754: same
                 // certificate lockdown.
                 lockDownCertificate(transport)
+                // M6 step 755: same
+                // animation lockdown.
+                lockDownAnimation(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

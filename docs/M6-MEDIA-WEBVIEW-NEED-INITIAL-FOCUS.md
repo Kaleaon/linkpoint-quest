@@ -3,6 +3,11 @@
 UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
+Landed as remote `cb034e5251c874fee1660c0a1db4e3ec40bb392e`
+(local `e8a9b5d480abaf97646a2724770b4fd9f072c4f2`,
+tree `b0c2500a7e70558a4ce38058614c81671729d814`
+verified local = remote).
+
 ## The gap
 
 Need-initial-focus was unset anywhere
@@ -60,3 +65,7 @@ harness file joins the compile line).
 Section 818 adjacency moved to the
 step-765 call that now follows the
 autofill id pin.
+Verify whole `verify.sh` — section
+819 PASS (all 8), harness PASS (no
+FAIL), Android compile passed, native
+127 (NDK gone).

@@ -52,7 +52,7 @@ internal fun mediaWebViewDefaultZoomChecks(
     check("media webview default zoom before script") {
         val lock = src.indexOf(
             "lockDownDefaultZoom(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 777:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -62,7 +62,7 @@ internal fun mediaWebViewDefaultZoomChecks(
     check("media webview default zoom transport pinned") {
         count(
             "lockDownDefaultZoom(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 777:",
         ) == 1
     }
     check("media webview default zoom after text zoom") {

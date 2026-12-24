@@ -4391,6 +4391,26 @@ class AndroidMediaDecoderSource(
         )
     }
 
+    // M6 step 777: layout algorithm
+    // pinned to the platform default
+    // on every media WebView this
+    // source creates. NARROW_COLUMNS
+    // is the documented platform
+    // default (not TEXT_AUTOSIZING);
+    // it is deprecated/obsolete since
+    // API 19, so this pin refuses a
+    // preset layout algorithm the
+    // wearer never chose without
+    // changing behaviour.
+    private fun lockDownLayoutAlgorithm(
+        webView: WebView,
+    ) {
+        @Suppress("DEPRECATION")
+        webView.settings.setLayoutAlgorithm(
+            WebSettings.LayoutAlgorithm.NARROW_COLUMNS,
+        )
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -6591,6 +6611,18 @@ class AndroidMediaDecoderSource(
         // not cover it. Pin it to MEDIUM,
         // the platform default.
         lockDownDefaultZoom(webView)
+        // M6 step 777: layout algorithm
+        // was unset anywhere in this
+        // source, so nothing refused a
+        // preset layout algorithm the
+        // wearer never chose; the default
+        // zoom pin (776) and the zoom
+        // pins did not cover it. Pin it
+        // to NARROW_COLUMNS, the true
+        // documented platform default
+        // (deprecated/obsolete since
+        // API 19), not TEXT_AUTOSIZING.
+        lockDownLayoutAlgorithm(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -7244,6 +7276,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 776: same default
                 // zoom lockdown.
                 lockDownDefaultZoom(transport)
+                // M6 step 777: same layout
+                // algorithm lockdown.
+                lockDownLayoutAlgorithm(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

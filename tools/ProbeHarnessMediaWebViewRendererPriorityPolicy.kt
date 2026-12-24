@@ -48,7 +48,7 @@ internal fun mediaWebViewRendererPriorityPolicyChecks(seed: File) {
     check("media webview renderer priority policy before script") {
         val lock = src.indexOf(
             "lockDownRendererPriorityPolicy(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 759:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -58,7 +58,7 @@ internal fun mediaWebViewRendererPriorityPolicyChecks(seed: File) {
     check("media webview renderer priority policy transport pinned") {
         count(
             "lockDownRendererPriorityPolicy(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 759:",
         ) == 1
     }
     check("media webview renderer priority policy after network available") {

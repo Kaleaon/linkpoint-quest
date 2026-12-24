@@ -54,17 +54,17 @@ internal fun mediaWebViewSslPreferencesChecks(
     check("media webview ssl prefs both paths") {
         count(
             "lockDownSslPreferences(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 790:",
         ) == 1 &&
             count(
                 "lockDownSslPreferences(transport)\n" +
-                    "                // M6 step 608:",
+                    "                // M6 step 790:",
             ) == 1
     }
     check("media webview ssl prefs before script") {
         val lock = src.indexOf(
             "lockDownSslPreferences(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 790:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",

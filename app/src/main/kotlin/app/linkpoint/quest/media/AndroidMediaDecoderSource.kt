@@ -4662,6 +4662,26 @@ class AndroidMediaDecoderSource(
         webView.clearSslPreferences()
     }
 
+    // M6 step 790: stored WebView
+    // cache cleared on every media
+    // WebView this source creates.
+    // Page and service-worker cache
+    // modes are already pinned
+    // LOAD_NO_CACHE, so this pin
+    // refuses preset stored cached
+    // responses the wearer never
+    // chose to keep without changing
+    // behaviour; the SSL preferences
+    // pin (789) did not cover it.
+    // Cookies and DOM storage are
+    // untouched, so media sessions
+    // stand. Idempotent.
+    private fun lockDownStoredCache(
+        webView: WebView,
+    ) {
+        webView.clearCache(true)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -7002,6 +7022,15 @@ class AndroidMediaDecoderSource(
         // permissions pin (788) did not
         // cover it. Clear them.
         lockDownSslPreferences(webView)
+        // M6 step 790: stored WebView
+        // cache was unset anywhere in
+        // this source, so nothing
+        // refused preset stored cached
+        // responses the wearer never
+        // chose to keep; the SSL
+        // preferences pin (789) did not
+        // cover it. Clear it.
+        lockDownStoredCache(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -7705,6 +7734,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 789: same stored
                 // SSL preferences lockdown.
                 lockDownSslPreferences(transport)
+                // M6 step 790: same stored
+                // cache lockdown.
+                lockDownStoredCache(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

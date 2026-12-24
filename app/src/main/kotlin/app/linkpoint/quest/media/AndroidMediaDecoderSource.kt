@@ -4225,6 +4225,16 @@ class AndroidMediaDecoderSource(
         webView.setHorizontalScrollbarOverlay(false)
     }
 
+    // M6 step 760: vertical scrollbar
+    // overlay pinned off on every media
+    // WebView this source creates.
+    private fun lockDownVerticalScrollbarOverlay(
+        webView: WebView,
+    ) {
+        @Suppress("DEPRECATION")
+        webView.setVerticalScrollbarOverlay(false)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -6270,6 +6280,15 @@ class AndroidMediaDecoderSource(
         // cover it. Pin it off, the
         // platform default.
         lockDownHorizontalScrollbarOverlay(webView)
+        // M6 step 760: vertical scrollbar
+        // overlay was unset anywhere in
+        // this source, so nothing refused
+        // a preset overlay scrollbar the
+        // wearer never chose; the horizontal
+        // scrollbar overlay pin (759) did not
+        // cover it. Pin it off, the
+        // platform default.
+        lockDownVerticalScrollbarOverlay(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -6871,6 +6890,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 759: same horizontal
                 // scrollbar overlay lockdown.
                 lockDownHorizontalScrollbarOverlay(transport)
+                // M6 step 760: same vertical
+                // scrollbar overlay lockdown.
+                lockDownVerticalScrollbarOverlay(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

@@ -46,7 +46,7 @@ internal fun mediaWebViewHorizontalScrollbarOverlayChecks(seed: File) {
     check("media webview horizontal scrollbar overlay before script") {
         val lock = src.indexOf(
             "lockDownHorizontalScrollbarOverlay(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 760:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -56,7 +56,7 @@ internal fun mediaWebViewHorizontalScrollbarOverlayChecks(seed: File) {
     check("media webview horizontal scrollbar overlay transport pinned") {
         count(
             "lockDownHorizontalScrollbarOverlay(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 760:",
         ) == 1
     }
     check("media webview horizontal scrollbar overlay after renderer priority") {

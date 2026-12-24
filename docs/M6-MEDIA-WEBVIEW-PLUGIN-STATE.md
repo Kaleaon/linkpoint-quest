@@ -3,6 +3,11 @@
 UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
+Landed as remote `e1e938f38af14868291ebb78757dbb03dd3b5006`
+(local `822d5d78f0d56b7bf4a0dc073dd5210dd9f7c3d0`,
+tree `848af712b1f04e16a4d8d856c5ecd71412b1e373`
+verified local = remote).
+
 ## The gap
 
 Plugin state was unset anywhere in the
@@ -63,3 +68,7 @@ harness file joins the compile line).
 Section 827 adjacency moved to the
 step-774 call that now follows the
 default text encoding pin.
+Verify whole `verify.sh` — section 828
+PASS (all 8), harness PASS (no FAIL),
+Android compile passed, native 127
+(NDK gone).

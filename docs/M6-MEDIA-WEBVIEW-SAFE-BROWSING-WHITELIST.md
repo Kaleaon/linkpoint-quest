@@ -3,6 +3,11 @@
 UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
+Landed as remote `b728a5b0ad6cf3a02d048217ade95e209e88549b`
+(local `54fbb91eb6579462e844d8423c780453c30e64ce`,
+tree `67daa15dcf1e18075ac7f1ea4fc27fdbe672ccb0`
+verified local = remote).
+
 ## The gap
 
 Safe browsing whitelist was unset
@@ -98,3 +103,7 @@ harness file joins the compile line).
 Section 837 adjacency moved to the
 step-784 call that now follows the
 background colour pin.
+Verify whole `verify.sh` — section
+838 PASS (all 8), harness PASS
+(no FAIL), Android compile passed,
+native 127 (NDK gone).

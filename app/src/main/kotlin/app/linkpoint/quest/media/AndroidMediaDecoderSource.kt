@@ -4451,6 +4451,27 @@ class AndroidMediaDecoderSource(
         )
     }
 
+    // M6 step 780: file-scheme cookies
+    // pinned to the platform default
+    // for every media WebView this
+    // source creates. false is the
+    // documented platform default;
+    // setAcceptFileSchemeCookies is
+    // deprecated since API 21 and file
+    // access is already refused, so
+    // this pin refuses a preset
+    // file-scheme cookie behaviour the
+    // wearer never chose without
+    // changing behaviour. App-global
+    // and idempotent, like the
+    // service-worker lockdown.
+    private fun lockDownFileSchemeCookies() {
+        @Suppress("DEPRECATION")
+        CookieManager.setAcceptFileSchemeCookies(
+            false,
+        )
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -6683,6 +6704,17 @@ class AndroidMediaDecoderSource(
         // to false, the platform
         // default.
         lockDownLightTouch(webView)
+        // M6 step 780: file-scheme cookies
+        // were unset anywhere in this
+        // source, so nothing refused a
+        // preset file-scheme cookie
+        // behaviour the wearer never
+        // chose; the light touch pin
+        // (779) and the cookie pins did
+        // not cover it. Pin it to false,
+        // the platform default
+        // (app-global, idempotent).
+        lockDownFileSchemeCookies()
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -7345,6 +7377,10 @@ class AndroidMediaDecoderSource(
                 // M6 step 779: same light
                 // touch lockdown.
                 lockDownLightTouch(transport)
+                // M6 step 780: same file-
+                // scheme cookie lockdown
+                // (app-global, idempotent).
+                lockDownFileSchemeCookies()
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

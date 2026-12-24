@@ -4625,6 +4625,24 @@ class AndroidMediaDecoderSource(
         WebView.clearClientCertPreferences(null)
     }
 
+    // M6 step 788: stored geolocation
+    // permissions cleared on every
+    // media WebView this source
+    // creates. Geolocation is already
+    // pinned off (step 594) and the
+    // prompt callback refuses without
+    // retaining, so this pin refuses
+    // preset stored allowed origins
+    // the wearer never chose to keep
+    // without changing behaviour; the
+    // client-cert preferences pin
+    // (787) did not cover it.
+    // App-global, idempotent.
+    private fun lockDownGeolocationPermissions() {
+        GeolocationPermissions.getInstance()
+            .clearAll()
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -6945,6 +6963,16 @@ class AndroidMediaDecoderSource(
         // cover it. Clear them
         // (app-global, idempotent).
         lockDownClientCertPreferences()
+        // M6 step 788: stored geolocation
+        // permissions were unset anywhere
+        // in this source, so nothing
+        // refused preset stored allowed
+        // origins the wearer never chose
+        // to keep; the client-cert
+        // preferences pin (787) did not
+        // cover it. Clear them
+        // (app-global, idempotent).
+        lockDownGeolocationPermissions()
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -7640,6 +7668,11 @@ class AndroidMediaDecoderSource(
                 // lockdown (app-global,
                 // idempotent).
                 lockDownClientCertPreferences()
+                // M6 step 788: same stored
+                // geolocation permissions
+                // lockdown (app-global,
+                // idempotent).
+                lockDownGeolocationPermissions()
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

@@ -56,17 +56,17 @@ internal fun mediaWebViewClientCertPreferencesChecks(
     check("media webview client cert prefs both paths") {
         count(
             "lockDownClientCertPreferences()\n" +
-                "        // M6 step 608:",
+                "        // M6 step 788:",
         ) == 1 &&
             count(
                 "lockDownClientCertPreferences()\n" +
-                    "                // M6 step 608:",
+                    "                // M6 step 788:",
             ) == 1
     }
     check("media webview client cert prefs before script") {
         val lock = src.indexOf(
             "lockDownClientCertPreferences()\n" +
-                "        // M6 step 608:",
+                "        // M6 step 788:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",

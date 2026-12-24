@@ -3,6 +3,11 @@
 UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
+Landed as remote `0ac785462e35e1a9c60f99466b68fdf643eb49e6`
+(local `cea7fff330c133c124de632fce72d02b1cbaa9c2`,
+tree `70313ed843f9ee14a75aacf8054f396c57367d96`
+verified local = remote).
+
 ## The gap
 
 Stored SSL preferences were unset

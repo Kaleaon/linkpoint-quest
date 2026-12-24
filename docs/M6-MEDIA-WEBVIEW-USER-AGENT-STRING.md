@@ -3,6 +3,11 @@
 UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
+Landed as remote `0c7e2974a7a65a98acdf6ca543125945ea9cb358`
+(local `6f60d54f8e820ed6d1ea812f5291a80e8aee1f44`,
+tree `d62f76c1831c0f4735cc15e7784f53462b9f51aa`
+verified local = remote).
+
 ## The gap
 
 User-agent string was unset anywhere in
@@ -60,3 +65,9 @@ Section 823 adjacency moved to the
 step-770 call that now follows the
 allow-universal-access-from-file-URLs
 pin.
+Verify whole `verify.sh` — first run
+section 824 PASS (all 8) with one
+unrelated failure (`connect falls back
+to GetMesh when GetMesh2 is absent`);
+rerun harness PASS (no FAIL), Android
+compile passed, native 127 (NDK gone).

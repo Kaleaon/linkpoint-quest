@@ -3,6 +3,11 @@
 UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
+Landed as remote `caeec9620d70dddb9eeaf90d82c2ff812763838a`
+(local `ef848fdf53d0c24fa487d87e1041a724ce06d349`,
+tree `11bba81d5036fc7ead046cd6e61fb6bb045c7c70`
+verified local = remote).
+
 ## The gap
 
 Background colour was unset anywhere
@@ -81,3 +86,7 @@ harness file joins the compile line).
 Section 836 adjacency moved to the
 step-783 call that now follows the
 relative padding pin.
+Verify whole `verify.sh` — section
+837 PASS (all 8), harness PASS
+(no FAIL), Android compile passed,
+native 127 (NDK gone).

@@ -3,6 +3,11 @@
 UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
+Landed as remote `b1ba88d9266390482cfdc1466b2a1c3da9acb9ca`
+(local `0b2a8de9cec91fce86361bdd751f351df7cfc9e3`,
+tree `e02300577abe2a49e98cc495e5901b37dbe4df25`
+verified local = remote).
+
 ## The gap
 
 File-scheme cookies were unset anywhere
@@ -88,3 +93,7 @@ harness file joins the compile line).
 Section 833 adjacency moved to the
 step-780 call that now follows the
 light touch pin.
+Verify whole `verify.sh` — section
+834 PASS (all 8), harness PASS (no
+FAIL), Android compile passed, native
+127 (NDK gone).

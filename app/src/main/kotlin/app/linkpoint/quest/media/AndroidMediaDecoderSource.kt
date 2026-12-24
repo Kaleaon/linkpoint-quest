@@ -4358,6 +4358,18 @@ class AndroidMediaDecoderSource(
         webView.settings.setDefaultTextEncodingName(null)
     }
 
+    // M6 step 774: plugin state pinned off
+    // on every media WebView this source
+    // creates.
+    private fun lockDownPluginState(
+        webView: WebView,
+    ) {
+        @Suppress("DEPRECATION")
+        webView.settings.setPluginState(
+            WebSettings.PluginState.OFF,
+        )
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -6534,6 +6546,14 @@ class AndroidMediaDecoderSource(
         // cover it. Pin it to null, the
         // platform default.
         lockDownDefaultTextEncodingName(webView)
+        // M6 step 774: plugin state was unset
+        // anywhere in this source, so nothing
+        // refused preset plugin enablement
+        // the wearer never chose; the default
+        // text encoding pin (773) and the
+        // script pins did not cover it. Pin
+        // it OFF, the platform default.
+        lockDownPluginState(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -7178,6 +7198,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 773: same default
                 // text encoding lockdown.
                 lockDownDefaultTextEncodingName(transport)
+                // M6 step 774: same plugin
+                // state lockdown.
+                lockDownPluginState(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

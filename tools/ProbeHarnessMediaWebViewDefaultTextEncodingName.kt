@@ -53,7 +53,7 @@ internal fun mediaWebViewDefaultTextEncodingNameChecks(
     check("media webview default text encoding before script") {
         val lock = src.indexOf(
             "lockDownDefaultTextEncodingName(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 774:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -63,7 +63,7 @@ internal fun mediaWebViewDefaultTextEncodingNameChecks(
     check("media webview default text encoding transport pinned") {
         count(
             "lockDownDefaultTextEncodingName(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 774:",
         ) == 1
     }
     check("media webview default text encoding after smooth transition") {

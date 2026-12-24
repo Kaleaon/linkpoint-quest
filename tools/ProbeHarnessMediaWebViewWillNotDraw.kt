@@ -49,7 +49,7 @@ internal fun mediaWebViewWillNotDrawChecks(seed: File) {
     check("media webview will not draw before script") {
         val lock = src.indexOf(
             "lockDownWillNotDraw(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 740:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -59,7 +59,7 @@ internal fun mediaWebViewWillNotDrawChecks(seed: File) {
     check("media webview will not draw transport pinned") {
         count(
             "lockDownWillNotDraw(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 740:",
         ) == 1
     }
     check("media webview will not draw after gesture exclusion") {

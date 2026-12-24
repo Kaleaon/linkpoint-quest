@@ -4028,6 +4028,16 @@ class AndroidMediaDecoderSource(
         webView.setWillNotDraw(false)
     }
 
+    // M6 step 740: will-not-cache-drawing
+    // pinned to false (the platform
+    // default) on every media WebView
+    // this source creates.
+    private fun lockDownWillNotCacheDrawing(
+        webView: WebView,
+    ) {
+        webView.setWillNotCacheDrawing(false)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -5876,6 +5886,17 @@ class AndroidMediaDecoderSource(
         // not cover it. Pin it to false,
         // the platform default.
         lockDownWillNotDraw(webView)
+        // M6 step 740: will-not-cache-drawing
+        // was unset anywhere in this source,
+        // so nothing refused a flag
+        // suppressing the container's
+        // drawing cache in a way the wearer
+        // never chose; the will-not-draw
+        // pin (739) and the system gesture
+        // exclusion rects pin (738) did
+        // not cover it. Pin it to false,
+        // the platform default.
+        lockDownWillNotCacheDrawing(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -6416,6 +6437,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 739: same
                 // will-not-draw lockdown.
                 lockDownWillNotDraw(transport)
+                // M6 step 740: same
+                // will-not-cache-drawing lockdown.
+                lockDownWillNotCacheDrawing(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

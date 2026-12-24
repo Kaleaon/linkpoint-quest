@@ -3,6 +3,11 @@
 UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
+Landed as remote `2b112a7c12d4af37b515690f6d355047387253ef`
+(local `7a67f412dc837225955038c1cd9b29b59dfcfb26`,
+tree `374a482862b2ea23c9d1ce89707333b2fe3866d0`
+verified local = remote).
+
 ## The gap
 
 First-party cookie acceptance was unset
@@ -74,3 +79,9 @@ step-781 call that now follows the
 file-scheme cookie pin, and section
 646's first-party check now expects the
 pin instead of its absence.
+Verify whole `verify.sh` — section
+835 PASS (all 8; first run failed one
+count in the new check itself, fixed
+and rerun), harness PASS (no FAIL),
+Android compile passed, native 127
+(NDK gone).

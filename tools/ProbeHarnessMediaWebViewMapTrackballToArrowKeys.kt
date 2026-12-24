@@ -50,7 +50,7 @@ internal fun mediaWebViewMapTrackballToArrowKeysChecks(seed: File) {
     check("media webview trackball mapping before script") {
         val lock = src.indexOf(
             "lockDownMapTrackballToArrowKeys(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 747:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -60,7 +60,7 @@ internal fun mediaWebViewMapTrackballToArrowKeysChecks(seed: File) {
     check("media webview trackball mapping transport pinned") {
         count(
             "lockDownMapTrackballToArrowKeys(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 747:",
         ) == 1
     }
     check("media webview trackball mapping after transient") {

@@ -4097,6 +4097,15 @@ class AndroidMediaDecoderSource(
         webView.setMapTrackballToArrowKeys(false)
     }
 
+    // M6 step 747: render effect pinned
+    // to none on every media WebView
+    // this source creates.
+    private fun lockDownRenderEffect(
+        webView: WebView,
+    ) {
+        webView.setRenderEffect(null)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -6015,6 +6024,15 @@ class AndroidMediaDecoderSource(
         // the activated pin (744) did not
         // cover it. Pin it off.
         lockDownMapTrackballToArrowKeys(webView)
+        // M6 step 747: render effect was
+        // unset anywhere in this source,
+        // so nothing refused a container
+        // render effect the wearer never
+        // chose; the trackball pin (746)
+        // and the transient-state pin
+        // (745) did not cover it. Pin it
+        // to none, the platform default.
+        lockDownRenderEffect(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -6576,6 +6594,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 746: same trackball-to-
                 // arrow-key lockdown.
                 lockDownMapTrackballToArrowKeys(transport)
+                // M6 step 747: same render
+                // effect lockdown.
+                lockDownRenderEffect(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

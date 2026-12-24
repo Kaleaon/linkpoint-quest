@@ -41,7 +41,7 @@ internal fun mediaWebViewLayoutAnimationChecks(seed: File) {
     }
     check("media webview layout animation helper once") {
         count("private fun lockDownLayoutAnimation(") == 1 &&
-            count("lockDownLayoutAnimation") == 3
+            count("lockDownLayoutAnimation(") == 3
     }
     check("media webview layout animation both webviews") {
         count("lockDownLayoutAnimation(webView)") == 1 &&

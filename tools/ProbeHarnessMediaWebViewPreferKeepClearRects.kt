@@ -56,7 +56,7 @@ internal fun mediaWebViewPreferKeepClearRectsChecks(seed: File) {
     check("media webview prefer keep clear rects before script") {
         val lock = src.indexOf(
             "lockDownPreferKeepClearRects(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 752:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -66,7 +66,7 @@ internal fun mediaWebViewPreferKeepClearRectsChecks(seed: File) {
     check("media webview prefer keep clear rects transport pinned") {
         count(
             "lockDownPreferKeepClearRects(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 752:",
         ) == 1
     }
     check("media webview prefer keep clear rects after animation matrix") {

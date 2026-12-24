@@ -4148,6 +4148,15 @@ class AndroidMediaDecoderSource(
         }
     }
 
+    // M6 step 752: layout animation
+    // listener pinned to none on every
+    // media WebView this source creates.
+    private fun lockDownLayoutAnimationListener(
+        webView: WebView,
+    ) {
+        webView.setLayoutAnimationListener(null)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -6117,6 +6126,18 @@ class AndroidMediaDecoderSource(
         // did not cover it. Pin them to
         // empty, the platform default.
         lockDownPreferKeepClearRects(webView)
+        // M6 step 752: layout animation
+        // listener was unset anywhere in
+        // this source, so nothing refused
+        // a listener reporting container
+        // layout-animation events to code
+        // wearer never chose; the layout
+        // animation pin covered only the
+        // controller, and the
+        // prefer-keep-clear rects pin
+        // (751) did not cover it. Pin it
+        // to none, the platform default.
+        lockDownLayoutAnimationListener(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -6694,6 +6715,9 @@ class AndroidMediaDecoderSource(
                 // prefer-keep-clear rects
                 // lockdown.
                 lockDownPreferKeepClearRects(transport)
+                // M6 step 752: same layout
+                // animation listener lockdown.
+                lockDownLayoutAnimationListener(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

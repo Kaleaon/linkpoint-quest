@@ -3,6 +3,11 @@
 UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
+Landed as remote `e3b808000845d2559cf61276e5e78c4508502142`
+(local `07cc559a3af41e5014e17ddee339476ee8b32a06`,
+tree `a0495bac72eac554a9bf1fec8e7c3e21c40aed1f`
+verified local = remote).
+
 ## The gap
 
 Default text encoding was unset anywhere
@@ -59,3 +64,7 @@ harness file joins the compile line).
 Section 826 adjacency moved to the
 step-773 call that now follows the
 smooth transition pin.
+Verify whole `verify.sh` — section 827
+PASS (all 8), harness PASS (no FAIL),
+Android compile passed, native 127
+(NDK gone).

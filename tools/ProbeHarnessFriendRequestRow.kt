@@ -617,4 +617,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaWebViewOnReceiveContentListenerChecks(seed)
     mediaWebViewClipBoundsChecks(seed)
     mediaWebViewSystemGestureExclusionRectsChecks(seed)
+    mediaWebViewWillNotDrawChecks(seed)
 }

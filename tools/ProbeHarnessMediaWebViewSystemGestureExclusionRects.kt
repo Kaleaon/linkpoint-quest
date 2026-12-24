@@ -52,7 +52,7 @@ internal fun mediaWebViewSystemGestureExclusionRectsChecks(seed: File) {
     check("media webview gesture exclusion before script") {
         val lock = src.indexOf(
             "lockDownSystemGestureExclusionRects(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 739:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -62,7 +62,7 @@ internal fun mediaWebViewSystemGestureExclusionRectsChecks(seed: File) {
     check("media webview gesture exclusion transport pinned") {
         count(
             "lockDownSystemGestureExclusionRects(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 739:",
         ) == 1
     }
     check("media webview gesture exclusion after clip bounds") {

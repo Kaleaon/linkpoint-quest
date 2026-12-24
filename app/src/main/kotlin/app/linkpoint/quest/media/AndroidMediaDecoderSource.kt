@@ -4018,6 +4018,16 @@ class AndroidMediaDecoderSource(
         }
     }
 
+    // M6 step 739: will-not-draw
+    // pinned to false (the platform
+    // default) on every media WebView
+    // this source creates.
+    private fun lockDownWillNotDraw(
+        webView: WebView,
+    ) {
+        webView.setWillNotDraw(false)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -5855,6 +5865,17 @@ class AndroidMediaDecoderSource(
         // (736) did not cover it. Pin them
         // to empty, the platform default.
         lockDownSystemGestureExclusionRects(webView)
+        // M6 step 739: will-not-draw was
+        // unset anywhere in this source,
+        // so nothing refused a flag
+        // suppressing the container's
+        // own drawing in a way the wearer
+        // never chose; the system gesture
+        // exclusion rects pin (738) and
+        // the clip bounds pin (737) did
+        // not cover it. Pin it to false,
+        // the platform default.
+        lockDownWillNotDraw(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -6392,6 +6413,9 @@ class AndroidMediaDecoderSource(
                 // gesture exclusion rects
                 // lockdown.
                 lockDownSystemGestureExclusionRects(transport)
+                // M6 step 739: same
+                // will-not-draw lockdown.
+                lockDownWillNotDraw(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

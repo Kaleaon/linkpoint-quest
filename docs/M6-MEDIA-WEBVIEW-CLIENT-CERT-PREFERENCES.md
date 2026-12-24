@@ -3,6 +3,11 @@
 UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
+Landed as remote `9066a8086bf120e8066bb686efefe8e848c25f0f`
+(local `550a58d9ebc236631a5c2750c5a3cdfeb764f4f3`,
+tree `0b4ffbcf0f903ed2c886bccd865abffff1a5a6e1`
+verified local = remote).
+
 ## The gap
 
 Stored client-cert preferences were
@@ -77,3 +82,9 @@ harness file joins the compile line).
 Section 840 adjacency moved to the
 step-787 call that now follows the
 database pin.
+Verify whole `verify.sh` — first run
+section 841 PASS (all 8) with one
+unrelated TeleportFinish event-queue
+timing failure; rerun harness PASS
+(no FAIL), Android compile passed,
+native 127 (NDK gone).

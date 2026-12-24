@@ -4068,6 +4068,16 @@ class AndroidMediaDecoderSource(
         webView.isHovered = false
     }
 
+    // M6 step 744: activated state
+    // pinned to false (the platform
+    // default) on every media WebView
+    // this source creates.
+    private fun lockDownActivated(
+        webView: WebView,
+    ) {
+        webView.isActivated = false
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -5957,6 +5967,16 @@ class AndroidMediaDecoderSource(
         // it to false, the platform
         // default.
         lockDownHovered(webView)
+        // M6 step 744: activated state was
+        // unset anywhere in this source,
+        // so nothing refused an activated
+        // container state the wearer never
+        // chose; the hovered pin (743)
+        // and the pressed pin (742)
+        // did not cover it. Pin
+        // it to false, the platform
+        // default.
+        lockDownActivated(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -6509,6 +6529,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 743: same hovered
                 // state lockdown.
                 lockDownHovered(transport)
+                // M6 step 744: same activated
+                // state lockdown.
+                lockDownActivated(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

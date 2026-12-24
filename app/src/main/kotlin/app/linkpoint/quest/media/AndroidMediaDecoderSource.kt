@@ -4281,6 +4281,15 @@ class AndroidMediaDecoderSource(
         webView.settings.setNeedInitialFocus(true)
     }
 
+    // M6 step 766: loads-images-
+    // automatically pinned on on every
+    // media WebView this source creates.
+    private fun lockDownLoadsImagesAutomatically(
+        webView: WebView,
+    ) {
+        webView.settings.setLoadsImagesAutomatically(true)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -6382,6 +6391,15 @@ class AndroidMediaDecoderSource(
         // not cover it. Pin it on, the
         // platform default.
         lockDownNeedInitialFocus(webView)
+        // M6 step 766: loads-images-
+        // automatically was unset anywhere
+        // in this source, so nothing refused
+        // a preset image-loading behaviour
+        // the wearer never chose; the
+        // need-initial-focus pin (765) and
+        // the network pins did not cover it.
+        // Pin it on, the platform default.
+        lockDownLoadsImagesAutomatically(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -7001,6 +7019,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 765: same
                 // need-initial-focus lockdown.
                 lockDownNeedInitialFocus(transport)
+                // M6 step 766: same loads-images-
+                // automatically lockdown.
+                lockDownLoadsImagesAutomatically(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

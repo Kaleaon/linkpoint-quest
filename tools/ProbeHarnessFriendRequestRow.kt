@@ -644,4 +644,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaWebViewFitsSystemWindowsChecks(seed)
     mediaWebViewAutofillIdChecks(seed)
     mediaWebViewNeedInitialFocusChecks(seed)
+    mediaWebViewLoadsImagesAutomaticallyChecks(seed)
 }

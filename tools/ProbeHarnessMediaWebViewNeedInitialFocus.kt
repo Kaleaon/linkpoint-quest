@@ -44,7 +44,7 @@ internal fun mediaWebViewNeedInitialFocusChecks(seed: File) {
     check("media webview need initial focus before script") {
         val lock = src.indexOf(
             "lockDownNeedInitialFocus(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 766:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -54,7 +54,7 @@ internal fun mediaWebViewNeedInitialFocusChecks(seed: File) {
     check("media webview need initial focus transport pinned") {
         count(
             "lockDownNeedInitialFocus(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 766:",
         ) == 1
     }
     check("media webview need initial focus after autofill id") {

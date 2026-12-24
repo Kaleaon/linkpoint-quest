@@ -47,7 +47,7 @@ internal fun mediaWebViewAnimationChecks(seed: File) {
     check("media webview animation before script") {
         val lock = src.indexOf(
             "lockDownAnimation(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 756:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -57,7 +57,7 @@ internal fun mediaWebViewAnimationChecks(seed: File) {
     check("media webview animation transport pinned") {
         count(
             "lockDownAnimation(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 756:",
         ) == 1
     }
     check("media webview animation after certificate") {

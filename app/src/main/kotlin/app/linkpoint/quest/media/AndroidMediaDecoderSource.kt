@@ -4184,6 +4184,15 @@ class AndroidMediaDecoderSource(
         webView.setAnimation(null)
     }
 
+    // M6 step 756: layer paint pinned
+    // to none on every media WebView
+    // this source creates.
+    private fun lockDownLayerPaint(
+        webView: WebView,
+    ) {
+        webView.setLayerPaint(null)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -6193,6 +6202,15 @@ class AndroidMediaDecoderSource(
         // Pin it to none, the platform
         // default.
         lockDownAnimation(webView)
+        // M6 step 756: layer paint was
+        // unset anywhere in this source,
+        // so nothing refused a preset
+        // layer paint wearer never chose;
+        // the animation pin (755) and the
+        // layer-type pin did not cover it.
+        // Pin it to none, the platform
+        // default.
+        lockDownLayerPaint(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -6782,6 +6800,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 755: same
                 // animation lockdown.
                 lockDownAnimation(transport)
+                // M6 step 756: same layer
+                // paint lockdown.
+                lockDownLayerPaint(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

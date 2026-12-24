@@ -50,7 +50,7 @@ internal fun mediaWebViewSelectedChecks(seed: File) {
     check("media webview selected before script") {
         val lock = src.indexOf(
             "lockDownSelected(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 742:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -60,7 +60,7 @@ internal fun mediaWebViewSelectedChecks(seed: File) {
     check("media webview selected transport pinned") {
         count(
             "lockDownSelected(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 742:",
         ) == 1
     }
     check("media webview selected after will not cache drawing") {

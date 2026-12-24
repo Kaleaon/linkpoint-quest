@@ -4048,6 +4048,16 @@ class AndroidMediaDecoderSource(
         webView.isSelected = false
     }
 
+    // M6 step 742: pressed state
+    // pinned to false (the platform
+    // default) on every media WebView
+    // this source creates.
+    private fun lockDownPressed(
+        webView: WebView,
+    ) {
+        webView.isPressed = false
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -5917,6 +5927,16 @@ class AndroidMediaDecoderSource(
         // it to false, the platform
         // default.
         lockDownSelected(webView)
+        // M6 step 742: pressed state was
+        // unset anywhere in this source,
+        // so nothing refused a pressed
+        // container state the wearer never
+        // chose; the selected pin (741)
+        // and the will-not-cache-drawing
+        // pin (740) did not cover it. Pin
+        // it to false, the platform
+        // default.
+        lockDownPressed(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -6463,6 +6483,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 741: same selected
                 // state lockdown.
                 lockDownSelected(transport)
+                // M6 step 742: same pressed
+                // state lockdown.
+                lockDownPressed(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

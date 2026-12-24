@@ -620,4 +620,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaWebViewWillNotDrawChecks(seed)
     mediaWebViewWillNotCacheDrawingChecks(seed)
     mediaWebViewSelectedChecks(seed)
+    mediaWebViewPressedChecks(seed)
 }

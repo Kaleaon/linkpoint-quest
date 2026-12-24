@@ -50,7 +50,7 @@ internal fun mediaWebViewHasTransientStateChecks(seed: File) {
     check("media webview transient state before script") {
         val lock = src.indexOf(
             "lockDownHasTransientState(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 746:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -60,7 +60,7 @@ internal fun mediaWebViewHasTransientStateChecks(seed: File) {
     check("media webview transient state transport pinned") {
         count(
             "lockDownHasTransientState(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 746:",
         ) == 1
     }
     check("media webview transient state after activated") {

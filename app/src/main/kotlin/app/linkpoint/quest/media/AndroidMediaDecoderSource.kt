@@ -4088,6 +4088,15 @@ class AndroidMediaDecoderSource(
         webView.setHasTransientState(false)
     }
 
+    // M6 step 746: trackball-to-arrow-key
+    // mapping pinned off on every media
+    // WebView this source creates.
+    private fun lockDownMapTrackballToArrowKeys(
+        webView: WebView,
+    ) {
+        webView.setMapTrackballToArrowKeys(false)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -5997,6 +6006,15 @@ class AndroidMediaDecoderSource(
         // it to false, the platform
         // default.
         lockDownHasTransientState(webView)
+        // M6 step 746: trackball-to-arrow-key
+        // mapping was unset anywhere in this
+        // source, so the platform default
+        // (on) rewrote trackball motion into
+        // arrow keys the wearer never chose;
+        // the transient-state pin (745) and
+        // the activated pin (744) did not
+        // cover it. Pin it off.
+        lockDownMapTrackballToArrowKeys(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -6555,6 +6573,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 745: same transient
                 // state lockdown.
                 lockDownHasTransientState(transport)
+                // M6 step 746: same trackball-to-
+                // arrow-key lockdown.
+                lockDownMapTrackballToArrowKeys(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

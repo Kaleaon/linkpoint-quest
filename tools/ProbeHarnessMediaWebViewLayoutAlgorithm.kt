@@ -55,7 +55,7 @@ internal fun mediaWebViewLayoutAlgorithmChecks(
     check("media webview layout algorithm before script") {
         val lock = src.indexOf(
             "lockDownLayoutAlgorithm(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 778:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -65,7 +65,7 @@ internal fun mediaWebViewLayoutAlgorithmChecks(
     check("media webview layout algorithm transport pinned") {
         count(
             "lockDownLayoutAlgorithm(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 778:",
         ) == 1
     }
     check("media webview layout algorithm after default zoom") {

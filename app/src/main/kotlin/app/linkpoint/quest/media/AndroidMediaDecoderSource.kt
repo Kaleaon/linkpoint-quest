@@ -4411,6 +4411,26 @@ class AndroidMediaDecoderSource(
         )
     }
 
+    // M6 step 778: text size pinned
+    // to the platform default on
+    // every media WebView this source
+    // creates. NORMAL is the
+    // documented platform default;
+    // setTextSize is deprecated in
+    // favour of setTextZoom (pinned
+    // at 100, step 775), so this pin
+    // refuses a preset text size the
+    // wearer never chose without
+    // changing behaviour.
+    private fun lockDownTextSize(
+        webView: WebView,
+    ) {
+        @Suppress("DEPRECATION")
+        webView.settings.setTextSize(
+            WebSettings.TextSize.NORMAL,
+        )
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -6623,6 +6643,16 @@ class AndroidMediaDecoderSource(
         // (deprecated/obsolete since
         // API 19), not TEXT_AUTOSIZING.
         lockDownLayoutAlgorithm(webView)
+        // M6 step 778: text size was
+        // unset anywhere in this source,
+        // so nothing refused a preset
+        // text size the wearer never
+        // chose; the layout algorithm
+        // pin (777) and the text zoom
+        // pin (775) did not cover it.
+        // Pin it to NORMAL, the platform
+        // default.
+        lockDownTextSize(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -7279,6 +7309,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 777: same layout
                 // algorithm lockdown.
                 lockDownLayoutAlgorithm(transport)
+                // M6 step 778: same text
+                // size lockdown.
+                lockDownTextSize(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

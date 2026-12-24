@@ -3,6 +3,11 @@
 UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
+Landed as remote `d923fe57f300f247682e8136dfef7f925a744b26`
+(local `7d8fa01b4fd1d5c50d55c8a4b10327e3564b560f`,
+tree `4add38af37d43b20f69aa04fe8af6b23c6080d6e`
+verified local = remote).
+
 ## The gap
 
 Offscreen-pre-raster was unset
@@ -59,3 +64,7 @@ harness file joins the compile line).
 Section 821 adjacency moved to the
 step-768 call that now follows the
 block-network-image pin.
+Verify whole `verify.sh` — section
+822 PASS (all 8), harness PASS (no
+FAIL), Android compile passed, native
+127 (NDK gone).

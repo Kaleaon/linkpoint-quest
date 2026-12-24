@@ -4338,6 +4338,16 @@ class AndroidMediaDecoderSource(
         )
     }
 
+    // M6 step 772: smooth transition pinned
+    // off on every media WebView this
+    // source creates.
+    private fun lockDownEnableSmoothTransition(
+        webView: WebView,
+    ) {
+        @Suppress("DEPRECATION")
+        webView.settings.setEnableSmoothTransition(false)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -6496,6 +6506,15 @@ class AndroidMediaDecoderSource(
         // cover it. Pin it to NORMAL, the
         // platform default.
         lockDownRenderPriority(webView)
+        // M6 step 772: smooth transition was
+        // unset anywhere in this source, so
+        // nothing refused a preset smooth-
+        // transition behaviour the wearer
+        // never chose; the render priority
+        // pin (771) and the transition pins
+        // did not cover it. Pin it off, the
+        // platform default.
+        lockDownEnableSmoothTransition(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -7134,6 +7153,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 771: same render
                 // priority lockdown.
                 lockDownRenderPriority(transport)
+                // M6 step 772: same smooth
+                // transition lockdown.
+                lockDownEnableSmoothTransition(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

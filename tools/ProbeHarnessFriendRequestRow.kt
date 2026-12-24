@@ -650,4 +650,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaWebViewAllowUniversalAccessFromFileURLsChecks(seed)
     mediaWebViewUserAgentStringChecks(seed)
     mediaWebViewRenderPriorityChecks(seed)
+    mediaWebViewEnableSmoothTransitionChecks(seed)
 }

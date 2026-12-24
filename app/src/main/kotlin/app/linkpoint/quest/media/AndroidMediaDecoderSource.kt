@@ -4038,6 +4038,16 @@ class AndroidMediaDecoderSource(
         webView.setWillNotCacheDrawing(false)
     }
 
+    // M6 step 741: selected state
+    // pinned to false (the platform
+    // default) on every media WebView
+    // this source creates.
+    private fun lockDownSelected(
+        webView: WebView,
+    ) {
+        webView.isSelected = false
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -5897,6 +5907,16 @@ class AndroidMediaDecoderSource(
         // not cover it. Pin it to false,
         // the platform default.
         lockDownWillNotCacheDrawing(webView)
+        // M6 step 741: selected state was
+        // unset anywhere in this source,
+        // so nothing refused a selected
+        // container state the wearer never
+        // chose; the will-not-cache-drawing
+        // pin (740) and the will-not-draw
+        // pin (739) did not cover it. Pin
+        // it to false, the platform
+        // default.
+        lockDownSelected(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -6440,6 +6460,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 740: same
                 // will-not-cache-drawing lockdown.
                 lockDownWillNotCacheDrawing(transport)
+                // M6 step 741: same selected
+                // state lockdown.
+                lockDownSelected(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

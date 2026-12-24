@@ -3,6 +3,11 @@
 UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
+Landed as remote `c7b718def2cae698d2f3bc88f7f54152737256ab`
+(local `6e32b857e86e7f727f710963663cf712ddf5dc8c`,
+tree `65ee48558a6c831d3b48a9286c2c2fae598a52af`
+verified local = remote).
+
 ## The gap
 
 Text size was unset anywhere in the
@@ -71,3 +76,10 @@ harness file joins the compile line).
 Section 831 adjacency moved to the
 step-778 call that now follows the
 layout algorithm pin.
+Verify whole `verify.sh` — first run
+section 832 PASS (all 8), failed only
+on the unrelated connect texture-
+fetcher timing check; rerun section
+832 PASS, harness PASS (no FAIL),
+Android compile passed, native 127
+(NDK gone).

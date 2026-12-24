@@ -44,7 +44,7 @@ internal fun mediaWebViewAutofillIdChecks(seed: File) {
     check("media webview autofill id before script") {
         val lock = src.indexOf(
             "lockDownAutofillId(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 765:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -54,7 +54,7 @@ internal fun mediaWebViewAutofillIdChecks(seed: File) {
     check("media webview autofill id transport pinned") {
         count(
             "lockDownAutofillId(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 765:",
         ) == 1
     }
     check("media webview autofill id after fits system windows") {

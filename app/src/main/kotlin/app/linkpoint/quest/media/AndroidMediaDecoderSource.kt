@@ -4272,6 +4272,15 @@ class AndroidMediaDecoderSource(
         webView.setAutofillId(null)
     }
 
+    // M6 step 765: need-initial-focus
+    // pinned on on every media WebView
+    // this source creates.
+    private fun lockDownNeedInitialFocus(
+        webView: WebView,
+    ) {
+        webView.settings.setNeedInitialFocus(true)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -6364,6 +6373,15 @@ class AndroidMediaDecoderSource(
         // did not cover it. Pin it null,
         // the platform default.
         lockDownAutofillId(webView)
+        // M6 step 765: need-initial-focus
+        // was unset anywhere in this source,
+        // so nothing refused a preset
+        // initial-focus behaviour the wearer
+        // never chose; the autofill id pin
+        // (764) and the focusable pins did
+        // not cover it. Pin it on, the
+        // platform default.
+        lockDownNeedInitialFocus(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -6980,6 +6998,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 764: same autofill id
                 // lockdown.
                 lockDownAutofillId(transport)
+                // M6 step 765: same
+                // need-initial-focus lockdown.
+                lockDownNeedInitialFocus(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

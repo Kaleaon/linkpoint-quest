@@ -51,7 +51,7 @@ internal fun mediaWebViewEnableSmoothTransitionChecks(
     check("media webview smooth transition before script") {
         val lock = src.indexOf(
             "lockDownEnableSmoothTransition(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 773:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -61,7 +61,7 @@ internal fun mediaWebViewEnableSmoothTransitionChecks(
     check("media webview smooth transition transport pinned") {
         count(
             "lockDownEnableSmoothTransition(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 773:",
         ) == 1
     }
     check("media webview smooth transition after render priority") {

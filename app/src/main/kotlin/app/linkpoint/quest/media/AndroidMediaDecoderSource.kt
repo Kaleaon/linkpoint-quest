@@ -4348,6 +4348,16 @@ class AndroidMediaDecoderSource(
         webView.settings.setEnableSmoothTransition(false)
     }
 
+    // M6 step 773: default text encoding
+    // pinned to the platform default on
+    // every media WebView this source
+    // creates.
+    private fun lockDownDefaultTextEncodingName(
+        webView: WebView,
+    ) {
+        webView.settings.setDefaultTextEncodingName(null)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -6515,6 +6525,15 @@ class AndroidMediaDecoderSource(
         // did not cover it. Pin it off, the
         // platform default.
         lockDownEnableSmoothTransition(webView)
+        // M6 step 773: default text encoding
+        // was unset anywhere in this source,
+        // so nothing refused a preset text
+        // encoding the wearer never chose;
+        // the smooth transition pin (772)
+        // and the user-agent pin did not
+        // cover it. Pin it to null, the
+        // platform default.
+        lockDownDefaultTextEncodingName(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -7156,6 +7175,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 772: same smooth
                 // transition lockdown.
                 lockDownEnableSmoothTransition(transport)
+                // M6 step 773: same default
+                // text encoding lockdown.
+                lockDownDefaultTextEncodingName(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

@@ -3,6 +3,11 @@
 UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
+Landed as remote `4e8d7be608afd801a76860543bc935afe8377f9d`
+(local `a28d53ccced08d2d55f8d7d4a0e33c2f61d97b96`,
+tree `77f18010680f08370426d9f2f562018596d084fc`
+verified local = remote).
+
 ## The gap
 
 Render priority was unset anywhere in
@@ -60,3 +65,7 @@ harness file joins the compile line).
 Section 824 adjacency moved to the
 step-771 call that now follows the
 user-agent string pin.
+Verify whole `verify.sh` — section 825
+PASS (all 8), harness PASS (no FAIL),
+Android compile passed, native 127
+(NDK gone).

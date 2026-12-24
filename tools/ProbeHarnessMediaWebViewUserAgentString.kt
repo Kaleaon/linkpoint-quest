@@ -51,7 +51,7 @@ internal fun mediaWebViewUserAgentStringChecks(
     check("media webview user agent string before script") {
         val lock = src.indexOf(
             "lockDownUserAgentString(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 771:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -61,7 +61,7 @@ internal fun mediaWebViewUserAgentStringChecks(
     check("media webview user agent string transport pinned") {
         count(
             "lockDownUserAgentString(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 771:",
         ) == 1
     }
     check("media webview user agent string after universal") {

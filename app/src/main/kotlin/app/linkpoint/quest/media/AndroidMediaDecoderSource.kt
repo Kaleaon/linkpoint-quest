@@ -4327,6 +4327,17 @@ class AndroidMediaDecoderSource(
         webView.settings.setUserAgentString(null)
     }
 
+    // M6 step 771: render priority pinned
+    // to normal on every media WebView
+    // this source creates.
+    private fun lockDownRenderPriority(
+        webView: WebView,
+    ) {
+        webView.settings.setRenderPriority(
+            WebSettings.RenderPriority.NORMAL,
+        )
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -6476,6 +6487,15 @@ class AndroidMediaDecoderSource(
         // pins did not cover it. Pin it to
         // null, the platform default.
         lockDownUserAgentString(webView)
+        // M6 step 771: render priority was
+        // unset anywhere in this source, so
+        // nothing refused a preset rendering
+        // priority the wearer never chose;
+        // the user-agent string pin (770)
+        // and the rendering pins did not
+        // cover it. Pin it to NORMAL, the
+        // platform default.
+        lockDownRenderPriority(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -7111,6 +7131,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 770: same user-agent
                 // string lockdown.
                 lockDownUserAgentString(transport)
+                // M6 step 771: same render
+                // priority lockdown.
+                lockDownRenderPriority(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

@@ -43,7 +43,7 @@ internal fun mediaWebViewContentCaptureSessionChecks(seed: File) {
                 "                null,",
         ) == 1 &&
             count("setContentCaptureSession") == 1 &&
-            count("Build.VERSION_CODES.Q\n") == 1
+            count("Build.VERSION_CODES.Q\n") == 2
     }
     check("media webview content capture session helper once") {
         count("private fun lockDownContentCaptureSession(") == 1 &&

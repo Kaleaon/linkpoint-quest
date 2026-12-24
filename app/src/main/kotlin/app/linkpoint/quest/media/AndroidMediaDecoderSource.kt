@@ -4001,6 +4001,23 @@ class AndroidMediaDecoderSource(
         webView.clipBounds = null
     }
 
+    // M6 step 738: system gesture
+    // exclusion rects pinned to empty
+    // (the platform default) on every
+    // media WebView this source creates
+    // (API 29+; older runtimes have no
+    // such rects).
+    private fun lockDownSystemGestureExclusionRects(
+        webView: WebView,
+    ) {
+        if (Build.VERSION.SDK_INT >=
+            Build.VERSION_CODES.Q
+        ) {
+            webView.systemGestureExclusionRects =
+                emptyList()
+        }
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -5827,6 +5844,17 @@ class AndroidMediaDecoderSource(
         // them to null, the platform
         // default.
         lockDownClipBounds(webView)
+        // M6 step 738: system gesture
+        // exclusion rects were unset
+        // anywhere in this source, so
+        // nothing refused rects claiming
+        // system gestures for the container
+        // in a way the wearer never chose;
+        // the clip bounds pin (737) and
+        // the receive content listener pin
+        // (736) did not cover it. Pin them
+        // to empty, the platform default.
+        lockDownSystemGestureExclusionRects(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -6360,6 +6388,10 @@ class AndroidMediaDecoderSource(
                 // M6 step 737: same clip
                 // bounds lockdown.
                 lockDownClipBounds(transport)
+                // M6 step 738: same system
+                // gesture exclusion rects
+                // lockdown.
+                lockDownSystemGestureExclusionRects(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

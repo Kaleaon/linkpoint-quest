@@ -46,7 +46,7 @@ internal fun mediaWebViewClipBoundsChecks(seed: File) {
     check("media webview clip bounds before script") {
         val lock = src.indexOf(
             "lockDownClipBounds(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 738:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -56,7 +56,7 @@ internal fun mediaWebViewClipBoundsChecks(seed: File) {
     check("media webview clip bounds transport pinned") {
         count(
             "lockDownClipBounds(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 738:",
         ) == 1
     }
     check("media webview clip bounds after receive content") {

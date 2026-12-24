@@ -3,6 +3,11 @@
 UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
+Landed as remote `3ec025f990e1c560751df23ec28b1f89d2622979`
+(local `e242bfe13edef87559ad796dfa6af9d08186944e`,
+tree `2275d44b6f2132694c4d2794435c521b0c94dab6`
+verified local = remote).
+
 ## The gap
 
 Layout algorithm was unset anywhere in
@@ -77,3 +82,7 @@ harness file joins the compile line).
 Section 830 adjacency moved to the
 step-777 call that now follows the
 default zoom pin.
+Verify whole `verify.sh` — section 831
+PASS (all 8), harness PASS (no FAIL),
+Android compile passed, native 127
+(NDK gone).

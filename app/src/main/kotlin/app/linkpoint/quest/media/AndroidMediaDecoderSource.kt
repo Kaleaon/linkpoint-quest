@@ -4370,6 +4370,15 @@ class AndroidMediaDecoderSource(
         )
     }
 
+    // M6 step 775: text zoom pinned to
+    // the platform default on every media
+    // WebView this source creates.
+    private fun lockDownTextZoom(
+        webView: WebView,
+    ) {
+        webView.settings.setTextZoom(100)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -6554,6 +6563,14 @@ class AndroidMediaDecoderSource(
         // script pins did not cover it. Pin
         // it OFF, the platform default.
         lockDownPluginState(webView)
+        // M6 step 775: text zoom was unset
+        // anywhere in this source, so nothing
+        // refused a preset text zoom the
+        // wearer never chose; the plugin
+        // state pin (774) and the script
+        // pins did not cover it. Pin it to
+        // 100, the platform default.
+        lockDownTextZoom(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -7201,6 +7218,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 774: same plugin
                 // state lockdown.
                 lockDownPluginState(transport)
+                // M6 step 775: same text
+                // zoom lockdown.
+                lockDownTextZoom(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

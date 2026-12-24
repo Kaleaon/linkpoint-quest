@@ -53,7 +53,7 @@ internal fun mediaWebViewPluginStateChecks(
     check("media webview plugin state before script") {
         val lock = src.indexOf(
             "lockDownPluginState(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 775:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -63,7 +63,7 @@ internal fun mediaWebViewPluginStateChecks(
     check("media webview plugin state transport pinned") {
         count(
             "lockDownPluginState(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 775:",
         ) == 1
     }
     check("media webview plugin state after default text encoding") {

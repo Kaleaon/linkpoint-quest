@@ -3,6 +3,11 @@
 UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
+Landed as remote `9e26ded7deef0a75e80b9c3263b750c16d0286c6`
+(local `d64f7b8202f5e73dcc90b9826e0869a2461dbfd4`,
+tree `3a377c86725a13e4fb2271ae1e5860901955bd8b`
+verified local = remote).
+
 ## The gap
 
 Autofill id was unset anywhere in the
@@ -57,3 +62,7 @@ harness file joins the compile line).
 Section 817 adjacency moved to the
 step-764 call that now follows the
 fits-system-windows pin.
+Verify whole `verify.sh` — section
+818 PASS (all 8), harness PASS (no
+FAIL), Android compile passed, native
+127 (NDK gone).

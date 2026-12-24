@@ -4643,6 +4643,25 @@ class AndroidMediaDecoderSource(
             .clearAll()
     }
 
+    // M6 step 789: stored SSL
+    // preferences cleared on every
+    // media WebView this source
+    // creates. SSL errors are already
+    // cancelled, never proceeded
+    // past (step 430), so this pin
+    // refuses preset stored decisions
+    // to proceed past certificate
+    // errors the wearer never chose
+    // to keep without changing
+    // behaviour; the geolocation
+    // permissions pin (788) did not
+    // cover it. Idempotent.
+    private fun lockDownSslPreferences(
+        webView: WebView,
+    ) {
+        webView.clearSslPreferences()
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -6973,6 +6992,16 @@ class AndroidMediaDecoderSource(
         // cover it. Clear them
         // (app-global, idempotent).
         lockDownGeolocationPermissions()
+        // M6 step 789: stored SSL
+        // preferences were unset anywhere
+        // in this source, so nothing
+        // refused preset stored decisions
+        // to proceed past certificate
+        // errors the wearer never chose
+        // to keep; the geolocation
+        // permissions pin (788) did not
+        // cover it. Clear them.
+        lockDownSslPreferences(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -7673,6 +7702,9 @@ class AndroidMediaDecoderSource(
                 // lockdown (app-global,
                 // idempotent).
                 lockDownGeolocationPermissions()
+                // M6 step 789: same stored
+                // SSL preferences lockdown.
+                lockDownSslPreferences(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

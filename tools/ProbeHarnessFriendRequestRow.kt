@@ -667,4 +667,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaWebViewDatabaseChecks(seed)
     mediaWebViewClientCertPreferencesChecks(seed)
     mediaWebViewGeolocationPermissionsChecks(seed)
+    mediaWebViewSslPreferencesChecks(seed)
 }

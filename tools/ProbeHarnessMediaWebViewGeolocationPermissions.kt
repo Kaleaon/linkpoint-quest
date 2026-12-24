@@ -59,17 +59,17 @@ internal fun mediaWebViewGeolocationPermissionsChecks(
     check("media webview geolocation perms both paths") {
         count(
             "lockDownGeolocationPermissions()\n" +
-                "        // M6 step 608:",
+                "        // M6 step 789:",
         ) == 1 &&
             count(
                 "lockDownGeolocationPermissions()\n" +
-                    "                // M6 step 608:",
+                    "                // M6 step 789:",
             ) == 1
     }
     check("media webview geolocation perms before script") {
         val lock = src.indexOf(
             "lockDownGeolocationPermissions()\n" +
-                "        // M6 step 608:",
+                "        // M6 step 789:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",

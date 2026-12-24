@@ -46,7 +46,7 @@ internal fun mediaWebViewLayerPaintChecks(seed: File) {
     check("media webview layer paint before script") {
         val lock = src.indexOf(
             "lockDownLayerPaint(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 757:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",
@@ -56,7 +56,7 @@ internal fun mediaWebViewLayerPaintChecks(seed: File) {
     check("media webview layer paint transport pinned") {
         count(
             "lockDownLayerPaint(transport)\n" +
-                "                // M6 step 608:",
+                "                // M6 step 757:",
         ) == 1
     }
     check("media webview layer paint after animation") {

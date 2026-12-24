@@ -4193,6 +4193,15 @@ class AndroidMediaDecoderSource(
         webView.setLayerPaint(null)
     }
 
+    // M6 step 757: network availability
+    // pinned to available on every media
+    // WebView this source creates.
+    private fun lockDownNetworkAvailable(
+        webView: WebView,
+    ) {
+        webView.setNetworkAvailable(true)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -6211,6 +6220,14 @@ class AndroidMediaDecoderSource(
         // Pin it to none, the platform
         // default.
         lockDownLayerPaint(webView)
+        // M6 step 757: network availability
+        // was unset anywhere in this source,
+        // so nothing refused a preset offline
+        // hint wearer never chose; the layer
+        // paint pin (756) did not cover it.
+        // Pin it to available, the platform
+        // default.
+        lockDownNetworkAvailable(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -6803,6 +6820,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 756: same layer
                 // paint lockdown.
                 lockDownLayerPaint(transport)
+                // M6 step 757: same network
+                // availability lockdown.
+                lockDownNetworkAvailable(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

@@ -56,17 +56,17 @@ internal fun mediaWebViewClearDisappearingChildrenChecks(
     check("media webview clear disappearing children both paths") {
         count(
             "lockDownClearDisappearingChildren(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 799:",
         ) == 1 &&
             count(
                 "lockDownClearDisappearingChildren(transport)\n" +
-                    "                // M6 step 608:",
+                    "                // M6 step 799:",
             ) == 1
     }
     check("media webview clear disappearing children before script") {
         val lock = src.indexOf(
             "lockDownClearDisappearingChildren(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 799:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",

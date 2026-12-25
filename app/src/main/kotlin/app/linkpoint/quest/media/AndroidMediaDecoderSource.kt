@@ -4844,6 +4844,26 @@ class AndroidMediaDecoderSource(
         webView.clearDisappearingChildren()
     }
 
+    // M6 step 799: pointer capture
+    // released on every media
+    // WebView this source creates,
+    // before any page loads. A
+    // fresh WebView holds no
+    // pointer capture and no state
+    // is ever restored here, so
+    // this pin refuses any preset
+    // pointer capture the wearer
+    // never chose without changing
+    // behaviour; the clear
+    // disappearing children pin
+    // (798) did not cover it.
+    // Idempotent.
+    private fun lockDownReleasePointerCapture(
+        webView: WebView,
+    ) {
+        webView.releasePointerCapture()
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -7274,6 +7294,16 @@ class AndroidMediaDecoderSource(
         // Clear them before any page
         // loads.
         lockDownClearDisappearingChildren(webView)
+        // M6 step 799: pointer capture
+        // release was unset anywhere
+        // in this source, so nothing
+        // refused preset pointer
+        // capture the wearer never
+        // chose; the clear disappearing
+        // children pin (798) did not
+        // cover it. Release it before
+        // any page loads.
+        lockDownReleasePointerCapture(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -8006,6 +8036,9 @@ class AndroidMediaDecoderSource(
                 // disappearing children
                 // lockdown.
                 lockDownClearDisappearingChildren(transport)
+                // M6 step 799: same release
+                // pointer capture lockdown.
+                lockDownReleasePointerCapture(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

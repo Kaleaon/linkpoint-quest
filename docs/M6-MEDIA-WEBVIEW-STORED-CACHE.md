@@ -3,6 +3,11 @@
 UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
+Landed as remote `7d36d67f957ce5ac5019f41fe8101232416b1bd3`
+(local `32dfb6aa6d989b9e8a8c400835784cd18516788f`,
+tree `9a589d405b7f966c6d4fd5236ee8924930e5079b`
+verified local = remote).
+
 ## The gap
 
 Stored WebView cache was unset

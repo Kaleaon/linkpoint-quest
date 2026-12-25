@@ -51,17 +51,17 @@ internal fun mediaWebViewHasFocusChecks(
     check("media webview focus both paths") {
         count(
             "lockDownHasFocus(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 836:",
         ) == 1 &&
             count(
                 "lockDownHasFocus(transport)\n" +
-                    "                // M6 step 608:",
+                    "                // M6 step 836:",
             ) == 1
     }
     check("media webview focus before script") {
         val lock = src.indexOf(
             "lockDownHasFocus(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 836:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",

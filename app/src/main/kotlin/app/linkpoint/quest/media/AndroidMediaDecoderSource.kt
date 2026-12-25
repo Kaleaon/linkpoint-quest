@@ -5105,6 +5105,26 @@ class AndroidMediaDecoderSource(
         webView.postInvalidateOnAnimation()
     }
 
+    // M6 step 813: empty animation-frame
+    // callback posted on every media
+    // WebView this source creates,
+    // before any page loads. A fresh
+    // WebView has no animation-frame
+    // callbacks queued and no state is
+    // ever restored here, so posting an
+    // empty callback refuses any preset
+    // callback-queue state the wearer
+    // never chose without changing
+    // behaviour; the post invalidate on
+    // animation pin (812) only covers
+    // redraw, not the callback queue.
+    // Idempotent.
+    private fun lockDownPostOnAnimation(
+        webView: WebView,
+    ) {
+        webView.postOnAnimation { }
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -7659,6 +7679,15 @@ class AndroidMediaDecoderSource(
         // pin (811) did not cover it.
         // Post before any page loads.
         lockDownPostInvalidateOnAnimation(webView)
+        // M6 step 813: post on animation
+        // was unset anywhere in this
+        // source, so nothing refused a
+        // preset callback-queue state the
+        // wearer never chose; the post
+        // invalidate on animation pin
+        // (812) did not cover it.
+        // Post before any page loads.
+        lockDownPostOnAnimation(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -8434,6 +8463,9 @@ class AndroidMediaDecoderSource(
                 // invalidate on animation
                 // lockdown.
                 lockDownPostInvalidateOnAnimation(transport)
+                // M6 step 813: same post on
+                // animation lockdown.
+                lockDownPostOnAnimation(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

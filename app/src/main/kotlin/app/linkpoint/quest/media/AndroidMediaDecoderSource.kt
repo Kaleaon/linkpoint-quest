@@ -5516,6 +5516,23 @@ class AndroidMediaDecoderSource(
         webView.isDirty()
     }
 
+    // M6 step 834: opaque-state check
+    // run on every media WebView this
+    // source creates, before any page
+    // loads. A fresh offscreen WebView
+    // has drawn nothing and no state
+    // is ever restored here, so asking
+    // whether it is opaque changes
+    // nothing; the result is discarded
+    // and no opaque state is claimed
+    // from it. The dirty pin (833) did
+    // not cover it. Idempotent.
+    private fun lockDownIsOpaque(
+        webView: WebView,
+    ) {
+        webView.isOpaque()
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -8264,6 +8281,15 @@ class AndroidMediaDecoderSource(
         // cover it. Check before any
         // page loads.
         lockDownIsDirty(webView)
+        // M6 step 834: opaque-state
+        // check was unset anywhere in
+        // this source, so nothing asked
+        // the fresh offscreen view
+        // before a page could claim
+        // opaque state; the dirty pin
+        // (833) did not cover it. Check
+        // before any page loads.
+        lockDownIsOpaque(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -9108,6 +9134,9 @@ class AndroidMediaDecoderSource(
                 // dirty state check
                 // lockdown.
                 lockDownIsDirty(transport)
+                // M6 step 834: same opaque
+                // state check lockdown.
+                lockDownIsOpaque(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

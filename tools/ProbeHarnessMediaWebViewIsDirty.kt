@@ -51,17 +51,17 @@ internal fun mediaWebViewIsDirtyChecks(
     check("media webview dirty both paths") {
         count(
             "lockDownIsDirty(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 834:",
         ) == 1 &&
             count(
                 "lockDownIsDirty(transport)\n" +
-                    "                // M6 step 608:",
+                    "                // M6 step 834:",
             ) == 1
     }
     check("media webview dirty before script") {
         val lock = src.indexOf(
             "lockDownIsDirty(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 834:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",

@@ -712,4 +712,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaWebViewIsAttachedToWindowChecks(seed)
     mediaWebViewIsLaidOutChecks(seed)
     mediaWebViewIsDirtyChecks(seed)
+    mediaWebViewIsOpaqueChecks(seed)
 }

@@ -56,17 +56,17 @@ internal fun mediaWebViewRequestFitSystemWindowsChecks(
     check("media webview request fit system windows both paths") {
         count(
             "lockDownRequestFitSystemWindows(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 821:",
         ) == 1 &&
             count(
                 "lockDownRequestFitSystemWindows(transport)\n" +
-                    "                // M6 step 608:",
+                    "                // M6 step 821:",
             ) == 1
     }
     check("media webview request fit system windows before script") {
         val lock = src.indexOf(
             "lockDownRequestFitSystemWindows(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 821:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",

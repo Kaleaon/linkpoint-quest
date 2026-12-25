@@ -5273,6 +5273,25 @@ class AndroidMediaDecoderSource(
         webView.requestFitSystemWindows()
     }
 
+    // M6 step 821: pointer capture
+    // changed dispatched false on every
+    // media WebView this source creates,
+    // before any page loads. A fresh
+    // WebView holds no pointer capture
+    // and no state is ever restored
+    // here, so dispatching false refuses
+    // any preset captured-pointer state
+    // the wearer never chose without
+    // changing behaviour; the request
+    // fit system windows pin (820) only
+    // covers a pending fit, not pointer
+    // capture. Idempotent.
+    private fun lockDownDispatchPointerCaptureChanged(
+        webView: WebView,
+    ) {
+        webView.dispatchPointerCaptureChanged(false)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -7901,6 +7920,16 @@ class AndroidMediaDecoderSource(
         // cover it.
         // Request before any page loads.
         lockDownRequestFitSystemWindows(webView)
+        // M6 step 821: dispatch pointer
+        // capture changed was unset
+        // anywhere in this source, so
+        // nothing refused a preset
+        // captured-pointer state the
+        // wearer never chose; the request
+        // fit system windows pin (820)
+        // did not cover it.
+        // Dispatch before any page loads.
+        lockDownDispatchPointerCaptureChanged(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -8701,6 +8730,10 @@ class AndroidMediaDecoderSource(
                 // M6 step 820: same request fit
                 // system windows lockdown.
                 lockDownRequestFitSystemWindows(transport)
+                // M6 step 821: same dispatch
+                // pointer capture changed
+                // lockdown.
+                lockDownDispatchPointerCaptureChanged(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

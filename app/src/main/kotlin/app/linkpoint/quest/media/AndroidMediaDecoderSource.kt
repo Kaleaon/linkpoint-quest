@@ -4760,6 +4760,28 @@ class AndroidMediaDecoderSource(
         webView.clearMatches()
     }
 
+    // M6 step 795: pending long-press
+    // cancelled on every media
+    // WebView this source creates,
+    // before any page loads. A fresh
+    // WebView has no long-press
+    // pending and no state is ever
+    // restored here, so this pin
+    // refuses any preset pending
+    // long-press the wearer never
+    // chose without changing
+    // behaviour; the long-press pin
+    // (598) already refuses the
+    // gesture itself, and the clear
+    // matches pin (794) did not
+    // cover a pending callback.
+    // Idempotent.
+    private fun lockDownCancelLongPress(
+        webView: WebView,
+    ) {
+        webView.cancelLongPress()
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -7149,6 +7171,16 @@ class AndroidMediaDecoderSource(
         // matches a later find
         // produces stand.
         lockDownClearMatches(webView)
+        // M6 step 795: pending
+        // long-press cancellation was
+        // unset anywhere in this
+        // source, so nothing refused a
+        // preset pending long-press
+        // the wearer never chose; the
+        // clear matches pin (794) did
+        // not cover it. Cancel it
+        // before any page loads.
+        lockDownCancelLongPress(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -7867,6 +7899,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 794: same clear
                 // matches lockdown.
                 lockDownClearMatches(transport)
+                // M6 step 795: same cancel
+                // long-press lockdown.
+                lockDownCancelLongPress(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

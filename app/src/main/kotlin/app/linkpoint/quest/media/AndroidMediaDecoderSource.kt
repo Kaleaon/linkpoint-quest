@@ -5311,6 +5311,24 @@ class AndroidMediaDecoderSource(
         webView.dispatchDrawableHotspotChanged(0f, 0f)
     }
 
+    // M6 step 823: hover change
+    // reported as not hovered on every
+    // media WebView this source creates,
+    // before any page loads. A fresh
+    // WebView is not hovered and no
+    // state is ever restored here, so
+    // reporting false refuses any preset
+    // hover state the wearer never chose
+    // without changing behaviour; the
+    // drawable hotspot pin (822) only
+    // covers the drawable hotspot, not
+    // hover. Idempotent.
+    private fun lockDownOnHoverChanged(
+        webView: WebView,
+    ) {
+        webView.onHoverChanged(false)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -7958,6 +7976,14 @@ class AndroidMediaDecoderSource(
         // pin (821) did not cover it.
         // Dispatch before any page loads.
         lockDownDispatchDrawableHotspotChanged(webView)
+        // M6 step 823: hover change was
+        // unset anywhere in this source,
+        // so nothing refused a preset
+        // hover state the wearer never
+        // chose; the drawable hotspot pin
+        // (822) did not cover it.
+        // Report before any page loads.
+        lockDownOnHoverChanged(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -8766,6 +8792,9 @@ class AndroidMediaDecoderSource(
                 // drawable hotspot changed
                 // lockdown.
                 lockDownDispatchDrawableHotspotChanged(transport)
+                // M6 step 823: same hover
+                // change lockdown.
+                lockDownOnHoverChanged(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

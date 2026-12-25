@@ -54,17 +54,17 @@ internal fun mediaWebViewDispatchDrawableHotspotChangedChecks(
     check("media webview dispatch drawable hotspot changed both paths") {
         count(
             "lockDownDispatchDrawableHotspotChanged(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 823:",
         ) == 1 &&
             count(
                 "lockDownDispatchDrawableHotspotChanged(transport)\n" +
-                    "                // M6 step 608:",
+                    "                // M6 step 823:",
             ) == 1
     }
     check("media webview dispatch drawable hotspot changed before script") {
         val lock = src.indexOf(
             "lockDownDispatchDrawableHotspotChanged(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 823:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",

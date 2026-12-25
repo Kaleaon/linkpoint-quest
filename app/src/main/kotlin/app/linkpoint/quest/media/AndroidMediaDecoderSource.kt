@@ -5461,6 +5461,25 @@ class AndroidMediaDecoderSource(
         webView.onCheckIsTextEditor()
     }
 
+    // M6 step 831: attachment-state check
+    // run on every media WebView this
+    // source creates, before any page
+    // loads. A fresh offscreen WebView
+    // is not attached to any window and
+    // no state is ever restored here,
+    // so asking whether it is attached
+    // attaches nothing and changes
+    // nothing; the result is discarded
+    // and no attachment state is
+    // claimed from it. The text-editor
+    // pin (830) did not cover it.
+    // Idempotent.
+    private fun lockDownIsAttachedToWindow(
+        webView: WebView,
+    ) {
+        webView.isAttachedToWindow()
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -8179,6 +8198,16 @@ class AndroidMediaDecoderSource(
         // cover it. Check before any
         // page loads.
         lockDownOnCheckIsTextEditor(webView)
+        // M6 step 831: attachment-state
+        // check was unset anywhere in
+        // this source, so nothing asked
+        // the fresh offscreen view
+        // before a page could claim
+        // attachment state; the
+        // text-editor pin (830) did not
+        // cover it. Check before any
+        // page loads.
+        lockDownIsAttachedToWindow(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -9011,6 +9040,10 @@ class AndroidMediaDecoderSource(
                 // M6 step 830: same text
                 // editor check lockdown.
                 lockDownOnCheckIsTextEditor(transport)
+                // M6 step 831: same
+                // attachment state check
+                // lockdown.
+                lockDownIsAttachedToWindow(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

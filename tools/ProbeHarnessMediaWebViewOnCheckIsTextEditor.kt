@@ -51,17 +51,17 @@ internal fun mediaWebViewOnCheckIsTextEditorChecks(
     check("media webview text editor both paths") {
         count(
             "lockDownOnCheckIsTextEditor(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 831:",
         ) == 1 &&
             count(
                 "lockDownOnCheckIsTextEditor(transport)\n" +
-                    "                // M6 step 608:",
+                    "                // M6 step 831:",
             ) == 1
     }
     check("media webview text editor before script") {
         val lock = src.indexOf(
             "lockDownOnCheckIsTextEditor(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 831:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",

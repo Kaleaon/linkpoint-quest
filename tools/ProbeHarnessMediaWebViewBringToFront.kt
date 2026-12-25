@@ -54,17 +54,17 @@ internal fun mediaWebViewBringToFrontChecks(
     check("media webview bring to front both paths") {
         count(
             "lockDownBringToFront(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 812:",
         ) == 1 &&
             count(
                 "lockDownBringToFront(transport)\n" +
-                    "                // M6 step 608:",
+                    "                // M6 step 812:",
             ) == 1
     }
     check("media webview bring to front before script") {
         val lock = src.indexOf(
             "lockDownBringToFront(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 812:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",

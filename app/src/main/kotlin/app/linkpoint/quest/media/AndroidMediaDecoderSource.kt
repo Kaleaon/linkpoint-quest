@@ -5086,6 +5086,25 @@ class AndroidMediaDecoderSource(
         webView.bringToFront()
     }
 
+    // M6 step 812: posted invalidate on
+    // animation on every media WebView
+    // this source creates, before any
+    // page loads. A fresh WebView has
+    // drawn nothing and no state is
+    // ever restored here, so this pin
+    // refuses any preset redraw state
+    // the wearer never chose without
+    // changing behaviour; the bring to
+    // front pin (811) only covers
+    // z-order and the post invalidate
+    // pin (808) did not cover the
+    // animation-frame form. Idempotent.
+    private fun lockDownPostInvalidateOnAnimation(
+        webView: WebView,
+    ) {
+        webView.postInvalidateOnAnimation()
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -7632,6 +7651,14 @@ class AndroidMediaDecoderSource(
         // pin (810) did not cover it.
         // Bring before any page loads.
         lockDownBringToFront(webView)
+        // M6 step 812: post invalidate on
+        // animation was unset anywhere in
+        // this source, so nothing refused
+        // a preset redraw state the wearer
+        // never chose; the bring to front
+        // pin (811) did not cover it.
+        // Post before any page loads.
+        lockDownPostInvalidateOnAnimation(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -8403,6 +8430,10 @@ class AndroidMediaDecoderSource(
                 // M6 step 811: same bring to
                 // front lockdown.
                 lockDownBringToFront(transport)
+                // M6 step 812: same post
+                // invalidate on animation
+                // lockdown.
+                lockDownPostInvalidateOnAnimation(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

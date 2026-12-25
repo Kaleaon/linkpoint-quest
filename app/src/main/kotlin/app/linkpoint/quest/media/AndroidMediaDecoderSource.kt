@@ -4923,6 +4923,25 @@ class AndroidMediaDecoderSource(
         webView.jumpDrawablesToCurrentState()
     }
 
+    // M6 step 803: nested scroll
+    // stopped on every media WebView
+    // this source creates, before any
+    // page loads. A fresh WebView has
+    // no nested-scroll parent and no
+    // state is ever restored here, so
+    // this pin refuses any preset
+    // nested-scroll session the wearer
+    // never chose without changing
+    // behaviour; nested scrolling is
+    // already pinned disabled (616)
+    // and the jump drawables pin (802)
+    // did not cover it. Idempotent.
+    private fun lockDownStopNestedScroll(
+        webView: WebView,
+    ) {
+        webView.stopNestedScroll()
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -7392,6 +7411,15 @@ class AndroidMediaDecoderSource(
         // cover it. Jump before any
         // page loads.
         lockDownJumpDrawables(webView)
+        // M6 step 803: nested-scroll stop
+        // was unset anywhere in this
+        // source, so nothing refused a
+        // preset nested-scroll session
+        // the wearer never chose; the
+        // jump drawables pin (802) did
+        // not cover it. Stop before any
+        // page loads.
+        lockDownStopNestedScroll(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -8136,6 +8164,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 802: same jump
                 // drawables lockdown.
                 lockDownJumpDrawables(transport)
+                // M6 step 803: same stop
+                // nested scroll lockdown.
+                lockDownStopNestedScroll(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

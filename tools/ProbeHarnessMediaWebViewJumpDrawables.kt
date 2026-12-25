@@ -51,17 +51,17 @@ internal fun mediaWebViewJumpDrawablesChecks(
     check("media webview jump drawables both paths") {
         count(
             "lockDownJumpDrawables(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 803:",
         ) == 1 &&
             count(
                 "lockDownJumpDrawables(transport)\n" +
-                    "                // M6 step 608:",
+                    "                // M6 step 803:",
             ) == 1
     }
     check("media webview jump drawables before script") {
         val lock = src.indexOf(
             "lockDownJumpDrawables(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 803:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",

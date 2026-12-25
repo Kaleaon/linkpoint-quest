@@ -5498,6 +5498,24 @@ class AndroidMediaDecoderSource(
         webView.isLaidOut()
     }
 
+    // M6 step 833: dirty-state check
+    // run on every media WebView this
+    // source creates, before any page
+    // loads. A fresh offscreen WebView
+    // has drawn nothing and no state
+    // is ever restored here, so asking
+    // whether it is dirty invalidates
+    // nothing and changes nothing; the
+    // result is discarded and no dirty
+    // state is claimed from it. The
+    // laid-out pin (832) did not cover
+    // it. Idempotent.
+    private fun lockDownIsDirty(
+        webView: WebView,
+    ) {
+        webView.isDirty()
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -8236,6 +8254,16 @@ class AndroidMediaDecoderSource(
         // cover it. Check before any
         // page loads.
         lockDownIsLaidOut(webView)
+        // M6 step 833: dirty-state
+        // check was unset anywhere in
+        // this source, so nothing asked
+        // the fresh offscreen view
+        // before a page could claim
+        // dirty state; the
+        // laid-out pin (832) did not
+        // cover it. Check before any
+        // page loads.
+        lockDownIsDirty(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -9076,6 +9104,10 @@ class AndroidMediaDecoderSource(
                 // laid-out state check
                 // lockdown.
                 lockDownIsLaidOut(transport)
+                // M6 step 833: same
+                // dirty state check
+                // lockdown.
+                lockDownIsDirty(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

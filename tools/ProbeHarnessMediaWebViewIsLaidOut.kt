@@ -51,17 +51,17 @@ internal fun mediaWebViewIsLaidOutChecks(
     check("media webview laid out both paths") {
         count(
             "lockDownIsLaidOut(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 833:",
         ) == 1 &&
             count(
                 "lockDownIsLaidOut(transport)\n" +
-                    "                // M6 step 608:",
+                    "                // M6 step 833:",
             ) == 1
     }
     check("media webview laid out before script") {
         val lock = src.indexOf(
             "lockDownIsLaidOut(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 833:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",

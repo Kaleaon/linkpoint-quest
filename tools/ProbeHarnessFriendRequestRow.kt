@@ -711,4 +711,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaWebViewOnCheckIsTextEditorChecks(seed)
     mediaWebViewIsAttachedToWindowChecks(seed)
     mediaWebViewIsLaidOutChecks(seed)
+    mediaWebViewIsDirtyChecks(seed)
 }

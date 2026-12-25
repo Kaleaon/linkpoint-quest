@@ -51,17 +51,17 @@ internal fun mediaWebViewRequestLayoutChecks(
     check("media webview request layout both paths") {
         count(
             "lockDownRequestLayout(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 808:",
         ) == 1 &&
             count(
                 "lockDownRequestLayout(transport)\n" +
-                    "                // M6 step 608:",
+                    "                // M6 step 808:",
             ) == 1
     }
     check("media webview request layout before script") {
         val lock = src.indexOf(
             "lockDownRequestLayout(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 808:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",

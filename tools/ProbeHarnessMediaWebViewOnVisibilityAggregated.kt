@@ -53,17 +53,17 @@ internal fun mediaWebViewOnVisibilityAggregatedChecks(
     check("media webview visibility aggregated both paths") {
         count(
             "lockDownOnVisibilityAggregated(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 826:",
         ) == 1 &&
             count(
                 "lockDownOnVisibilityAggregated(transport)\n" +
-                    "                // M6 step 608:",
+                    "                // M6 step 826:",
             ) == 1
     }
     check("media webview visibility aggregated before script") {
         val lock = src.indexOf(
             "lockDownOnVisibilityAggregated(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 826:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",

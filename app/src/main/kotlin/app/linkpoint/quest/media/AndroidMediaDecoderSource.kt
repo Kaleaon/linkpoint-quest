@@ -5366,6 +5366,25 @@ class AndroidMediaDecoderSource(
         webView.onVisibilityAggregated(true)
     }
 
+    // M6 step 826: window focus
+    // reported as unfocused on every
+    // media WebView this source creates,
+    // before any page loads. A fresh
+    // WebView is not attached to a
+    // window and no state is ever
+    // restored here, so reporting false
+    // refuses any preset window-focused
+    // state the wearer never chose
+    // without changing behaviour; the
+    // aggregated-visibility pin (825)
+    // only covers aggregated visibility,
+    // not window focus. Idempotent.
+    private fun lockDownOnWindowFocusChanged(
+        webView: WebView,
+    ) {
+        webView.onWindowFocusChanged(false)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -8039,6 +8058,15 @@ class AndroidMediaDecoderSource(
         // cover it. Report before any
         // page loads.
         lockDownOnVisibilityAggregated(webView)
+        // M6 step 826: window focus was
+        // unset anywhere in this source,
+        // so nothing refused a preset
+        // window-focused state the wearer
+        // never chose; the aggregated-
+        // visibility pin (825) did not
+        // cover it. Report before any
+        // page loads.
+        lockDownOnWindowFocusChanged(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -8856,6 +8884,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 825: same aggregated
                 // visibility lockdown.
                 lockDownOnVisibilityAggregated(transport)
+                // M6 step 826: same window
+                // focus lockdown.
+                lockDownOnWindowFocusChanged(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

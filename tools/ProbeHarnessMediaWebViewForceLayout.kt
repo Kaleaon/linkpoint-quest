@@ -51,17 +51,17 @@ internal fun mediaWebViewForceLayoutChecks(
     check("media webview force layout both paths") {
         count(
             "lockDownForceLayout(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 807:",
         ) == 1 &&
             count(
                 "lockDownForceLayout(transport)\n" +
-                    "                // M6 step 608:",
+                    "                // M6 step 807:",
             ) == 1
     }
     check("media webview force layout before script") {
         val lock = src.indexOf(
             "lockDownForceLayout(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 807:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",

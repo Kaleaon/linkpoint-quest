@@ -50,17 +50,17 @@ internal fun mediaWebViewClearFocusChecks(
     check("media webview clear focus both paths") {
         count(
             "lockDownClearFocus(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 794:",
         ) == 1 &&
             count(
                 "lockDownClearFocus(transport)\n" +
-                    "                // M6 step 608:",
+                    "                // M6 step 794:",
             ) == 1
     }
     check("media webview clear focus before script") {
         val lock = src.indexOf(
             "lockDownClearFocus(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 794:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",

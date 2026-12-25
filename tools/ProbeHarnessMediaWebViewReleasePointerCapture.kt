@@ -54,17 +54,17 @@ internal fun mediaWebViewReleasePointerCaptureChecks(
     check("media webview release pointer capture both paths") {
         count(
             "lockDownReleasePointerCapture(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 800:",
         ) == 1 &&
             count(
                 "lockDownReleasePointerCapture(transport)\n" +
-                    "                // M6 step 608:",
+                    "                // M6 step 800:",
             ) == 1
     }
     check("media webview release pointer capture before script") {
         val lock = src.indexOf(
             "lockDownReleasePointerCapture(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 800:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",

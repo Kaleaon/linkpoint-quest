@@ -4864,6 +4864,27 @@ class AndroidMediaDecoderSource(
         webView.releasePointerCapture()
     }
 
+    // M6 step 800: drawing cache
+    // destroyed on every media
+    // WebView this source creates,
+    // before any page loads. A
+    // fresh WebView has no drawing
+    // cache and no state is ever
+    // restored here, so this pin
+    // refuses any preset drawing
+    // cache the wearer never chose
+    // without changing behaviour;
+    // drawing-cache-enabled is
+    // already pinned off and the
+    // release pointer capture pin
+    // (799) did not cover it.
+    // Idempotent.
+    private fun lockDownDestroyDrawingCache(
+        webView: WebView,
+    ) {
+        webView.destroyDrawingCache()
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -7304,6 +7325,16 @@ class AndroidMediaDecoderSource(
         // cover it. Release it before
         // any page loads.
         lockDownReleasePointerCapture(webView)
+        // M6 step 800: drawing cache
+        // destruction was unset
+        // anywhere in this source, so
+        // nothing refused a preset
+        // drawing cache the wearer
+        // never chose; the release
+        // pointer capture pin (799)
+        // did not cover it. Destroy it
+        // before any page loads.
+        lockDownDestroyDrawingCache(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -8039,6 +8070,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 799: same release
                 // pointer capture lockdown.
                 lockDownReleasePointerCapture(transport)
+                // M6 step 800: same destroy
+                // drawing cache lockdown.
+                lockDownDestroyDrawingCache(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

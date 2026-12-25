@@ -52,17 +52,17 @@ internal fun mediaWebViewStopNestedScrollChecks(
     check("media webview stop nested scroll both paths") {
         count(
             "lockDownStopNestedScroll(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 804:",
         ) == 1 &&
             count(
                 "lockDownStopNestedScroll(transport)\n" +
-                    "                // M6 step 608:",
+                    "                // M6 step 804:",
             ) == 1
     }
     check("media webview stop nested scroll before script") {
         val lock = src.indexOf(
             "lockDownStopNestedScroll(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 804:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",

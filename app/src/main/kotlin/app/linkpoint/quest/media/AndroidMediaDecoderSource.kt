@@ -4942,6 +4942,23 @@ class AndroidMediaDecoderSource(
         webView.stopNestedScroll()
     }
 
+    // M6 step 804: child views removed
+    // on every media WebView this
+    // source creates, before any page
+    // loads. A fresh WebView has no
+    // child views and no state is ever
+    // restored here, so this pin
+    // refuses any preset child view
+    // the wearer never chose without
+    // changing behaviour; the stop
+    // nested scroll pin (803) did not
+    // cover it. Idempotent.
+    private fun lockDownRemoveAllViews(
+        webView: WebView,
+    ) {
+        webView.removeAllViews()
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -7420,6 +7437,15 @@ class AndroidMediaDecoderSource(
         // not cover it. Stop before any
         // page loads.
         lockDownStopNestedScroll(webView)
+        // M6 step 804: child-view removal
+        // was unset anywhere in this
+        // source, so nothing refused a
+        // preset child view the wearer
+        // never chose; the stop nested
+        // scroll pin (803) did not cover
+        // it. Remove before any page
+        // loads.
+        lockDownRemoveAllViews(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -8167,6 +8193,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 803: same stop
                 // nested scroll lockdown.
                 lockDownStopNestedScroll(transport)
+                // M6 step 804: same remove
+                // all views lockdown.
+                lockDownRemoveAllViews(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

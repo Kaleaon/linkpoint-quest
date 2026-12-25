@@ -3,6 +3,11 @@
 UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
+Landed as remote `7c9db16bab76ef75be9852bfa05518adb1ff33df`
+(local `a7752808bbd181047f307953e263ffe5bce6f091`,
+tree `3c45f9dcbdde6e0f08c6847451563fecc7bf30ef`
+verified local = remote).
+
 ## The gap
 
 Current-view clearing was unset

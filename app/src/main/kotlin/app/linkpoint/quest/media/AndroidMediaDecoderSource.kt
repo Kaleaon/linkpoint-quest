@@ -5385,6 +5385,26 @@ class AndroidMediaDecoderSource(
         webView.onWindowFocusChanged(false)
     }
 
+    // M6 step 827: window focus
+    // dispatched as unfocused on every
+    // media WebView this source creates,
+    // before any page loads. A fresh
+    // WebView is not attached to a
+    // window and no state is ever
+    // restored here, so dispatching
+    // false refuses any preset
+    // window-focused dispatch the wearer
+    // never chose without changing
+    // behaviour; the window-focus pin
+    // (826) only covers the direct
+    // report, not the dispatch path.
+    // Idempotent.
+    private fun lockDownDispatchWindowFocusChanged(
+        webView: WebView,
+    ) {
+        webView.dispatchWindowFocusChanged(false)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -8067,6 +8087,15 @@ class AndroidMediaDecoderSource(
         // cover it. Report before any
         // page loads.
         lockDownOnWindowFocusChanged(webView)
+        // M6 step 827: window-focus
+        // dispatch was unset anywhere in
+        // this source, so nothing refused
+        // a preset window-focused dispatch
+        // the wearer never chose; the
+        // window-focus pin (826) did not
+        // cover it. Dispatch before any
+        // page loads.
+        lockDownDispatchWindowFocusChanged(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -8887,6 +8916,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 826: same window
                 // focus lockdown.
                 lockDownOnWindowFocusChanged(transport)
+                // M6 step 827: same window
+                // focus dispatch lockdown.
+                lockDownDispatchWindowFocusChanged(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

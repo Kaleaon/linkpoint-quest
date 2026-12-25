@@ -5423,6 +5423,26 @@ class AndroidMediaDecoderSource(
         webView.onCancelPendingInputEvents()
     }
 
+    // M6 step 829: screen state reported
+    // on on every media WebView this
+    // source creates, before any page
+    // loads. The wearer is looking at
+    // the panel, so the screen is on; a
+    // fresh WebView has no state ever
+    // restored here, so reporting
+    // SCREEN_STATE_ON refuses any preset
+    // screen-off state the wearer never
+    // chose without changing behaviour;
+    // the pending-input pin (828) did
+    // not cover it. Idempotent.
+    private fun lockDownOnScreenStateChanged(
+        webView: WebView,
+    ) {
+        webView.onScreenStateChanged(
+            View.SCREEN_STATE_ON,
+        )
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -8123,6 +8143,15 @@ class AndroidMediaDecoderSource(
         // (827) did not cover it. Report
         // before any page loads.
         lockDownOnCancelPendingInputEvents(webView)
+        // M6 step 829: screen-state report
+        // was unset anywhere in this
+        // source, so nothing refused a
+        // preset screen-off state the
+        // wearer never chose; the
+        // pending-input pin (828) did not
+        // cover it. Report before any
+        // page loads.
+        lockDownOnScreenStateChanged(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -8949,6 +8978,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 828: same pending
                 // input cancellation lockdown.
                 lockDownOnCancelPendingInputEvents(transport)
+                // M6 step 829: same screen
+                // state lockdown.
+                lockDownOnScreenStateChanged(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

@@ -54,17 +54,17 @@ internal fun mediaWebViewOnCancelPendingInputEventsChecks(
     check("media webview cancel pending both paths") {
         count(
             "lockDownOnCancelPendingInputEvents(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 829:",
         ) == 1 &&
             count(
                 "lockDownOnCancelPendingInputEvents(transport)\n" +
-                    "                // M6 step 608:",
+                    "                // M6 step 829:",
             ) == 1
     }
     check("media webview cancel pending before script") {
         val lock = src.indexOf(
             "lockDownOnCancelPendingInputEvents(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 829:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",

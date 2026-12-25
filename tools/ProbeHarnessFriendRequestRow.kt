@@ -707,4 +707,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaWebViewOnWindowFocusChangedChecks(seed)
     mediaWebViewDispatchWindowFocusChangedChecks(seed)
     mediaWebViewOnCancelPendingInputEventsChecks(seed)
+    mediaWebViewOnScreenStateChangedChecks(seed)
 }

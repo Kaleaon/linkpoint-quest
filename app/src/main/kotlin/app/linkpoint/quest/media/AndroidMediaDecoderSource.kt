@@ -5405,6 +5405,24 @@ class AndroidMediaDecoderSource(
         webView.dispatchWindowFocusChanged(false)
     }
 
+    // M6 step 828: pending input events
+    // reported cancelled on every media
+    // WebView this source creates, before
+    // any page loads. A fresh WebView has
+    // no input pending and no state is
+    // ever restored here, so reporting
+    // the cancellation refuses any preset
+    // pending-input state the wearer
+    // never chose without changing
+    // behaviour; the earlier cancel pin
+    // only covers the direct cancel, not
+    // this report. Idempotent.
+    private fun lockDownOnCancelPendingInputEvents(
+        webView: WebView,
+    ) {
+        webView.onCancelPendingInputEvents()
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -8096,6 +8114,15 @@ class AndroidMediaDecoderSource(
         // cover it. Dispatch before any
         // page loads.
         lockDownDispatchWindowFocusChanged(webView)
+        // M6 step 828: pending-input
+        // cancellation report was unset
+        // anywhere in this source, so
+        // nothing refused a preset
+        // pending-input state the wearer
+        // never chose; the dispatch pin
+        // (827) did not cover it. Report
+        // before any page loads.
+        lockDownOnCancelPendingInputEvents(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -8919,6 +8946,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 827: same window
                 // focus dispatch lockdown.
                 lockDownDispatchWindowFocusChanged(transport)
+                // M6 step 828: same pending
+                // input cancellation lockdown.
+                lockDownOnCancelPendingInputEvents(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

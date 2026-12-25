@@ -53,17 +53,17 @@ internal fun mediaWebViewDispatchWindowFocusChangedChecks(
     check("media webview dispatch window focus both paths") {
         count(
             "lockDownDispatchWindowFocusChanged(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 828:",
         ) == 1 &&
             count(
                 "lockDownDispatchWindowFocusChanged(transport)\n" +
-                    "                // M6 step 608:",
+                    "                // M6 step 828:",
             ) == 1
     }
     check("media webview dispatch window focus before script") {
         val lock = src.indexOf(
             "lockDownDispatchWindowFocusChanged(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 828:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",

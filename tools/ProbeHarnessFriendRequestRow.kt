@@ -674,4 +674,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaWebViewClearFocusChecks(seed)
     mediaWebViewClearMatchesChecks(seed)
     mediaWebViewCancelLongPressChecks(seed)
+    mediaWebViewCancelDragAndDropChecks(seed)
 }

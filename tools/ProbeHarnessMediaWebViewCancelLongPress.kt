@@ -56,17 +56,17 @@ internal fun mediaWebViewCancelLongPressChecks(
     check("media webview cancel long press both paths") {
         count(
             "lockDownCancelLongPress(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 796:",
         ) == 1 &&
             count(
                 "lockDownCancelLongPress(transport)\n" +
-                    "                // M6 step 608:",
+                    "                // M6 step 796:",
             ) == 1
     }
     check("media webview cancel long press before script") {
         val lock = src.indexOf(
             "lockDownCancelLongPress(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 796:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",

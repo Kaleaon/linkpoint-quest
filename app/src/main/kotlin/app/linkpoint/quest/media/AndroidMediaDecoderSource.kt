@@ -4885,6 +4885,25 @@ class AndroidMediaDecoderSource(
         webView.destroyDrawingCache()
     }
 
+    // M6 step 801: outline invalidated
+    // on every media WebView this
+    // source creates, before any page
+    // loads. A fresh WebView has no
+    // built outline and no state is
+    // ever restored here, so this pin
+    // refuses any preset outline the
+    // wearer never chose without
+    // changing behaviour; the outline
+    // provider is already pinned to
+    // the background provider and the
+    // destroy drawing cache pin (800)
+    // did not cover it. Idempotent.
+    private fun lockDownInvalidateOutline(
+        webView: WebView,
+    ) {
+        webView.invalidateOutline()
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -7335,6 +7354,16 @@ class AndroidMediaDecoderSource(
         // did not cover it. Destroy it
         // before any page loads.
         lockDownDestroyDrawingCache(webView)
+        // M6 step 801: outline
+        // invalidation was unset
+        // anywhere in this source, so
+        // nothing refused a preset
+        // outline the wearer never
+        // chose; the destroy drawing
+        // cache pin (800) did not
+        // cover it. Invalidate it
+        // before any page loads.
+        lockDownInvalidateOutline(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -8073,6 +8102,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 800: same destroy
                 // drawing cache lockdown.
                 lockDownDestroyDrawingCache(transport)
+                // M6 step 801: same invalidate
+                // outline lockdown.
+                lockDownInvalidateOutline(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

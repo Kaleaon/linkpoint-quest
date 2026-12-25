@@ -55,17 +55,17 @@ internal fun mediaWebViewDestroyDrawingCacheChecks(
     check("media webview destroy drawing cache both paths") {
         count(
             "lockDownDestroyDrawingCache(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 801:",
         ) == 1 &&
             count(
                 "lockDownDestroyDrawingCache(transport)\n" +
-                    "                // M6 step 608:",
+                    "                // M6 step 801:",
             ) == 1
     }
     check("media webview destroy drawing cache before script") {
         val lock = src.indexOf(
             "lockDownDestroyDrawingCache(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 801:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",

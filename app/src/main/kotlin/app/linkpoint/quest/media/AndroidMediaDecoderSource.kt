@@ -5125,6 +5125,25 @@ class AndroidMediaDecoderSource(
         webView.postOnAnimation { }
     }
 
+    // M6 step 814: delayed redraw posted
+    // with zero delay on every media
+    // WebView this source creates,
+    // before any page loads. A fresh
+    // WebView has drawn nothing and no
+    // state is ever restored here, so
+    // posting it refuses any preset
+    // delayed-redraw state the wearer
+    // never chose without changing
+    // behaviour; the post on animation
+    // pin (813) only covers the
+    // callback queue, not delayed
+    // redraw. Idempotent.
+    private fun lockDownPostInvalidateDelayed(
+        webView: WebView,
+    ) {
+        webView.postInvalidateDelayed(0L)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -7688,6 +7707,15 @@ class AndroidMediaDecoderSource(
         // (812) did not cover it.
         // Post before any page loads.
         lockDownPostOnAnimation(webView)
+        // M6 step 814: post invalidate
+        // delayed was unset anywhere in
+        // this source, so nothing refused
+        // a preset delayed-redraw state
+        // the wearer never chose; the
+        // post on animation pin (813)
+        // did not cover it.
+        // Post before any page loads.
+        lockDownPostInvalidateDelayed(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -8466,6 +8494,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 813: same post on
                 // animation lockdown.
                 lockDownPostOnAnimation(transport)
+                // M6 step 814: same post
+                // invalidate delayed lockdown.
+                lockDownPostInvalidateDelayed(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

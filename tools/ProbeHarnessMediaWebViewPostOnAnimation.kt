@@ -53,17 +53,17 @@ internal fun mediaWebViewPostOnAnimationChecks(
     check("media webview post on animation both paths") {
         count(
             "lockDownPostOnAnimation(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 814:",
         ) == 1 &&
             count(
                 "lockDownPostOnAnimation(transport)\n" +
-                    "                // M6 step 608:",
+                    "                // M6 step 814:",
             ) == 1
     }
     check("media webview post on animation before script") {
         val lock = src.indexOf(
             "lockDownPostOnAnimation(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 814:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",

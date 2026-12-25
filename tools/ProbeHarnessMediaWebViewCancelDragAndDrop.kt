@@ -54,17 +54,17 @@ internal fun mediaWebViewCancelDragAndDropChecks(
     check("media webview cancel drag and drop both paths") {
         count(
             "lockDownCancelDragAndDrop(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 797:",
         ) == 1 &&
             count(
                 "lockDownCancelDragAndDrop(transport)\n" +
-                    "                // M6 step 608:",
+                    "                // M6 step 797:",
             ) == 1
     }
     check("media webview cancel drag and drop before script") {
         val lock = src.indexOf(
             "lockDownCancelDragAndDrop(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 797:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",

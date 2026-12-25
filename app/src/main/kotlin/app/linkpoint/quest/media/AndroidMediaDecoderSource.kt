@@ -4803,6 +4803,26 @@ class AndroidMediaDecoderSource(
         webView.cancelDragAndDrop()
     }
 
+    // M6 step 797: pending input
+    // events cancelled on every
+    // media WebView this source
+    // creates, before any page
+    // loads. A fresh WebView has
+    // no input events pending and
+    // no state is ever restored
+    // here, so this pin refuses
+    // any preset pending input
+    // the wearer never chose
+    // without changing behaviour;
+    // the cancel drag-and-drop pin
+    // (796) did not cover pending
+    // input events. Idempotent.
+    private fun lockDownCancelPendingInputEvents(
+        webView: WebView,
+    ) {
+        webView.cancelPendingInputEvents()
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -7212,6 +7232,16 @@ class AndroidMediaDecoderSource(
         // did not cover it. Cancel it
         // before any page loads.
         lockDownCancelDragAndDrop(webView)
+        // M6 step 797: pending input
+        // event cancellation was unset
+        // anywhere in this source, so
+        // nothing refused preset
+        // pending input the wearer
+        // never chose; the cancel
+        // drag-and-drop pin (796) did
+        // not cover it. Cancel them
+        // before any page loads.
+        lockDownCancelPendingInputEvents(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -7936,6 +7966,10 @@ class AndroidMediaDecoderSource(
                 // M6 step 796: same cancel
                 // drag-and-drop lockdown.
                 lockDownCancelDragAndDrop(transport)
+                // M6 step 797: same cancel
+                // pending input events
+                // lockdown.
+                lockDownCancelPendingInputEvents(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

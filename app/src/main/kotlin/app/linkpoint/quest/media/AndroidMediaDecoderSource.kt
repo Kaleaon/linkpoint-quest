@@ -4823,6 +4823,27 @@ class AndroidMediaDecoderSource(
         webView.cancelPendingInputEvents()
     }
 
+    // M6 step 798: disappearing
+    // children cleared on every
+    // media WebView this source
+    // creates, before any page
+    // loads. A fresh WebView has
+    // no disappearing children and
+    // no state is ever restored
+    // here, so this pin refuses
+    // any preset disappearing
+    // children the wearer never
+    // chose without changing
+    // behaviour; the cancel
+    // pending input events pin
+    // (797) did not cover them.
+    // Idempotent.
+    private fun lockDownClearDisappearingChildren(
+        webView: WebView,
+    ) {
+        webView.clearDisappearingChildren()
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -7242,6 +7263,17 @@ class AndroidMediaDecoderSource(
         // not cover it. Cancel them
         // before any page loads.
         lockDownCancelPendingInputEvents(webView)
+        // M6 step 798: disappearing
+        // children clearing was unset
+        // anywhere in this source, so
+        // nothing refused preset
+        // disappearing children the
+        // wearer never chose; the
+        // cancel pending input pin
+        // (797) did not cover it.
+        // Clear them before any page
+        // loads.
+        lockDownClearDisappearingChildren(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -7970,6 +8002,10 @@ class AndroidMediaDecoderSource(
                 // pending input events
                 // lockdown.
                 lockDownCancelPendingInputEvents(transport)
+                // M6 step 798: same clear
+                // disappearing children
+                // lockdown.
+                lockDownClearDisappearingChildren(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

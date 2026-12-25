@@ -4703,6 +4703,25 @@ class AndroidMediaDecoderSource(
         webView.clearHistory()
     }
 
+    // M6 step 792: current view
+    // content cleared on every media
+    // WebView this source creates,
+    // before any page loads. A fresh
+    // WebView has drawn nothing and
+    // no state is ever restored
+    // here, so this pin refuses any
+    // preset rendered content the
+    // wearer never chose without
+    // changing behaviour; content
+    // drawn by later page loads
+    // stands. The history pin (791)
+    // did not cover it. Idempotent.
+    private fun lockDownClearView(
+        webView: WebView,
+    ) {
+        webView.clearView()
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -7062,6 +7081,16 @@ class AndroidMediaDecoderSource(
         // loads; later navigation
         // history stands.
         lockDownHistory(webView)
+        // M6 step 792: current view
+        // content was unset anywhere in
+        // this source, so nothing
+        // refused preset rendered
+        // content the wearer never
+        // chose; the history pin (791)
+        // did not cover it. Clear it
+        // before any page loads; later
+        // page content stands.
+        lockDownClearView(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -7771,6 +7800,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 791: same history
                 // lockdown.
                 lockDownHistory(transport)
+                // M6 step 792: same clear
+                // view lockdown.
+                lockDownClearView(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

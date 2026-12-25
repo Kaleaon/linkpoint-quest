@@ -670,4 +670,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaWebViewSslPreferencesChecks(seed)
     mediaWebViewStoredCacheChecks(seed)
     mediaWebViewHistoryChecks(seed)
+    mediaWebViewClearViewChecks(seed)
 }

@@ -51,17 +51,17 @@ internal fun mediaWebViewHistoryChecks(
     check("media webview history both paths") {
         count(
             "lockDownHistory(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 792:",
         ) == 1 &&
             count(
                 "lockDownHistory(transport)\n" +
-                    "                // M6 step 608:",
+                    "                // M6 step 792:",
             ) == 1
     }
     check("media webview history before script") {
         val lock = src.indexOf(
             "lockDownHistory(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 792:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",

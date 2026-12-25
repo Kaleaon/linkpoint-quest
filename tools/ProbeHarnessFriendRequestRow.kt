@@ -693,4 +693,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaWebViewPostInvalidateOnAnimationChecks(seed)
     mediaWebViewPostOnAnimationChecks(seed)
     mediaWebViewPostInvalidateDelayedChecks(seed)
+    mediaWebViewComputeScrollChecks(seed)
 }

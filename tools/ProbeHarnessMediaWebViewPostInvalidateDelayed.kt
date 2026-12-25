@@ -53,17 +53,17 @@ internal fun mediaWebViewPostInvalidateDelayedChecks(
     check("media webview post invalidate delayed both paths") {
         count(
             "lockDownPostInvalidateDelayed(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 815:",
         ) == 1 &&
             count(
                 "lockDownPostInvalidateDelayed(transport)\n" +
-                    "                // M6 step 608:",
+                    "                // M6 step 815:",
             ) == 1
     }
     check("media webview post invalidate delayed before script") {
         val lock = src.indexOf(
             "lockDownPostInvalidateDelayed(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 815:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",

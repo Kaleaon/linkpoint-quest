@@ -5144,6 +5144,24 @@ class AndroidMediaDecoderSource(
         webView.postInvalidateDelayed(0L)
     }
 
+    // M6 step 815: scroll computed on
+    // every media WebView this source
+    // creates, before any page loads.
+    // A fresh WebView has no scroll
+    // in flight and no state is ever
+    // restored here, so computing it
+    // refuses any preset scroll state
+    // the wearer never chose without
+    // changing behaviour; the post
+    // invalidate delayed pin (814)
+    // only covers delayed redraw, not
+    // scroll computation. Idempotent.
+    private fun lockDownComputeScroll(
+        webView: WebView,
+    ) {
+        webView.computeScroll()
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -7716,6 +7734,15 @@ class AndroidMediaDecoderSource(
         // did not cover it.
         // Post before any page loads.
         lockDownPostInvalidateDelayed(webView)
+        // M6 step 815: compute scroll
+        // was unset anywhere in this
+        // source, so nothing refused a
+        // preset scroll state the wearer
+        // never chose; the post
+        // invalidate delayed pin (814)
+        // did not cover it.
+        // Compute before any page loads.
+        lockDownComputeScroll(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -8497,6 +8524,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 814: same post
                 // invalidate delayed lockdown.
                 lockDownPostInvalidateDelayed(transport)
+                // M6 step 815: same compute
+                // scroll lockdown.
+                lockDownComputeScroll(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

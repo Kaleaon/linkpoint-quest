@@ -680,4 +680,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaWebViewReleasePointerCaptureChecks(seed)
     mediaWebViewDestroyDrawingCacheChecks(seed)
     mediaWebViewInvalidateOutlineChecks(seed)
+    mediaWebViewJumpDrawablesChecks(seed)
 }

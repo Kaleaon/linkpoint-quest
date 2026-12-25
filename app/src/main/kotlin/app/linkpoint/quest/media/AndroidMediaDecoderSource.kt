@@ -4904,6 +4904,25 @@ class AndroidMediaDecoderSource(
         webView.invalidateOutline()
     }
 
+    // M6 step 802: drawables jumped to
+    // current state on every media
+    // WebView this source creates,
+    // before any page loads. A fresh
+    // WebView has no animating
+    // drawables and no state is ever
+    // restored here, so this pin
+    // refuses any preset drawable
+    // animation the wearer never
+    // chose without changing
+    // behaviour; the invalidate
+    // outline pin (801) did not cover
+    // it. Idempotent.
+    private fun lockDownJumpDrawables(
+        webView: WebView,
+    ) {
+        webView.jumpDrawablesToCurrentState()
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -7364,6 +7383,15 @@ class AndroidMediaDecoderSource(
         // cover it. Invalidate it
         // before any page loads.
         lockDownInvalidateOutline(webView)
+        // M6 step 802: drawable jump was
+        // unset anywhere in this source,
+        // so nothing refused a preset
+        // drawable animation the wearer
+        // never chose; the invalidate
+        // outline pin (801) did not
+        // cover it. Jump before any
+        // page loads.
+        lockDownJumpDrawables(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -8105,6 +8133,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 801: same invalidate
                 // outline lockdown.
                 lockDownInvalidateOutline(transport)
+                // M6 step 802: same jump
+                // drawables lockdown.
+                lockDownJumpDrawables(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

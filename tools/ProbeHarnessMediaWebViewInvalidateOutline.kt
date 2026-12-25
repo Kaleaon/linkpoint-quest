@@ -54,17 +54,17 @@ internal fun mediaWebViewInvalidateOutlineChecks(
     check("media webview invalidate outline both paths") {
         count(
             "lockDownInvalidateOutline(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 802:",
         ) == 1 &&
             count(
                 "lockDownInvalidateOutline(transport)\n" +
-                    "                // M6 step 608:",
+                    "                // M6 step 802:",
             ) == 1
     }
     check("media webview invalidate outline before script") {
         val lock = src.indexOf(
             "lockDownInvalidateOutline(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 802:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",

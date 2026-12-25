@@ -715,4 +715,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaWebViewIsOpaqueChecks(seed)
     mediaWebViewHasFocusChecks(seed)
     mediaWebViewIsFocusedChecks(seed)
+    mediaWebViewIsShownChecks(seed)
 }

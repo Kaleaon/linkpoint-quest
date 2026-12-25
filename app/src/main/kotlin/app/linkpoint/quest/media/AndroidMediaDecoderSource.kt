@@ -5572,6 +5572,26 @@ class AndroidMediaDecoderSource(
         webView.isFocused()
     }
 
+    // M6 step 837: shown-state
+    // check run on every media WebView
+    // this source creates, before any
+    // page loads. A fresh offscreen
+    // WebView is attached to no
+    // ancestor chain and no state is
+    // ever restored here, so asking
+    // whether it is shown changes
+    // nothing; the result is
+    // discarded and no shown state
+    // is claimed from it. The
+    // focused pin (836) asked about
+    // focus only and did not cover
+    // shown state. Idempotent.
+    private fun lockDownIsShown(
+        webView: WebView,
+    ) {
+        webView.isShown()
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -8348,6 +8368,15 @@ class AndroidMediaDecoderSource(
         // it. Check before any page
         // loads.
         lockDownIsFocused(webView)
+        // M6 step 837: shown-state
+        // check was unset anywhere in
+        // this source, so nothing asked
+        // the fresh offscreen view
+        // before a page could claim
+        // shown state; the focused pin
+        // (836) did not cover it. Check
+        // before any page loads.
+        lockDownIsShown(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -9201,6 +9230,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 836: same focused
                 // state check lockdown.
                 lockDownIsFocused(transport)
+                // M6 step 837: same shown
+                // state check lockdown.
+                lockDownIsShown(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

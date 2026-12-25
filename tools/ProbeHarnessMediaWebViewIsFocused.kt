@@ -53,17 +53,17 @@ internal fun mediaWebViewIsFocusedChecks(
     check("media webview focused both paths") {
         count(
             "lockDownIsFocused(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 837:",
         ) == 1 &&
             count(
                 "lockDownIsFocused(transport)\n" +
-                    "                // M6 step 608:",
+                    "                // M6 step 837:",
             ) == 1
     }
     check("media webview focused before script") {
         val lock = src.indexOf(
             "lockDownIsFocused(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 837:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",

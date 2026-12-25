@@ -5347,6 +5347,25 @@ class AndroidMediaDecoderSource(
         webView.requestDisallowInterceptTouchEvent(false)
     }
 
+    // M6 step 825: aggregated
+    // visibility reported as visible on
+    // every media WebView this source
+    // creates, before any page loads. A
+    // fresh WebView is visible and no
+    // state is ever restored here, so
+    // reporting true refuses any preset
+    // aggregated-invisible state the
+    // wearer never chose without
+    // changing behaviour; the
+    // disallow-intercept pin (824) only
+    // covers touch interception, not
+    // aggregated visibility. Idempotent.
+    private fun lockDownOnVisibilityAggregated(
+        webView: WebView,
+    ) {
+        webView.onVisibilityAggregated(true)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -8010,6 +8029,16 @@ class AndroidMediaDecoderSource(
         // not cover it. Request before
         // any page loads.
         lockDownRequestDisallowInterceptTouchEvent(webView)
+        // M6 step 825: aggregated
+        // visibility was unset anywhere
+        // in this source, so nothing
+        // refused a preset aggregated-
+        // invisible state the wearer
+        // never chose; the disallow-
+        // intercept pin (824) did not
+        // cover it. Report before any
+        // page loads.
+        lockDownOnVisibilityAggregated(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -8824,6 +8853,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 824: same
                 // disallow-intercept lockdown.
                 lockDownRequestDisallowInterceptTouchEvent(transport)
+                // M6 step 825: same aggregated
+                // visibility lockdown.
+                lockDownOnVisibilityAggregated(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

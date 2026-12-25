@@ -52,17 +52,17 @@ internal fun mediaWebViewRequestDisallowInterceptTouchEventChecks(
     check("media webview disallow intercept both paths") {
         count(
             "lockDownRequestDisallowInterceptTouchEvent(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 825:",
         ) == 1 &&
             count(
                 "lockDownRequestDisallowInterceptTouchEvent(transport)\n" +
-                    "                // M6 step 608:",
+                    "                // M6 step 825:",
             ) == 1
     }
     check("media webview disallow intercept before script") {
         val lock = src.indexOf(
             "lockDownRequestDisallowInterceptTouchEvent(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 825:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",

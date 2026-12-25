@@ -703,4 +703,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaWebViewDispatchDrawableHotspotChangedChecks(seed)
     mediaWebViewOnHoverChangedChecks(seed)
     mediaWebViewRequestDisallowInterceptTouchEventChecks(seed)
+    mediaWebViewOnVisibilityAggregatedChecks(seed)
 }

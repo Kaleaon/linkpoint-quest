@@ -3,6 +3,11 @@
 UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
+Landed as remote `c41b3a18fc4d942f22b8bf8110b5893da561ff94`
+(local `1578300175bcd504975d796d2f4f48d1661d0b2e`,
+tree `ed2e422722a735f70933a26c91e4894ee84cdb9f`
+verified local = remote).
+
 ## The gap
 
 Focus clearing was unset anywhere in

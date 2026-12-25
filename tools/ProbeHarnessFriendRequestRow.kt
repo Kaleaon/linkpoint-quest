@@ -684,4 +684,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaWebViewStopNestedScrollChecks(seed)
     mediaWebViewRemoveAllViewsChecks(seed)
     mediaWebViewRefreshDrawableStateChecks(seed)
+    mediaWebViewForceLayoutChecks(seed)
 }

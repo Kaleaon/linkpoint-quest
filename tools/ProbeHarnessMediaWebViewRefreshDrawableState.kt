@@ -51,17 +51,17 @@ internal fun mediaWebViewRefreshDrawableStateChecks(
     check("media webview refresh drawable state both paths") {
         count(
             "lockDownRefreshDrawableState(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 806:",
         ) == 1 &&
             count(
                 "lockDownRefreshDrawableState(transport)\n" +
-                    "                // M6 step 608:",
+                    "                // M6 step 806:",
             ) == 1
     }
     check("media webview refresh drawable state before script") {
         val lock = src.indexOf(
             "lockDownRefreshDrawableState(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 806:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",

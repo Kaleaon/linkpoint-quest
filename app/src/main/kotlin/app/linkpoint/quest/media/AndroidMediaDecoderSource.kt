@@ -4977,6 +4977,23 @@ class AndroidMediaDecoderSource(
         webView.refreshDrawableState()
     }
 
+    // M6 step 806: layout forced on
+    // every media WebView this source
+    // creates, before any page loads.
+    // A fresh WebView needs no forced
+    // layout and no state is ever
+    // restored here, so this pin
+    // refuses any preset layout state
+    // the wearer never chose without
+    // changing behaviour; the refresh
+    // drawable state pin (805) did not
+    // cover it. Idempotent.
+    private fun lockDownForceLayout(
+        webView: WebView,
+    ) {
+        webView.forceLayout()
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -7473,6 +7490,15 @@ class AndroidMediaDecoderSource(
         // cover it. Refresh before any
         // page loads.
         lockDownRefreshDrawableState(webView)
+        // M6 step 806: forced layout was
+        // unset anywhere in this source,
+        // so nothing refused a preset
+        // layout state the wearer never
+        // chose; the refresh drawable
+        // state pin (805) did not cover
+        // it. Force before any page
+        // loads.
+        lockDownForceLayout(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -8226,6 +8252,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 805: same refresh
                 // drawable state lockdown.
                 lockDownRefreshDrawableState(transport)
+                // M6 step 806: same force
+                // layout lockdown.
+                lockDownForceLayout(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

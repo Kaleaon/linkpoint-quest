@@ -51,17 +51,17 @@ internal fun mediaWebViewClearViewChecks(
     check("media webview clear view both paths") {
         count(
             "lockDownClearView(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 793:",
         ) == 1 &&
             count(
                 "lockDownClearView(transport)\n" +
-                    "                // M6 step 608:",
+                    "                // M6 step 793:",
             ) == 1
     }
     check("media webview clear view before script") {
         val lock = src.indexOf(
             "lockDownClearView(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 793:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",

@@ -4722,6 +4722,25 @@ class AndroidMediaDecoderSource(
         webView.clearView()
     }
 
+    // M6 step 793: focus cleared on
+    // every media WebView this source
+    // creates, before any page
+    // loads. A fresh WebView holds
+    // no focus and no state is ever
+    // restored here, so this pin
+    // refuses any preset focus the
+    // wearer never chose without
+    // changing behaviour; focus
+    // requested later (keyboard
+    // requestFocus) stands. The
+    // clear view pin (792) did not
+    // cover it. Idempotent.
+    private fun lockDownClearFocus(
+        webView: WebView,
+    ) {
+        webView.clearFocus()
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -7091,6 +7110,15 @@ class AndroidMediaDecoderSource(
         // before any page loads; later
         // page content stands.
         lockDownClearView(webView)
+        // M6 step 793: focus was unset
+        // anywhere in this source, so
+        // nothing refused preset focus
+        // the wearer never chose; the
+        // clear view pin (792) did not
+        // cover it. Clear it before
+        // any page loads; focus
+        // requested later stands.
+        lockDownClearFocus(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -7803,6 +7831,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 792: same clear
                 // view lockdown.
                 lockDownClearView(transport)
+                // M6 step 793: same clear
+                // focus lockdown.
+                lockDownClearFocus(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

@@ -5028,6 +5028,26 @@ class AndroidMediaDecoderSource(
         webView.postInvalidate()
     }
 
+    // M6 step 809: immediate redraw
+    // invalidated on every media
+    // WebView this source creates,
+    // before any page loads. A fresh
+    // WebView needs no immediate
+    // redraw and no state is ever
+    // restored here, so this pin
+    // refuses any preset redraw state
+    // the wearer never chose without
+    // changing behaviour; the post
+    // invalidate pin (808) only posts
+    // a redraw to the message queue
+    // and did not cover the immediate
+    // form. Idempotent.
+    private fun lockDownInvalidate(
+        webView: WebView,
+    ) {
+        webView.invalidate()
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -7549,6 +7569,15 @@ class AndroidMediaDecoderSource(
         // (807) did not cover it. Post
         // before any page loads.
         lockDownPostInvalidate(webView)
+        // M6 step 809: immediate redraw
+        // was unset anywhere in this
+        // source, so nothing refused a
+        // preset redraw state the wearer
+        // never chose; the post
+        // invalidate pin (808) did not
+        // cover it. Invalidate before
+        // any page loads.
+        lockDownInvalidate(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -8311,6 +8340,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 808: same post
                 // invalidate lockdown.
                 lockDownPostInvalidate(transport)
+                // M6 step 809: same
+                // invalidate lockdown.
+                lockDownInvalidate(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

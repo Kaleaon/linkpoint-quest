@@ -5443,6 +5443,24 @@ class AndroidMediaDecoderSource(
         )
     }
 
+    // M6 step 830: text-editor check run
+    // on every media WebView this source
+    // creates, before any page loads. A
+    // fresh WebView holds no focus and
+    // no page is loaded yet, so asking
+    // whether it is a text editor claims
+    // no input connection and changes
+    // nothing; the result is discarded
+    // and no editing state is enabled
+    // from it. The screen-state pin
+    // (829) did not cover it.
+    // Idempotent.
+    private fun lockDownOnCheckIsTextEditor(
+        webView: WebView,
+    ) {
+        webView.onCheckIsTextEditor()
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -8152,6 +8170,15 @@ class AndroidMediaDecoderSource(
         // cover it. Report before any
         // page loads.
         lockDownOnScreenStateChanged(webView)
+        // M6 step 830: text-editor check
+        // was unset anywhere in this
+        // source, so nothing asked the
+        // fresh view before a page could
+        // claim editing state; the
+        // screen-state pin (829) did not
+        // cover it. Check before any
+        // page loads.
+        lockDownOnCheckIsTextEditor(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -8981,6 +9008,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 829: same screen
                 // state lockdown.
                 lockDownOnScreenStateChanged(transport)
+                // M6 step 830: same text
+                // editor check lockdown.
+                lockDownOnCheckIsTextEditor(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

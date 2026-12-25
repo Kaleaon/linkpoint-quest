@@ -52,17 +52,17 @@ internal fun mediaWebViewOnScreenStateChangedChecks(
     check("media webview screen state both paths") {
         count(
             "lockDownOnScreenStateChanged(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 830:",
         ) == 1 &&
             count(
                 "lockDownOnScreenStateChanged(transport)\n" +
-                    "                // M6 step 608:",
+                    "                // M6 step 830:",
             ) == 1
     }
     check("media webview screen state before script") {
         val lock = src.indexOf(
             "lockDownOnScreenStateChanged(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 830:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",

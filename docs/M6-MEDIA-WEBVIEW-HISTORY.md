@@ -3,6 +3,11 @@
 UNVERIFIED-ON-DEVICE until a real Quest
 runs it.
 
+Landed as remote `19699d0c1fb894a5878798b3fbdb872f3fa18d0e`
+(local `296a8827cafcb2b3ba9868db9e6ec1c988aa04c2`,
+tree `08f98556e7d4365ef4d6f3c0b366fdb2b3af0e2a`
+verified local = remote).
+
 ## The gap
 
 Back/forward history clearing was unset

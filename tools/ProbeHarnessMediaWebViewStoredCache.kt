@@ -57,17 +57,17 @@ internal fun mediaWebViewStoredCacheChecks(
     check("media webview stored cache both paths") {
         count(
             "lockDownStoredCache(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 791:",
         ) == 1 &&
             count(
                 "lockDownStoredCache(transport)\n" +
-                    "                // M6 step 608:",
+                    "                // M6 step 791:",
             ) == 1
     }
     check("media webview stored cache before script") {
         val lock = src.indexOf(
             "lockDownStoredCache(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 791:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",

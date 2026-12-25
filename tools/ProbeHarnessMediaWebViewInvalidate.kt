@@ -52,17 +52,17 @@ internal fun mediaWebViewInvalidateChecks(
     check("media webview invalidate both paths") {
         count(
             "lockDownInvalidate(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 810:",
         ) == 1 &&
             count(
                 "lockDownInvalidate(transport)\n" +
-                    "                // M6 step 608:",
+                    "                // M6 step 810:",
             ) == 1
     }
     check("media webview invalidate before script") {
         val lock = src.indexOf(
             "lockDownInvalidate(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 810:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",

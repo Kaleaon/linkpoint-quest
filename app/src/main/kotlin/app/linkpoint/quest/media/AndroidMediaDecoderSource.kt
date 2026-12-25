@@ -5048,6 +5048,25 @@ class AndroidMediaDecoderSource(
         webView.invalidate()
     }
 
+    // M6 step 810: window-insets
+    // application requested on every
+    // media WebView this source
+    // creates, before any page loads.
+    // A fresh WebView has no pending
+    // insets dispatch and no state is
+    // ever restored here, so this pin
+    // refuses any preset insets state
+    // the wearer never chose without
+    // changing behaviour; the
+    // invalidate pin (809) only marks
+    // the view dirty for redraw and
+    // did not cover insets. Idempotent.
+    private fun lockDownRequestApplyInsets(
+        webView: WebView,
+    ) {
+        webView.requestApplyInsets()
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -7578,6 +7597,14 @@ class AndroidMediaDecoderSource(
         // cover it. Invalidate before
         // any page loads.
         lockDownInvalidate(webView)
+        // M6 step 810: insets application
+        // was unset anywhere in this
+        // source, so nothing refused a
+        // preset insets state the wearer
+        // never chose; the invalidate
+        // pin (809) did not cover it.
+        // Request before any page loads.
+        lockDownRequestApplyInsets(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -8343,6 +8370,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 809: same
                 // invalidate lockdown.
                 lockDownInvalidate(transport)
+                // M6 step 810: same request
+                // apply insets lockdown.
+                lockDownRequestApplyInsets(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

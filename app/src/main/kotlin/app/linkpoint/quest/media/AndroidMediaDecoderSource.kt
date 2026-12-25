@@ -5480,6 +5480,24 @@ class AndroidMediaDecoderSource(
         webView.isAttachedToWindow()
     }
 
+    // M6 step 832: laid-out-state check
+    // run on every media WebView this
+    // source creates, before any page
+    // loads. A fresh offscreen WebView
+    // has never been laid out and no
+    // state is ever restored here, so
+    // asking whether it is laid out
+    // lays out nothing and changes
+    // nothing; the result is discarded
+    // and no laid-out state is claimed
+    // from it. The attachment pin (831)
+    // did not cover it. Idempotent.
+    private fun lockDownIsLaidOut(
+        webView: WebView,
+    ) {
+        webView.isLaidOut()
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -8208,6 +8226,16 @@ class AndroidMediaDecoderSource(
         // cover it. Check before any
         // page loads.
         lockDownIsAttachedToWindow(webView)
+        // M6 step 832: laid-out-state
+        // check was unset anywhere in
+        // this source, so nothing asked
+        // the fresh offscreen view
+        // before a page could claim
+        // laid-out state; the
+        // attachment pin (831) did not
+        // cover it. Check before any
+        // page loads.
+        lockDownIsLaidOut(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -9044,6 +9072,10 @@ class AndroidMediaDecoderSource(
                 // attachment state check
                 // lockdown.
                 lockDownIsAttachedToWindow(transport)
+                // M6 step 832: same
+                // laid-out state check
+                // lockdown.
+                lockDownIsLaidOut(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

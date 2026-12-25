@@ -53,17 +53,17 @@ internal fun mediaWebViewIsAttachedToWindowChecks(
     check("media webview attached both paths") {
         count(
             "lockDownIsAttachedToWindow(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 832:",
         ) == 1 &&
             count(
                 "lockDownIsAttachedToWindow(transport)\n" +
-                    "                // M6 step 608:",
+                    "                // M6 step 832:",
             ) == 1
     }
     check("media webview attached before script") {
         val lock = src.indexOf(
             "lockDownIsAttachedToWindow(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 832:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",

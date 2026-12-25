@@ -5162,6 +5162,27 @@ class AndroidMediaDecoderSource(
         webView.computeScroll()
     }
 
+    // M6 step 816: display hint
+    // dispatched as visible on every
+    // media WebView this source
+    // creates, before any page loads.
+    // A fresh WebView is visible and
+    // no state is ever restored here,
+    // so dispatching it refuses any
+    // preset hidden-hint state the
+    // wearer never chose without
+    // changing behaviour; the compute
+    // scroll pin (815) only covers
+    // scroll computation, not the
+    // display hint. Idempotent.
+    private fun lockDownDispatchDisplayHint(
+        webView: WebView,
+    ) {
+        webView.dispatchDisplayHint(
+            View.VISIBLE,
+        )
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -7743,6 +7764,15 @@ class AndroidMediaDecoderSource(
         // did not cover it.
         // Compute before any page loads.
         lockDownComputeScroll(webView)
+        // M6 step 816: dispatch display
+        // hint was unset anywhere in
+        // this source, so nothing refused
+        // a preset hidden-hint state the
+        // wearer never chose; the compute
+        // scroll pin (815) did not cover
+        // it.
+        // Dispatch before any page loads.
+        lockDownDispatchDisplayHint(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -8527,6 +8557,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 815: same compute
                 // scroll lockdown.
                 lockDownComputeScroll(transport)
+                // M6 step 816: same dispatch
+                // display hint lockdown.
+                lockDownDispatchDisplayHint(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

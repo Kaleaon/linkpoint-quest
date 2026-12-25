@@ -53,17 +53,17 @@ internal fun mediaWebViewComputeScrollChecks(
     check("media webview compute scroll both paths") {
         count(
             "lockDownComputeScroll(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 816:",
         ) == 1 &&
             count(
                 "lockDownComputeScroll(transport)\n" +
-                    "                // M6 step 608:",
+                    "                // M6 step 816:",
             ) == 1
     }
     check("media webview compute scroll before script") {
         val lock = src.indexOf(
             "lockDownComputeScroll(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 816:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",

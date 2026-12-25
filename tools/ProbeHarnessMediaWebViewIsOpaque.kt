@@ -51,17 +51,17 @@ internal fun mediaWebViewIsOpaqueChecks(
     check("media webview opaque both paths") {
         count(
             "lockDownIsOpaque(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 835:",
         ) == 1 &&
             count(
                 "lockDownIsOpaque(transport)\n" +
-                    "                // M6 step 608:",
+                    "                // M6 step 835:",
             ) == 1
     }
     check("media webview opaque before script") {
         val lock = src.indexOf(
             "lockDownIsOpaque(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 835:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",

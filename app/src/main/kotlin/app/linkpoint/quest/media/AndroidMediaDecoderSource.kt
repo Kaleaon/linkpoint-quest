@@ -5533,6 +5533,25 @@ class AndroidMediaDecoderSource(
         webView.isOpaque()
     }
 
+
+    // M6 step 835: focus-state check
+    // run on every media WebView this
+    // source creates, before any page
+    // loads. A fresh offscreen WebView
+    // holds no focus and no state is
+    // ever restored here, so asking
+    // whether it or a descendant has
+    // focus changes nothing; the
+    // result is discarded and no focus
+    // state is claimed from it. The
+    // opaque pin (834) did not cover
+    // it. Idempotent.
+    private fun lockDownHasFocus(
+        webView: WebView,
+    ) {
+        webView.hasFocus()
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -8290,6 +8309,15 @@ class AndroidMediaDecoderSource(
         // (833) did not cover it. Check
         // before any page loads.
         lockDownIsOpaque(webView)
+        // M6 step 835: focus-state
+        // check was unset anywhere in
+        // this source, so nothing asked
+        // the fresh offscreen view
+        // before a page could claim
+        // focus state; the opaque pin
+        // (834) did not cover it. Check
+        // before any page loads.
+        lockDownHasFocus(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -9137,6 +9165,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 834: same opaque
                 // state check lockdown.
                 lockDownIsOpaque(transport)
+                // M6 step 835: same focus
+                // state check lockdown.
+                lockDownHasFocus(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

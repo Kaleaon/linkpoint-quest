@@ -51,17 +51,17 @@ internal fun mediaWebViewOnHoverChangedChecks(
     check("media webview on hover changed both paths") {
         count(
             "lockDownOnHoverChanged(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 824:",
         ) == 1 &&
             count(
                 "lockDownOnHoverChanged(transport)\n" +
-                    "                // M6 step 608:",
+                    "                // M6 step 824:",
             ) == 1
     }
     check("media webview on hover changed before script") {
         val lock = src.indexOf(
             "lockDownOnHoverChanged(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 824:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",

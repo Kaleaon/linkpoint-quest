@@ -5329,6 +5329,24 @@ class AndroidMediaDecoderSource(
         webView.onHoverChanged(false)
     }
 
+    // M6 step 824: parent touch
+    // interception allowed on every
+    // media WebView this source creates,
+    // before any page loads. A fresh
+    // WebView has no parent and no
+    // state is ever restored here, so
+    // requesting false refuses any preset
+    // disallow-intercept flag the wearer
+    // never chose without changing
+    // behaviour; the hover pin (823)
+    // only covers hover, not touch
+    // interception. Idempotent.
+    private fun lockDownRequestDisallowInterceptTouchEvent(
+        webView: WebView,
+    ) {
+        webView.requestDisallowInterceptTouchEvent(false)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -7984,6 +8002,14 @@ class AndroidMediaDecoderSource(
         // (822) did not cover it.
         // Report before any page loads.
         lockDownOnHoverChanged(webView)
+        // M6 step 824: disallow-intercept
+        // was unset anywhere in this
+        // source, so nothing refused a
+        // preset flag the wearer never
+        // chose; the hover pin (823) did
+        // not cover it. Request before
+        // any page loads.
+        lockDownRequestDisallowInterceptTouchEvent(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -8795,6 +8821,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 823: same hover
                 // change lockdown.
                 lockDownOnHoverChanged(transport)
+                // M6 step 824: same
+                // disallow-intercept lockdown.
+                lockDownRequestDisallowInterceptTouchEvent(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

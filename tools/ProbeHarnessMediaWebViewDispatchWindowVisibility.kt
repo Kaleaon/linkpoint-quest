@@ -53,17 +53,17 @@ internal fun mediaWebViewDispatchWindowVisibilityChecks(
     check("media webview dispatch window visibility both paths") {
         count(
             "lockDownDispatchWindowVisibility(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 818:",
         ) == 1 &&
             count(
                 "lockDownDispatchWindowVisibility(transport)\n" +
-                    "                // M6 step 608:",
+                    "                // M6 step 818:",
             ) == 1
     }
     check("media webview dispatch window visibility before script") {
         val lock = src.indexOf(
             "lockDownDispatchWindowVisibility(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 818:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",

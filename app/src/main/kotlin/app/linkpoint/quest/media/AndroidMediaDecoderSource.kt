@@ -5205,6 +5205,28 @@ class AndroidMediaDecoderSource(
         )
     }
 
+    // M6 step 818: system UI visibility
+    // dispatched as zero on every media
+    // WebView this source creates,
+    // before any page loads. A fresh
+    // WebView's system UI visibility
+    // is zero and no state is ever
+    // restored here, so dispatching
+    // it refuses any preset system UI
+    // flags the wearer never chose
+    // without changing behaviour; the
+    // dispatch window visibility pin
+    // (817) only covers window
+    // visibility, not system UI
+    // visibility. Idempotent.
+    private fun lockDownDispatchSystemUiVisibility(
+        webView: WebView,
+    ) {
+        webView.dispatchSystemUiVisibilityChanged(
+            0,
+        )
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -7804,6 +7826,15 @@ class AndroidMediaDecoderSource(
         // (816) did not cover it.
         // Dispatch before any page loads.
         lockDownDispatchWindowVisibility(webView)
+        // M6 step 818: dispatch system UI
+        // visibility was unset anywhere
+        // in this source, so nothing
+        // refused preset system UI flags
+        // the wearer never chose; the
+        // dispatch window visibility pin
+        // (817) did not cover it.
+        // Dispatch before any page loads.
+        lockDownDispatchSystemUiVisibility(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -8594,6 +8625,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 817: same dispatch
                 // window visibility lockdown.
                 lockDownDispatchWindowVisibility(transport)
+                // M6 step 818: same dispatch
+                // system UI visibility lockdown.
+                lockDownDispatchSystemUiVisibility(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

@@ -52,17 +52,17 @@ internal fun mediaWebViewDispatchDisplayHintChecks(
     check("media webview dispatch display hint both paths") {
         count(
             "lockDownDispatchDisplayHint(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 817:",
         ) == 1 &&
             count(
                 "lockDownDispatchDisplayHint(transport)\n" +
-                    "                // M6 step 608:",
+                    "                // M6 step 817:",
             ) == 1
     }
     check("media webview dispatch display hint before script") {
         val lock = src.indexOf(
             "lockDownDispatchDisplayHint(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 817:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",

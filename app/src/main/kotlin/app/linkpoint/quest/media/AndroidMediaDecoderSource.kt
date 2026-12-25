@@ -5183,6 +5183,28 @@ class AndroidMediaDecoderSource(
         )
     }
 
+    // M6 step 817: window visibility
+    // dispatched as visible on every
+    // media WebView this source
+    // creates, before any page loads.
+    // A fresh WebView's window is
+    // visible and no state is ever
+    // restored here, so dispatching
+    // it refuses any preset hidden
+    // window state the wearer never
+    // chose without changing
+    // behaviour; the dispatch display
+    // hint pin (816) only covers the
+    // display hint, not window
+    // visibility. Idempotent.
+    private fun lockDownDispatchWindowVisibility(
+        webView: WebView,
+    ) {
+        webView.dispatchWindowVisibilityChanged(
+            View.VISIBLE,
+        )
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -7773,6 +7795,15 @@ class AndroidMediaDecoderSource(
         // it.
         // Dispatch before any page loads.
         lockDownDispatchDisplayHint(webView)
+        // M6 step 817: dispatch window
+        // visibility was unset anywhere
+        // in this source, so nothing
+        // refused a preset hidden window
+        // state the wearer never chose;
+        // the dispatch display hint pin
+        // (816) did not cover it.
+        // Dispatch before any page loads.
+        lockDownDispatchWindowVisibility(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -8560,6 +8591,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 816: same dispatch
                 // display hint lockdown.
                 lockDownDispatchDisplayHint(transport)
+                // M6 step 817: same dispatch
+                // window visibility lockdown.
+                lockDownDispatchWindowVisibility(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

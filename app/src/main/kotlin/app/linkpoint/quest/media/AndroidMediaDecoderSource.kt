@@ -5292,6 +5292,25 @@ class AndroidMediaDecoderSource(
         webView.dispatchPointerCaptureChanged(false)
     }
 
+    // M6 step 822: drawable hotspot
+    // dispatched at the origin on every
+    // media WebView this source creates,
+    // before any page loads. A fresh
+    // WebView has no drawable hotspot
+    // and no state is ever restored
+    // here, so dispatching the origin
+    // refuses any preset hotspot the
+    // wearer never chose without
+    // changing behaviour; the pointer
+    // capture pin (821) only covers
+    // captured-pointer state, not the
+    // drawable hotspot. Idempotent.
+    private fun lockDownDispatchDrawableHotspotChanged(
+        webView: WebView,
+    ) {
+        webView.dispatchDrawableHotspotChanged(0f, 0f)
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -7930,6 +7949,15 @@ class AndroidMediaDecoderSource(
         // did not cover it.
         // Dispatch before any page loads.
         lockDownDispatchPointerCaptureChanged(webView)
+        // M6 step 822: dispatch drawable
+        // hotspot changed was unset
+        // anywhere in this source, so
+        // nothing refused a preset
+        // drawable hotspot the wearer
+        // never chose; the pointer capture
+        // pin (821) did not cover it.
+        // Dispatch before any page loads.
+        lockDownDispatchDrawableHotspotChanged(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -8734,6 +8762,10 @@ class AndroidMediaDecoderSource(
                 // pointer capture changed
                 // lockdown.
                 lockDownDispatchPointerCaptureChanged(transport)
+                // M6 step 822: same dispatch
+                // drawable hotspot changed
+                // lockdown.
+                lockDownDispatchDrawableHotspotChanged(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

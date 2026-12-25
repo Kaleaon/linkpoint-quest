@@ -54,17 +54,17 @@ internal fun mediaWebViewDispatchPointerCaptureChangedChecks(
     check("media webview dispatch pointer capture changed both paths") {
         count(
             "lockDownDispatchPointerCaptureChanged(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 822:",
         ) == 1 &&
             count(
                 "lockDownDispatchPointerCaptureChanged(transport)\n" +
-                    "                // M6 step 608:",
+                    "                // M6 step 822:",
             ) == 1
     }
     check("media webview dispatch pointer capture changed before script") {
         val lock = src.indexOf(
             "lockDownDispatchPointerCaptureChanged(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 822:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",

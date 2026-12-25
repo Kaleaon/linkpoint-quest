@@ -5227,6 +5227,31 @@ class AndroidMediaDecoderSource(
         )
     }
 
+    // M6 step 819: window system UI
+    // visibility dispatched as zero
+    // on every media WebView this
+    // source creates, before any page
+    // loads. A fresh WebView's window
+    // system UI visibility is zero
+    // and no state is ever restored
+    // here, so dispatching it refuses
+    // any preset window system UI
+    // flags the wearer never chose
+    // without changing behaviour; the
+    // dispatch system UI visibility
+    // pin (818) only covers the
+    // view's own flags, not the
+    // window's. Idempotent. (The
+    // platform method name really is
+    // spelled Visiblity.)
+    private fun lockDownDispatchWindowSystemUiVisibility(
+        webView: WebView,
+    ) {
+        webView.dispatchWindowSystemUiVisiblityChanged(
+            0,
+        )
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -7835,6 +7860,16 @@ class AndroidMediaDecoderSource(
         // (817) did not cover it.
         // Dispatch before any page loads.
         lockDownDispatchSystemUiVisibility(webView)
+        // M6 step 819: dispatch window
+        // system UI visibility was unset
+        // anywhere in this source, so
+        // nothing refused preset window
+        // system UI flags the wearer
+        // never chose; the dispatch
+        // system UI visibility pin (818)
+        // did not cover it.
+        // Dispatch before any page loads.
+        lockDownDispatchWindowSystemUiVisibility(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -8628,6 +8663,10 @@ class AndroidMediaDecoderSource(
                 // M6 step 818: same dispatch
                 // system UI visibility lockdown.
                 lockDownDispatchSystemUiVisibility(transport)
+                // M6 step 819: same dispatch
+                // window system UI visibility
+                // lockdown.
+                lockDownDispatchWindowSystemUiVisibility(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

@@ -697,4 +697,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaWebViewDispatchDisplayHintChecks(seed)
     mediaWebViewDispatchWindowVisibilityChecks(seed)
     mediaWebViewDispatchSystemUiVisibilityChecks(seed)
+    mediaWebViewDispatchWindowSystemUiVisibilityChecks(seed)
 }

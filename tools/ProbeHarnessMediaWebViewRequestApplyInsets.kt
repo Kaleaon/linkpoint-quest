@@ -55,17 +55,17 @@ internal fun mediaWebViewRequestApplyInsetsChecks(
     check("media webview request apply insets both paths") {
         count(
             "lockDownRequestApplyInsets(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 811:",
         ) == 1 &&
             count(
                 "lockDownRequestApplyInsets(transport)\n" +
-                    "                // M6 step 608:",
+                    "                // M6 step 811:",
             ) == 1
     }
     check("media webview request apply insets before script") {
         val lock = src.indexOf(
             "lockDownRequestApplyInsets(webView)\n" +
-                "        // M6 step 608:",
+                "        // M6 step 811:",
         )
         val script = src.indexOf(
             "webView.settings.javaScriptEnabled = true",

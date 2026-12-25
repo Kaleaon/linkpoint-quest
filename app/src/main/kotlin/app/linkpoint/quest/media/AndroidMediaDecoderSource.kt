@@ -5067,6 +5067,25 @@ class AndroidMediaDecoderSource(
         webView.requestApplyInsets()
     }
 
+    // M6 step 811: brought to front on
+    // every media WebView this source
+    // creates, before any page loads.
+    // A fresh WebView has no parent
+    // and no sibling order and no
+    // state is ever restored here, so
+    // this pin refuses any preset
+    // z-order state the wearer never
+    // chose without changing
+    // behaviour; the request apply
+    // insets pin (810) only requests
+    // insets application and did not
+    // cover z-order. Idempotent.
+    private fun lockDownBringToFront(
+        webView: WebView,
+    ) {
+        webView.bringToFront()
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -7605,6 +7624,14 @@ class AndroidMediaDecoderSource(
         // pin (809) did not cover it.
         // Request before any page loads.
         lockDownRequestApplyInsets(webView)
+        // M6 step 811: bring to front was
+        // unset anywhere in this source,
+        // so nothing refused a preset
+        // z-order state the wearer never
+        // chose; the request apply insets
+        // pin (810) did not cover it.
+        // Bring before any page loads.
+        lockDownBringToFront(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -8373,6 +8400,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 810: same request
                 // apply insets lockdown.
                 lockDownRequestApplyInsets(transport)
+                // M6 step 811: same bring to
+                // front lockdown.
+                lockDownBringToFront(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

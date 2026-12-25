@@ -4959,6 +4959,24 @@ class AndroidMediaDecoderSource(
         webView.removeAllViews()
     }
 
+    // M6 step 805: drawable state
+    // refreshed on every media WebView
+    // this source creates, before any
+    // page loads. A fresh WebView has
+    // no stale drawable state and no
+    // state is ever restored here, so
+    // this pin refuses any preset
+    // drawable state the wearer never
+    // chose without changing
+    // behaviour; the remove all views
+    // pin (804) did not cover it.
+    // Idempotent.
+    private fun lockDownRefreshDrawableState(
+        webView: WebView,
+    ) {
+        webView.refreshDrawableState()
+    }
+
     private fun startWeb(
         command: MediaDecoderCommand.Start,
         generation: Int,
@@ -7446,6 +7464,15 @@ class AndroidMediaDecoderSource(
         // it. Remove before any page
         // loads.
         lockDownRemoveAllViews(webView)
+        // M6 step 805: drawable-state
+        // refresh was unset anywhere in
+        // this source, so nothing refused
+        // a preset drawable state the
+        // wearer never chose; the remove
+        // all views pin (804) did not
+        // cover it. Refresh before any
+        // page loads.
+        lockDownRefreshDrawableState(webView)
         // M6 step 608: steps 591/595 pinned
         // file/content access and the HTTP
         // cache off on the page, but a
@@ -8196,6 +8223,9 @@ class AndroidMediaDecoderSource(
                 // M6 step 804: same remove
                 // all views lockdown.
                 lockDownRemoveAllViews(transport)
+                // M6 step 805: same refresh
+                // drawable state lockdown.
+                lockDownRefreshDrawableState(transport)
                 // M6 step 608: same service
                 // worker lockdown (app-global,
                 // idempotent).

@@ -100,3 +100,15 @@ teleport start/progress/failed/local, mute-list seed, task
 inventory, script running, sound, parcel properties/media)
 — survey-verify which judge only an id or nothing.
 Layer 2 still base-blocked.
+
+## Landing
+
+Step landed Dec 26, 2026: remote
+f7170d1b02975cc50d37b356789a99d3cd04606d, tree
+d463354e9a7c44f94dc65c55c64cb02681075f32 verified
+local = remote, sync gate OK, 422 ref-create
+standing, patch_ref 200, head re-read separately.
+Verify: whole `verify.sh` run — harness section 916
+all 10 PASS (9675 total), Android compile passed,
+native 127 expected (NDK gone).
+UNVERIFIED-ON-DEVICE.

@@ -929,6 +929,7 @@ import app.linkpoint.quest.xr.GroupInvitePanelLayout
 import app.linkpoint.quest.xr.GroupInvitePanelMode
 import app.linkpoint.quest.xr.GroupInvitePanelState
 import app.linkpoint.quest.xr.CHAT_SESSION_INVITE_SENT_LINE
+import app.linkpoint.quest.xr.inviteAnswerLandingStands
 import app.linkpoint.quest.xr.VrChatSessionInviteLog
 import app.linkpoint.quest.xr.CHAT_SESSION_INVITE_PANEL_VISIBLE
 import app.linkpoint.quest.xr.ChatSessionInvitePanelHit
@@ -36445,6 +36446,18 @@ profileBlockText(entry, notesPeer),
         chatInviteAccepting = chatInviteAccepting + selected.sessionId
         regionScope.launch {
             val ok = rc.acceptChatSessionInvite(selected)
+            // M6 step 854: a fresh login mid-POST
+            // replaces the connect and clears the
+            // accepting set / logs — the old
+            // login's landing drops whole instead
+            // of opening a session and writing
+            // statuses in the new login
+            // (docs/M6-INVITE-LANDING.md).
+            if (!inviteAnswerLandingStands(
+                    regionConnect === rc,
+                    selected.sessionId in chatInviteAccepting,
+                )
+            ) return@launch
             chatInviteAccepting = chatInviteAccepting - selected.sessionId
             if (chatInviteArmedSessionId == selected.sessionId) {
                 chatInviteArmedSessionId = null
@@ -36509,6 +36522,20 @@ profileBlockText(entry, notesPeer),
             groupInviteAnswering = groupInviteAnswering + sessionId
             regionScope.launch {
                 val ok = rc.answerOfflineGroupInvite(entry, accept)
+                // M6 step 854: a fresh login
+                // mid-POST replaces the connect
+                // and clears the answering set /
+                // log — the old login's landing
+                // drops whole instead of marking
+                // the new login's log and
+                // persisting it under the new
+                // agent id
+                // (docs/M6-INVITE-LANDING.md).
+                if (!inviteAnswerLandingStands(
+                        regionConnect === rc,
+                        sessionId in groupInviteAnswering,
+                    )
+                ) return@launch
                 groupInviteAnswering = groupInviteAnswering - sessionId
                 if (!ok) {
                     groupInviteStatus = "NOT SENT"

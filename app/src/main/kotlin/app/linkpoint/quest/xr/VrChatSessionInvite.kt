@@ -220,3 +220,32 @@ data class VrChatSessionInviteLog(
         val EMPTY = VrChatSessionInviteLog()
     }
 }
+
+/**
+ * Whether a blocking invite answer launched
+ * from the activity may still land on the
+ * activity as it stands now (M6 step 854 —
+ * docs/M6-INVITE-LANDING.md): the chat-session
+ * accept POST and the offline group-invite
+ * answer POST both block while the wearer can
+ * log in fresh, which replaces the region
+ * connect wholesale and clears the in-flight
+ * sets and logs. Judged on nothing, the old
+ * login's landing removed / marked invitations
+ * in the new login, opened a group session
+ * there, wrote its statuses, and — for the
+ * group invite — persisted the log under the
+ * NEW login's agent id. The landing stands
+ * only while its captured connect is still
+ * the activity's AND its session is still in
+ * flight; a stale landing drops whole,
+ * touching neither set (the fresh login
+ * already cleared it). A same-instance
+ * re-enter keeps the connect and the set, so
+ * an answer the wearer still wants stands.
+ */
+fun inviteAnswerLandingStands(
+    connectIsCurrent: Boolean,
+    stillInFlight: Boolean,
+): Boolean =
+    connectIsCurrent && stillInFlight

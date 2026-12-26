@@ -64,7 +64,7 @@ internal fun socialLandingChecks(seed: File) {
     )
     val listing = segment(
         "onGroupListing = groupListingFeed@",
-        "onChatSessionInvite =",
+        "onChatSessionInvite = chatInviteFeed@",
     )
     val coarse = segment(
         "onCoarseLocations = coarseFeed@",
@@ -92,7 +92,7 @@ internal fun socialLandingChecks(seed: File) {
     )
     val rights = segment(
         "onFriendRightsChanged = friendRightsFeed@",
-        "onLeaveGroupReply =",
+        "onLeaveGroupReply = leaveGroupFeed@",
     )
     val feeds = listOf(
         names, agentGroup, listing, coarse, offer,

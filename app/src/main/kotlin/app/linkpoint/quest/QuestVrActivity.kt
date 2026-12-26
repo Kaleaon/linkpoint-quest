@@ -44960,7 +44960,17 @@ profileBlockText(entry, notesPeer),
                                 // button on the group list
                                 // wears the count. Fires on
                                 // the event queue's scope.
-                                onChatSessionInvite = { invite ->
+                                onChatSessionInvite = chatInviteFeed@{ invite ->
+                                    // M6 step 859: judged before any
+                                    // side effect — a fresh login emptied the chat-invite log, and this old login's invite must not stand in it
+                                    // (docs/M6-GROUP-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@chatInviteFeed
                                     chatInviteLog = chatInviteLog.appended(invite)
                                     runOnUiThread { renderStatus() }
                                 },
@@ -44984,7 +44994,17 @@ profileBlockText(entry, notesPeer),
                                 // resurrect stale). Fires
                                 // on the event queue's
                                 // scope.
-                                onChatSessionStartReply = { reply ->
+                                onChatSessionStartReply = chatStartFeed@{ reply ->
+                                    // M6 step 859: judged before any
+                                    // side effect — a fresh login restored its own group log, and this old login's start reply must not rewrite or persist it under the new agent
+                                    // (docs/M6-GROUP-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@chatStartFeed
                                     val standingName = groupLog.session(reply.sessionId)?.groupName
                                         ?: reply.tempSessionId?.let { groupLog.session(it)?.groupName }
                                         ?: ""
@@ -45016,7 +45036,17 @@ profileBlockText(entry, notesPeer),
                                 // silently, as the base
                                 // leaves them. Fires on the
                                 // event queue's scope.
-                                onChatSessionEventReply = { reply ->
+                                onChatSessionEventReply = chatEventFeed@{ reply ->
+                                    // M6 step 859: judged before any
+                                    // side effect — this old login's event reply must not rejoin a chat through the new login's connect or rewrite its group log
+                                    // (docs/M6-GROUP-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@chatEventFeed
                                     val rejoinGroup = groupLog.chatSessionRejoinGroup(
                                         reply,
                                         groupMembership.listedMemberships()
@@ -45056,7 +45086,17 @@ profileBlockText(entry, notesPeer),
                                 // closed session does not
                                 // resurrect. Fires on the
                                 // event queue's scope.
-                                onForceCloseChatSession = { close ->
+                                onForceCloseChatSession = forceCloseFeed@{ close ->
+                                    // M6 step 859: judged before any
+                                    // side effect — a fresh login restored its own group log, and this old login's force-close must not drop its session, clear its typing, or persist under the new agent
+                                    // (docs/M6-GROUP-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@forceCloseFeed
                                     val standing = groupLog.session(close.sessionId)
                                     groupLog = groupLog.forceClosedChatSession(close)
                                     typing = typing.clearFor(close.sessionId)
@@ -45561,7 +45601,17 @@ profileBlockText(entry, notesPeer),
                                 // them. The callback fires on the
                                 // region scope, so the rewrite posts
                                 // to the UI thread.
-                                onGroupInvite = { im ->
+                                onGroupInvite = groupInviteFeed@{ im ->
+                                    // M6 step 859: judged before any
+                                    // side effect — a fresh login restored its own group-invite log, and this old login's invitation must not append to it, persist under the new agent, or ask for its profile
+                                    // (docs/M6-GROUP-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@groupInviteFeed
                                     // Group invitations are NOT
                                     // filtered by the resident mute
                                     // (M6 step 53): the invitation
@@ -45728,7 +45778,17 @@ profileBlockText(entry, notesPeer),
                                 // callback fires on the region
                                 // scope, so the rewrite posts to
                                 // the UI thread.
-                                onLeaveGroupReply = { reply ->
+                                onLeaveGroupReply = leaveGroupFeed@{ reply ->
+                                    // M6 step 859: judged before any
+                                    // side effect — a fresh login cleared the leave in flight, and this old login's reply must not consume a new leave or drop its session and membership
+                                    // (docs/M6-GROUP-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@leaveGroupFeed
                                     val leftId = leavingGroupId
                                     if (leftId != null && reply.groupId == leftId) {
                                         leavingGroupId = null
@@ -45950,7 +46010,17 @@ profileBlockText(entry, notesPeer),
                                 // The callback fires on the region
                                 // scope, so the rewrite posts to
                                 // the UI thread.
-                                onGroupJoined = { reply ->
+                                onGroupJoined = groupJoinedFeed@{ reply ->
+                                    // M6 step 859: judged before any
+                                    // side effect — this old login's join reply must not consume a join the new login started or stand its status
+                                    // (docs/M6-GROUP-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@groupJoinedFeed
                                     val joiningId = joiningGroupId
                                     if (joiningId != null && reply.groupId == joiningId) {
                                         joiningGroupId = null
@@ -45984,7 +46054,17 @@ profileBlockText(entry, notesPeer),
                                 // callback fires on the region
                                 // scope, so the rewrite posts to
                                 // the UI thread.
-                                onGroupMemberEjected = { reply ->
+                                onGroupMemberEjected = memberEjectedFeed@{ reply ->
+                                    // M6 step 859: judged before any
+                                    // side effect — a fresh login cleared the eject in flight, and this old login's reply must not consume a new eject or drop its member
+                                    // (docs/M6-GROUP-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@memberEjectedFeed
                                     val ejecting = ejectingMember
                                     if (ejecting != null && reply.groupId == ejecting.first) {
                                         ejectingMember = null
@@ -46020,7 +46100,17 @@ profileBlockText(entry, notesPeer),
                                 // invite that is no longer in flight (or
                                 // never was) is dropped by the tick's
                                 // group + invitee match, never named.
-                                onInviteGroupResponse = { reply ->
+                                onInviteGroupResponse = inviteResponseFeed@{ reply ->
+                                    // M6 step 859: judged before any
+                                    // side effect — this old login's invite response must not be stashed for the new login's tick to apply
+                                    // (docs/M6-GROUP-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@inviteResponseFeed
                                     groupInviteResponse = reply
                                 },
                                 // Script dialogs (M6 step 29 —

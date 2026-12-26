@@ -170,7 +170,9 @@ fun loginConnectResultStands(
  * feeds joined in step 857 —
  * docs/M6-FEED-LANDING.md; the social
  * callbacks in step 858 —
- * docs/M6-SOCIAL-LANDING.md): the connect's
+ * docs/M6-SOCIAL-LANDING.md; the group
+ * callbacks in step 859 —
+ * docs/M6-GROUP-LANDING.md): the connect's
  * region-change / kick / teleport-arrived /
  * teleport-retry callbacks wrote the login status
  * line (and, before posting, cancelled the follow,

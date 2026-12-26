@@ -744,4 +744,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     worldLandingChecks(seed)
     nameAskLandingChecks(seed)
     sceneLandingChecks(seed)
+    sceneCacheChecks(seed)
 }

@@ -339,6 +339,18 @@ class SyncedWorldScene(
     private var gpuTextures: GpuTextures? = null
 
     /**
+     * The fetcher [gpuTextures] was built with (M6 step
+     * 866 — docs/M6-SCENE-CACHE.md): the registry is
+     * vendored byte-identical and binds its fetcher at
+     * construction, and a fetcher belongs to its
+     * login's caps — so a standing registry whose
+     * fetcher is not the standing login's is retired
+     * whole (its media registry with it) instead of
+     * fetching through a dead login forever.
+     */
+    private var gpuFetcher: TextureFetcher? = null
+
+    /**
      * The wearer's ready worn-mesh attachments (docs/M3-MESH-DRAW.md):
      * one entity per READY entry, uploaded + skinned from the
      * driven pose, one caller-owned material instance per face
@@ -774,6 +786,18 @@ class SyncedWorldScene(
     var stats: WorldStats = WorldStats()
         private set
 
+    /**
+     * The snapshot provider the standing caches were
+     * built under (M6 step 866 — docs/M6-SCENE-CACHE.md):
+     * one provider object per login, so an identity
+     * change is a login change even when no null
+     * snapshot frame falls between the two.
+     */
+    private var standingProvider: WorldSnapshotProvider? = null
+
+    /** True while a non-null snapshot's caches stand uncleared. */
+    private var worldCacheStanding: Boolean = false
+
     /** Whether the scene has been destroyed. */
     var destroyed: Boolean = false
         private set
@@ -822,20 +846,29 @@ class SyncedWorldScene(
             terrain?.gridX ?: 0, terrain?.gridY ?: 0,
             nowNanos, gpuTextures,
         )
-        val snapshot = snapshotProvider?.invoke()?.snapshot()
+        val provider = snapshotProvider?.invoke()
+        if (provider !== standingProvider) {
+            // A different login's provider (step 866):
+            // the old login's caches go whole, even if
+            // its replacement's first snapshot is
+            // already standing and no null frame fell
+            // between the two logins.
+            standingProvider = provider
+            clearWorldCache()
+        }
+        val snapshot = provider?.snapshot()
         if (snapshot == null) {
-            // No region: no residents, so no plates — and the
-            // listener hears the empty presence, so the status
-            // line drops the count with the world. The water
-            // plane goes too: no session, no invented sea.
-            waterDraw.clear()
-            skyDraw.clear()
-            clearIndirectLight()
-            lastEnvironment = null
-            waterAnchorNanos = 0L
-            clearNameplates()
+            // No region: the standing world goes whole
+            // (step 866) — drawn objects, sync diff,
+            // environment, plates — and the listener
+            // hears the empty presence, so the status
+            // line drops the count with the world. No
+            // session, no invented sea, no old region
+            // left standing in the sky.
+            clearWorldCache()
             return
         }
+        worldCacheStanding = true
         // M6 step 404: decoded media frames upload
         // into the GPU media registry before the
         // sync, so a face switching to PLAYING this
@@ -1313,9 +1346,27 @@ class SyncedWorldScene(
      * after this frame's prim pass.
      */
     private fun ensureGpuTextures(): GpuTextures? {
+        val fetcher = textureFetcher?.invoke()
+        if (gpuTextures != null && fetcher != null &&
+            fetcher !== gpuFetcher
+        ) {
+            // The standing registry fetches through a
+            // dead login's caps (step 866): retire it
+            // whole — media registry included — after
+            // the drawn faces bound to its textures
+            // clear. The avatar, worn draw, and terrain
+            // detail rebuild/rebind from the fresh
+            // registry later this same frame, before
+            // anything renders.
+            clearWorldCache()
+            gpuTextures?.destroy()
+            gpuTextures = null
+            gpuFetcher = null
+        }
         gpuTextures?.let { return it }
-        val fetcher = textureFetcher?.invoke() ?: return null
+        if (fetcher == null) return null
         return GpuTextures(engine, fetcher).also { created ->
+            gpuFetcher = fetcher
             created.onBeforeDestroyTexture = { _, old, replacement ->
                 // The ground's detail layers (step 396)
                 // rebind ahead of the destroy too.
@@ -2220,6 +2271,45 @@ class SyncedWorldScene(
         engine.destroyTexture(drawn.texture)
     }
 
+    /**
+     * Drop every cache the standing snapshot built (M6
+     * step 866 — docs/M6-SCENE-CACHE.md): drawn objects
+     * and the sync diff behind them, the applied
+     * environment (water, sky dome, indirect light,
+     * lighting, skybox colour back to the placeholder
+     * sky), the stats, and the nameplates with their
+     * presence signature. Runs on a provider switch
+     * and on a null snapshot; a no-op while nothing
+     * stands, so the null frames before first login
+     * stay free. The GPU texture registry is not
+     * cleared here — asset textures are keyed by
+     * asset id and stand across logins; it retires
+     * on its fetcher's identity in [ensureGpuTextures].
+     */
+    private fun clearWorldCache() {
+        if (!worldCacheStanding) return
+        worldCacheStanding = false
+        for (localId in drawn.keys.toList()) destroyDrawn(localId)
+        sync.reset()
+        stats = WorldStats()
+        waterDraw.clear()
+        skyDraw.clear()
+        clearIndirectLight()
+        lastEnvironment = null
+        waterAnchorNanos = 0L
+        val fresh = Lighting()
+        lighting.sky = fresh.sky
+        lighting.lightDir = fresh.lightDir
+        lighting.lightColor = fresh.lightColor
+        lighting.ambient = fresh.ambient
+        lighting.waterHeight = fresh.waterHeight
+        skybox.setColor(
+            lighting.sky[0], lighting.sky[1], lighting.sky[2], 1f,
+        )
+        materials.relight(lighting)
+        clearNameplates()
+    }
+
     /** Removes every nameplate, and tells the listener the region is empty (once). */
     private fun clearNameplates() {
         if (nameplates.isEmpty() && lastPresence == ResidentPresence.EMPTY &&
@@ -2279,6 +2369,7 @@ class SyncedWorldScene(
         for (localId in drawn.keys.toList()) destroyDrawn(localId)
         gpuTextures?.destroy()
         gpuTextures = null
+        gpuFetcher = null
         avatarCube?.destroy(engine)
         avatarCube = null
         nameplateFace?.destroy(engine)

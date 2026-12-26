@@ -102,8 +102,9 @@ internal fun sceneLandingChecks(seed: File) {
     }
     check("scene landing: snapshot read per frame") {
         scene.contains(
-            "val snapshot = snapshotProvider?.invoke()" +
-                "?.snapshot()",
+            "val provider = snapshotProvider?.invoke()",
+        ) && scene.contains(
+            "val snapshot = provider?.snapshot()",
         ) && scene.contains(
             "bakedTexturesProvider?.invoke()?.update()",
         ) && scene.contains(

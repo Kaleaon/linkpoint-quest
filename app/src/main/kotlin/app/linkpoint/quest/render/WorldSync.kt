@@ -514,6 +514,27 @@ class WorldSync {
     val drawnCount: Int get() = drawn.size
 
     /**
+     * Forget the standing world whole (M6 step 866 —
+     * docs/M6-SCENE-CACHE.md): the drawn diff, the
+     * version throttle, and the environment gate all
+     * belong to the login/region that produced them.
+     * Local ids collide across regions and an avatar's
+     * signature is constant, so a diff carried across
+     * a provider switch reuses the old region's
+     * entities; a carried environment gate suppresses
+     * re-applying an equal environment after the
+     * scene cleared its own copy. The prim geometry
+     * cache stands — it is keyed by shape alone.
+     */
+    fun reset() {
+        drawn.clear()
+        lastVersion = -1L
+        lastSync = 0L
+        lastEnvironment = null
+        lastStats = WorldStats()
+    }
+
+    /**
      * Runs one sync against [snapshot] from [headPosition] (the
      * LEFT eye position — the camera the trunk culls from).
      * [derendered] is this session's hidden full ids (M6 step

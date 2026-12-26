@@ -1628,6 +1628,7 @@ import app.linkpoint.quest.xr.SIT_REFUSED_STATUS
 import app.linkpoint.quest.xr.SitPose
 import app.linkpoint.quest.xr.SitResponseOutcome
 import app.linkpoint.quest.xr.VrAlwaysRun
+import app.linkpoint.quest.xr.VrConversationDrafts
 import app.linkpoint.quest.xr.EstateCovenantPanelHit
 import app.linkpoint.quest.xr.EstateCovenantPanelLayout
 import app.linkpoint.quest.xr.EstateCovenantPanelState
@@ -4820,9 +4821,18 @@ class QuestVrActivity : Activity() {
     var imPeer: UUID? = null
         private set
 
-    /** The IM composer's unsent draft (M6 step 4) — loop-thread only, like the chat draft. */
-    private var imDraft: String = ""
-    private var imCursor: Int = 0
+    /**
+     * The IM composers' unsent drafts (M6 step 4),
+     * keyed by peer (M6 step 873 —
+     * docs/M6-PANEL-DRAFTS.md): the standing draft
+     * belongs to its thread, opening another thread
+     * stashes it and stands that thread's own, so a
+     * draft typed for one correspondent can never
+     * send to another. It still stands across a
+     * panel close, per thread. Loop-thread only.
+     */
+    private var imDrafts: VrConversationDrafts =
+        VrConversationDrafts.EMPTY
 
     /** The IM view's status line (M6 step 4) — loop-thread only, like the view flags above. */
     private var imStatus: String = ""
@@ -5383,9 +5393,15 @@ class QuestVrActivity : Activity() {
     var groupSessionId: UUID? = null
         private set
 
-    /** The group composer's unsent draft (M6 step 6) — loop-thread only, like the chat draft. */
-    private var groupDraft: String = ""
-    private var groupCursor: Int = 0
+    /**
+     * The group composers' unsent drafts (M6 step 6),
+     * keyed by session (M6 step 873 —
+     * docs/M6-PANEL-DRAFTS.md), the IM drafts' rule:
+     * a draft typed in one session never stands in
+     * another's composer. Loop-thread only.
+     */
+    private var groupDrafts: VrConversationDrafts =
+        VrConversationDrafts.EMPTY
 
     /** The group view's status line (M6 step 6) — loop-thread only, like the view flags above. */
     private var groupStatus: String = ""
@@ -9783,8 +9799,8 @@ class QuestVrActivity : Activity() {
                 value = when (keyboardField) {
                     LoginFormField.CHAT -> chatDraft
                     LoginFormField.MEDIA_PAGE -> mediaKeyboardDraft
-                    LoginFormField.IM -> imDraft
-                    LoginFormField.GROUP -> groupDraft
+                    LoginFormField.IM -> imDrafts.standing.text
+                    LoginFormField.GROUP -> groupDrafts.standing.text
                     LoginFormField.DIALOG -> dialogDraft
                     LoginFormField.RENAME -> renameDraft
                     LoginFormField.ROLE_NAME -> roleRenameDraft
@@ -9889,8 +9905,8 @@ class QuestVrActivity : Activity() {
                 cursor = when (keyboardField) {
                     LoginFormField.CHAT -> chatCursor
                     LoginFormField.MEDIA_PAGE -> mediaKeyboardCursor
-                    LoginFormField.IM -> imCursor
-                    LoginFormField.GROUP -> groupCursor
+                    LoginFormField.IM -> imDrafts.standing.cursor
+                    LoginFormField.GROUP -> groupDrafts.standing.cursor
                     LoginFormField.DIALOG -> dialogCursor
                     LoginFormField.RENAME -> renameCursor
                     LoginFormField.ROLE_NAME -> roleRenameCursor
@@ -12062,8 +12078,8 @@ profileBlockText(entry, peer),
                     logFilterQuery = groupLogFilterQuery,
                     logMatchedCount = matchedLines.size,
                     logTotalCount = session.lines.size,
-                    draft = groupDraft,
-                    cursor = groupCursor,
+                    draft = groupDrafts.standing.text,
+                    cursor = groupDrafts.standing.cursor,
                     hover = hover,
                     status = groupStatus,
                     statusError = groupStatusError,
@@ -12311,8 +12327,8 @@ profileBlockText(entry, peer),
                     logFilterQuery = imLogFilterQuery,
                     logMatchedCount = matchedLines.size,
                     logTotalCount = thread.lines.size,
-                    draft = imDraft,
-                    cursor = imCursor,
+                    draft = imDrafts.standing.text,
+                    cursor = imDrafts.standing.cursor,
                     hover = hover,
                     status = imStatus,
                     statusError = imStatusError,
@@ -19907,6 +19923,8 @@ profileBlockText(entry, retryPeer),
                     val session = sessions.getOrNull(hit.index) ?: return
                     // Opening a session marks it read — the
                     // wearer is looking at it.
+                    groupDrafts =
+                        groupDrafts.opened(session.sessionId)
                     groupSessionId = session.sessionId
                     groupLog = groupLog.markRead(session.sessionId)
                     // The filter closes with the list
@@ -20197,6 +20215,7 @@ profileBlockText(entry, retryPeer),
                         FriendRemoveTap.NotArmed -> {
                             imLog = imLog.ensureThread(row.id, row.name)
                             imOpen = true
+                            imDrafts = imDrafts.opened(row.id)
                             imPeer = row.id
                             imLog = imLog.markRead(row.id)
                             // The scrollback page resets with the
@@ -20503,6 +20522,7 @@ profileBlockText(entry, retryPeer),
                     val thread = threads.getOrNull(hit.index) ?: return
                     // Opening a thread marks it read — the
                     // wearer is looking at it.
+                    imDrafts = imDrafts.opened(thread.peerId)
                     imPeer = thread.peerId
                     imLog = imLog.markRead(thread.peerId)
                     // The filter closes with the list
@@ -21990,6 +22010,7 @@ profileBlockText(entry, retryPeer),
                         RadarRangeMode.NEARBY
                     }
                     radarStatus = ""
+                    radarStatusError = false
                     // A different list stands now — first
                     // page (M6 step 232). The filter query
                     // STANDS across the flip (step 233):
@@ -22077,6 +22098,7 @@ profileBlockText(entry, retryPeer),
                     requestCursor = 0
                     imLog = imLog.ensureThread(row.agentId, row.name)
                     imOpen = true
+                    imDrafts = imDrafts.opened(row.agentId)
                     imPeer = row.agentId
                     imLog = imLog.markRead(row.agentId)
                     radarOpen = false
@@ -22447,6 +22469,7 @@ profileBlockText(entry, retryPeer),
             if (item == AudioSettingsItem.DONE) {
                 soundOpen = false
                 soundStatus = ""
+                soundStatusError = false
                 return
             }
             if (item == AudioSettingsItem.MEDIA) {
@@ -24675,9 +24698,13 @@ profileBlockText(entry, notesPeer),
                         // here, on the loop thread, and the next
                         // frame's pixels show it. DONE returns to
                         // the thread view, not the form.
-                        val result = applyKeyboardEdit(imDraft, imCursor, edit) ?: return
-                        imDraft = result.text
-                        imCursor = result.cursor
+                        val result = applyKeyboardEdit(
+                            imDrafts.standing.text,
+                            imDrafts.standing.cursor, edit,
+                        ) ?: return
+                        imDrafts = imDrafts.edited(
+                            result.text, result.cursor,
+                        )
                         return
                     }
                     if (keyboardField == LoginFormField.GROUP) {
@@ -24686,9 +24713,13 @@ profileBlockText(entry, notesPeer),
                         // here, on the loop thread, and the next
                         // frame's pixels show it. DONE returns to
                         // the session view, not the form.
-                        val result = applyKeyboardEdit(groupDraft, groupCursor, edit) ?: return
-                        groupDraft = result.text
-                        groupCursor = result.cursor
+                        val result = applyKeyboardEdit(
+                            groupDrafts.standing.text,
+                            groupDrafts.standing.cursor, edit,
+                        ) ?: return
+                        groupDrafts = groupDrafts.edited(
+                            result.text, result.cursor,
+                        )
                         return
                     }
                     if (keyboardField == LoginFormField.DIALOG) {
@@ -26412,6 +26443,7 @@ profileBlockText(entry, notesPeer),
             this.keyboardField = null
             keyboard.reset()
             soundStatus = ""
+            soundStatusError = false
         }
         // ACCOUNTS opens the saved-accounts picker on the next
         // frame (M6 step 165) — the panel switches from the form
@@ -28279,7 +28311,7 @@ profileBlockText(entry, notesPeer),
     private fun sendImDraft() {
         val peer = imPeer ?: return
         val thread = imLog.thread(peer) ?: return
-        val send = ImSend.parse(peer, thread.peerName, imDraft)
+        val send = ImSend.parse(peer, thread.peerName, imDrafts.standing.text)
         if (send == null) {
             imStatus = "NOTHING TO SEND"
             imStatusError = false
@@ -28300,8 +28332,7 @@ profileBlockText(entry, notesPeer),
         // re-reads exactly what this one recorded — a crash
         // loses nothing.
         viewerSession?.agentUuid?.let { saveImLogExternal(it) }
-        imDraft = ""
-        imCursor = 0
+        imDrafts = imDrafts.sent()
         imStatus = ""
         imStatusError = false
     }
@@ -34991,7 +35022,10 @@ profileBlockText(entry, notesPeer),
     private fun sendGroupDraft() {
         val sessionId = groupSessionId ?: return
         val session = groupLog.session(sessionId) ?: return
-        val send = GroupSend.parse(sessionId, session.groupId, groupDraft)
+        val send = GroupSend.parse(
+            sessionId, session.groupId,
+            groupDrafts.standing.text,
+        )
         if (send == null) {
             groupStatus = "NOTHING TO SEND"
             groupStatusError = false
@@ -35012,8 +35046,7 @@ profileBlockText(entry, notesPeer),
         // re-reads exactly what this one recorded — a crash
         // loses nothing.
         viewerSession?.agentUuid?.let { saveGroupLogExternal(it) }
-        groupDraft = ""
-        groupCursor = 0
+        groupDrafts = groupDrafts.sent()
         groupStatus = ""
         groupStatusError = false
     }
@@ -38613,7 +38646,20 @@ profileBlockText(entry, notesPeer),
         chatOpen = false
         radarOpen = false
         radarStatus = ""
+        radarStatusError = false
         radarPage = 0
+        // The sound view goes with the panel too (M6
+        // step 873 — docs/M6-PANEL-DRAFTS.md): it is
+        // the radar's sub-view, and the panel close is
+        // the one close every leg rides (Exit VR rides
+        // it, then cleared the sound view again by
+        // hand; the radar reopening after it did not).
+        // The settings stand (stored, not panel state);
+        // the view and its status close whole, error
+        // flag with the line it coloured.
+        soundOpen = false
+        soundStatus = ""
+        soundStatusError = false
         // The radar filter too (step 233).
         clearRadarFilter()
         // The objects list goes with it too (M6, step 141) —
@@ -39383,6 +39429,8 @@ profileBlockText(entry, notesPeer),
             requestDraft = ""
             requestCursor = 0
             radarOpen = false
+            radarStatus = ""
+            radarStatusError = false
             radarPage = 0
             // The radar filter too (step 233).
             clearRadarFilter()
@@ -39393,6 +39441,7 @@ profileBlockText(entry, notesPeer),
             // took the clicks.
             soundOpen = false
             soundStatus = ""
+            soundStatusError = false
             chatOpen = true
             keyboardField = null
             keyboard.reset()
@@ -39438,6 +39487,8 @@ profileBlockText(entry, notesPeer),
         } else {
             closeChatPanel()
             radarOpen = true
+            radarStatus = ""
+            radarStatusError = false
             radarPage = 0
             // Fresh visit: whole list (step 233).
             clearRadarFilter()
@@ -39456,6 +39507,7 @@ profileBlockText(entry, notesPeer),
     private fun closeRadarPanel() {
         radarOpen = false
         radarStatus = ""
+        radarStatusError = false
         radarPage = 0
         // The radar filter too (step 233).
         clearRadarFilter()
@@ -39478,6 +39530,7 @@ profileBlockText(entry, notesPeer),
         // not panel state), the view just closes.
         soundOpen = false
         soundStatus = ""
+        soundStatusError = false
         // The Area Search goes with it too (M6 step 143) —
         // it is a sub-view of the objects list, so it closes
         // with the radar; the keyboard goes with it when it
@@ -42591,6 +42644,7 @@ profileBlockText(entry, notesPeer),
                     // closes.
                     soundOpen = false
                     soundStatus = ""
+                    soundStatusError = false
                     // The saved-accounts picker goes with the panel
                     // too (M6 step 165) — the list stands (it is
                     // stored, not panel state), the view just
@@ -42618,11 +42672,9 @@ profileBlockText(entry, notesPeer),
                     chatDraft = ""
                     chatCursor = 0
                     chatStatus = ""
-                    imDraft = ""
-                    imCursor = 0
+                    imDrafts = VrConversationDrafts.EMPTY
                     imStatus = ""
-                    groupDraft = ""
-                    groupCursor = 0
+                    groupDrafts = VrConversationDrafts.EMPTY
                     groupStatus = ""
                     // The teleport view's form goes with it too (M6
                     // step 19) — it resets to the defaults, its
@@ -42832,6 +42884,7 @@ profileBlockText(entry, notesPeer),
                             // on the form, the settings stand.
                             soundOpen = false
                             soundStatus = ""
+                            soundStatusError = false
                             // A fresh panel is a fresh accounts
                             // picker too (M6 step 165) — a re-enter
                             // starts on the form, the list stands.
@@ -43194,6 +43247,7 @@ profileBlockText(entry, notesPeer),
                         // just closes.
                         soundOpen = false
                         soundStatus = ""
+                        soundStatusError = false
                         // The old login logs out gracefully
                         // (M6 step 345 — docs/M6-LOGOUT.md):
                         // its LogoutRequest goes out and
@@ -44122,6 +44176,7 @@ profileBlockText(entry, notesPeer),
                         chatOpen = false
                         radarOpen = false
                         radarStatus = ""
+                        radarStatusError = false
                         radarPage = 0
                         // The radar filter too (step 233).
                         clearRadarFilter()
@@ -44173,8 +44228,7 @@ profileBlockText(entry, notesPeer),
                         chatStatus = ""
                         imOpen = false
                         imPeer = null
-                        imDraft = ""
-                        imCursor = 0
+                        imDrafts = VrConversationDrafts.EMPTY
                         imStatus = ""
                         // The friends list view goes with it (M6
                         // step 39): it is a sub-view of the IM
@@ -44578,8 +44632,7 @@ profileBlockText(entry, notesPeer),
                         groupPayMemoCursor = 0
                         groupOpen = false
                         groupSessionId = null
-                        groupDraft = ""
-                        groupCursor = 0
+                        groupDrafts = VrConversationDrafts.EMPTY
                         groupStatus = ""
                         // The pending chat-session
                         // invitation list too (M6 step

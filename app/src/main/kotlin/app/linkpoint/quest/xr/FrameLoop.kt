@@ -262,6 +262,10 @@ class FrameLoop(
     var framesDrivenExpired: Int = 0
         private set
 
+    /** Locomotion transients dropped by the sample-gap expiry (M6 step 868). */
+    var framesLocomotionExpired: Int = 0
+        private set
+
     /**
      * The latest driven local-avatar pose, null before the first
      * driven frame. Volatile: the activity reads it for the status
@@ -825,6 +829,18 @@ class FrameLoop(
             if (capture.expireStalePointer(wait.predictedDisplayTimeNs)) {
                 framesPanelPointerExpired++
                 lastPanelPointer = null
+            }
+            // M6 step 868: the same failed sample starves
+            // the locomotion intent — past the sample-gap
+            // window its transient half (move flags, flying
+            // claim, jump latch, move magnitude) expires
+            // and the mirror re-reads the cleared intent,
+            // so the status line and the follow merge stop
+            // reading a stick nobody sampled. The snap-turn
+            // offset stands (docs/M6-MIRROR-EXPIRY.md).
+            if (capture.expireStaleLocomotion(wait.predictedDisplayTimeNs)) {
+                framesLocomotionExpired++
+                lastLocomotion = capture.lastLocomotion
             }
         }
 

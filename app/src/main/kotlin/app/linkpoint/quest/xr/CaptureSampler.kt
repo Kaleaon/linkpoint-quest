@@ -301,6 +301,41 @@ class CaptureSampler(
     }
 
     /**
+     * Expire the transient half of a standing locomotion
+     * intent the capture feed stopped feeding (M6 step 868,
+     * docs/M6-MIRROR-EXPIRY.md): past the sample-gap window
+     * the move flags, flying claim, jump latch and move
+     * magnitude clear, so the status line stops claiming
+     * flight nobody sampled and a stale stick magnitude no
+     * longer blocks the follow merge. The snap-turn yaw
+     * offset is accumulated wearer state and stands — the
+     * rig placement and the posed body yaw keep it, as the
+     * stale-intent egress already did — and the model's own
+     * flying toggle stands too, so a recovered feed resumes
+     * the flight the wearer chose. The sample time stands,
+     * so the intent stays stale at egress. A clock that ran
+     * backwards expires too. Returns true when a transient
+     * actually cleared.
+     */
+    fun expireStaleLocomotion(nowNs: Long): Boolean {
+        val intent = lastLocomotion ?: return false
+        val ageNs = nowNs - intent.sampledAtNs
+        if (ageNs in 0..DRIVEN_POSE_MAX_SAMPLE_GAP_NS) return false
+        if (intent.controlFlags == 0L && !intent.flying &&
+            !intent.jumpPressed && intent.moveMagnitude == 0f
+        ) {
+            return false
+        }
+        lastLocomotion = intent.copy(
+            controlFlags = 0L,
+            flying = false,
+            jumpPressed = false,
+            moveMagnitude = 0f,
+        )
+        return true
+    }
+
+    /**
      * Sample the capture sources at [displayTimeNs] and solve one
      * pose from the sample + the head pose. [headPosition] /
      * [headOrientation] are the located head pose in LOCAL space

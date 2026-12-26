@@ -95,3 +95,19 @@ linkpoint-base gaze→LookAt surface. Next candidate:
 the inventory folder fetch (`inventoryLoadingFolder`)
 shares the landmark fetch's 60 s HTTP shape with no
 clock of its own — survey-verify.
+
+## Landing
+
+Step landed Dec 25, 2026: remote
+8ffbca256095dfd0917ed08e93178e98a35fbda2, tree
+ee910cec982be12d44dfd876e14d9ea6d33e471c verified
+local = remote, sync gate OK, 422 ref-create
+standing, patch_ref 200, head re-read separately.
+Verify: whole `verify.sh` run — section 901 all 10
+PASS (9525 total), one known unrelated connect-timing
+flake (GetMesh fallback; reruns of the compiled
+harness rotated through two other connect flakes,
+9524 PASS / 1 FAIL each, section 901 clean every
+run); Android compile stage standalone from the same
+script lines ANDROID_STAGE_OK; native 127 expected
+(NDK gone). UNVERIFIED-ON-DEVICE.

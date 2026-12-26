@@ -168,14 +168,14 @@ internal fun recordLandingChecks(seed: File) {
             notice.contains("return@groupNoticeFeed")
     }
     check("record landing: judge before name asks") {
-        judgeBefore(family, "resolveDisplayNames(") &&
+        judgeBefore(family, "launchResolveDisplayNames(") &&
             judgeBefore(family, "requestGroupProfileFor(") &&
             judgeBefore(
                 family,
                 "regionConnect?.displayNames",
             ) &&
-            judgeBefore(full, "resolveDisplayNames(") &&
-            judgeBefore(members, "resolveDisplayNames(")
+            judgeBefore(full, "launchResolveDisplayNames(") &&
+            judgeBefore(members, "launchResolveDisplayNames(")
     }
     check("record landing: judge before sit outcome") {
         judgeBefore(sit, "SitResponseOutcome.CONFIRM") &&

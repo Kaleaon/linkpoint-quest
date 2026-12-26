@@ -170,7 +170,7 @@ internal fun worldLandingChecks(seed: File) {
             judgeBefore(money, "balanceRequestedAtMs = 0")
     }
     check("world landing: judge before name asks") {
-        judgeBefore(money, "resolveDisplayNames(") &&
+        judgeBefore(money, "launchResolveDisplayNames(") &&
             judgeBefore(
                 money,
                 "regionConnect?.requestObjectProperties(",

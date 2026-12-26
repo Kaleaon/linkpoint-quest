@@ -143,7 +143,7 @@ internal fun promptLandingChecks(seed: File) {
             payPrice.contains("return@payPriceFeed")
     }
     check("prompt landing: judge before name ask") {
-        judgeBefore(profile, "resolveDisplayNames(") &&
+        judgeBefore(profile, "launchResolveDisplayNames(") &&
             judgeBefore(
                 profile,
                 "regionConnect?.displayNames",

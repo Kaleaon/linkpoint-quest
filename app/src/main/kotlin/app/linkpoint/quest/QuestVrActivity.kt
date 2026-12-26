@@ -20329,7 +20329,7 @@ profileBlockText(entry, retryPeer),
                     .filter { regionConnect?.displayNames?.names?.get(it) == null }
                     .toSet()
                 if (unresolved.isNotEmpty()) {
-                    regionScope.launch { regionConnect?.resolveDisplayNames(unresolved) }
+                    launchResolveDisplayNames(unresolved)
                 }
                 return
             }
@@ -21188,7 +21188,7 @@ profileBlockText(entry, retryPeer),
                     eventDetailFilterCursor = 0
                     eventDetailPage = 0
                     if (row.ownerId != UUID(0, 0)) {
-                        regionScope.launch { regionConnect?.resolveDisplayNames(setOf(row.ownerId)) }
+                        launchResolveDisplayNames(setOf(row.ownerId))
                     }
                     eventSearchStatus = ""
                     eventSearchStatusError = false
@@ -33172,7 +33172,7 @@ profileBlockText(entry, notesPeer),
             obj.fullId?.let { objectInspect.entryFor(it)?.ownerId }
         }.distinct().filter { it != UUID(0, 0) }
         if (owners.isNotEmpty()) {
-            regionScope.launch { regionConnect?.resolveDisplayNames(owners.toSet()) }
+            launchResolveDisplayNames(owners.toSet())
         }
         areaSearchAskedIds = missing
         areaSearchQuery = query
@@ -41763,6 +41763,33 @@ profileBlockText(entry, notesPeer),
     }
 
     /**
+     * Asks for display names on the connect that
+     * stands NOW (M6 step 864 —
+     * docs/M6-NAME-ASK-LANDING.md): the connect is
+     * captured before the launch, never re-read
+     * inside it. Every call site used to launch
+     * a launch re-reading the connect,
+     * so a launch still queued when a fresh login
+     * replaced the connect asked the NEW login's
+     * connect for the old login's ids — marking
+     * them asked-for in its cache, merging into
+     * it, and on a region with no GetDisplayNames
+     * sending the legacy UUIDNameRequest through
+     * its circuit. The callback entry judges
+     * (steps 856-863) cannot cover this: they run
+     * when the callback fires, the launch body
+     * runs whenever the scope reaches it. Captured,
+     * a stale ask resolves (or fails) on the old
+     * connect, whose cache a fresh login already
+     * discarded; its own circuit-epoch judge
+     * (step 852) still stands inside.
+     */
+    private fun launchResolveDisplayNames(ids: Set<UUID>) {
+        val rc = regionConnect ?: return
+        regionScope.launch { rc.resolveDisplayNames(ids) }
+    }
+
+    /**
      * Ask for a ledger entry's counterpart name when no
      * cache stands (M6 step 147): the pay branches'
      * asks, reused for the ledger's rows — an object
@@ -41800,9 +41827,7 @@ profileBlockText(entry, notesPeer),
             return
         }
         if (regionConnect?.displayNames?.names?.get(id) == null) {
-            regionScope.launch {
-                regionConnect?.resolveDisplayNames(setOf(id))
-            }
+            launchResolveDisplayNames(setOf(id))
         }
     }
 
@@ -42655,7 +42680,7 @@ profileBlockText(entry, notesPeer),
                                     // login, and the scene draws
                                     // the sky until a snapshot
                                     // arrives (docs/M2-SESSION-FEED.md).
-                                    worldSceneFactory = { engine -> SyncedWorldScene(engine, applicationContext, viewerSession?.snapshotProvider, avatarPoseProvider = { frameLoop?.lastDriven }, yawOffsetProvider = { (currentRigPlacement()?.frameOffsetRadians ?: 0f) + (followControl?.yawOffsetRadians ?: 0f) }, panelLaserProvider = { if (panelController?.visible == true) frameLoop?.lastPanelPointer?.laser else frameLoop?.lastObjectTouchLaser }, rigPlacementProvider = { frameLoop?.lastRigPlacement }, captureIndicatorProvider = { if (viewerSession != null) frameLoop?.lastCaptureIndicator else null }, highlightProvider = { frameLoop?.lastObjectHighlight }, ownAgentIdProvider = { viewerSession?.agentUuid }, presenceListener = { presence -> lastPresence = presence; runOnUiThread { renderStatus() }; val unresolved = presence.residents.filter { !it.nameResolved }.map { it.agentId }.toSet(); if (unresolved.isNotEmpty()) regionScope.launch { regionConnect?.resolveDisplayNames(unresolved) } }, presenceMotionListener = { presence -> lastPresence = presence }, namesProvider = { regionConnect?.displayNames?.names ?: emptyMap() }, ownNameProvider = { viewerSession?.agentUuid?.let { regionConnect?.displayNames?.names?.get(it) } }, ownGroupLabelProvider = { ownPlateGroupLabel(activeGroup, groupMembership, groupTitles) }, derenderedProvider = { derendered.ids }, terrainProvider = { viewerSession?.let { s -> TerrainFrame(s.terrainHeightfield, s.terrainInfo, s.terrainGridX, s.terrainGridY) } }, wornMesh = wornMeshAttachments, bakedTextures = bakedTextures, attachmentFaceTextures = attachmentFaceTextures, textureFetcher = { regionConnect?.textureFetcher }) },
+                                    worldSceneFactory = { engine -> SyncedWorldScene(engine, applicationContext, viewerSession?.snapshotProvider, avatarPoseProvider = { frameLoop?.lastDriven }, yawOffsetProvider = { (currentRigPlacement()?.frameOffsetRadians ?: 0f) + (followControl?.yawOffsetRadians ?: 0f) }, panelLaserProvider = { if (panelController?.visible == true) frameLoop?.lastPanelPointer?.laser else frameLoop?.lastObjectTouchLaser }, rigPlacementProvider = { frameLoop?.lastRigPlacement }, captureIndicatorProvider = { if (viewerSession != null) frameLoop?.lastCaptureIndicator else null }, highlightProvider = { frameLoop?.lastObjectHighlight }, ownAgentIdProvider = { viewerSession?.agentUuid }, presenceListener = { presence -> lastPresence = presence; runOnUiThread { renderStatus() }; val unresolved = presence.residents.filter { !it.nameResolved }.map { it.agentId }.toSet(); if (unresolved.isNotEmpty()) launchResolveDisplayNames(unresolved) }, presenceMotionListener = { presence -> lastPresence = presence }, namesProvider = { regionConnect?.displayNames?.names ?: emptyMap() }, ownNameProvider = { viewerSession?.agentUuid?.let { regionConnect?.displayNames?.names?.get(it) } }, ownGroupLabelProvider = { ownPlateGroupLabel(activeGroup, groupMembership, groupTitles) }, derenderedProvider = { derendered.ids }, terrainProvider = { viewerSession?.let { s -> TerrainFrame(s.terrainHeightfield, s.terrainInfo, s.terrainGridX, s.terrainGridY) } }, wornMesh = wornMeshAttachments, bakedTextures = bakedTextures, attachmentFaceTextures = attachmentFaceTextures, textureFetcher = { regionConnect?.textureFetcher }) },
                                     swapchainWidth = firstView.width,
                                     swapchainHeight = firstView.height,
                                     layout = SwapchainLayout.PER_EYE,
@@ -45144,7 +45169,7 @@ profileBlockText(entry, notesPeer),
                                         .filter { regionConnect?.displayNames?.names?.get(it.agentId) == null }
                                         .map { it.agentId }.toSet()
                                     if (unresolved.isNotEmpty()) {
-                                        regionScope.launch { regionConnect?.resolveDisplayNames(unresolved) }
+                                        launchResolveDisplayNames(unresolved)
                                     }
                                     runOnUiThread { renderStatus() }
                                 },
@@ -45746,7 +45771,7 @@ profileBlockText(entry, notesPeer),
                                         .filter { regionConnect?.displayNames?.names?.get(it) == null }
                                         .toSet()
                                     if (unresolved.isNotEmpty()) {
-                                        regionScope.launch { regionConnect?.resolveDisplayNames(unresolved) }
+                                        launchResolveDisplayNames(unresolved)
                                     }
                                     runOnUiThread { renderStatus() }
                                 },
@@ -46441,7 +46466,7 @@ profileBlockText(entry, notesPeer),
                                     if (partner != UUID(0, 0) &&
                                         regionConnect?.displayNames?.names?.get(partner) == null
                                     ) {
-                                        regionScope.launch { regionConnect?.resolveDisplayNames(setOf(partner)) }
+                                        launchResolveDisplayNames(setOf(partner))
                                     }
                                     runOnUiThread {
                                         // Step 90 — the landing clears
@@ -46682,7 +46707,7 @@ profileBlockText(entry, notesPeer),
                                     if (owner != UUID(0, 0) &&
                                         regionConnect?.displayNames?.names?.get(owner) == null
                                     ) {
-                                        regionScope.launch { regionConnect?.resolveDisplayNames(setOf(owner)) }
+                                        launchResolveDisplayNames(setOf(owner))
                                     }
                                     val group = props.groupId
                                     if (group != UUID(0, 0)) {
@@ -46746,9 +46771,7 @@ profileBlockText(entry, notesPeer),
                                         if (creator != null &&
                                             regionConnect?.displayNames?.names?.get(creator) == null
                                         ) {
-                                            regionScope.launch {
-                                                regionConnect?.resolveDisplayNames(setOf(creator))
-                                            }
+                                            launchResolveDisplayNames(setOf(creator))
                                         }
                                     }
                                     runOnUiThread { renderStatus() }
@@ -46809,7 +46832,7 @@ profileBlockText(entry, notesPeer),
                                     if (owner != UUID(0, 0) &&
                                         regionConnect?.displayNames?.names?.get(owner) == null
                                     ) {
-                                        regionScope.launch { regionConnect?.resolveDisplayNames(setOf(owner)) }
+                                        launchResolveDisplayNames(setOf(owner))
                                     }
                                     runOnUiThread {
                                         val (statusText, statusError) = recordStatusAfterLanding(
@@ -46870,9 +46893,7 @@ profileBlockText(entry, notesPeer),
                                         }
                                         .toSet()
                                     if (unnamed.isNotEmpty()) {
-                                        regionScope.launch {
-                                            regionConnect?.resolveDisplayNames(unnamed)
-                                        }
+                                        launchResolveDisplayNames(unnamed)
                                     }
                                     runOnUiThread {
                                         val (statusText, statusError) = recordStatusAfterLanding(
@@ -46984,7 +47005,7 @@ profileBlockText(entry, notesPeer),
                                         .filter { regionConnect?.displayNames?.names?.get(it) == null }
                                         .toSet()
                                     if (unresolved.isNotEmpty()) {
-                                        regionScope.launch { regionConnect?.resolveDisplayNames(unresolved) }
+                                        launchResolveDisplayNames(unresolved)
                                     }
                                     runOnUiThread { renderStatus() }
                                 },
@@ -47376,11 +47397,9 @@ profileBlockText(entry, notesPeer),
                                                     // answers (the friends-list
                                                     // discipline — never a UUID).
                                                     if (regionConnect?.displayNames?.names?.get(notice.sourceId) == null) {
-                                                        regionScope.launch {
-                                                            regionConnect?.resolveDisplayNames(
+                                                        launchResolveDisplayNames(
                                                                 setOf(notice.sourceId),
                                                             )
-                                                        }
                                                     }
                                                 }
                                             }
@@ -47425,11 +47444,9 @@ profileBlockText(entry, notesPeer),
                                                     }
                                                 } else {
                                                     if (regionConnect?.displayNames?.names?.get(notice.destId) == null) {
-                                                        regionScope.launch {
-                                                            regionConnect?.resolveDisplayNames(
+                                                        launchResolveDisplayNames(
                                                                 setOf(notice.destId),
                                                             )
-                                                        }
                                                     }
                                                 }
                                             }

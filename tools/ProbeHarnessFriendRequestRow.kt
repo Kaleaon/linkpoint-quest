@@ -742,4 +742,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     promptLandingChecks(seed)
     recordLandingChecks(seed)
     worldLandingChecks(seed)
+    nameAskLandingChecks(seed)
 }

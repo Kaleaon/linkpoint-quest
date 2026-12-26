@@ -160,8 +160,8 @@ internal fun socialLandingChecks(seed: File) {
         )
     }
     check("social landing: judge before new-connect asks") {
-        judgeBefore(coarse, "resolveDisplayNames(") &&
-            judgeBefore(online, "resolveDisplayNames(")
+        judgeBefore(coarse, "launchResolveDisplayNames(") &&
+            judgeBefore(online, "launchResolveDisplayNames(")
     }
     check("social landing: judge before notices") {
         judgeBefore(answer, "friendAnswerNotice =") &&

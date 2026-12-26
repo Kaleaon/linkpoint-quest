@@ -164,8 +164,8 @@ internal fun replyLandingChecks(seed: File) {
             parcelAccess.contains("return@parcelAccessFeed")
     }
     check("reply landing: judge before name asks") {
-        judgeBefore(covenant, "resolveDisplayNames(") &&
-            judgeBefore(parcelAccess, "resolveDisplayNames(") &&
+        judgeBefore(covenant, "launchResolveDisplayNames(") &&
+            judgeBefore(parcelAccess, "launchResolveDisplayNames(") &&
             judgeBefore(covenant, "regionConnect?.displayNames") &&
             judgeBefore(parcelAccess, "regionConnect?.displayNames")
     }

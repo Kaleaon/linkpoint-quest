@@ -110,4 +110,5 @@ internal fun subViewArmsChecks(seed: File) {
             block("the list filter too, the\n        // lure rule above", 400)
                 .contains("teleportRequestFilterQuery = \"\"")
     }
+    logDetailArmsChecks(seed)
 }

@@ -10517,7 +10517,20 @@ class QuestVrActivity : Activity() {
                 )
                 offerDetailPage = offerDetailPage.coerceIn(0, detailPages - 1)
             } else if (sessionId != null) {
+                // Step 879 — id and status go
+                // with the query, the friend /
+                // lure rule (step 878,
+                // docs/M6-LOG-DETAIL-ARMS.md):
+                // the list renders, so its taps
+                // route to the list layout,
+                // never the detail layout over
+                // it. Reachable when a mute
+                // drops the sender's offers
+                // under the open detail.
+                offerSessionId = null
                 clearOfferDetailFilter()
+                offerStatus = ""
+                offerStatusError = false
             }
             val state = if (entry != null) {
                 OfferPanelState(
@@ -10660,6 +10673,18 @@ class QuestVrActivity : Activity() {
                 chatInviteLog, chatInviteSelectedSessionId,
             )
             chatInviteSelectedSessionId = selected?.sessionId
+            // Step 879 — an arm naming an
+            // invitation that left the log
+            // dies in render, the detail-gone
+            // rule (docs/M6-LOG-DETAIL-ARMS.md):
+            // ACCEPT? never stands for a gone
+            // entry, and the next ACCEPT tap
+            // arms the selection fresh.
+            if (chatInviteArmedSessionId != null &&
+                chatInviteLog.entry(chatInviteArmedSessionId!!) == null
+            ) {
+                chatInviteArmedSessionId = null
+            }
             chatInviteListPage = chatInviteListPage.coerceIn(
                 0, chatSessionInvitePageCount(allInvites) - 1,
             )
@@ -10728,7 +10753,19 @@ class QuestVrActivity : Activity() {
                 // under its message query (step 248):
                 // the query clears with it, never to
                 // narrow the next invitation opened.
-                if (sessionId != null) clearGroupInviteMessageFilter()
+                if (sessionId != null) {
+                    // Step 879 — id and status
+                    // go with the query, the
+                    // offer rule above
+                    // (docs/M6-LOG-DETAIL-ARMS.md):
+                    // the list renders, so its
+                    // taps route to the list
+                    // layout.
+                    groupInviteSessionId = null
+                    clearGroupInviteMessageFilter()
+                    groupInviteStatus = ""
+                    groupInviteStatusError = false
+                }
                 // Filter narrows before paging (step 214),
                 // page clamped against the live log; the
                 // resolved group names are a haystack.
@@ -17360,12 +17397,37 @@ profileBlockText(entry, retryPeer),
                     chatInviteListStatusError = false
                 }
                 ChatSessionInvitePanelHit.Prev -> {
-                    chatInviteListPage = chatSessionInvitePageUp(chatInviteListPage)
+                    // Step 879 — a page change
+                    // disarms, the parcel rule
+                    // (step 878,
+                    // docs/M6-LOG-DETAIL-ARMS.md):
+                    // the armed invitation may
+                    // leave the page drawn, and a
+                    // confirm must never land
+                    // unseen. A no-op page tap
+                    // keeps the arm.
+                    val page = chatSessionInvitePageUp(chatInviteListPage)
+                    if (page != chatInviteListPage) {
+                        chatInviteListPage = page
+                        if (chatInviteArmedSessionId != null) {
+                            chatInviteArmedSessionId = null
+                            chatInviteListStatus = ""
+                            chatInviteListStatusError = false
+                        }
+                    }
                 }
                 ChatSessionInvitePanelHit.Next -> {
-                    chatInviteListPage = chatSessionInvitePageDown(
+                    val page = chatSessionInvitePageDown(
                         chatInviteListPage, chatInviteLog.totalPending,
                     )
+                    if (page != chatInviteListPage) {
+                        chatInviteListPage = page
+                        if (chatInviteArmedSessionId != null) {
+                            chatInviteArmedSessionId = null
+                            chatInviteListStatus = ""
+                            chatInviteListStatusError = false
+                        }
+                    }
                 }
                 ChatSessionInvitePanelHit.Accept -> acceptSelectedChatSessionInvite()
                 ChatSessionInvitePanelHit.Dismiss -> dismissSelectedChatSessionInvite()
@@ -23509,10 +23571,23 @@ profileBlockText(entry, retryPeer),
                         // status counts against the open
                         // offer's wrapped lines (0 OF 0
                         // with no offer standing).
+                        // Step 879 — an offer that left
+                        // the log under the keyboard
+                        // (a mute) takes the detail
+                        // with it: no query applies to
+                        // a gone entry, and the list
+                        // taps route to the list
+                        // (docs/M6-LOG-DETAIL-ARMS.md).
+                        val openOffer = offerSessionId?.let { offerLog.entry(it) }
+                        if (offerSessionId != null && openOffer == null) {
+                            offerSessionId = null
+                            clearOfferDetailFilter()
+                            offerStatus = ""
+                            offerStatusError = false
+                        } else {
                         offerDetailFilterQuery =
                             offerDetailFilterApply(offerDetailFilterDraft)
                         offerDetailPage = 0
-                        val openOffer = offerSessionId?.let { offerLog.entry(it) }
                         val wrapped = if (openOffer == null) {
                             emptyList()
                         } else {
@@ -23530,6 +23605,7 @@ profileBlockText(entry, retryPeer),
                             wrapped.size,
                         )
                         offerStatusError = false
+                        }
                     }
                     if (keyboardField == LoginFormField.FRIEND_REQUEST_FILTER) {
                         // DONE applies query (step 213): trimmed,
@@ -23825,10 +23901,23 @@ profileBlockText(entry, notesPeer),
                         // message (0 OF 0 with no invitation or a
                         // blank message; the label counts
                         // the same way).
+                        // Step 879 — an invitation that
+                        // left the log under the
+                        // keyboard takes the detail
+                        // with it, the offer rule
+                        // (docs/M6-LOG-DETAIL-ARMS.md).
+                        val openInvite =
+                            groupInviteSessionId?.let { groupInviteLog.entry(it) }
+                        if (groupInviteSessionId != null && openInvite == null) {
+                            groupInviteSessionId = null
+                            clearGroupInviteMessageFilter()
+                            groupInviteStatus = ""
+                            groupInviteStatusError = false
+                        } else {
                         groupInviteMessageFilterQuery =
                             inviteMessageFilterApply(groupInviteMessageFilterDraft)
                         groupInviteMessagePage = 0
-                        val wrapped = groupInviteSessionId?.let { groupInviteLog.entry(it) }
+                        val wrapped = openInvite
                             ?.let { openEntry ->
                                 inviteMessageLines(
                                     openEntry.text,
@@ -23844,6 +23933,7 @@ profileBlockText(entry, notesPeer),
                             wrapped.size,
                         )
                         groupInviteStatusError = false
+                        }
                     }
                     if (keyboardField == LoginFormField.OBJECT_DESCRIPTION_FILTER) {
                         // DONE applies query (step 250): trimmed,
@@ -37241,17 +37331,40 @@ profileBlockText(entry, notesPeer),
             if (chatInviteArmedSessionId == selected.sessionId) {
                 chatInviteArmedSessionId = null
             }
+            // Step 879 — the landing judges
+            // the selection it finds: a row
+            // switch during the POST keeps
+            // its selection and status, the
+            // accepted entry alone leaves
+            // the log (docs/M6-LOG-DETAIL-ARMS.md).
+            val stillSelected =
+                chatInviteSelectedSessionId == selected.sessionId
             if (!ok) {
-                chatInviteListStatus = "NOT SENT"
-                chatInviteListStatusError = true
+                if (stillSelected) {
+                    chatInviteListStatus = "NOT SENT"
+                    chatInviteListStatusError = true
+                }
                 runOnUiThread { renderStatus() }
                 return@launch
             }
             chatInviteLog = chatInviteLog.without(selected.sessionId)
             groupLog = groupLog.openedGroupChat(selected.sessionId, "")
-            chatInviteSelectedSessionId = chatInviteLog.latestSessionId
-            chatInviteListStatus = CHAT_SESSION_INVITE_SENT_LINE
-            chatInviteListStatusError = false
+            if (stillSelected) {
+                chatInviteSelectedSessionId = chatInviteLog.latestSessionId
+                // The page follows the new
+                // selection, the open-list rule.
+                val listed = chatInviteLog.listedChatSessionInvites()
+                val index = listed.indexOfFirst {
+                    it.sessionId == chatInviteSelectedSessionId
+                }
+                chatInviteListPage = if (index >= 0) {
+                    index / CHAT_SESSION_INVITE_PANEL_VISIBLE
+                } else {
+                    0
+                }
+                chatInviteListStatus = CHAT_SESSION_INVITE_SENT_LINE
+                chatInviteListStatusError = false
+            }
             groupStatus = CHAT_SESSION_INVITE_SENT_LINE
             groupStatusError = false
             runOnUiThread { renderStatus() }
@@ -37283,6 +37396,21 @@ profileBlockText(entry, notesPeer),
             chatInviteArmedSessionId = null
         }
         chatInviteSelectedSessionId = chatInviteLog.latestSessionId
+        // Step 879 — the page follows the
+        // new selection, the open-list rule
+        // (docs/M6-LOG-DETAIL-ARMS.md): a
+        // dismiss on a later page never
+        // leaves ACCEPT arming an unseen
+        // latest on the first.
+        val listed = chatInviteLog.listedChatSessionInvites()
+        val index = listed.indexOfFirst {
+            it.sessionId == chatInviteSelectedSessionId
+        }
+        chatInviteListPage = if (index >= 0) {
+            index / CHAT_SESSION_INVITE_PANEL_VISIBLE
+        } else {
+            0
+        }
         chatInviteListStatus = "CHAT INVITE DISMISSED"
         chatInviteListStatusError = false
     }
@@ -37316,9 +37444,24 @@ profileBlockText(entry, notesPeer),
                     )
                 ) return@launch
                 groupInviteAnswering = groupInviteAnswering - sessionId
+                // Step 879 — the landing status
+                // judges the view it finds: it
+                // lands on this invitation's
+                // detail or its list, never
+                // under another invitation
+                // opened during the POST, and
+                // never while the panel is down
+                // (docs/M6-LOG-DETAIL-ARMS.md).
+                // The mark below is identity-
+                // judged either way.
+                val statusStands = groupInviteOpen &&
+                    (groupInviteSessionId == sessionId ||
+                        groupInviteSessionId == null)
                 if (!ok) {
-                    groupInviteStatus = "NOT SENT"
-                    groupInviteStatusError = true
+                    if (statusStands) {
+                        groupInviteStatus = "NOT SENT"
+                        groupInviteStatusError = true
+                    }
                     runOnUiThread { renderStatus() }
                     return@launch
                 }
@@ -37327,8 +37470,10 @@ profileBlockText(entry, notesPeer),
                 // write the log through on every answer, so the
                 // answer stands on the next login too.
                 viewerSession?.agentUuid?.let { saveGroupInviteLogExternal(it) }
-                groupInviteStatus = if (accept) "ACCEPTED" else "DECLINED"
-                groupInviteStatusError = false
+                if (statusStands) {
+                    groupInviteStatus = if (accept) "ACCEPTED" else "DECLINED"
+                    groupInviteStatusError = false
+                }
                 runOnUiThread { renderStatus() }
             }
             return

@@ -21,9 +21,19 @@ import app.linkpoint.core.tracking.FaceWeights
  *
  * - **Invalid frame:** the runtime's `isValid` is false — the
  *   face cameras lost the face this frame. The sample is dropped
- *   (counted as failed) and the previous face stands; the
- *   smoother is NOT reset, so the next valid frame blends from
+ *   (counted as failed) and the previous face stands — but only
+ *   inside the freshness window below; the smoother is NOT reset
+ *   for a brief dropout, so the next valid frame blends from
  *   the last good face instead of jumping from neutral.
+ * - **Freshness (M6 step 838):** a standing face expires
+ *   [FACE_FRAME_MAX_AGE_NS] after it was sampled. Before this
+ *   step nothing age-checked `sampledAtNs`, so a face the
+ *   cameras lost for good drove a frozen expression forever
+ *   and the capture indicator kept claiming face-live. Expiry
+ *   drops the face and the smoothing state together, so the
+ *   avatar returns to neutral, the indicator goes dark, and
+ *   the next valid frame seeds fresh instead of blending from
+ *   a minutes-old face.
  * - **Audio data:** the tracker never requests it, but a runtime
  *   that answers a sample with the audio source is refused —
  *   counted as failed, never blended into a visual face
@@ -47,6 +57,26 @@ import app.linkpoint.core.tracking.FaceWeights
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest Pro
  * runs it.
  */
+
+/**
+ * How long a sampled face may stand without a fresh sample
+ * (M6 step 838): half a second bridges brief camera dropouts
+ * (a blink of lost tracking at 72–90 Hz is a few frames)
+ * without letting a lost face freeze on the avatar. A
+ * starting value to tune on-device, like the smoothing alpha.
+ */
+const val FACE_FRAME_MAX_AGE_NS: Long = 500_000_000L
+
+/**
+ * Whether [frame] is still fresh at [nowNs] — sampled at or
+ * before now and no older than [FACE_FRAME_MAX_AGE_NS]. A
+ * frame stamped in the future (a timebase reset) is not
+ * fresh: its age cannot be known, so it is never driven.
+ */
+fun faceFrameFresh(frame: FaceFrame, nowNs: Long): Boolean {
+    val ageNs = nowNs - frame.sampledAtNs
+    return ageNs in 0..FACE_FRAME_MAX_AGE_NS
+}
 
 /** One sampled face frame: the smoothed weights + confidences the avatar drive consumes. */
 data class FaceFrame(
@@ -115,10 +145,29 @@ class FaceSampler(
 
     private var previous: FaceWeights? = null
 
+    /** Standing faces dropped by the freshness window (M6 step 838). */
+    var facesExpired: Int = 0
+        private set
+
     /** Forget the smoothing state — the counters stand. */
     fun reset() {
         previous = null
         lastFace = null
+    }
+
+    /**
+     * Drop the standing face if it is no longer fresh at
+     * [nowNs] (M6 step 838): the face and the smoothing state
+     * go together, so recovery seeds from the new frame alone.
+     * Returns true when a face expired. Not a sample failure —
+     * nothing is counted as failed; [facesExpired] counts it.
+     */
+    fun expireStale(nowNs: Long): Boolean {
+        val standing = lastFace ?: return false
+        if (faceFrameFresh(standing, nowNs)) return false
+        reset()
+        facesExpired++
+        return true
     }
 
     /**

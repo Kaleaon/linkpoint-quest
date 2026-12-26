@@ -246,6 +246,10 @@ class FrameLoop(
     var framesFaceSampleFailed: Int = 0
         private set
 
+    /** Standing faces dropped by the freshness window (M6 step 838). */
+    var framesFaceExpired: Int = 0
+        private set
+
     /**
      * The latest driven local-avatar pose, null before the first
      * driven frame. Volatile: the activity reads it for the status
@@ -791,7 +795,8 @@ class FrameLoop(
         // capture sample and before the driver builds the frame —
         // even on a frame the driver then skips, so the face never
         // jumps when rendering resumes. A failed sample never fails
-        // the frame: it is counted and the previous face stands.
+        // the frame: it is counted and the previous face stands
+        // inside its freshness window (M6 step 838).
         // The face toggle gates the sample itself
         // (docs/M5-CAPTURE-TOGGLE.md): off means the tracker is
         // not read at all this frame, and any in-flight face is
@@ -804,6 +809,16 @@ class FrameLoop(
                 lastFace = faceFrame
             } else {
                 framesFaceSampleFailed++
+                // M6 step 838: a failed sample may keep the
+                // previous face only inside its freshness
+                // window — past it the face expires here, so
+                // the drive below returns to neutral and the
+                // capture indicator stops claiming face-live
+                // for a face the cameras lost.
+                if (face.expireStale(wait.predictedDisplayTimeNs)) {
+                    framesFaceExpired++
+                    lastFace = null
+                }
             }
         } else if (!toggles.face) {
             lastFace = null

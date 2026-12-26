@@ -375,3 +375,35 @@ fun inventoryFolderStatusAfterTimeout(
     } else {
         currentText to currentError
     }
+
+/**
+ * Whether a silent login inventory fetch may still
+ * land (M6 step 849 —
+ * docs/M6-SILENT-INVENTORY-FETCH.md): the root
+ * contents fetch and the Current Outfit Folder
+ * fetch run once per login with no loading flag
+ * and, before this step, no name for which login
+ * they belonged to — each waits up to 15 s for the
+ * caps map and then on an HTTP post that gives up
+ * at 60 s, so a reply could land after a fresh
+ * login replaced the inventory and outfit
+ * wholesale and merge the old account's root into
+ * the new one's, or stand the old account's worn
+ * set as the new one's. The fetch stands only
+ * while its captured login generation is still
+ * the current one AND the folder it asked for is
+ * still the folder the current skeleton names for
+ * that role (the root id, or the type-46 COF) —
+ * a null captured folder never stands, so a fetch
+ * that somehow launched without one drops rather
+ * than merging by generation alone.
+ */
+fun silentInventoryFetchStands(
+    capturedGeneration: Int,
+    currentGeneration: Int,
+    capturedFolderId: UUID?,
+    currentFolderId: UUID?,
+): Boolean =
+    capturedGeneration == currentGeneration &&
+        capturedFolderId != null &&
+        capturedFolderId == currentFolderId

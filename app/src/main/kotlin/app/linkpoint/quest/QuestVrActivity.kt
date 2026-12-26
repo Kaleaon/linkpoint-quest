@@ -1583,6 +1583,7 @@ import app.linkpoint.quest.xr.landmarkPageUp
 import app.linkpoint.quest.xr.landmarks
 import app.linkpoint.quest.xr.landmarkStatusAfterTimeout
 import app.linkpoint.quest.xr.inventoryFolderStatusAfterTimeout
+import app.linkpoint.quest.xr.silentInventoryFetchStands
 import app.linkpoint.quest.xr.isLandmarkItem
 import app.linkpoint.quest.xr.landmarkEntryOf
 import app.linkpoint.quest.xr.callingCardPeerIdOf
@@ -6680,6 +6681,23 @@ class QuestVrActivity : Activity() {
     private var inventoryFetchRequestedAtMs: Long = 0
     @Volatile
     private var inventoryFetchGeneration: Int = 0
+
+    /**
+     * Which login the silent root / Current Outfit
+     * Folder fetches belong to (M6 step 849 —
+     * docs/M6-SILENT-INVENTORY-FETCH.md): bumped where
+     * a fresh login replaces [inventory] and [outfit],
+     * captured there and threaded to
+     * [loadInventoryRoot] / [loadOutfit], so a reply
+     * landing after a later login drops whole instead
+     * of merging the old account's root contents into
+     * the new one's inventory or standing the old
+     * account's outfit as the new one's worn set.
+     * Volatile: the region scope reads it while the
+     * login coroutine writes it.
+     */
+    @Volatile
+    private var loginInventoryGeneration: Int = 0
 
     /**
      * The last inventory pixels rendered for the panel + the
@@ -34675,19 +34693,42 @@ profileBlockText(entry, notesPeer),
      * a fresh login replaces [inventory] and loads its own
      * root. Runs on the region scope, never the UI thread.
      */
-    private suspend fun loadInventoryRoot(rc: RegionConnect) {
+    private suspend fun loadInventoryRoot(rc: RegionConnect, generation: Int) {
         val root = inventory.rootId ?: return
         if (root in inventory.state.loaded) return
+        // Step 849 — the fetch belongs to the login
+        // that launched it: a later login replaced the
+        // inventory wholesale, so this reply must drop
+        // whole, never merge across accounts. Judged
+        // before the caps wait, after it, and on
+        // landing ([silentInventoryFetchStands]).
+        if (!silentInventoryFetchStands(
+                generation, loginInventoryGeneration, root, inventory.rootId,
+            )
+        ) return
         var waited = 0
         while (rc.capabilities.isEmpty() && waited < 60) {
             delay(250)
             waited++
         }
+        if (!silentInventoryFetchStands(
+                generation, loginInventoryGeneration, root, inventory.rootId,
+            )
+        ) return
         val contents = try {
             rc.fetchInventoryFolder(root)
         } catch (_: Exception) {
             return
         } ?: return
+        if (!silentInventoryFetchStands(
+                generation, loginInventoryGeneration, root, inventory.rootId,
+            )
+        ) return
+        // A root the wearer already loaded meanwhile
+        // (the view's open/refetch) stands: this older
+        // snapshot merging wholesale would resurrect
+        // what changed since it was asked for.
+        if (root in inventory.state.loaded) return
         inventory = inventory.withContents(contents)
     }
 
@@ -34711,18 +34752,39 @@ profileBlockText(entry, notesPeer),
      * region scope, never the UI thread; called once per
      * login, right after [loadInventoryRoot].
      */
-    private suspend fun loadOutfit(rc: RegionConnect) {
+    private suspend fun loadOutfit(rc: RegionConnect, generation: Int) {
         val cof = inventory.folderByType(COF_FOLDER_TYPE) ?: return
+        // Step 849 — same login guard as the root
+        // fetch: the outfit is per-account, so a COF
+        // reply from an earlier login never stands as
+        // a later login's worn set. The folder is
+        // re-derived at each judgement, so a skeleton
+        // whose COF moved drops the reply too.
+        if (!silentInventoryFetchStands(
+                generation, loginInventoryGeneration, cof,
+                inventory.folderByType(COF_FOLDER_TYPE),
+            )
+        ) return
         var waited = 0
         while (rc.capabilities.isEmpty() && waited < 60) {
             delay(250)
             waited++
         }
+        if (!silentInventoryFetchStands(
+                generation, loginInventoryGeneration, cof,
+                inventory.folderByType(COF_FOLDER_TYPE),
+            )
+        ) return
         val contents = try {
             rc.fetchInventoryFolder(cof)
         } catch (_: Exception) {
             return
         } ?: return
+        if (!silentInventoryFetchStands(
+                generation, loginInventoryGeneration, cof,
+                inventory.folderByType(COF_FOLDER_TYPE),
+            )
+        ) return
         outfit = VrOutfit.fromContents(contents.items)
     }
 
@@ -43350,6 +43412,13 @@ profileBlockText(entry, notesPeer),
                         // account is a new inventory, so a fresh
                         // login replaces the whole skeleton.
                         inventory = VrInventory.fromLogin(result.inventoryRootId, result.inventorySkeleton)
+                        // Step 849 — this login owns the
+                        // silent root / outfit fetches
+                        // launched below; bumping here
+                        // retires any still out from the
+                        // previous login, whose replies
+                        // then drop whole.
+                        val loginGeneration = ++loginInventoryGeneration
                         // The friends list goes with it (M6,
                         // step 39 — docs/M6-FRIENDS-LIST.md): the
                         // login reply's buddy list — ids + rights,
@@ -46715,7 +46784,7 @@ profileBlockText(entry, notesPeer),
                                         // Best-effort — a failed fetch
                                         // leaves the skeleton standing
                                         // and the view retries on open.
-                                        loadInventoryRoot(rc)
+                                        loadInventoryRoot(rc, loginGeneration)
                                         // The outfit (M6, step 18 —
                                         // docs/M6-INVENTORY.md): one
                                         // FetchInventoryDescendents2
@@ -46728,7 +46797,7 @@ profileBlockText(entry, notesPeer),
                                         // fetch above — a failed fetch
                                         // leaves the worn rows this
                                         // login's only.
-                                        loadOutfit(rc)
+                                        loadOutfit(rc, loginGeneration)
                                     }
                                     is RegionConnectResult.Failed ->
                                         runOnUiThread {

@@ -728,4 +728,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     taskLandmarkTimeoutChecks(seed)
     inventoryFolderTimeoutChecks(seed)
     silentInventoryFetchChecks(seed)
+    loginConnectResultChecks(seed)
 }

@@ -1143,6 +1143,7 @@ import app.linkpoint.quest.xr.LOGIN_PREFILL_GRID_KEY
 import app.linkpoint.quest.xr.LOGIN_PREFILL_USERNAME_KEY
 import app.linkpoint.quest.xr.loginPrefillFor
 import app.linkpoint.quest.xr.loginPrefillToSave
+import app.linkpoint.quest.xr.loginConnectResultStands
 import app.linkpoint.quest.xr.SAVED_ACCOUNTS_KEY
 import app.linkpoint.quest.xr.savedAccountsWithLogin
 import app.linkpoint.quest.xr.savedAccountsWithout
@@ -46765,12 +46766,24 @@ profileBlockText(entry, notesPeer),
                             regionScope.launch {
                                 when (val connected = rc.connect(facts)) {
                                     is RegionConnectResult.Connected -> {
+                                        // Step 850: judged on the UI
+                                        // thread, where a fresh login
+                                        // bumps the generation — a
+                                        // stale connect never writes
+                                        // over the new login's status.
                                         runOnUiThread {
-                                            loginStatusView.text =
-                                                "Logged in as ${result.avatarName} — connected to " +
-                                                    connected.region.name +
-                                                    " (region ${connected.region.regionHandle})."
-                                            refreshFormSnapshot()
+                                            if (loginConnectResultStands(
+                                                    loginGeneration,
+                                                    loginInventoryGeneration,
+                                                    regionConnect === rc,
+                                                )
+                                            ) {
+                                                loginStatusView.text =
+                                                    "Logged in as ${result.avatarName} — connected to " +
+                                                        connected.region.name +
+                                                        " (region ${connected.region.regionHandle})."
+                                                refreshFormSnapshot()
+                                            }
                                         }
                                         // The root folder's contents
                                         // (M6, step 13 —
@@ -46801,12 +46814,19 @@ profileBlockText(entry, notesPeer),
                                     }
                                     is RegionConnectResult.Failed ->
                                         runOnUiThread {
-                                            loginStatusView.text =
-                                                "Logged in as ${result.avatarName} — region connect failed: " +
-                                                    connected.reason +
-                                                    " (the world feed stays empty; try logging in again)."
-                                            formStatusError = true
-                                            refreshFormSnapshot()
+                                            if (loginConnectResultStands(
+                                                    loginGeneration,
+                                                    loginInventoryGeneration,
+                                                    regionConnect === rc,
+                                                )
+                                            ) {
+                                                loginStatusView.text =
+                                                    "Logged in as ${result.avatarName} — region connect failed: " +
+                                                        connected.reason +
+                                                        " (the world feed stays empty; try logging in again)."
+                                                formStatusError = true
+                                                refreshFormSnapshot()
+                                            }
                                         }
                                 }
                             }

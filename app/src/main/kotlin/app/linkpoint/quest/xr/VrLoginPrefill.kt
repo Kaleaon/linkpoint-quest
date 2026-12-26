@@ -134,3 +134,31 @@ fun loginPrefillFor(storedGrid: String?, storedUsername: String?): LoginPrefill 
  */
 fun loginPrefillToSave(gridKey: String, username: String): LoginPrefill =
     loginPrefillFor(gridKey, username)
+
+/**
+ * Whether a login's region-connect result may still
+ * land on the login form (M6 step 850 —
+ * docs/M6-LOGIN-CONNECT-RESULT.md): the connect runs
+ * on the region scope while the handshake waits, and
+ * its Connected / Failed landing wrote the status
+ * line (and, on failure, the form error flag) with
+ * no name for which login it belonged to. A fresh
+ * login replaces the region connect wholesale and
+ * launches the old one's logout — which, mid-
+ * handshake, makes the old connect return Failed —
+ * so the old login's landing overwrote the new
+ * login's "connecting" status and stood its error
+ * flag over a healthy login. The result stands only
+ * while its captured login generation is still the
+ * current one AND its region connect is still the
+ * activity's current one; judged on the UI thread,
+ * where a fresh login bumps the generation, so the
+ * judgement and the replacement cannot interleave.
+ */
+fun loginConnectResultStands(
+    capturedGeneration: Int,
+    currentGeneration: Int,
+    connectIsCurrent: Boolean,
+): Boolean =
+    capturedGeneration == currentGeneration &&
+        connectIsCurrent

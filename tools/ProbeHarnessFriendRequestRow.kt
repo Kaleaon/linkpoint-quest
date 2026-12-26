@@ -750,4 +750,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     activityLandingChecks(seed)
     regionTransientChecks(seed)
     regionArmsChecks(seed)
+    loginArmsChecks(seed)
 }

@@ -38684,10 +38684,17 @@ profileBlockText(entry, notesPeer),
         // fire later by surprise.
         clearAreaSearch()
         // The keyboard goes with the panel — and our typing
-        // ends with it (M6 step 78).
+        // ends with it (M6 step 78). The media keyboard's
+        // mirror goes with it too (M6 step 872 —
+        // docs/M6-LOGIN-ARMS.md): the panel is down, so a
+        // mirror (a password field's included) never
+        // stands over a page nobody is typing into —
+        // Exit VR rides this close, and a re-entry's
+        // keyboard starts from the page, not the mirror.
         stopTyping()
         keyboardField = null
         keyboard.reset()
+        clearMediaKeyboard()
         imOpen = false
         imPeer = null
         groupOpen = false
@@ -38846,6 +38853,16 @@ profileBlockText(entry, notesPeer),
         inspectObjectId = null
         inspectOpenedPanel = false
         inspectStatus = ""
+        inspectStatusError = false
+        // The selection goes with the view (M6 step
+        // 872 — docs/M6-LOGIN-ARMS.md): step 357's rule
+        // on the panel-close path too, Exit VR included
+        // — the same login and region still stand here,
+        // so the deselect names the object it selected,
+        // never a stranger (the region-change path
+        // forgets instead, step 871).
+        inspectSelectedLocalId?.let { regionConnect?.deselectObject(it) }
+        inspectSelectedLocalId = null
         // The description filter too (step 250).
         clearObjectDescriptionFilter()
         // M6 step 95 — the buy arm goes with the view (a
@@ -42646,7 +42663,25 @@ profileBlockText(entry, notesPeer),
                     // The always-run choice too (M6 step
                     // 352): session-only grid state, off
                     // again next login, never re-sent.
-                    alwaysRun = VrAlwaysRun.EMPTY
+                    // Exit VR is not a logout, though
+                    // (M6 step 872 —
+                    // docs/M6-LOGIN-ARMS.md): the same
+                    // login stands, so forgetting a
+                    // standing ON without telling the
+                    // grid left the avatar running under
+                    // an OFF button, two taps from
+                    // stopping. Tell the grid OFF first
+                    // and forget only on a successful
+                    // send (the toggle's discipline); a
+                    // refused send keeps the ON claim,
+                    // which is still the state the grid
+                    // was last told. OFF needs no
+                    // telling.
+                    if (!alwaysRun.enabled ||
+                        regionConnect?.setAlwaysRun(false) == true
+                    ) {
+                        alwaysRun = VrAlwaysRun.EMPTY
+                    }
                     // The script views' unsent text and statuses
                     // go with it too (M6 steps 29/30): the dialog
                     // draft is unsent text from the old VR
@@ -43139,6 +43174,14 @@ profileBlockText(entry, notesPeer),
                         stopTyping()
                         keyboardField = null
                         keyboard.reset()
+                        // The media keyboard's mirror goes
+                        // with it too (M6 step 872 —
+                        // docs/M6-LOGIN-ARMS.md): it typed
+                        // into a page in the old login, that
+                        // page died with the disconnect, and
+                        // a password mirror never stands
+                        // over the new account.
+                        clearMediaKeyboard()
                         // The capture view goes with the panel too
                         // (M5 step 4) — the toggles stand (they
                         // are stored, not panel state), the view

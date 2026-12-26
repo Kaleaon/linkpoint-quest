@@ -104,5 +104,11 @@ red status stands over the fresh list.
 
 ## Landing
 
-Pending this run's push; the docs follow-up records
-the remote sha and tree. UNVERIFIED-ON-DEVICE.
+Remote 536c1923ed8757b1daee16a8263bd51d1c1eac0b,
+tree 3f87852c0072e6964d9266aee2c5172776fa5874
+verified local=remote, gate OK, 422 standing,
+patch 200, head re-read separately after the patch.
+Harness section 927, 10 checks, 9785 total; whole
+verify.sh section 927 all 10 PASS, no FAIL, harness
++ Android compile passed, native 127 expected
+(NDK gone). Local 2284318c. UNVERIFIED-ON-DEVICE.

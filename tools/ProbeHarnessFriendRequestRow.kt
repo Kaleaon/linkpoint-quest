@@ -719,4 +719,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     faceFrameExpiryChecks(seed)
     objectDragExpiryChecks(seed)
     panelPointerExpiryChecks(seed)
+    drivenPoseExpiryChecks(seed)
 }

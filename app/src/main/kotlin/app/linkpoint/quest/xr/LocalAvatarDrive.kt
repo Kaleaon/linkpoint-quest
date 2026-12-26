@@ -152,6 +152,34 @@ data class LocalAvatarPose(
     val bonesDriven: Int get() = bones.size
 }
 
+/**
+ * How long a driven pose may stand without a fresh solved
+ * frame before it expires (M6 step 841,
+ * docs/M6-DRIVEN-POSE-EXPIRY.md). The drive only runs on a
+ * solved frame, so a capture feed that fails for good used
+ * to leave the local avatar frozen mid-pose forever — eyes
+ * still claiming tracked, the status line still counting
+ * its bones. Half a second matches the face frame's, the
+ * object drag's and the panel pointer's windows: brief
+ * dropouts keep the pose, a lost feed clears it.
+ */
+const val DRIVEN_POSE_MAX_SAMPLE_GAP_NS: Long = 500_000_000L
+
+/**
+ * True when [pose] is older than
+ * [DRIVEN_POSE_MAX_SAMPLE_GAP_NS] at [nowNs] (M6 step 841),
+ * or when the clock ran backwards and its age cannot be
+ * known. No pose standing is never expired. The pose is
+ * dated by its solved frame ([LocalAvatarPose.drivenAtNs]),
+ * so a drive that keeps failing on fresh samples expires
+ * the same way a dead capture feed does.
+ */
+fun drivenPoseExpired(pose: LocalAvatarPose?, nowNs: Long): Boolean {
+    if (pose == null) return false
+    val ageNs = nowNs - pose.drivenAtNs
+    return ageNs !in 0..DRIVEN_POSE_MAX_SAMPLE_GAP_NS
+}
+
 object LocalAvatarDrive {
 
     /** The Bento eye bones (docs/EYE-TRACKING.md). */

@@ -281,6 +281,26 @@ class CaptureSampler(
     }
 
     /**
+     * Expire a standing solved frame the capture feed stopped
+     * feeding (M6 step 841, docs/M6-DRIVEN-POSE-EXPIRY.md):
+     * past the driven pose's sample-gap window the sampler's
+     * [lastSolved] drops, so no consumer — calibration, the
+     * follow / walk-to-sit ticks, the world-sound listener —
+     * reads a head pose nobody sampled any more. The posed
+     * AgentUpdate already refused a stale pose at egress;
+     * this closes the local readers. A clock that ran
+     * backwards expires too. Returns true when a frame
+     * expired.
+     */
+    fun expireStaleSolved(nowNs: Long): Boolean {
+        val solved = lastSolved ?: return false
+        val ageNs = nowNs - solved.sampledAtNs
+        if (ageNs in 0..DRIVEN_POSE_MAX_SAMPLE_GAP_NS) return false
+        lastSolved = null
+        return true
+    }
+
+    /**
      * Sample the capture sources at [displayTimeNs] and solve one
      * pose from the sample + the head pose. [headPosition] /
      * [headOrientation] are the located head pose in LOCAL space

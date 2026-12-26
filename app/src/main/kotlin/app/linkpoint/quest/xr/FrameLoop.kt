@@ -258,6 +258,10 @@ class FrameLoop(
     var framesPanelPointerExpired: Int = 0
         private set
 
+    /** Driven poses dropped by the sample-gap expiry (M6 step 841). */
+    var framesDrivenExpired: Int = 0
+        private set
+
     /**
      * The latest driven local-avatar pose, null before the first
      * driven frame. Volatile: the activity reads it for the status
@@ -876,6 +880,26 @@ class FrameLoop(
                     "avatar drive failed: ${t.message ?: t::class.simpleName}"
                 framesDriveFailed++
             }
+        }
+
+        // M6 step 841: a driven pose the feed stopped feeding
+        // expires past the sample-gap window — the scene stops
+        // drawing the frozen avatar and the status line stops
+        // counting its bones (eyes included). It runs after
+        // the drive, so a drive that keeps failing on fresh
+        // samples expires the same way a dead capture feed
+        // does; a successful drive this frame is dated now
+        // and never expires. The solved mirror expires with
+        // it on a failed sample, so calibration and the other
+        // local readers stop reading a head nobody sampled.
+        if (solvedThisFrame == null &&
+            capture?.expireStaleSolved(wait.predictedDisplayTimeNs) == true
+        ) {
+            lastSolved = null
+        }
+        if (drivenPoseExpired(lastDriven, wait.predictedDisplayTimeNs)) {
+            lastDriven = null
+            framesDrivenExpired++
         }
 
         // 6e. Capture indicator (M5 step 5): what is actually

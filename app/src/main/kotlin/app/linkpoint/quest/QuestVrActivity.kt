@@ -18120,6 +18120,9 @@ profileBlockText(entry, retryPeer),
                         membersMemberId = null
                         rolesAssignOpen = false
                         rolesAssignPage = 0
+                        // Step 876: eject pending dies
+                        // with the member (detail BACK).
+                        memberEject = memberEject.clearPending()
                         // The detail query goes with the
                         // member (step 254).
                         clearMemberDetailFilter()
@@ -18280,6 +18283,10 @@ profileBlockText(entry, retryPeer),
                         val openMember = listed.firstOrNull { it.id == membersMemberId }
                         if (openMember == null) {
                             membersMemberId = null
+                            // Step 876: the eject pending
+                            // mark dies with the member,
+                            // like the detail BACK.
+                            memberEject = memberEject.clearPending()
                             clearMemberDetailFilter()
                             membersStatus = ""
                             membersStatusError = false
@@ -18299,6 +18306,10 @@ profileBlockText(entry, retryPeer),
                         val openMember = listed.firstOrNull { it.id == membersMemberId }
                         if (openMember == null) {
                             membersMemberId = null
+                            // Step 876: the eject pending
+                            // mark dies with the member,
+                            // like the detail BACK.
+                            memberEject = memberEject.clearPending()
                             clearMemberDetailFilter()
                             membersStatus = ""
                             membersStatusError = false
@@ -18323,6 +18334,10 @@ profileBlockText(entry, retryPeer),
                         val openMember = listed.firstOrNull { it.id == membersMemberId }
                         if (openMember == null) {
                             membersMemberId = null
+                            // Step 876: the eject pending
+                            // mark dies with the member,
+                            // like the detail BACK.
+                            memberEject = memberEject.clearPending()
                             clearMemberDetailFilter()
                             membersStatus = ""
                             membersStatusError = false
@@ -19352,6 +19367,11 @@ profileBlockText(entry, retryPeer),
                     groupPayCursor = 0
                     groupPayMemoDraft = ""
                     groupPayMemoCursor = 0
+                    // Step 876 — the leave pending mark
+                    // goes with the group too: BACK always
+                    // cleared it, so a standing mark here
+                    // could only name the group that left.
+                    groupLeave = groupLeave.clearPending()
                     membershipStatus = ""
                     membershipStatusError = false
                 } else {
@@ -19671,6 +19691,12 @@ profileBlockText(entry, retryPeer),
                     groupPayCursor = 0
                     groupPayMemoDraft = ""
                     groupPayMemoCursor = 0
+                    // Step 876 — same for the leave mark:
+                    // no pending leave carries into a
+                    // detail, so LEAVE? never stands for
+                    // another group and the first tap
+                    // here arms fresh for this one.
+                    groupLeave = groupLeave.clearPending()
                     membershipGroupId = row.id
                     membershipStatus = ""
                     membershipStatusError = false
@@ -32353,6 +32379,16 @@ profileBlockText(entry, notesPeer),
             clearNoticePreviewFilter()
         }
         noticeDrafts = noticeDrafts.opened(entry.id)
+        // Step 876 — opening mirrors the composer /
+        // picker BACKs: neither stands open over a
+        // freshly opened group's list; the keyed
+        // draft itself stands (step 874).
+        noticeComposeOpen = false
+        noticeAttachOpen = false
+        noticeComposeStatus = ""
+        noticeComposeStatusError = false
+        noticeAttachStatus = ""
+        noticeAttachStatusError = false
         noticesGroupId = entry.id
         noticesNoticeId = null
         noticesPage = 0
@@ -32406,6 +32442,14 @@ profileBlockText(entry, notesPeer),
      * list still coming.
      */
     private fun openGroupMembers(entry: MembershipEntry) {
+        // Step 876 — opening mirrors the members
+        // BACK: no eject arm, role picker or invite
+        // flow from another group stands over this
+        // list (docs/M6-GROUP-ARMS.md).
+        memberEject = MemberEject.EMPTY
+        rolesAssignOpen = false
+        rolesAssignPage = 0
+        clearGroupInvite()
         membersGroupId = entry.id
         membersMemberId = null
         membersPage = 0
@@ -45088,6 +45132,13 @@ profileBlockText(entry, notesPeer),
                                         ) return@runOnUiThread
                                         loginStatusView.text =
                                             regionChangeStatusText(result.avatarName, change)
+                                        // Step 876: the form flag
+                                        // rides the line — a failed
+                                        // crossing is an error line,
+                                        // a crossed one is not
+                                        // (docs/M6-GROUP-ARMS.md).
+                                        formStatusError =
+                                            change is RegionChange.Failed
                                         // A failed re-enter kills the
                                         // connection (M6 step 20): when
                                         // the teleport view — or its
@@ -45163,6 +45214,10 @@ profileBlockText(entry, notesPeer),
                                         ) return@runOnUiThread
                                         loginStatusView.text =
                                             kickStatusText(result.avatarName, reason)
+                                        // Step 876: a kick is an
+                                        // error line, red like the
+                                        // teleport line beside it.
+                                        formStatusError = true
                                         if (teleportOpen || landmarkOpen) {
                                             setTeleportStatus("TELEPORT FAILED", true)
                                         }
@@ -46457,7 +46512,21 @@ profileBlockText(entry, notesPeer),
                                             // 56): a left group is
                                             // never still the tag.
                                             if (activeGroup.isActive(leftId)) activeGroup = activeGroup.deactivated()
-                                            if (membershipGroupId == leftId) membershipGroupId = null
+                                            if (membershipGroupId == leftId) {
+                                                membershipGroupId = null
+                                                // Step 876: the
+                                                // group-pay arm was
+                                                // for the left
+                                                // group — it dies
+                                                // with the detail,
+                                                // never stands over
+                                                // the list.
+                                                groupPayArmed = false
+                                                groupPayDraft = ""
+                                                groupPayCursor = 0
+                                                groupPayMemoDraft = ""
+                                                groupPayMemoCursor = 0
+                                            }
                                             // Step 874: a left group's
                                             // notice draft drops wherever
                                             // it stands — standing or
@@ -48232,6 +48301,9 @@ profileBlockText(entry, notesPeer),
                                         ) return@runOnUiThread
                                         loginStatusView.text =
                                             teleportArrivedStatusText(result.avatarName, region)
+                                        // Step 876: an arrival is
+                                        // not an error line.
+                                        formStatusError = false
                                         refreshFormSnapshot()
                                         renderStatus()
                                     }
@@ -48461,6 +48533,9 @@ profileBlockText(entry, notesPeer),
                                                     "Logged in as ${result.avatarName} — connected to " +
                                                         connected.region.name +
                                                         " (region ${connected.region.regionHandle})."
+                                                // Step 876: connected
+                                                // is not an error line.
+                                                formStatusError = false
                                                 refreshFormSnapshot()
                                             }
                                         }

@@ -218,3 +218,37 @@ fun isCrossRegion(destinationRegion: String, currentRegion: String): Boolean {
     if (currentRegion.isBlank()) return false
     return !destinationRegion.equals(currentRegion.trim(), ignoreCase = true)
 }
+
+/**
+ * Whether a blocking fetch launched from the
+ * activity may still land on the activity as
+ * it stands now (M6 step 853 —
+ * docs/M6-FETCH-LANDING.md): the notecard /
+ * script text GET and the teleport region-
+ * handle lookup both wait (HTTP / up to 15 s
+ * for MapBlockReply) while the wearer can
+ * reopen the same reader, send a newer
+ * teleport, or log in fresh — which replaces
+ * the region connect wholesale. Judged on
+ * item id alone, a reopened reader's older
+ * fetch could land after the newer one and
+ * write its failure over the loaded text;
+ * judged on nothing, a stale lookup sent its
+ * teleport through whatever connect stood at
+ * landing, teleporting a fresh login to the
+ * old login's destination. The landing
+ * stands only while its captured generation
+ * is still current AND its region connect is
+ * still the activity's; a stale landing
+ * drops whole. A same-instance re-enter
+ * keeps the connect and generation, so a
+ * reader fetch (asset-global text) and a
+ * lookup the wearer still wants stand.
+ */
+fun activityFetchLandingStands(
+    capturedGeneration: Int,
+    currentGeneration: Int,
+    connectIsCurrent: Boolean,
+): Boolean =
+    capturedGeneration == currentGeneration &&
+        connectIsCurrent

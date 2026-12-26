@@ -731,4 +731,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     loginConnectResultChecks(seed)
     circuitLandingChecks(seed)
     nameLandingChecks(seed)
+    fetchLandingChecks(seed)
 }

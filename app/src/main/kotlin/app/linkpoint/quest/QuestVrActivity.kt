@@ -1601,6 +1601,7 @@ import app.linkpoint.quest.xr.TeleportHistoryPanelState
 import app.linkpoint.quest.xr.TeleportPanelItem
 import app.linkpoint.quest.xr.TeleportPanelLayout
 import app.linkpoint.quest.xr.TeleportPanelState
+import app.linkpoint.quest.xr.activityFetchLandingStands
 import app.linkpoint.quest.xr.isCrossRegion
 import app.linkpoint.quest.xr.renderTeleportHistoryPanelPixels
 import app.linkpoint.quest.xr.renderTeleportPanelPixels
@@ -5925,6 +5926,17 @@ class QuestVrActivity : Activity() {
         private set
 
     /**
+     * Which notecard fetch may land (M6 step
+     * 853): bumped on every open, so reopening
+     * the same card supersedes its older fetch
+     * — item id alone cannot tell the two
+     * apart. Volatile: the region scope judges
+     * it at landing.
+     */
+    @Volatile
+    private var notecardFetchGeneration: Int = 0
+
+    /**
      * The card's body text once the ViewerAsset GET lands,
      * or null while it is in flight or failed (M6 step
      * 176) — written by the region scope, read by the loop
@@ -6007,6 +6019,10 @@ class QuestVrActivity : Activity() {
     @Volatile
     var scriptItem: InventoryItem? = null
         private set
+
+    /** Which script fetch may land (M6 step 853) — the notecard generation's twin. */
+    @Volatile
+    private var scriptFetchGeneration: Int = 0
 
     /**
      * The object the open script lives in, or null when the
@@ -6729,6 +6745,16 @@ class QuestVrActivity : Activity() {
 
     /** The teleport form's four texts + carets (M6 step 19) — loop-thread only, like the chat draft. */
     private var teleportForm: TeleportForm = TeleportForm()
+
+    /**
+     * Which form-teleport lookup may land (M6
+     * step 853): bumped on every send, so a
+     * newer send supersedes an older lookup
+     * still waiting on MapBlockReply.
+     * Volatile: the region scope judges it.
+     */
+    @Volatile
+    private var teleportLookupGeneration: Int = 0
 
     /** The teleport view's status line (M6 step 19) — loop-thread + region scope, like the inventory's loading flag. */
     @Volatile
@@ -27224,12 +27250,26 @@ profileBlockText(entry, notesPeer),
             runOnUiThread { renderStatus() }
             return
         }
-        val currentRegion = regionConnect?.region?.name ?: ""
+        val rc = regionConnect
+        val generation = ++teleportLookupGeneration
+        val currentRegion = rc?.region?.name ?: ""
         val crossRegion = isCrossRegion(destination.region, currentRegion)
         setTeleportStatus("TELEPORTING...", false)
         runOnUiThread { renderStatus() }
         regionScope.launch {
-            when (val lookup = regionConnect?.lookupRegionHandle(destination.region)) {
+            val lookup = rc?.lookupRegionHandle(destination.region)
+            // M6 step 853: a newer send or a fresh
+            // login supersedes this lookup — its
+            // landing drops whole instead of
+            // teleporting through whatever connect
+            // stands now or writing over the newer
+            // send's status.
+            if (!activityFetchLandingStands(
+                    generation, teleportLookupGeneration,
+                    regionConnect === rc,
+                )
+            ) return@launch
+            when (lookup) {
                 null, RegionLookup.NotConnected -> {
                     setTeleportStatus("NOT CONNECTED", true)
                 }
@@ -27240,7 +27280,7 @@ profileBlockText(entry, notesPeer),
                     setTeleportStatus("NO REGION NAMED ${destination.region.uppercase()}", true)
                 }
                 is RegionLookup.Found -> {
-                    val sent = regionConnect?.teleportTo(
+                    val sent = rc?.teleportTo(
                         lookup.regionHandle, destination.x, destination.y, destination.z,
                     ) ?: false
                     // M6 step 139 — a successful send owns the
@@ -27264,7 +27304,7 @@ profileBlockText(entry, notesPeer),
                         // send-time read, and the arrival listener
                         // overwrites it when the re-enter lands.
                         setTeleportStatus(
-                            if (regionConnect?.eventQueueRunning == true) {
+                            if (rc?.eventQueueRunning == true) {
                                 "TELEPORTING TO ${destination.region.uppercase()}..."
                             } else {
                                 "TELEPORTING TO ${destination.region.uppercase()} - " +
@@ -28441,13 +28481,22 @@ profileBlockText(entry, notesPeer),
         val openId = pickDetailOpenId
         val token = ++pickTeleportToken
         pickTeleporting = true
-        val currentRegion = regionConnect?.region?.name ?: ""
+        val rc = regionConnect
+        val currentRegion = rc?.region?.name ?: ""
         val crossRegion = isCrossRegion(destination.region, currentRegion)
         setTeleportStatus("TELEPORTING...", false)
         runOnUiThread { renderStatus() }
         regionScope.launch {
             try {
-                when (val lookup = regionConnect?.lookupRegionHandle(destination.region)) {
+                val lookup = rc?.lookupRegionHandle(destination.region)
+                // M6 step 853: a fresh login replaces
+                // the connect mid-lookup — the old
+                // login's landing drops whole (the
+                // finally still clears the flag)
+                // instead of teleporting the new
+                // login or writing its status.
+                if (regionConnect !== rc) return@launch
+                when (lookup) {
                     null, RegionLookup.NotConnected -> {
                         setTeleportStatus("NOT CONNECTED", true)
                     }
@@ -28463,7 +28512,7 @@ profileBlockText(entry, notesPeer),
                         if (pickDetailOpenId != openId) {
                             setTeleportStatus("TELEPORT CANCELLED", true)
                         } else {
-                            val sent = regionConnect?.teleportTo(
+                            val sent = rc?.teleportTo(
                                 lookup.regionHandle,
                                 destination.x, destination.y, destination.z,
                             ) ?: false
@@ -28475,7 +28524,7 @@ profileBlockText(entry, notesPeer),
                                 setTeleportStatus("NOT CONNECTED", true)
                             } else if (crossRegion) {
                                 setTeleportStatus(
-                                    if (regionConnect?.eventQueueRunning == true) {
+                                    if (rc?.eventQueueRunning == true) {
                                         "TELEPORTING TO " +
                                             "${destination.region.uppercase()}..."
                                     } else {
@@ -28737,13 +28786,22 @@ profileBlockText(entry, notesPeer),
         val openId = profileClassifiedOpenId
         val token = ++profileClassifiedTeleportToken
         profileClassifiedTeleporting = true
-        val currentRegion = regionConnect?.region?.name ?: ""
+        val rc = regionConnect
+        val currentRegion = rc?.region?.name ?: ""
         val crossRegion = isCrossRegion(destination.region, currentRegion)
         setTeleportStatus("TELEPORTING...", false)
         runOnUiThread { renderStatus() }
         regionScope.launch {
             try {
-                when (val lookup = regionConnect?.lookupRegionHandle(destination.region)) {
+                val lookup = rc?.lookupRegionHandle(destination.region)
+                // M6 step 853: a fresh login replaces
+                // the connect mid-lookup — the old
+                // login's landing drops whole (the
+                // finally still clears the flag)
+                // instead of teleporting the new
+                // login or writing its status.
+                if (regionConnect !== rc) return@launch
+                when (lookup) {
                     null, RegionLookup.NotConnected -> {
                         setTeleportStatus("NOT CONNECTED", true)
                     }
@@ -28761,7 +28819,7 @@ profileBlockText(entry, notesPeer),
                         ) {
                             setTeleportStatus("TELEPORT CANCELLED", true)
                         } else {
-                            val sent = regionConnect?.teleportTo(
+                            val sent = rc?.teleportTo(
                                 lookup.regionHandle,
                                 destination.x, destination.y, destination.z,
                             ) ?: false
@@ -28773,7 +28831,7 @@ profileBlockText(entry, notesPeer),
                                 setTeleportStatus("NOT CONNECTED", true)
                             } else if (crossRegion) {
                                 setTeleportStatus(
-                                    if (regionConnect?.eventQueueRunning == true) {
+                                    if (rc?.eventQueueRunning == true) {
                                         "TELEPORTING TO " +
                                             "${destination.region.uppercase()}..."
                                     } else {
@@ -33400,13 +33458,22 @@ profileBlockText(entry, notesPeer),
         val openId = classifiedDetailOpenId
         val token = ++classifiedDetailTeleportToken
         classifiedDetailTeleporting = true
-        val currentRegion = regionConnect?.region?.name ?: ""
+        val rc = regionConnect
+        val currentRegion = rc?.region?.name ?: ""
         val crossRegion = isCrossRegion(destination.region, currentRegion)
         setTeleportStatus("TELEPORTING...", false)
         runOnUiThread { renderStatus() }
         regionScope.launch {
             try {
-                when (val lookup = regionConnect?.lookupRegionHandle(destination.region)) {
+                val lookup = rc?.lookupRegionHandle(destination.region)
+                // M6 step 853: a fresh login replaces
+                // the connect mid-lookup — the old
+                // login's landing drops whole (the
+                // finally still clears the flag)
+                // instead of teleporting the new
+                // login or writing its status.
+                if (regionConnect !== rc) return@launch
+                when (lookup) {
                     null, RegionLookup.NotConnected -> {
                         setTeleportStatus("NOT CONNECTED", true)
                     }
@@ -33422,7 +33489,7 @@ profileBlockText(entry, notesPeer),
                         if (classifiedDetailOpenId != openId) {
                             setTeleportStatus("TELEPORT CANCELLED", true)
                         } else {
-                            val sent = regionConnect?.teleportTo(
+                            val sent = rc?.teleportTo(
                                 lookup.regionHandle,
                                 destination.x, destination.y, destination.z,
                             ) ?: false
@@ -33434,7 +33501,7 @@ profileBlockText(entry, notesPeer),
                                 setTeleportStatus("NOT CONNECTED", true)
                             } else if (crossRegion) {
                                 setTeleportStatus(
-                                    if (regionConnect?.eventQueueRunning == true) {
+                                    if (rc?.eventQueueRunning == true) {
                                         "TELEPORTING TO " +
                                             "${destination.region.uppercase()}..."
                                     } else {
@@ -34887,6 +34954,9 @@ profileBlockText(entry, notesPeer),
      * closed view's state, never onto the panel.
      */
     private fun openNotecard(item: InventoryItem) {
+        // M6 step 853: every open supersedes the
+        // fetch before it, same card included.
+        val generation = ++notecardFetchGeneration
         notecardItem = item
         notecardOpen = true
         notecardText = null
@@ -34923,7 +34993,12 @@ profileBlockText(entry, notesPeer),
             val text = try {
                 rc.fetchNotecardText(assetId)
             } catch (e: Exception) {
-                if (notecardItem?.id == item.id) {
+                if (notecardItem?.id == item.id &&
+                    activityFetchLandingStands(
+                        generation, notecardFetchGeneration,
+                        regionConnect === rc,
+                    )
+                ) {
                     notecardLoading = false
                     notecardFailed = true
                     // The status line names the miss in the
@@ -34942,7 +35017,12 @@ profileBlockText(entry, notesPeer),
                 }
                 return@launch
             }
-            if (notecardItem?.id == item.id) {
+            if (notecardItem?.id == item.id &&
+                activityFetchLandingStands(
+                    generation, notecardFetchGeneration,
+                    regionConnect === rc,
+                )
+            ) {
                 notecardText = text
                 notecardLoading = false
                 notecardFailed = false
@@ -34979,6 +35059,9 @@ profileBlockText(entry, notesPeer),
      * script never wears the last one's.
      */
     private fun openScript(item: InventoryItem, objectId: UUID? = null) {
+        // M6 step 853: every open supersedes the
+        // fetch before it, same script included.
+        val generation = ++scriptFetchGeneration
         // The notecard reader closes with it (M6, step
         // 177): the two readers share the inventory view,
         // and only one reads at a time — the same fields
@@ -35038,7 +35121,12 @@ profileBlockText(entry, notesPeer),
             val text = try {
                 rc.fetchScriptText(assetId)
             } catch (e: Exception) {
-                if (scriptItem?.id == item.id) {
+                if (scriptItem?.id == item.id &&
+                    activityFetchLandingStands(
+                        generation, scriptFetchGeneration,
+                        regionConnect === rc,
+                    )
+                ) {
                     scriptLoading = false
                     scriptFailed = true
                     // The status line names the miss in the
@@ -35057,7 +35145,12 @@ profileBlockText(entry, notesPeer),
                 }
                 return@launch
             }
-            if (scriptItem?.id == item.id) {
+            if (scriptItem?.id == item.id &&
+                activityFetchLandingStands(
+                    generation, scriptFetchGeneration,
+                    regionConnect === rc,
+                )
+            ) {
                 scriptText = text
                 scriptLoading = false
                 scriptFailed = false

@@ -95,3 +95,15 @@ claim stop the same frame. Re-login as a different
 account: the own plate never carries the old name, and
 a body that fell back to the proxy under the old login
 retries the skinned mesh under the new one.
+
+## Landing
+
+Remote `216d16cc0fc7f4bb95419dd8f6374cdd62cf5bf2`
+(tree `97cdd9fcc37a44a1802bb09ac784f12f21df8bf7`,
+verified local = remote; gate OK, 422 standing,
+patch 200, head re-read separately after the patch).
+Harness section 921, 10 checks, 9725 total; whole
+verify.sh passed harness + Android compile, native
+127 expected (NDK gone). Two earlier verify attempts
+OOM-killed in the harness compile under concurrent
+loops; the third, after memory freed, passed whole.

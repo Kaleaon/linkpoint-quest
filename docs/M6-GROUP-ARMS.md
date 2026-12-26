@@ -89,3 +89,15 @@ object inspect contents, classified/place/event detail
 arms and drafts across row switch in place), for state
 judging neither identity nor generation.
 Layer 2 still base-blocked.
+
+## Landing
+
+Remote 49ae211433d8296f3e61495bc0ac3d24cb745652,
+tree e4d67c2700478625a7391cd183b85f93c7f84a8e
+verified local=remote, gate OK, 422 standing,
+patch 200, head re-read separately after the patch.
+Harness section 930, 10 checks, 9815 total; whole
+verify.sh section 930 all 10 PASS, no FAIL, harness
++ Android compile passed (set -e reached native),
+native 127 expected (NDK gone). Local cde02b4c.
+UNVERIFIED-ON-DEVICE.

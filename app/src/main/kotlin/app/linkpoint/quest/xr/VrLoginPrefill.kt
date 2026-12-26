@@ -162,3 +162,36 @@ fun loginConnectResultStands(
 ): Boolean =
     capturedGeneration == currentGeneration &&
         connectIsCurrent
+
+/**
+ * Whether a region connect's status callback may
+ * still land on the activity (M6 step 856 —
+ * docs/M6-CALLBACK-LANDING.md): the connect's
+ * region-change / kick / teleport-arrived /
+ * teleport-retry callbacks wrote the login status
+ * line (and, before posting, cancelled the follow,
+ * stopped the sounds, recorded teleport history)
+ * naming no login. A fresh login replaces the
+ * region connect wholesale but only launches the
+ * old one's logout — which waits up to 5 s for the
+ * LogoutReply with the old circuit still
+ * collecting — so the old login's kick, crossing,
+ * or teleport arrival could land inside that
+ * window and overwrite the new login's status,
+ * cancel its follow, and save the old arrival
+ * under the new agent. The callback stands only
+ * while its captured login generation is still
+ * the current one AND the activity's session is
+ * still the captured agent; judged at callback
+ * entry (before any side effect) and again inside
+ * the UI-thread landing, where a fresh login
+ * bumps the generation, so the judgement and the
+ * replacement cannot interleave there.
+ */
+fun connectCallbackLandingStands(
+    capturedGeneration: Int,
+    currentGeneration: Int,
+    sessionIsCapturedAgent: Boolean,
+): Boolean =
+    capturedGeneration == currentGeneration &&
+        sessionIsCapturedAgent

@@ -1145,6 +1145,7 @@ import app.linkpoint.quest.xr.LOGIN_PREFILL_GRID_KEY
 import app.linkpoint.quest.xr.LOGIN_PREFILL_USERNAME_KEY
 import app.linkpoint.quest.xr.loginPrefillFor
 import app.linkpoint.quest.xr.loginPrefillToSave
+import app.linkpoint.quest.xr.connectCallbackLandingStands
 import app.linkpoint.quest.xr.loginConnectResultStands
 import app.linkpoint.quest.xr.SAVED_ACCOUNTS_KEY
 import app.linkpoint.quest.xr.savedAccountsWithLogin
@@ -44499,7 +44500,21 @@ profileBlockText(entry, notesPeer),
                                 // wearer logged into. The callback
                                 // fires on the region scope, so the
                                 // rewrite posts to the UI thread.
-                                onRegionChanged = { change ->
+                                onRegionChanged = regionChanged@{ change ->
+                                    // M6 step 856: judged before any
+                                    // side effect — a fresh login
+                                    // owns the status line, follow,
+                                    // sounds and history now, and
+                                    // this old login's callback
+                                    // drops whole
+                                    // (docs/M6-CALLBACK-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@regionChanged
                                     // A region change ends the follow (M6 step 124): the target is in the old region, and the new region's feeds have no fix for them — the wearer taps FOLLOW again there. The flat line's follow part goes quiet with it; the region-change line names the move.
                                     followState = FollowState.IDLE
                                     followControl = null
@@ -44511,6 +44526,16 @@ profileBlockText(entry, notesPeer),
                                     // The parcel music stops with them (M6 step 185): the old parcel's stream never follows the wearer into the new region.
                                     stopParcelMusic()
                                     runOnUiThread {
+                                        // M6 step 856: judged again on
+                                        // the UI thread, where a fresh
+                                        // login bumps the generation.
+                                        if (!connectCallbackLandingStands(
+                                                loginGeneration,
+                                                loginInventoryGeneration,
+                                                viewerSession?.agentId ==
+                                                    result.agentId,
+                                            )
+                                        ) return@runOnUiThread
                                         loginStatusView.text =
                                             regionChangeStatusText(result.avatarName, change)
                                         // A failed re-enter kills the
@@ -44546,7 +44571,21 @@ profileBlockText(entry, notesPeer),
                                 // callback fires on the region
                                 // scope, so the rewrite posts
                                 // to the UI thread.
-                                onKicked = { reason ->
+                                onKicked = kicked@{ reason ->
+                                    // M6 step 856: judged before any
+                                    // side effect — a fresh login
+                                    // owns the status line, follow,
+                                    // sounds and history now, and
+                                    // this old login's callback
+                                    // drops whole
+                                    // (docs/M6-CALLBACK-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@kicked
                                     followState = FollowState.IDLE
                                     followControl = null
                                     followWaiting = false
@@ -44555,6 +44594,16 @@ profileBlockText(entry, notesPeer),
                                     worldSoundScene?.stopAll()
                                     stopParcelMusic()
                                     runOnUiThread {
+                                        // M6 step 856: judged again on
+                                        // the UI thread, where a fresh
+                                        // login bumps the generation.
+                                        if (!connectCallbackLandingStands(
+                                                loginGeneration,
+                                                loginInventoryGeneration,
+                                                viewerSession?.agentId ==
+                                                    result.agentId,
+                                            )
+                                        ) return@runOnUiThread
                                         loginStatusView.text =
                                             kickStatusText(result.avatarName, reason)
                                         if (teleportOpen || landmarkOpen) {
@@ -46878,7 +46927,21 @@ profileBlockText(entry, notesPeer),
                                 // callback fires from the re-enter loop
                                 // on the region scope, so the rewrite
                                 // posts to the UI thread.
-                                onTeleportArrived = { region ->
+                                onTeleportArrived = teleportArrived@{ region ->
+                                    // M6 step 856: judged before any
+                                    // side effect — a fresh login
+                                    // owns the status line, follow,
+                                    // sounds and history now, and
+                                    // this old login's callback
+                                    // drops whole
+                                    // (docs/M6-CALLBACK-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@teleportArrived
                                     // A cross-region teleport's arrival ends the follow (M6 step 124): the target is in the old region — the wearer taps FOLLOW again here. The flat line's follow part goes quiet with it; the arrival line names the move.
                                     followState = FollowState.IDLE
                                     followControl = null
@@ -46910,6 +46973,16 @@ profileBlockText(entry, notesPeer),
                                         false,
                                     )
                                     runOnUiThread {
+                                        // M6 step 856: judged again on
+                                        // the UI thread, where a fresh
+                                        // login bumps the generation.
+                                        if (!connectCallbackLandingStands(
+                                                loginGeneration,
+                                                loginInventoryGeneration,
+                                                viewerSession?.agentId ==
+                                                    result.agentId,
+                                            )
+                                        ) return@runOnUiThread
                                         loginStatusView.text =
                                             teleportArrivedStatusText(result.avatarName, region)
                                         refreshFormSnapshot()
@@ -46927,7 +47000,21 @@ profileBlockText(entry, notesPeer),
                                 // callback fires from the re-enter
                                 // loop on the region scope, so the
                                 // rewrite posts to the UI thread.
-                                onTeleportRetry = {
+                                onTeleportRetry = teleportRetry@{
+                                    // M6 step 856: judged before any
+                                    // side effect — a fresh login
+                                    // owns the status line, follow,
+                                    // sounds and history now, and
+                                    // this old login's callback
+                                    // drops whole
+                                    // (docs/M6-CALLBACK-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@teleportRetry
                                     setTeleportStatus("RETRYING TELEPORT...", false)
                                     runOnUiThread { renderStatus() }
                                 },

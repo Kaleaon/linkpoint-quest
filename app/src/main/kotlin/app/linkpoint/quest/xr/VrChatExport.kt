@@ -272,3 +272,42 @@ fun formatGroupLogExport(
         }
     }
 }
+
+/**
+ * Whether a log export's status may still
+ * land on its surface as it stands now (M6
+ * step 855 — docs/M6-EXPORT-LANDING.md): the
+ * seven log exports (chat / IM / group /
+ * offer / friend / group-invite / teleport
+ * history) write their snapshot file on the
+ * IO scope and land SAVED / EXPORT FAILED on
+ * the UI thread afterwards, judged on
+ * nothing. A slow write could therefore land
+ * after a newer export on the same surface
+ * (overwriting its answer, error flag
+ * included), after the wearer switched IM
+ * thread / group session (naming the old
+ * conversation's file on the new one's
+ * status line), or after a fresh login
+ * cleared the statuses (standing the old
+ * login's SAVED in the new login). The
+ * status stands only while its captured
+ * per-surface generation is still current
+ * AND its owner still stands — the captured
+ * login session still the activity's, and
+ * for IM / group the captured conversation
+ * still open; a stale landing drops whole.
+ * The file write itself is not judged: the
+ * snapshot is the wearer's ask either way.
+ * Judged inside the UI-thread landing, where
+ * generation bumps, conversation switches,
+ * and fresh logins also happen, so nothing
+ * interleaves between judge and write.
+ */
+fun logExportLandingStands(
+    capturedGeneration: Int,
+    currentGeneration: Int,
+    ownerIsCurrent: Boolean,
+): Boolean =
+    capturedGeneration == currentGeneration &&
+        ownerIsCurrent

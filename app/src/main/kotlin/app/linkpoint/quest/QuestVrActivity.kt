@@ -341,6 +341,7 @@ import app.linkpoint.quest.xr.ChatPanelState
 import app.linkpoint.quest.xr.ChatScrollbackItem
 import app.linkpoint.quest.xr.ChatSend
 import app.linkpoint.quest.xr.chatExportFileName
+import app.linkpoint.quest.xr.logExportLandingStands
 import app.linkpoint.quest.xr.chatLogFilter
 import app.linkpoint.quest.xr.chatLogMaxChars
 import app.linkpoint.quest.xr.chatLogWrappedRows
@@ -4250,6 +4251,30 @@ class QuestVrActivity : Activity() {
     /** The chat view's status line (M6 step 2) — loop-thread only, like the view flag above. */
     private var chatStatus: String = ""
     private var chatStatusError: Boolean = false
+
+    /**
+     * Which export on each log surface may land
+     * its status (M6 step 855 —
+     * docs/M6-EXPORT-LANDING.md): one generation
+     * per surface, bumped at every export tap
+     * (the synchronous NOTHING TO SAVE / EXPORT
+     * FAILED answers included), judged with the
+     * captured login session — and, for IM /
+     * group, the captured conversation — inside
+     * the UI-thread landing, so a slow write's
+     * SAVED / EXPORT FAILED never overwrites a
+     * newer export's, a switched conversation's,
+     * or a fresh login's status. The file write
+     * itself always stands: it is the snapshot
+     * the wearer asked for.
+     */
+    private var chatExportGeneration: Int = 0
+    private var imExportGeneration: Int = 0
+    private var groupExportGeneration: Int = 0
+    private var offerExportGeneration: Int = 0
+    private var friendExportGeneration: Int = 0
+    private var groupInviteExportGeneration: Int = 0
+    private var historyExportGeneration: Int = 0
 
     /**
      * The last chat pixels rendered for the panel + the state
@@ -26380,6 +26405,8 @@ profileBlockText(entry, notesPeer),
      * fresh login.
      */
     private fun exportChatLog() {
+        val generation = ++chatExportGeneration
+        val ownerSession = viewerSession
         if (chatLog.lines.none { it.kind != ChatKind.SYSTEM }) {
             chatStatus = "NOTHING TO SAVE"
             chatStatusError = false
@@ -26399,6 +26426,18 @@ profileBlockText(entry, notesPeer),
                 File(dir, fileName).writeText(text, Charsets.UTF_8)
             }.isSuccess
             runOnUiThread {
+                // M6 step 855: judged before any
+                // status write — a newer export, a
+                // switched conversation, or a fresh
+                // login owns the status line now,
+                // and this landing drops whole
+                // (docs/M6-EXPORT-LANDING.md).
+                if (!logExportLandingStands(
+                        generation,
+                        chatExportGeneration,
+                        viewerSession === ownerSession,
+                    )
+                ) return@runOnUiThread
                 if (ok) {
                     chatStatus = "SAVED $fileName"
                     chatStatusError = false
@@ -26432,6 +26471,8 @@ profileBlockText(entry, notesPeer),
     private fun exportImLog() {
         val peer = imPeer ?: return
         val thread = imLog.thread(peer) ?: return
+        val generation = ++imExportGeneration
+        val ownerSession = viewerSession
         if (thread.lines.isEmpty()) {
             imStatus = "NOTHING TO SAVE"
             imStatusError = false
@@ -26451,6 +26492,18 @@ profileBlockText(entry, notesPeer),
                 File(dir, fileName).writeText(text, Charsets.UTF_8)
             }.isSuccess
             runOnUiThread {
+                // M6 step 855: judged before any
+                // status write — a newer export, a
+                // switched conversation, or a fresh
+                // login owns the status line now,
+                // and this landing drops whole
+                // (docs/M6-EXPORT-LANDING.md).
+                if (!logExportLandingStands(
+                        generation,
+                        imExportGeneration,
+                        viewerSession === ownerSession && imPeer == peer,
+                    )
+                ) return@runOnUiThread
                 if (ok) {
                     imStatus = "SAVED $fileName"
                     imStatusError = false
@@ -26484,6 +26537,8 @@ profileBlockText(entry, notesPeer),
     private fun exportGroupLog() {
         val sessionId = groupSessionId ?: return
         val session = groupLog.session(sessionId) ?: return
+        val generation = ++groupExportGeneration
+        val ownerSession = viewerSession
         if (session.lines.isEmpty()) {
             groupStatus = "NOTHING TO SAVE"
             groupStatusError = false
@@ -26503,6 +26558,19 @@ profileBlockText(entry, notesPeer),
                 File(dir, fileName).writeText(text, Charsets.UTF_8)
             }.isSuccess
             runOnUiThread {
+                // M6 step 855: judged before any
+                // status write — a newer export, a
+                // switched conversation, or a fresh
+                // login owns the status line now,
+                // and this landing drops whole
+                // (docs/M6-EXPORT-LANDING.md).
+                if (!logExportLandingStands(
+                        generation,
+                        groupExportGeneration,
+                        viewerSession === ownerSession &&
+                        groupSessionId == sessionId,
+                    )
+                ) return@runOnUiThread
                 if (ok) {
                     groupStatus = "SAVED $fileName"
                     groupStatusError = false
@@ -26531,6 +26599,8 @@ profileBlockText(entry, notesPeer),
      * reset on close or a fresh login.
      */
     private fun exportOfferLog() {
+        val generation = ++offerExportGeneration
+        val ownerSession = viewerSession
         if (offerLog.entries.isEmpty()) {
             offerStatus = "NOTHING TO SAVE"
             offerStatusError = false
@@ -26550,6 +26620,18 @@ profileBlockText(entry, notesPeer),
                 File(dir, fileName).writeText(text, Charsets.UTF_8)
             }.isSuccess
             runOnUiThread {
+                // M6 step 855: judged before any
+                // status write — a newer export, a
+                // switched conversation, or a fresh
+                // login owns the status line now,
+                // and this landing drops whole
+                // (docs/M6-EXPORT-LANDING.md).
+                if (!logExportLandingStands(
+                        generation,
+                        offerExportGeneration,
+                        viewerSession === ownerSession,
+                    )
+                ) return@runOnUiThread
                 if (ok) {
                     offerStatus = "SAVED $fileName"
                     offerStatusError = false
@@ -26578,6 +26660,8 @@ profileBlockText(entry, notesPeer),
      * reset on close or a fresh login.
      */
     private fun exportFriendLog() {
+        val generation = ++friendExportGeneration
+        val ownerSession = viewerSession
         if (friendLog.entries.isEmpty()) {
             friendStatus = "NOTHING TO SAVE"
             friendStatusError = false
@@ -26597,6 +26681,18 @@ profileBlockText(entry, notesPeer),
                 File(dir, fileName).writeText(text, Charsets.UTF_8)
             }.isSuccess
             runOnUiThread {
+                // M6 step 855: judged before any
+                // status write — a newer export, a
+                // switched conversation, or a fresh
+                // login owns the status line now,
+                // and this landing drops whole
+                // (docs/M6-EXPORT-LANDING.md).
+                if (!logExportLandingStands(
+                        generation,
+                        friendExportGeneration,
+                        viewerSession === ownerSession,
+                    )
+                ) return@runOnUiThread
                 if (ok) {
                     friendStatus = "SAVED $fileName"
                     friendStatusError = false
@@ -26626,6 +26722,8 @@ profileBlockText(entry, notesPeer),
      * state: nothing to reset on close or a fresh login.
      */
     private fun exportGroupInviteLog() {
+        val generation = ++groupInviteExportGeneration
+        val ownerSession = viewerSession
         if (groupInviteLog.entries.isEmpty()) {
             groupInviteStatus = "NOTHING TO SAVE"
             groupInviteStatusError = false
@@ -26645,6 +26743,18 @@ profileBlockText(entry, notesPeer),
                 File(dir, fileName).writeText(text, Charsets.UTF_8)
             }.isSuccess
             runOnUiThread {
+                // M6 step 855: judged before any
+                // status write — a newer export, a
+                // switched conversation, or a fresh
+                // login owns the status line now,
+                // and this landing drops whole
+                // (docs/M6-EXPORT-LANDING.md).
+                if (!logExportLandingStands(
+                        generation,
+                        groupInviteExportGeneration,
+                        viewerSession === ownerSession,
+                    )
+                ) return@runOnUiThread
                 if (ok) {
                     groupInviteStatus = "SAVED $fileName"
                     groupInviteStatusError = false
@@ -26673,6 +26783,8 @@ profileBlockText(entry, notesPeer),
      * reset on close or a fresh login.
      */
     private fun exportTeleportHistory() {
+        val generation = ++historyExportGeneration
+        val ownerSession = viewerSession
         if (teleportHistory.entries.isEmpty()) {
             historyStatus = "NOTHING TO SAVE"
             historyStatusError = false
@@ -26692,6 +26804,18 @@ profileBlockText(entry, notesPeer),
                 File(dir, fileName).writeText(text, Charsets.UTF_8)
             }.isSuccess
             runOnUiThread {
+                // M6 step 855: judged before any
+                // status write — a newer export, a
+                // switched conversation, or a fresh
+                // login owns the status line now,
+                // and this landing drops whole
+                // (docs/M6-EXPORT-LANDING.md).
+                if (!logExportLandingStands(
+                        generation,
+                        historyExportGeneration,
+                        viewerSession === ownerSession,
+                    )
+                ) return@runOnUiThread
                 if (ok) {
                     historyStatus = "SAVED $fileName"
                     historyStatusError = false

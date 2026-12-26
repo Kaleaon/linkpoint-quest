@@ -65,8 +65,7 @@ internal fun regionTransientChecks(seed: File) {
                 "        touchStatus = \"\"\n" +
                 "        viewerSession?.endMediaTouch(cancel = true)\n" +
                 "        mediaTapLocalId = null\n" +
-                "        mediaTouchLocalId = null\n" +
-                "    }",
+                "        mediaTouchLocalId = null\n",
         )
     }
     check("region transient: crossed keeps seat, failed empties") {

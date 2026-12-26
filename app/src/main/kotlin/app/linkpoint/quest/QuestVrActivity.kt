@@ -3902,6 +3902,91 @@ class QuestVrActivity : Activity() {
         viewerSession?.endMediaTouch(cancel = true)
         mediaTapLocalId = null
         mediaTouchLocalId = null
+        // M6 step 871 (docs/M6-REGION-ARMS.md) — the
+        // inspector family belonged to an object in the
+        // old region: the view, its pay / media /
+        // contents sub-views, every armed confirm
+        // (buy / take / take-copy / delete / return /
+        // duplicate / delink), the rename and
+        // description drafts and the description
+        // filter all close with the region, the
+        // closeInspectPanel set — except the selected
+        // local id, which is forgotten, never
+        // deselected: a deselect would name that
+        // number in the new region's numbering, a
+        // different object. The inspect cache and the
+        // derender set stand (full-id keyed; a reopen
+        // re-asks), and a buy / pay already sent
+        // stands too — its money reply is the
+        // account's, not the region's.
+        val hidePanel = inspectOpenedPanel ||
+            mediaKeyboardOpenedPanel
+        inspectSelectedLocalId = null
+        inspectOpen = false
+        inspectObjectId = null
+        inspectOpenedPanel = false
+        inspectStatus = ""
+        inspectStatusError = false
+        inspectRequestedAtMs = 0
+        clearObjectDescriptionFilter()
+        buyArm = buyArm.disarm()
+        takeArm = takeArm.disarm()
+        takeCopyArm = takeCopyArm.disarm()
+        deleteArm = deleteArm.disarm()
+        returnArm = returnArm.disarm()
+        duplicateArm = duplicateArm.disarm()
+        delinkArm = delinkArm.disarm()
+        clearObjectRename()
+        clearObjectDescriptionEdit()
+        closePayObjectView()
+        closeMediaControlsView()
+        closeTaskContents()
+        // The media keyboard's mirror typed into a
+        // page in the old region; the page died with
+        // it, so the mirror (a password field's
+        // included) and a keyboard standing on any
+        // inspector / media field go too, instead of
+        // waiting for a keystroke to find the page
+        // gone.
+        clearMediaKeyboard()
+        if (keyboardField == LoginFormField.MEDIA_PAGE ||
+            keyboardField == LoginFormField.OBJECT_NAME ||
+            keyboardField ==
+            LoginFormField.OBJECT_DESCRIPTION ||
+            keyboardField ==
+            LoginFormField.OBJECT_DESCRIPTION_FILTER ||
+            keyboardField ==
+            LoginFormField.PAY_OBJECT_AMOUNT
+        ) {
+            keyboardField = null
+            keyboard.reset()
+        }
+        if (hidePanel) panelController?.hide()
+        // A teleport-to-resident pending named an
+        // arrival in the old region; left standing, a
+        // later TeleportLocal / TeleportFailed here
+        // could consume it and name the wrong
+        // resident. The resident teleport itself is
+        // same-region by construction, so no arrival
+        // line is lost.
+        teleportToResidentPeer = null
+        teleportToResidentName = null
+        // Always-run is grid-side state the old region
+        // was told; the new region was not. Re-tell a
+        // standing ON on the fresh circuit (the
+        // callbacks fire after the re-enter connects;
+        // a kick / failed re-enter has no circuit and
+        // the send refuses), and forget the choice
+        // when the re-tell cannot go out, rather than
+        // let the button claim a state this region
+        // never heard. OFF needs no telling: it is
+        // the new region's default, and no ON was
+        // sent this login that still stands.
+        if (alwaysRun.enabled &&
+            regionConnect?.setAlwaysRun(true) != true
+        ) {
+            alwaysRun = VrAlwaysRun.EMPTY
+        }
     }
 
     /**

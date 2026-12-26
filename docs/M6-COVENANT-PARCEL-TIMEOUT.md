@@ -70,4 +70,12 @@ gaze→LookAt surface.
 
 ## Landing
 
-Step landed Dec 25, 2026: remote PENDING.
+Step landed Dec 25, 2026: remote
+0c50d3cb7eecd3a6b8ea19d80b61bbd4357fcfd8, tree
+abe3a1b992a94449450b473c3606fb8395c93087 verified
+local = remote, sync gate OK, 422 ref-create
+standing, patch_ref 200, head re-read separately.
+Verify: whole `verify.sh` run — harness PASS
+(section 900 all 10, 9515 total), Android compile
+passed, native 127 expected (NDK gone).
+UNVERIFIED-ON-DEVICE.

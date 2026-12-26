@@ -1629,6 +1629,7 @@ import app.linkpoint.quest.xr.SitPose
 import app.linkpoint.quest.xr.SitResponseOutcome
 import app.linkpoint.quest.xr.VrAlwaysRun
 import app.linkpoint.quest.xr.VrConversationDrafts
+import app.linkpoint.quest.xr.VrNoticeDrafts
 import app.linkpoint.quest.xr.EstateCovenantPanelHit
 import app.linkpoint.quest.xr.EstateCovenantPanelLayout
 import app.linkpoint.quest.xr.EstateCovenantPanelState
@@ -7553,11 +7554,41 @@ class QuestVrActivity : Activity() {
      * close (the chat draft's rule) and across Exit VR,
      * like the notices view itself; they clear on a fresh
      * login, when the group leaves, and on a successful send.
+     * Step 874 (docs/M6-TARGET-DRAFTS.md): the drafts are
+     * keyed by group in [noticeDrafts] — a draft typed for
+     * one group never stands in another group's composer;
+     * the fields below are its standing half.
      */
-    private var noticeSubjectDraft: String = ""
-    private var noticeSubjectCursor: Int = 0
-    private var noticeBodyDraft: String = ""
-    private var noticeBodyCursor: Int = 0
+    private var noticeDrafts: VrNoticeDrafts =
+        VrNoticeDrafts.EMPTY
+    private var noticeSubjectDraft: String
+        get() = noticeDrafts.standing.subject.text
+        set(value) {
+            noticeDrafts = noticeDrafts.editedSubject(
+                value, noticeDrafts.standing.subject.cursor,
+            )
+        }
+    private var noticeSubjectCursor: Int
+        get() = noticeDrafts.standing.subject.cursor
+        set(value) {
+            noticeDrafts = noticeDrafts.editedSubject(
+                noticeDrafts.standing.subject.text, value,
+            )
+        }
+    private var noticeBodyDraft: String
+        get() = noticeDrafts.standing.body.text
+        set(value) {
+            noticeDrafts = noticeDrafts.editedBody(
+                value, noticeDrafts.standing.body.cursor,
+            )
+        }
+    private var noticeBodyCursor: Int
+        get() = noticeDrafts.standing.body.cursor
+        set(value) {
+            noticeDrafts = noticeDrafts.editedBody(
+                noticeDrafts.standing.body.text, value,
+            )
+        }
 
     /** The composer's status line (M6, step 61) — loop-thread only, like the view flags above. */
     private var noticeComposeStatus: String = ""
@@ -7575,7 +7606,11 @@ class QuestVrActivity : Activity() {
      * across Exit VR with them, and clears on a fresh login,
      * when the group leaves, and on a successful send.
      */
-    private var noticeAttachment: NoticeAttachment? = null
+    private var noticeAttachment: NoticeAttachment?
+        get() = noticeDrafts.standing.attachment
+        set(value) {
+            noticeDrafts = noticeDrafts.withAttachment(value)
+        }
 
     /**
      * The attachment picker, open over the composer (M6,
@@ -19254,6 +19289,16 @@ profileBlockText(entry, retryPeer),
                     // The group left the list under the view —
                     // fall back to the list, never a dead view.
                     membershipGroupId = null
+                    // Step 874 — the group-pay arm goes
+                    // with the group that left under the
+                    // detail: a draft armed for it never
+                    // stands over the next group opened,
+                    // where PAY would send it there.
+                    groupPayArmed = false
+                    groupPayDraft = ""
+                    groupPayCursor = 0
+                    groupPayMemoDraft = ""
+                    groupPayMemoCursor = 0
                     membershipStatus = ""
                 } else {
                     when (MembershipDetailLayout.hitAt(click.u, click.v)) {
@@ -19560,6 +19605,16 @@ profileBlockText(entry, retryPeer),
                         membershipPage,
                     )
                     val row = rows.getOrNull(hit.index) ?: return
+                    // Step 874 — no group-pay arm carries
+                    // into a detail: BACK always disarmed
+                    // it, and a group that left under its
+                    // detail does too, so a standing arm
+                    // here could only be another group's.
+                    groupPayArmed = false
+                    groupPayDraft = ""
+                    groupPayCursor = 0
+                    groupPayMemoDraft = ""
+                    groupPayMemoCursor = 0
                     membershipGroupId = row.id
                     membershipStatus = ""
                     // The detail's TITLE button names the title
@@ -19691,6 +19746,7 @@ profileBlockText(entry, retryPeer),
                         // leaks to another session.
                         clearGroupLogFilter()
                         groupStatus = ""
+                        groupStatusError = false
                     }
                     // LEAVE (M6 step 54) rides the IMS rect: the
                     // session view hides IMS, so the top-right
@@ -19898,6 +19954,7 @@ profileBlockText(entry, retryPeer),
                     groupSessionId = null
                     groupLeave = GroupLeave.EMPTY
                     groupStatus = ""
+                    groupStatusError = false
                     // The filter goes with the view (step
                     // 211): a reopen starts on the whole
                     // list.
@@ -19946,6 +20003,7 @@ profileBlockText(entry, retryPeer),
                     // sessions, even back to this one.
                     clearGroupLogFilter()
                     groupStatus = ""
+                    groupStatusError = false
                 }
             }
             return
@@ -20132,6 +20190,7 @@ profileBlockText(entry, retryPeer),
                     friendRemove = friendRemove.clearPending()
                     friendRightsArmed = false
                     friendListStatus = ""
+                    friendListStatusError = false
                     // The add arm goes with the view (M6 step
                     // 104) — a standing name can never fire later
                     // by surprise.
@@ -20252,6 +20311,7 @@ profileBlockText(entry, retryPeer),
                             imListFilterCursor = 0
                             imListPage = 0
                             imStatus = ""
+                            imStatusError = false
                         }
                         is FriendRemoveTap.FirstTap -> {
                             friendListStatus = "TAP AGAIN TO REMOVE ${row.name}"
@@ -20377,6 +20437,7 @@ profileBlockText(entry, retryPeer),
                         // leaks to another correspondent.
                         clearImLogFilter()
                         imStatus = ""
+                        imStatusError = false
                     }
                     // The IMS button is the chat view's, not the
                     // thread's — it does not draw here, so a hit
@@ -20497,6 +20558,7 @@ profileBlockText(entry, retryPeer),
                     imOpen = false
                     imPeer = null
                     imStatus = ""
+                    imStatusError = false
                     // The filter goes with the view (step
                     // 210): a reopen starts on the whole
                     // list.
@@ -20545,6 +20607,7 @@ profileBlockText(entry, retryPeer),
                     // one.
                     clearImLogFilter()
                     imStatus = ""
+                    imStatusError = false
                 }
             }
             return
@@ -22120,6 +22183,7 @@ profileBlockText(entry, retryPeer),
                     clearImLogFilter()
                     imPage = 0
                     imStatus = ""
+                    imStatusError = false
                 }
             }
             return
@@ -22290,6 +22354,7 @@ profileBlockText(entry, retryPeer),
                     imOpen = true
                     imPeer = null
                     imStatus = ""
+                    imStatusError = false
                     // A fresh visit starts on the whole
                     // list, first page (step 210).
                     imListFilterQuery = ""
@@ -22306,6 +22371,7 @@ profileBlockText(entry, retryPeer),
                     groupOpen = true
                     groupSessionId = null
                     groupStatus = ""
+                    groupStatusError = false
                     // A fresh visit starts on the whole
                     // list, first page (step 211).
                     groupListFilterQuery = ""
@@ -28374,6 +28440,17 @@ profileBlockText(entry, notesPeer),
         // profile opens on the about, and a notes arm
         // from the last peer never stands over this one.
         profileShowNotes = false
+        // Step 874 — the pay arm judges its peer: an
+        // amount/memo armed for the last profile (the
+        // PARTNER row opens in place) never stands over
+        // this one, where the second PAY tap would send
+        // it here. Closing the profile always disarmed
+        // it; opening another now does too.
+        payArmed = false
+        payDraft = ""
+        payCursor = 0
+        payMemoDraft = ""
+        payMemoCursor = 0
         notesArmed = false
         notesDraft = ""
         notesCursor = 0
@@ -32147,6 +32224,15 @@ profileBlockText(entry, notesPeer),
      * reads as a list still coming.
      */
     private fun openGroupNotices(entry: MembershipEntry) {
+        // Step 874 — the composer draft keys to this
+        // group: another group's draft stashes under
+        // its own group and this group's stands (blank
+        // when none); the preview filter belonged to
+        // the old draft, so it goes on a switch.
+        if (noticeDrafts.standingOwner != entry.id) {
+            clearNoticePreviewFilter()
+        }
+        noticeDrafts = noticeDrafts.opened(entry.id)
         noticesGroupId = entry.id
         noticesNoticeId = null
         noticesPage = 0
@@ -38762,6 +38848,7 @@ profileBlockText(entry, notesPeer),
         friendsOpen = false
         friendRemove = FriendRemove.EMPTY
         friendListStatus = ""
+        friendListStatusError = false
         // The friends-list filter goes with it too (step
         // 208): a query never stands while the panel is
         // down.
@@ -42672,10 +42759,13 @@ profileBlockText(entry, notesPeer),
                     chatDraft = ""
                     chatCursor = 0
                     chatStatus = ""
+                    chatStatusError = false
                     imDrafts = VrConversationDrafts.EMPTY
                     imStatus = ""
+                    imStatusError = false
                     groupDrafts = VrConversationDrafts.EMPTY
                     groupStatus = ""
+                    groupStatusError = false
                     // The teleport view's form goes with it too (M6
                     // step 19) — it resets to the defaults, its
                     // status clears the same way.
@@ -43770,10 +43860,10 @@ profileBlockText(entry, notesPeer),
                         // step 61): a draft for the old login's
                         // group has nowhere to go on the new one.
                         noticeComposeOpen = false
-                        noticeSubjectDraft = ""
-                        noticeSubjectCursor = 0
-                        noticeBodyDraft = ""
-                        noticeBodyCursor = 0
+                        // Step 874: every group's draft goes,
+                        // stashed ones too — the standing
+                        // fields alone no longer hold them all.
+                        noticeDrafts = VrNoticeDrafts.EMPTY
                         // The preview filter too (step 251): it belonged to this draft.
                         clearNoticePreviewFilter()
                         noticeComposeStatus = ""
@@ -44226,10 +44316,12 @@ profileBlockText(entry, notesPeer),
                         chatDraft = ""
                         chatCursor = 0
                         chatStatus = ""
+                        chatStatusError = false
                         imOpen = false
                         imPeer = null
                         imDrafts = VrConversationDrafts.EMPTY
                         imStatus = ""
+                        imStatusError = false
                         // The friends list view goes with it (M6
                         // step 39): it is a sub-view of the IM
                         // view, so it closes with the thread list
@@ -44634,6 +44726,7 @@ profileBlockText(entry, notesPeer),
                         groupSessionId = null
                         groupDrafts = VrConversationDrafts.EMPTY
                         groupStatus = ""
+                        groupStatusError = false
                         // The pending chat-session
                         // invitation list too (M6 step
                         // 377): the view closes with the
@@ -46228,6 +46321,11 @@ profileBlockText(entry, notesPeer),
                                             // never still the tag.
                                             if (activeGroup.isActive(leftId)) activeGroup = activeGroup.deactivated()
                                             if (membershipGroupId == leftId) membershipGroupId = null
+                                            // Step 874: a left group's
+                                            // notice draft drops wherever
+                                            // it stands — standing or
+                                            // stashed under another group.
+                                            noticeDrafts = noticeDrafts.cleared(leftId)
                                             // The notices view goes
                                             // with it (M6 step 57):
                                             // a left group has no

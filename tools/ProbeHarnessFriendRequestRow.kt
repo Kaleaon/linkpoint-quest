@@ -752,4 +752,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     regionArmsChecks(seed)
     loginArmsChecks(seed)
     panelDraftsChecks(seed)
+    targetDraftsChecks(seed)
 }

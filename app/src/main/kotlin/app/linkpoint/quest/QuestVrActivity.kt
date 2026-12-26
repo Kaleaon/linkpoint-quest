@@ -5475,8 +5475,13 @@ class QuestVrActivity : Activity() {
      * click delivered, so the tap's release
      * does not also open the inspector — a
      * media tap is page interaction, not a
-     * selection. Cleared on every release.
-     * Loop-thread only.
+     * selection. Cleared on every release,
+     * on a fresh login and on Exit VR
+     * (M6 step 869 — docs/M6-ACTIVITY-
+     * LANDING.md): a local id is the old
+     * login's region numbering, and the
+     * same number under a new login is a
+     * different object. Loop-thread only.
      */
     private var mediaTapLocalId: Long? = null
 
@@ -5488,7 +5493,10 @@ class QuestVrActivity : Activity() {
      * drag updates scroll the page instead
      * of moving the object, and the release
      * lifts the touch. Cleared on every
-     * release. Loop-thread only.
+     * release, on a fresh login and on
+     * Exit VR (M6 step 869 — docs/M6-
+     * ACTIVITY-LANDING.md), for the tap
+     * mark's reason. Loop-thread only.
      */
     private var mediaTouchLocalId: Long? = null
 
@@ -42355,6 +42363,17 @@ profileBlockText(entry, notesPeer),
                     followWaiting = false
                     followRunning = false
                     cancelWalkToSit()
+                    // The media hold dies with the VR session
+                    // (M6 step 869 — docs/M6-ACTIVITY-
+                    // LANDING.md): the loop stopped without a
+                    // release, so the page touch is cancelled
+                    // on the standing session and the tap /
+                    // touch local ids clear — a re-entry's
+                    // first grab must not inherit the old
+                    // hold's numbering.
+                    viewerSession?.endMediaTouch(cancel = true)
+                    mediaTapLocalId = null
+                    mediaTouchLocalId = null
                     // The resident teleport's pending dies with
                     // the VR session (M6, step 139): no panel, no
                     // thread to name the arrival on — a re-entry
@@ -43709,8 +43728,21 @@ profileBlockText(entry, notesPeer),
                         stopSoundPreview()
                         // The touch result goes with it (M6, step
                         // 23): a touch from the old login is not
-                        // waiting in the new one.
+                        // waiting in the new one. The media tap /
+                        // touch local ids go with it too (M6 step
+                        // 869 — docs/M6-ACTIVITY-LANDING.md): the
+                        // old session's disconnect already
+                        // cancelled its page touch, and the ids
+                        // are the old region's numbering — left
+                        // standing, a release or drag move after
+                        // the re-login would be judged against
+                        // a different object that happens to
+                        // carry the same local id, suppressing
+                        // its inspector or its drag and ending
+                        // a touch the new session never began.
                         touchStatus = ""
+                        mediaTapLocalId = null
+                        mediaTouchLocalId = null
                         // The inventory skeleton goes with it (M6,
                         // step 12 — docs/M6-INVENTORY.md): the
                         // login reply's inventory root + system

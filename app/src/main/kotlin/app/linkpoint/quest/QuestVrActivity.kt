@@ -87,6 +87,7 @@ import app.linkpoint.quest.xr.RadarRow
 import app.linkpoint.quest.xr.ResidentPresence
 import app.linkpoint.quest.xr.coarseRadarPlotFor
 import app.linkpoint.quest.xr.coarseNearbyFor
+import app.linkpoint.quest.xr.coarseNearbyLive
 import app.linkpoint.quest.xr.radarFilter
 import app.linkpoint.quest.xr.radarFilterApply
 import app.linkpoint.quest.xr.radarFilterStatus
@@ -13572,19 +13573,23 @@ profileBlockText(entry, peer),
             // status reads NOT CONNECTED.
             val head = currentRigPlacement()?.avatarPosition
             val presence = lastPresence
+            // M6 step 842: the coarse list judged live once,
+            // so the plot and the known flag agree — a dead
+            // feed reads NOT CONNECTED, never frozen dots.
+            val coarse = currentCoarseNearby()
             val plot = when (radarRange) {
                 RadarRangeMode.NEARBY -> if (head != null && presence != null) {
                     radarPlotFor(presence, head)
                 } else {
                     RadarPlot.EMPTY
                 }
-                RadarRangeMode.REGION -> coarseRadarPlotFor(lastCoarseNearby) { id ->
+                RadarRangeMode.REGION -> coarseRadarPlotFor(coarse) { id ->
                     regionConnect?.displayNames?.names?.get(id)
                 }
             }
             val known = when (radarRange) {
                 RadarRangeMode.NEARBY -> head != null
-                RadarRangeMode.REGION -> lastCoarseNearby.you != null
+                RadarRangeMode.REGION -> coarse.you != null
             }
             // The list pages over every resident the plot
             // carries (M6 step 232), narrowed by the
@@ -21647,7 +21652,7 @@ profileBlockText(entry, retryPeer),
                 } else {
                     RadarPlot.EMPTY
                 }
-                RadarRangeMode.REGION -> coarseRadarPlotFor(lastCoarseNearby) { id ->
+                RadarRangeMode.REGION -> coarseRadarPlotFor(currentCoarseNearby()) { id ->
                     regionConnect?.displayNames?.names?.get(id)
                 }
             }
@@ -23598,7 +23603,7 @@ profileBlockText(entry, notesPeer),
                             } else {
                                 RadarPlot.EMPTY
                             }
-                            RadarRangeMode.REGION -> coarseRadarPlotFor(lastCoarseNearby) { id ->
+                            RadarRangeMode.REGION -> coarseRadarPlotFor(currentCoarseNearby()) { id ->
                                 regionConnect?.displayNames?.names?.get(id)
                             }
                         }
@@ -27692,6 +27697,18 @@ profileBlockText(entry, notesPeer),
     }
 
     /**
+     * The coarse nearby list while its feed is live (M6
+     * step 842, docs/M6-COARSE-NEARBY-EXPIRY.md): past
+     * COARSE_NEARBY_MAX_AGE_MS without an update it reads
+     * empty, so the REGION radar and the follow tick stop
+     * trusting positions nobody reports any more. Judged
+     * at read, like the typing prune — the volatile the
+     * region scope writes is never rewritten here.
+     */
+    private fun currentCoarseNearby(): CoarseNearby =
+        coarseNearbyLive(lastCoarseNearby, System.currentTimeMillis())
+
+    /**
      * The follow target's latest known region position: the
      * presence snapshot inside 32 m first, the coarse feed
      * region-wide second — the radar's two sources, so a
@@ -27702,7 +27719,7 @@ profileBlockText(entry, notesPeer),
      */
     private fun followTargetPosition(agentId: UUID): Vec3? {
         lastPresence?.residents?.firstOrNull { it.agentId == agentId }?.let { return it.position }
-        lastCoarseNearby.entries.firstOrNull { it.agentId == agentId }?.let {
+        currentCoarseNearby().entries.firstOrNull { it.agentId == agentId }?.let {
             return Vec3(it.xM.toFloat(), it.yM.toFloat(), it.zM.toFloat())
         }
         return null
@@ -44191,7 +44208,10 @@ profileBlockText(entry, notesPeer),
                                 // scope, so the rewrite posts to
                                 // the UI thread.
                                 onCoarseLocations = { coarse ->
-                                    lastCoarseNearby = coarseNearbyFor(coarse, viewerSession?.agentUuid)
+                                    lastCoarseNearby = coarseNearbyFor(
+                                        coarse, viewerSession?.agentUuid,
+                                        System.currentTimeMillis(),
+                                    )
                                     val unresolved = lastCoarseNearby.entries
                                         .filter { regionConnect?.displayNames?.names?.get(it.agentId) == null }
                                         .map { it.agentId }.toSet()

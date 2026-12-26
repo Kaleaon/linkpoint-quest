@@ -90,6 +90,12 @@ data class CoarseYou(
 data class CoarseNearby(
     val entries: List<CoarseNearbyEntry>,
     val you: CoarseYou?,
+    /**
+     * Wall-clock ms the update arrived (M6 step 842,
+     * docs/M6-COARSE-NEARBY-EXPIRY.md); 0 = undated, which
+     * never reads as live.
+     */
+    val receivedAtMs: Long = 0L,
 ) {
     // The entries and our slot whole never ride
     // a toString (M6 step 524).
@@ -113,7 +119,11 @@ data class CoarseNearby(
  * Never throws: an update with no usable slot for us, or no
  * locations at all, yields [CoarseNearby.EMPTY], never a crash.
  */
-fun coarseNearbyFor(coarse: Incoming.CoarseLocations, selfId: UUID?): CoarseNearby {
+fun coarseNearbyFor(
+    coarse: Incoming.CoarseLocations,
+    selfId: UUID?,
+    nowMs: Long = 0L,
+): CoarseNearby {
     val youLoc = coarse.locations.getOrNull(coarse.youIndex)
     if (youLoc == null || youLoc.size < 3) return CoarseNearby.EMPTY
     // M6 step 568: the wire carries u8
@@ -137,8 +147,49 @@ fun coarseNearbyFor(coarse: Incoming.CoarseLocations, selfId: UUID?): CoarseNear
         entries += CoarseNearbyEntry(id, loc[0], loc[1], loc[2] * 4, sqrt(dx * dx + dy * dy))
     }
     entries.sortBy { it.distanceM }
-    return CoarseNearby(entries, you)
+    return CoarseNearby(entries, you, nowMs)
 }
+
+/**
+ * How long a coarse nearby list may stand without a fresh
+ * `CoarseLocationUpdate` before it expires (M6 step 842,
+ * docs/M6-COARSE-NEARBY-EXPIRY.md). The feed is periodic
+ * and its rate on a live region is unmeasured here
+ * (docs/M6-COARSE-NEARBY.md), so the window matches the
+ * typing presence's 15 s: generous against a slow feed,
+ * finite against a dead one. Before this the list stood
+ * until the session reset — a stalled feed froze the
+ * REGION radar on residents who had left, and the follow
+ * tick kept walking to a coarse position nobody reported
+ * any more (its stale stamp only ages on a null position,
+ * which a frozen list never yields). A starting value to
+ * tune on-device.
+ */
+const val COARSE_NEARBY_MAX_AGE_MS: Long = 15_000L
+
+/**
+ * True when [nearby] is older than [COARSE_NEARBY_MAX_AGE_MS]
+ * at [nowMs] (M6 step 842), when the clock ran backwards
+ * and its age cannot be known, or when it stands undated.
+ * An empty list (no usable slot for us) is never expired —
+ * there is nothing standing to expire.
+ */
+fun coarseNearbyExpired(nearby: CoarseNearby, nowMs: Long): Boolean {
+    if (nearby.you == null) return false
+    if (nearby.receivedAtMs <= 0L) return true
+    val ageMs = nowMs - nearby.receivedAtMs
+    return ageMs !in 0..COARSE_NEARBY_MAX_AGE_MS
+}
+
+/**
+ * [nearby] while it is live at [nowMs], [CoarseNearby.EMPTY]
+ * once it expires (M6 step 842) — the value every reader
+ * (the REGION radar plot and its rows, the follow tick's
+ * coarse position) judges, so a dead feed reads as no feed
+ * instead of as residents frozen where they stood.
+ */
+fun coarseNearbyLive(nearby: CoarseNearby, nowMs: Long): CoarseNearby =
+    if (coarseNearbyExpired(nearby, nowMs)) CoarseNearby.EMPTY else nearby
 
 /** The radar view's range: the snapshot's 32 m, or the coarse feed's whole region. */
 enum class RadarRangeMode {

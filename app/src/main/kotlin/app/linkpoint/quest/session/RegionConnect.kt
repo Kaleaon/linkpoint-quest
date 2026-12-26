@@ -1848,11 +1848,23 @@ class RegionConnect(
         for (request in objectMediaTracker.due(objects, nowMs)) {
             objectMediaTracker.markStarted(request)
             objectMediaFetchesStarted++
+            val epoch = circuitEpoch
             scope.launch {
                 val result = ObjectMediaFetch.fetch(h, url, request)
-                if (result != null &&
-                    state == RegionConnectState.CONNECTED
+                if (!circuitLandingStands(
+                        epoch, circuitEpoch,
+                        state == RegionConnectState.CONNECTED,
+                    )
                 ) {
+                    // Stale (M6 step 851): the
+                    // circuit this fetch belonged
+                    // to is gone; drop whole — the
+                    // cleared tracker must not take
+                    // the old region's landed /
+                    // retry mark into the new one.
+                    return@launch
+                }
+                if (result != null) {
                     objectMediaTracker.markLanded(result)
                     objectMediaFetchesLanded++
                     session.applyObjectMedia(
@@ -1919,12 +1931,20 @@ class RegionConnect(
         for (request in mediaHeadProbeTracker.due(impls, nowMs)) {
             mediaHeadProbeTracker.markStarted(request)
             mediaHeadProbesStarted++
+            val epoch = circuitEpoch
             scope.launch {
                 val contentType =
                     mediaHeadProber.headContentType(request.url)
-                if (contentType != null &&
-                    state == RegionConnectState.CONNECTED
+                if (!circuitLandingStands(
+                        epoch, circuitEpoch,
+                        state == RegionConnectState.CONNECTED,
+                    )
                 ) {
+                    // Stale (M6 step 851): drop
+                    // whole, as ObjectMedia above.
+                    return@launch
+                }
+                if (contentType != null) {
                     val plugin = ObjectMediaPlayback
                         .resolvePlugin(request.url, contentType)
                     mediaHeadProbeTracker.markLanded(request, plugin)
@@ -1967,13 +1987,21 @@ class RegionConnect(
     val mediaNavigateTracker = MediaNavigateTracker()
 
     /**
-     * Circuit epoch for navigate POSTs: bumped
-     * when the tracker clears, so a POST that
-     * completes after a disconnect / re-enter
-     * is stale and dropped whole — no counter,
-     * no retry mark against the new region.
+     * Circuit epoch for blocking-HTTP landings
+     * (M6 step 406 for navigate POSTs,
+     * generalized step 851 —
+     * docs/M6-CIRCUIT-LANDING.md): bumped when
+     * a circuit closes, so a completion that
+     * returns after a disconnect / re-enter is
+     * stale and dropped whole — no counter, no
+     * retry mark against the new region.
+     * `state == CONNECTED` alone cannot judge
+     * it: a re-enter reconnects inside this
+     * same instance, so the old region's fetch
+     * can return to a CONNECTED connect that
+     * is no longer its region.
      */
-    private var mediaNavigateEpoch: Int = 0
+    private var circuitEpoch: Int = 0
 
     /** ObjectMediaNavigate POSTs started this circuit. */
     var mediaNavigatePostsStarted: Int = 0
@@ -2018,10 +2046,10 @@ class RegionConnect(
             return
         }
         mediaNavigatePostsStarted++
-        val epoch = mediaNavigateEpoch
+        val epoch = circuitEpoch
         scope.launch {
             val ok = MediaNavigatePost.post(h, url, request)
-            if (epoch != mediaNavigateEpoch ||
+            if (epoch != circuitEpoch ||
                 state != RegionConnectState.CONNECTED
             ) {
                 // Stale: the circuit this POST
@@ -2619,11 +2647,17 @@ class RegionConnect(
         mediaHeadProbeTracker.clear()
         // The media navigations were this
         // region's too (M6 step 406): hook and
-        // tracker go, and the epoch moves so a
-        // POST still out completes stale.
+        // tracker go.
         session.mediaNavigatePost = null
         mediaNavigateTracker.clear()
-        mediaNavigateEpoch++
+        // The circuit epoch moves (M6 steps
+        // 406/851): every blocking-HTTP landing
+        // still out from this circuit — caps /
+        // environment, ObjectMedia, head probe,
+        // navigate POST — completes stale and
+        // drops whole instead of landing the
+        // old region's answer on the new one.
+        circuitEpoch++
         // The media group-id asks were this
         // region's too (M6 step 408).
         session.mediaGroupIdRequest = null
@@ -2823,6 +2857,12 @@ class RegionConnect(
     private suspend fun fetchCapsAndEnvironment() {
         val h = http ?: return
         val f = facts ?: return
+        // The circuit this fetch belongs to (M6
+        // step 851): cancelling the caps job does
+        // not interrupt a blocking HTTP call, so
+        // the landings below judge the epoch as
+        // well as the state.
+        val epoch = circuitEpoch
         // Step 588: per-capability URLs kept
         // only in canonical form — a refused
         // URL is absent to every consumer
@@ -2838,7 +2878,11 @@ class RegionConnect(
         } catch (_: Exception) {
             return
         })
-        if (state != RegionConnectState.CONNECTED) return
+        if (!circuitLandingStands(
+                epoch, circuitEpoch,
+                state == RegionConnectState.CONNECTED,
+            )
+        ) return
         capabilities = caps
         // The wearer's own display name (M6 step 142 —
         // docs/M6-OWN-NAMEPLATE.md): the own plate reads it
@@ -2912,7 +2956,11 @@ class RegionConnect(
         val env = EnvironmentFetch.fetchResampler(
             h, caps, environmentClock(), System.nanoTime(), water,
         ) ?: return
-        if (state == RegionConnectState.CONNECTED) session.applyEnvironment(env)
+        if (circuitLandingStands(
+                epoch, circuitEpoch,
+                state == RegionConnectState.CONNECTED,
+            )
+        ) session.applyEnvironment(env)
     }
 
     /**

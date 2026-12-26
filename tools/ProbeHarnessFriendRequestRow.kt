@@ -729,4 +729,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     inventoryFolderTimeoutChecks(seed)
     silentInventoryFetchChecks(seed)
     loginConnectResultChecks(seed)
+    circuitLandingChecks(seed)
 }

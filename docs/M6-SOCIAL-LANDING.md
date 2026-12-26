@@ -89,3 +89,16 @@ group invite, leave / joined / ejected / invite responses,
 search replies), and the covenant / parcel-access status
 clears, which judge only their surface being open. Layer 2
 still base-blocked.
+
+## Landing
+
+Step landed Dec 26, 2026: remote
+eeab8f307450dfb263c9094ac68cbe04b8e423ca, tree
+02f823d78070443e54be59cf2aad5f3a83ff0e54 verified
+local = remote, sync gate OK, 422 ref-create
+standing, patch_ref 200, head re-read separately.
+Verify: whole `verify.sh` run — harness section 912
+all 10 PASS (9635 total), Android compile stage
+passed (reached native), native 127 expected
+(NDK gone).
+UNVERIFIED-ON-DEVICE.

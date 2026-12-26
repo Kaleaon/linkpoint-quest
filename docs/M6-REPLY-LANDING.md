@@ -100,3 +100,15 @@ logout window (script dialog / question, profile / notes /
 picks / classifieds / pick info, pay price) —
 survey-verify which judge only an id or nothing.
 Layer 2 still base-blocked.
+
+## Landing
+
+Step landed Dec 26, 2026: remote
+bbb26e8d9fa4861c7738ec85e4b76dee7824518b, tree
+1a216292849bc6d6b50dfd56bf6ba8485fb7514e verified
+local = remote, sync gate OK, 422 ref-create
+standing, patch_ref 200, head re-read separately.
+Verify: whole `verify.sh` run — harness section 914
+all 10 PASS (9655 total), Android compile passed,
+native 127 expected (NDK gone).
+UNVERIFIED-ON-DEVICE.

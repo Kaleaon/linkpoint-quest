@@ -115,4 +115,12 @@ identity nor generation. Layer 2 still base-blocked.
 
 ## Landing
 
-(Pending — filled by the docs follow-up.)
+Remote 5f0612a895c3ff9669d766afe06f3e0d79dcfacd,
+tree ae5838c9c3abe694188df479b3857b172e050c0b
+verified local=remote, gate OK, 422 standing,
+patch 200, head re-read separately after the patch.
+Harness section 931, 10 checks, 9825 total; whole
+verify.sh section 931 all 10 PASS, no FAIL, harness
++ Android compile passed (set -e reached native),
+native 127 expected (NDK gone). Local 5813e94c.
+UNVERIFIED-ON-DEVICE.

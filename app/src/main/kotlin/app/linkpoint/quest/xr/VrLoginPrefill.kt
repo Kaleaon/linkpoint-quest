@@ -174,7 +174,10 @@ fun loginConnectResultStands(
  * callbacks in step 859 —
  * docs/M6-GROUP-LANDING.md; the reply
  * callbacks in step 860 —
- * docs/M6-REPLY-LANDING.md): the connect's
+ * docs/M6-REPLY-LANDING.md; the script-
+ * prompt / profile / pay-price callbacks
+ * in step 861 —
+ * docs/M6-PROMPT-LANDING.md): the connect's
  * region-change / kick / teleport-arrived /
  * teleport-retry callbacks wrote the login status
  * line (and, before posting, cancelled the follow,

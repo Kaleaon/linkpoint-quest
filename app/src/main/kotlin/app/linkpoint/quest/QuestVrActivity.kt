@@ -46200,7 +46200,21 @@ profileBlockText(entry, notesPeer),
                                 // callback fires on the region
                                 // scope, so the rewrite posts to
                                 // the UI thread.
-                                onScriptDialog = { dialog ->
+                                onScriptDialog = scriptDialogFeed@{ dialog ->
+                                    // M6 step 861: judged before any
+                                    // side effect — a fresh login emptied
+                                    // its dialog queue, and this old login's
+                                    // dialog must not enqueue (mute-checked
+                                    // against the new login's mutes) or
+                                    // open the panel there
+                                    // (docs/M6-PROMPT-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@scriptDialogFeed
                                     // A muted object's dialog never
                                     // enqueues (M6 step 35,
                                     // docs/M6-MUTE.md): the object
@@ -46235,7 +46249,21 @@ profileBlockText(entry, notesPeer),
                                 // The callback fires on the region
                                 // scope, so the rewrite posts to
                                 // the UI thread.
-                                onScriptQuestion = { question ->
+                                onScriptQuestion = scriptQuestionFeed@{ question ->
+                                    // M6 step 861: judged before any
+                                    // side effect — a fresh login emptied
+                                    // its question queue, and this old
+                                    // login's request must not enqueue
+                                    // (mute-checked against the new
+                                    // login's mutes) or open the panel
+                                    // (docs/M6-PROMPT-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@scriptQuestionFeed
                                     // A muted object's request never
                                     // enqueues (M6 step 35,
                                     // docs/M6-MUTE.md) — the same
@@ -46353,7 +46381,22 @@ profileBlockText(entry, notesPeer),
                                 // reading "Resident". The callback
                                 // fires on the region scope, so the
                                 // rewrite posts to the UI thread.
-                                onProfile = { props ->
+                                onProfile = profileFeed@{ props ->
+                                    // M6 step 861: judged before any
+                                    // side effect — a fresh login emptied
+                                    // its profile cache, and this old
+                                    // login's reply must not join it,
+                                    // clear its ask clock/status, or ask
+                                    // for the partner name on the new
+                                    // connect
+                                    // (docs/M6-PROMPT-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@profileFeed
                                     profiles = profiles.withEntry(profileEntryOf(props))
                                     val partner = props.partnerId
                                     if (partner != UUID(0, 0) &&
@@ -46404,7 +46447,20 @@ profileBlockText(entry, notesPeer),
                                 // the rewrite posts to the UI
                                 // thread, the profile
                                 // listener's shape.
-                                onAvatarNotes = { reply ->
+                                onAvatarNotes = avatarNotesFeed@{ reply ->
+                                    // M6 step 861: judged before any
+                                    // side effect — a fresh login emptied
+                                    // its notes cache, and this old
+                                    // login's private notes must not join
+                                    // it or clear its ask clock/status
+                                    // (docs/M6-PROMPT-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@avatarNotesFeed
                                     avatarNotes = avatarNotes.withNotes(
                                         reply.targetId, reply.notes,
                                     )
@@ -46432,7 +46488,20 @@ profileBlockText(entry, notesPeer),
                                 // "none listed" is an answer the
                                 // tab reads in words, never a
                                 // failure. The notes listener's shape.
-                                onAvatarPicks = { reply ->
+                                onAvatarPicks = avatarPicksFeed@{ reply ->
+                                    // M6 step 861: judged before any
+                                    // side effect — a fresh login emptied
+                                    // its profile-lists cache, and this
+                                    // old login's picks must not join it
+                                    // or clear its ask clock/status
+                                    // (docs/M6-PROMPT-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@avatarPicksFeed
                                     profileLists = profileLists.withPicks(
                                         reply.targetId, reply.picks,
                                     )
@@ -46452,7 +46521,21 @@ profileBlockText(entry, notesPeer),
                                         renderStatus()
                                     }
                                 },
-                                onAvatarClassifieds = { reply ->
+                                onAvatarClassifieds = avatarClassifiedsFeed@{ reply ->
+                                    // M6 step 861: judged before any
+                                    // side effect — a fresh login emptied
+                                    // its profile-lists cache, and this
+                                    // old login's classifieds must not
+                                    // join it or clear its ask clock/
+                                    // status
+                                    // (docs/M6-PROMPT-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@avatarClassifiedsFeed
                                     profileLists = profileLists.withClassifieds(
                                         reply.targetId, reply.classifieds,
                                     )
@@ -46482,7 +46565,20 @@ profileBlockText(entry, notesPeer),
                                 // a closed or replaced detail
                                 // drops instead of painting
                                 // over the open one.
-                                onPickInfo = { reply ->
+                                onPickInfo = pickInfoFeed@{ reply ->
+                                    // M6 step 861: judged before any
+                                    // side effect — this reply matched only
+                                    // a pick id, so it could consume a
+                                    // same-pick ask the new login just
+                                    // started and clear its clock/status
+                                    // (docs/M6-PROMPT-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@pickInfoFeed
                                     runOnUiThread {
                                         if (pickDetailAnswers(
                                                 pickDetailFetch, reply.detail,
@@ -46601,7 +46697,19 @@ profileBlockText(entry, notesPeer),
                                 // The callback fires on the region
                                 // scope, so the rewrite posts to the
                                 // UI thread.
-                                onPayPrice = { reply ->
+                                onPayPrice = payPriceFeed@{ reply ->
+                                    // M6 step 861: judged before any
+                                    // side effect — a fresh login emptied
+                                    // its inspect cache, and this old
+                                    // login's price must not join it
+                                    // (docs/M6-PROMPT-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@payPriceFeed
                                     objectInspect = objectInspect.withPayPrice(objectPayPriceOf(reply))
                                     runOnUiThread { renderStatus() }
                                 },

@@ -141,6 +141,18 @@ const val PANEL_TRIGGER_RELEASE: Float = 0.25f
 /** How far the laser reaches when it hits nothing (3 m — past the panel, into the world). */
 const val PANEL_LASER_MAX_LENGTH_M: Float = 3f
 
+/**
+ * How long a pointer state may stand without a fresh capture
+ * sample before it expires (M6 step 840,
+ * docs/M6-PANEL-POINTER-EXPIRY.md). The pointer only steps on
+ * a solved frame, so a capture feed that fails for good used
+ * to leave the hover + laser frozen on the panel forever.
+ * Half a second matches the face frame's and the object
+ * drag's windows: brief dropouts keep the pointer, a lost
+ * feed clears it.
+ */
+const val PANEL_POINTER_MAX_SAMPLE_GAP_NS: Long = 500_000_000L
+
 /** The laser beam's thickness in metres at 1 m (5 mm — visible, not a rope). */
 const val PANEL_LASER_THICKNESS_M: Float = 0.005f
 
@@ -396,16 +408,47 @@ class PanelPointer {
     var lastState: PanelPointerState? = null
         private set
 
+    /** Standing states dropped by the sample-gap expiry (M6 step 840). */
+    var statesExpired: Int = 0
+        private set
+
     private var leftPressed: Boolean = false
     private var rightPressed: Boolean = false
+    /** When the pointer last stepped on a fresh sample, null before the first (M6 step 840). */
+    private var lastSteppedAtNs: Long? = null
 
     /** Forget all state (clicks, trigger edges) — the harness / re-enter path. */
     fun reset() {
         clicks = 0
         lastClick = null
         lastState = null
+        statesExpired = 0
+        lastSteppedAtNs = null
         leftPressed = false
         rightPressed = false
+    }
+
+    /**
+     * Drop a standing pointer state whose last fresh sample is
+     * older than [PANEL_POINTER_MAX_SAMPLE_GAP_NS] at [nowNs]
+     * (M6 step 840): the hover and laser clear, so nothing
+     * keeps claiming the wearer points at a panel the capture
+     * feed stopped reporting. A brief dropout inside the
+     * window keeps everything, and a clock that ran backwards
+     * expires too (the state's age cannot be known). The
+     * click record and the trigger edges stand: a trigger
+     * still held when sampling resumes does not re-click,
+     * exactly as after [idle]. Returns true when a state
+     * expired.
+     */
+    fun expireStale(nowNs: Long): Boolean {
+        if (lastState == null) return false
+        val last = lastSteppedAtNs ?: return false
+        val ageNs = nowNs - last
+        if (ageNs in 0..PANEL_POINTER_MAX_SAMPLE_GAP_NS) return false
+        lastState = null
+        statesExpired++
+        return true
     }
 
     /**
@@ -437,6 +480,7 @@ class PanelPointer {
         geometry: VrPanelGeometry,
         sampledAtNs: Long,
     ): PanelPointerState {
+        lastSteppedAtNs = sampledAtNs
         val panelPose = try {
             placePanelInFrontOfHead(headPosition, headOrientation, geometry)
         } catch (e: IllegalArgumentException) {

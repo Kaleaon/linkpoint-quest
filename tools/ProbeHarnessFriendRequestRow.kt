@@ -718,4 +718,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mediaWebViewIsShownChecks(seed)
     faceFrameExpiryChecks(seed)
     objectDragExpiryChecks(seed)
+    panelPointerExpiryChecks(seed)
 }

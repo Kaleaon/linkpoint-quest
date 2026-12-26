@@ -265,6 +265,22 @@ class CaptureSampler(
     }
 
     /**
+     * Expire a standing panel-pointer state the capture feed
+     * stopped feeding (M6 step 840,
+     * docs/M6-PANEL-POINTER-EXPIRY.md): past the sample-gap
+     * window the pointer's hover + laser clear and the
+     * sampler's mirror drops with them, so the frame loop's
+     * mirror, the scene's laser and the panel's hover
+     * highlight all stop claiming a point nobody sampled.
+     * Returns true when a state expired.
+     */
+    fun expireStalePointer(nowNs: Long): Boolean {
+        if (!pointer.expireStale(nowNs)) return false
+        lastPointer = null
+        return true
+    }
+
+    /**
      * Sample the capture sources at [displayTimeNs] and solve one
      * pose from the sample + the head pose. [headPosition] /
      * [headOrientation] are the located head pose in LOCAL space

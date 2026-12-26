@@ -254,6 +254,10 @@ class FrameLoop(
     var framesObjectDragExpired: Int = 0
         private set
 
+    /** Panel-pointer states dropped by the sample-gap expiry (M6 step 840). */
+    var framesPanelPointerExpired: Int = 0
+        private set
+
     /**
      * The latest driven local-avatar pose, null before the first
      * driven frame. Volatile: the activity reads it for the status
@@ -807,6 +811,16 @@ class FrameLoop(
                 lastObjectDrag = null
                 lastObjectTouchLaser = null
                 lastObjectHighlight = null
+            }
+            // M6 step 840: the same failed sample starves the
+            // panel pointer — past the sample-gap window its
+            // hover + laser expire and the mirror clears, so
+            // the scene laser, the panel hover highlight and
+            // the status line stop claiming a point the feed
+            // no longer reports.
+            if (capture.expireStalePointer(wait.predictedDisplayTimeNs)) {
+                framesPanelPointerExpired++
+                lastPanelPointer = null
             }
         }
 

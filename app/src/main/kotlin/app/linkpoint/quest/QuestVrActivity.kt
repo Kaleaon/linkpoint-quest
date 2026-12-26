@@ -45471,7 +45471,22 @@ profileBlockText(entry, notesPeer),
                                 // record and the status line
                                 // it writes stay loop-thread
                                 // work, on the frame tick.
-                                onClassifiedInfo = { reply ->
+                                onClassifiedInfo = classifiedInfoFeed@{ reply ->
+                                    // M6 step 860: judged before any
+                                    // side effect — the classified id
+                                    // alone could match a same-classified
+                                    // ask the new login just started, and
+                                    // this old login's reply must not
+                                    // stash for its tick or clear its
+                                    // profile fetch/status
+                                    // (docs/M6-REPLY-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@classifiedInfoFeed
                                     if (classifiedDetailAnswers(
                                             classifiedDetailFetch, reply.detail,
                                         )
@@ -45522,7 +45537,21 @@ profileBlockText(entry, notesPeer),
                                 // The resolved reply and the status
                                 // line it writes stay loop-thread
                                 // work, on the frame tick.
-                                onParcelInfo = { reply ->
+                                onParcelInfo = parcelInfoFeed@{ reply ->
+                                    // M6 step 860: judged before any
+                                    // side effect — the parcel id alone
+                                    // could match a same-parcel ask the
+                                    // new login just started, and this
+                                    // old login's reply must not stash
+                                    // for its teleport tick
+                                    // (docs/M6-REPLY-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@parcelInfoFeed
                                     val pending = placeTeleportFetch
                                     if (pending != null && reply.parcelId == pending.parcelId) {
                                         placeParcelInfoReply = reply
@@ -45539,7 +45568,21 @@ profileBlockText(entry, notesPeer),
                                 // The resolved reply and the status
                                 // line it writes stay loop-thread
                                 // work, on the frame tick.
-                                onEventInfo = { reply ->
+                                onEventInfo = eventInfoFeed@{ reply ->
+                                    // M6 step 860: judged before any
+                                    // side effect — the event id alone
+                                    // could match a same-event ask the
+                                    // new login just started, and this
+                                    // old login's reply must not stash
+                                    // for its teleport tick
+                                    // (docs/M6-REPLY-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@eventInfoFeed
                                     val pending = eventTeleportFetch
                                     if (pending != null && reply.eventId == pending.eventId) {
                                         eventInfoReply = reply
@@ -45555,7 +45598,21 @@ profileBlockText(entry, notesPeer),
                                 // callback fires on the region
                                 // scope, so the rewrite posts to
                                 // the UI thread.
-                                onTeleportLure = { im ->
+                                onTeleportLure = lureFeed@{ im ->
+                                    // M6 step 860: judged before any
+                                    // side effect — a fresh login emptied
+                                    // its lure log, and this old login's
+                                    // lure must not append to it (the
+                                    // mute check below reads the new
+                                    // login's mutes) (docs/M6-REPLY-
+                                    // LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@lureFeed
                                     // A muted resident's lure never
                                     // enqueues (M6 step 53): a lure
                                     // is an invitation to follow them,
@@ -45578,7 +45635,21 @@ profileBlockText(entry, notesPeer),
                                 // answer them. The callback fires on
                                 // the region scope, so the rewrite
                                 // posts to the UI thread.
-                                onTeleportRequest = { im ->
+                                onTeleportRequest = teleportRequestFeed@{ im ->
+                                    // M6 step 860: judged before any
+                                    // side effect — a fresh login emptied
+                                    // its request log, and this old
+                                    // login's request must not append to
+                                    // it (the mute check below reads the
+                                    // new login's mutes)
+                                    // (docs/M6-REPLY-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@teleportRequestFeed
                                     // A muted resident's request never
                                     // enqueues (M6 step 53): a
                                     // request is an invitation to
@@ -46541,7 +46612,21 @@ profileBlockText(entry, notesPeer),
                                 // inspector's rule), and the
                                 // loading narration clears on
                                 // the open view's status line.
-                                onEstateCovenant = { reply ->
+                                onEstateCovenant = covenantFeed@{ reply ->
+                                    // M6 step 860: judged before any
+                                    // side effect — a fresh login emptied
+                                    // its covenant, and this old login's
+                                    // record must not replace it, clear
+                                    // its ask clock/status, or ask for
+                                    // the owner name on the new connect
+                                    // (docs/M6-REPLY-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@covenantFeed
                                     estateCovenant = estateCovenant.withInfo(reply.info)
                                     // Step 846 — answered: the
                                     // ask's clock clears with it.
@@ -46572,7 +46657,22 @@ profileBlockText(entry, notesPeer),
                                 // clears once both lists landed
                                 // — one list alone never clears
                                 // it, the other is still out.
-                                onParcelAccessList = { reply ->
+                                onParcelAccessList = parcelAccessFeed@{ reply ->
+                                    // M6 step 860: judged before any
+                                    // side effect — a fresh login emptied
+                                    // its access lists, and this old
+                                    // login's list must not land on a
+                                    // same-local-id parcel, clear its
+                                    // ask clock/status, or ask for names
+                                    // on the new connect
+                                    // (docs/M6-REPLY-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@parcelAccessFeed
                                     parcelAccess = parcelAccess.withReply(
                                         reply.localId, reply.flags,
                                         reply.entries.map {

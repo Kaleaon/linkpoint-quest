@@ -72,3 +72,18 @@ logout window (group names / agent group data, offers,
 friendship, presence), and the covenant / parcel-access
 status clears, which judge only their surface being open.
 Layer 2 still base-blocked.
+
+## Landing
+
+Step landed Dec 26, 2026: remote
+7bd7a6b6082c3de3b4ffe416426a605d514a444e, tree
+0a496304f6c89ab2fa4e1eee6a7b3456fd4f5981 verified
+local = remote, sync gate OK, 422 ref-create
+standing, patch_ref 200, head re-read separately.
+Verify: whole `verify.sh` run — harness section 911
+all 10 PASS (9625 total; two earlier runs each hit
+one unrelated connect flake — texture fetcher, then
+GetMesh fallback — with section 911 passing in both),
+Android compile stage passed (reached native),
+native 127 expected (NDK gone).
+UNVERIFIED-ON-DEVICE.

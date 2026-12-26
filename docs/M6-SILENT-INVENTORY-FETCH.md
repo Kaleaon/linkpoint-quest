@@ -74,3 +74,14 @@ Layer 2 / face social cues remain blocked on the
 linkpoint-base gaze→LookAt surface. Next candidate:
 survey other silent per-login launches in the connect
 coroutine for the same cross-login landing shape.
+
+## Landing
+
+Step landed Dec 25, 2026: remote
+b6fe8d001b2e9c9ae906afcc607fc3399360406d, tree
+8bcd3a0cb37e98f52f4280c1319959e0f5b70870 verified
+local = remote, sync gate OK, 422 ref-create
+standing, patch_ref 200. Verify: whole `verify.sh`
+run — section 903 all 10 PASS (9545 total), no FAIL;
+Android compile stage passed; native 127 expected
+(NDK gone). UNVERIFIED-ON-DEVICE.

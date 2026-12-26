@@ -92,4 +92,10 @@ start fresh.
 
 ## Landing
 
-(Pending — filled by the docs follow-up.)
+Remote `1ac075a24ad709059ef7de0aed8f12fa10d8f195`
+(tree `7f5ba229705a0e00568110fa3570a21596f2dc71`,
+verified local = remote; gate OK, 422 standing,
+patch 200, head re-read separately after the patch).
+Harness section 923, 10 checks, 9745 total; whole
+verify.sh passed harness + Android compile, native
+127 expected (NDK gone).

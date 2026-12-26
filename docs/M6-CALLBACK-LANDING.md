@@ -87,3 +87,15 @@ logout window (chat / IM / group / presence feeds judge
 nothing either), and the covenant / parcel-access status
 clears, which judge only their surface being open.
 Layer 2 still base-blocked.
+
+## Landing
+
+Step landed Dec 26, 2026: remote
+6add0424be8b0e0255d483ac30bf4e1af617a5d5, tree
+8b8dc8edb70f60beb98132a4b8fc5dd7ff0c6de4 verified
+local = remote, sync gate OK, 422 ref-create
+standing, patch_ref 200, head re-read separately.
+Verify: whole `verify.sh` run — harness section 910
+all 10 PASS (9615 total), Android compile stage
+passed (reached native), native 127 expected
+(NDK gone). UNVERIFIED-ON-DEVICE.

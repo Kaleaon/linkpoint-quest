@@ -79,11 +79,13 @@ import kotlin.math.max
  *   lands with exactly the announced size — a
  *   truncated file fails, never lists half an object.
  * - A simulator abort fails the fetch the same way.
- * - Best-effort, no timeout, no retry: a simulator
- *   that never answers the request leaves the view
- *   reading LOADING... until the wearer closes it —
- *   the profile's discipline, not a timeout the
- *   shell invented. A second request while one is in
+ * - Best-effort, no retry: a simulator that never
+ *   answers the request ages out on the record clock
+ *   (M6 step 847 — [VrTaskContents
+ *   .expireAskIfTimedOut]), marking the object failed
+ *   so REFRESH / reopen can ask again instead of
+ *   reading LOADING... for the login. A second
+ *   request while one is in
  *   flight sends nothing (the connect resets an
  *   in-flight fetch for another object first — the
  *   reset keeps the counter moving, so the abandoned
@@ -410,7 +412,68 @@ data class VrTaskContents(
             loading = loading - id,
             failed = failed - id,
         )
+
+    /**
+     * The ask aged out (M6 step 847 —
+     * docs/M6-TASK-LANDMARK-TIMEOUT.md): this fetch had
+     * no clock at all, so an unanswered
+     * RequestTaskInventory (or a download that stalls
+     * mid-xfer) stood loading for the login — REFRESH
+     * is a no-op while a fetch is in flight and
+     * reopening the same object just shows the wedge,
+     * so only opening another object ever escaped it.
+     * Past the record window ([recordRequestExpired],
+     * backwards clock included) a still-loading [id]
+     * marks failed — a cached list kept on show — so
+     * REFRESH / reopen comes back; inside the window,
+     * with no ask outstanding, for another object, or
+     * once answered, nothing changes. The activity
+     * abandons the connect's fetch beside this, so a
+     * retry for the same object is not refused by the
+     * dead download still standing there.
+     */
+    fun expireAskIfTimedOut(
+        id: UUID?,
+        requestedAtMs: Long,
+        nowMs: Long,
+    ): VrTaskContents =
+        if (id != null && id in loading &&
+            recordRequestExpired(requestedAtMs, nowMs)
+        ) {
+            markFailed(id)
+        } else {
+            this
+        }
 }
+
+/**
+ * The contents status line when the fetch ages out
+ * (M6 step 847): the first ask narrates nothing on
+ * the status line (the rows read LOADING...) and a
+ * refresh's REFRESHING... is derived in the pixels
+ * provider, never stored — so a blank line, or a
+ * stored loading narration, is this ask's own and
+ * names the miss ([RECORD_STATUS_NO_ANSWER], an
+ * error). Anything else stands: a copy/move/delete
+ * confirmation or instruction over the re-ask is
+ * never wiped by the timeout (step 845's rule), and
+ * a request still inside its window keeps its line.
+ */
+fun taskContentsStatusAfterTimeout(
+    currentText: String,
+    currentError: Boolean,
+    requestedAtMs: Long,
+    nowMs: Long,
+): Pair<String, Boolean> =
+    if (recordRequestExpired(requestedAtMs, nowMs) &&
+        (currentText.isBlank() ||
+            currentText == RECORD_STATUS_LOADING ||
+            currentText == RECORD_STATUS_REFRESHING)
+    ) {
+        RECORD_STATUS_NO_ANSWER to true
+    } else {
+        currentText to currentError
+    }
 
 /**
  * The row's text: "NAME (TYPE)" — the trunk's

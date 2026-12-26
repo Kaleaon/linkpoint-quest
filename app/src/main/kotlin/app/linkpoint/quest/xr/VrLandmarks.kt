@@ -98,6 +98,45 @@ fun landmarks(inventory: VrInventory): List<LandmarkEntry> {
 }
 
 /**
+ * The picker status line when the folder fetch ages
+ * out (M6 step 847 —
+ * docs/M6-TASK-LANDMARK-TIMEOUT.md): the fetch had
+ * no clock of its own — the HTTP post underneath
+ * gives up at 60 s, but until it does the picker
+ * reads LOADING... and reopening it is refused by
+ * the standing loading flag, so a slow-but-dead
+ * fetch wedges the picker for twice the record
+ * window with no word why. The ask narrates
+ * nothing on the status line (the rows read
+ * LOADING...), so a blank line, or a stored loading
+ * narration, is this ask's own and names the miss
+ * ([RECORD_STATUS_NO_ANSWER], an error) past the
+ * record window ([recordRequestExpired], backwards
+ * clock included). Anything else stands: a teleport
+ * confirmation over the fetch is never wiped by
+ * the timeout (step 845's rule), and a request
+ * still inside its window keeps its line. The
+ * activity drops the late HTTP reply by generation,
+ * so it can neither clear a retry's loading flag
+ * nor merge into a later login.
+ */
+fun landmarkStatusAfterTimeout(
+    currentText: String,
+    currentError: Boolean,
+    requestedAtMs: Long,
+    nowMs: Long,
+): Pair<String, Boolean> =
+    if (recordRequestExpired(requestedAtMs, nowMs) &&
+        (currentText.isBlank() ||
+            currentText == RECORD_STATUS_LOADING ||
+            currentText == RECORD_STATUS_REFRESHING)
+    ) {
+        RECORD_STATUS_NO_ANSWER to true
+    } else {
+        currentText to currentError
+    }
+
+/**
  * M6 parity, step 178 — teleport to a landmark from the
  * inventory view (docs/M6-LANDMARK-TAP.md): the wearer
  * browses any folder, not only the Landmarks folder, and a

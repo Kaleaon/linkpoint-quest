@@ -7359,6 +7359,27 @@ class RegionConnect(
     }
 
     /**
+     * Abandon the contents fetch in flight (M6 step
+     * 847 — docs/M6-TASK-LANDMARK-TIMEOUT.md): the
+     * activity's record clock aged the ask out, so
+     * the fetch resets here too — a download in
+     * flight gets its AbortXfer (step 373's
+     * [TaskInventoryFetch.abandon]), an unanswered
+     * request simply ends, and the object mark
+     * clears. Without this the dead fetch would
+     * still stand non-idle for the same object and
+     * [requestTaskInventory] would refuse the retry
+     * the timeout just un-wedged. No listener fires:
+     * the activity already marked the object failed.
+     * A late reply/download for the abandoned ask is
+     * ignored by the fetch's own state/id guards.
+     */
+    fun abandonTaskInventory() {
+        deliverTaskFetch(taskInventoryFetch.abandon())
+        taskInventoryObjectId = null
+    }
+
+    /**
      * Copy one item out of an object's contents into the
      * wearer's inventory folder [folderId] (M6 step 199 —
      * docs/M6-TASK-COPY.md): a reliable

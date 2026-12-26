@@ -776,6 +776,7 @@ import app.linkpoint.quest.xr.taskDeleteConfirmStatus
 import app.linkpoint.quest.xr.taskDeleteStatus
 import app.linkpoint.quest.xr.TaskContentsRefresh
 import app.linkpoint.quest.xr.taskContentsRefresh
+import app.linkpoint.quest.xr.taskContentsStatusAfterTimeout
 import app.linkpoint.quest.xr.TASK_CONTENTS_FILTER_MAX_LENGTH
 import app.linkpoint.quest.xr.TaskContentsFilterTap
 import app.linkpoint.quest.xr.taskContentsFilter
@@ -1580,6 +1581,7 @@ import app.linkpoint.quest.xr.landmarkPageDown
 import app.linkpoint.quest.xr.landmarkPageRows
 import app.linkpoint.quest.xr.landmarkPageUp
 import app.linkpoint.quest.xr.landmarks
+import app.linkpoint.quest.xr.landmarkStatusAfterTimeout
 import app.linkpoint.quest.xr.isLandmarkItem
 import app.linkpoint.quest.xr.landmarkEntryOf
 import app.linkpoint.quest.xr.callingCardPeerIdOf
@@ -5127,6 +5129,19 @@ class QuestVrActivity : Activity() {
     private var taskFetchObjectId: UUID? = null
 
     /**
+     * When the contents fetch went out (M6 step 847),
+     * 0 when none is outstanding — the record clock
+     * [onRecordRequestTick] ages it out on. Set when
+     * the request actually goes out, cleared on a
+     * send with nowhere to go, on landing/failure, on
+     * a fresh login, and by the tick. Volatile: the
+     * region scope's landing clears it beside
+     * [taskFetchObjectId].
+     */
+    @Volatile
+    private var taskFetchRequestedAtMs: Long = 0
+
+    /**
      * The last contents pixels rendered for the panel + the
      * state they were rendered from (M6 step 189) —
      * loop-thread only, the contents half of the inspector
@@ -6722,6 +6737,25 @@ class QuestVrActivity : Activity() {
      */
     @Volatile
     private var landmarkLoading: Boolean = false
+
+    /**
+     * When the Landmarks folder fetch went out (M6
+     * step 847), 0 when none is outstanding — the
+     * record clock [onRecordRequestTick] ages it out
+     * on (the HTTP post underneath would give up at
+     * 60 s, wedging reopen meanwhile). Set when the
+     * fetch launches, cleared on landing/failure, on
+     * a fresh login / Exit VR, and by the tick.
+     * [landmarkFetchGeneration] names the current
+     * fetch: expiry and a fresh login bump it, so a
+     * late HTTP reply is dropped whole — it can
+     * neither clear a retry's loading flag nor merge
+     * one login's folder into another's.
+     */
+    @Volatile
+    private var landmarkRequestedAtMs: Long = 0
+    @Volatile
+    private var landmarkFetchGeneration: Int = 0
 
     /**
      * The landmark create arm + draft (M6 step 77 —
@@ -27015,6 +27049,7 @@ profileBlockText(entry, notesPeer),
         taskContents = taskContents.withItems(objectId, items)
         if (taskFetchObjectId == objectId) {
             taskFetchObjectId = null
+            taskFetchRequestedAtMs = 0
         }
         if (taskContentsObjectId == objectId) {
             taskContentsStatus = ""
@@ -27038,6 +27073,7 @@ profileBlockText(entry, notesPeer),
         taskContents = taskContents.markFailed(objectId)
         if (taskFetchObjectId == objectId) {
             taskFetchObjectId = null
+            taskFetchRequestedAtMs = 0
         }
         if (taskContentsObjectId == objectId) {
             taskContentsStatus = reason
@@ -27248,15 +27284,29 @@ profileBlockText(entry, notesPeer),
         if (folder in inventory.state.loaded || landmarkLoading) return
         val rc = regionConnect ?: return
         landmarkLoading = true
+        // Step 847 — the fetch carries the record
+        // clock and a generation: past the window the
+        // tick ends the ask and bumps the generation,
+        // so this launch's late reply (the HTTP post
+        // gives up at 60 s) is dropped whole instead
+        // of clearing a retry's flag or merging into
+        // a later login.
+        landmarkRequestedAtMs = System.currentTimeMillis()
+        val generation = ++landmarkFetchGeneration
         regionScope.launch {
             val contents = try {
                 rc.fetchInventoryFolder(folder)
             } catch (_: Exception) {
-                landmarkLoading = false
-                if (landmarkOpen) setTeleportStatus("COULD NOT LOAD", true)
+                if (generation == landmarkFetchGeneration) {
+                    landmarkLoading = false
+                    landmarkRequestedAtMs = 0
+                    if (landmarkOpen) setTeleportStatus("COULD NOT LOAD", true)
+                }
                 return@launch
             }
+            if (generation != landmarkFetchGeneration) return@launch
             landmarkLoading = false
+            landmarkRequestedAtMs = 0
             if (contents != null) {
                 inventory = inventory.withContents(contents)
             }
@@ -28931,6 +28981,7 @@ profileBlockText(entry, notesPeer),
             taskContentsStatus = "OBJECT GONE"
             taskContentsStatusError = true
             taskFetchObjectId = null
+            taskFetchRequestedAtMs = 0
             return
         }
         val rc = regionConnect
@@ -28939,15 +28990,20 @@ profileBlockText(entry, notesPeer),
             taskContentsStatusError = true
             taskContents = taskContents.markFailed(objectId)
             taskFetchObjectId = null
+            taskFetchRequestedAtMs = 0
             return
         }
         taskFetchObjectId = objectId
         taskContents = taskContents.markLoading(objectId)
+        // Step 847 — the ask carries the record clock;
+        // a refused send clears it with the mark.
+        taskFetchRequestedAtMs = System.currentTimeMillis()
         if (!rc.requestTaskInventory(objectId, localId)) {
             taskContentsStatus = "TRY AGAIN"
             taskContentsStatusError = false
             taskContents = taskContents.markFailed(objectId)
             taskFetchObjectId = null
+            taskFetchRequestedAtMs = 0
         }
     }
 
@@ -28992,6 +29048,7 @@ profileBlockText(entry, notesPeer),
             taskContentsStatus = "OBJECT GONE"
             taskContentsStatusError = true
             taskFetchObjectId = null
+            taskFetchRequestedAtMs = 0
             return
         }
         val rc = regionConnect
@@ -29000,17 +29057,22 @@ profileBlockText(entry, notesPeer),
             taskContentsStatusError = true
             taskContents = taskContents.markFailed(objectId)
             taskFetchObjectId = null
+            taskFetchRequestedAtMs = 0
             return
         }
         taskFetchObjectId = objectId
         taskContents = taskContents.markLoading(objectId)
         taskContentsStatus = ""
         taskContentsStatusError = false
+        // Step 847 — the re-ask carries the record
+        // clock; a refused send clears it.
+        taskFetchRequestedAtMs = System.currentTimeMillis()
         if (!rc.requestTaskInventory(objectId, localId)) {
             taskContentsStatus = "TRY AGAIN"
             taskContentsStatusError = false
             taskContents = taskContents.markFailed(objectId)
             taskFetchObjectId = null
+            taskFetchRequestedAtMs = 0
         }
     }
 
@@ -29870,6 +29932,50 @@ profileBlockText(entry, notesPeer),
             parcelAccessStatus = text
             parcelAccessStatusError = error
             parcelAccessRequestedAtMs = 0
+        }
+        // Step 847 — the contents fetch and the
+        // Landmarks folder fetch age out on the same
+        // clock; neither had one, so an unanswered
+        // contents ask wedged REFRESH/reopen for the
+        // login and a slow landmark fetch wedged
+        // picker reopen until its 60 s HTTP give-up.
+        // Judged whether or not the view is open, the
+        // covenant rule. The contents expiry abandons
+        // the connect's fetch beside the failed mark,
+        // so the same object's retry is not refused
+        // by the dead download; the landmark expiry
+        // bumps the fetch generation, so the late
+        // HTTP reply drops whole. Status lines only
+        // rewrite their own blank/loading narration —
+        // a confirmation over the re-ask stands.
+        if (recordRequestExpired(taskFetchRequestedAtMs, nowMs)) {
+            val (text, error) = taskContentsStatusAfterTimeout(
+                taskContentsStatus, taskContentsStatusError,
+                taskFetchRequestedAtMs, nowMs,
+            )
+            taskContents = taskContents.expireAskIfTimedOut(
+                taskFetchObjectId, taskFetchRequestedAtMs, nowMs,
+            )
+            if (taskContentsObjectId == taskFetchObjectId) {
+                taskContentsStatus = text
+                taskContentsStatusError = error
+            }
+            taskFetchObjectId = null
+            taskFetchRequestedAtMs = 0
+            regionConnect?.abandonTaskInventory()
+        }
+        if (landmarkLoading &&
+            recordRequestExpired(landmarkRequestedAtMs, nowMs)
+        ) {
+            val (text, error) = landmarkStatusAfterTimeout(
+                landmarkStatus, landmarkStatusError,
+                landmarkRequestedAtMs, nowMs,
+            )
+            landmarkStatus = text
+            landmarkStatusError = error
+            landmarkLoading = false
+            landmarkRequestedAtMs = 0
+            landmarkFetchGeneration++
         }
     }
 
@@ -41836,6 +41942,7 @@ profileBlockText(entry, notesPeer),
                     landmarkStatus = ""
                     landmarkStatusError = false
                     landmarkLoading = false
+                    landmarkRequestedAtMs = 0
                     // The landmark filter too (step 215).
                     landmarkFilterQuery = ""
                     landmarkFilterDraft = ""
@@ -43496,6 +43603,7 @@ profileBlockText(entry, notesPeer),
                         taskContentsStatus = ""
                         taskContentsStatusError = false
                         taskFetchObjectId = null
+                        taskFetchRequestedAtMs = 0
                         // The contents COPY arm and its
                         // destination picker go with it too
                         // (steps 199 + 200): the pick names an
@@ -43763,6 +43871,10 @@ profileBlockText(entry, notesPeer),
                         landmarkStatus = ""
                         landmarkStatusError = false
                         landmarkLoading = false
+                        landmarkRequestedAtMs = 0
+                        // Step 847 — a fetch still out from
+                        // the old login drops whole.
+                        landmarkFetchGeneration++
                         landmarkCreate = LandmarkCreate.EMPTY
                         landmarkDraft = ""
                         landmarkCursor = 0

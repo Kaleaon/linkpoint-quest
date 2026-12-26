@@ -123,3 +123,17 @@ switches beyond these (offer/group-invite/chat-invite
 detail-gone fallbacks and arms across row switch in
 place), for state judging neither identity nor
 generation. Layer 2 still base-blocked.
+
+## Landing
+
+Remote 31edfd7f984a29ed86e030ec13dabb6d501e9269,
+tree 8d18c265ca43c6db78e97b9b82204cb312ad5667
+verified local=remote, gate OK, 422 standing,
+patch 200, head re-read separately after the patch.
+Harness section 932, 10 checks, 9835 total; whole
+verify.sh section 932 all 10 PASS, no FAIL, harness
++ Android compile passed (set -e reached native),
+native 127 expected (NDK gone). First verify run
+failed one check on a non-unique harness marker;
+marker fixed to the step-878 site, re-run clean.
+Local 01018f6d. UNVERIFIED-ON-DEVICE.

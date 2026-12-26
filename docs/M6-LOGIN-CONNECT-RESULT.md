@@ -79,3 +79,15 @@ and ObjectMedia/head-probe completions judge only
 old region can land after a crossing re-enters the new
 one; media-navigate already carries a circuit epoch as
 the precedent) — survey-verify.
+
+## Landing
+
+Step landed Dec 25, 2026: remote
+159a725b6ff46f3f1b0823c5a0435aabfa444397, tree
+c817c68c172b92fbdab8952fcd2296f0a2167e48 verified
+local = remote, sync gate OK, 422 ref-create
+standing, patch_ref 200, head re-read separately.
+Verify: whole `verify.sh` run — section 904 all
+10 PASS (9555 total), no FAIL; Android compile
+stage passed; native 127 expected (NDK gone).
+UNVERIFIED-ON-DEVICE.

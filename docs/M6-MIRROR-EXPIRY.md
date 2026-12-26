@@ -94,4 +94,10 @@ calibration), not the old account's anything.
 
 ## Landing
 
-Filled by the docs follow-up commit.
+Remote `5aa9ab1cac2a910f8ab2451d4ba213da950a1f76`
+(tree `35a88b60e0c911c5be52487ad9799f79be528bc9`,
+verified local = remote; gate OK, 422 standing,
+patch 200, head re-read separately after the patch).
+Harness section 922, 10 checks, 9735 total; whole
+verify.sh passed harness + Android compile, native
+127 expected (NDK gone).

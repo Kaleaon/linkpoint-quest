@@ -89,3 +89,15 @@ roles / titles / notices) — survey-verify which judge only
 an id or nothing; wearables/animation already known to
 judge only the agent id.
 Layer 2 still base-blocked.
+
+## Landing
+
+Step landed Dec 26, 2026: remote
+56da619c35e5e33399af4fdfdadd4f69e5bf2a48, tree
+b7453a7c67cbcfab72c731197656d4527e155528 verified
+local = remote, sync gate OK, 422 ref-create
+standing, patch_ref 200, head re-read separately.
+Verify: whole `verify.sh` run — harness section 915
+all 10 PASS (9665 total), Android compile passed,
+native 127 expected (NDK gone).
+UNVERIFIED-ON-DEVICE.

@@ -3973,6 +3973,28 @@ class QuestVrActivity : Activity() {
         // line is lost.
         teleportToResidentPeer = null
         teleportToResidentName = null
+        // Step 878 — the covenant and parcel
+        // access views named the old region /
+        // parcel: both close with the region,
+        // arms, drafts, search, page, statuses
+        // and ask clocks cleared, the panel-close
+        // set. The records stand (reopen re-asks
+        // and markLoading drops a stale one);
+        // left open, the old lists rendered as
+        // this place's and a standing RETURN
+        // arm confirmed against them.
+        covenantOpen = false
+        covenantStatus = ""
+        covenantStatusError = false
+        covenantRequestedAtMs = 0
+        parcelAccessOpen = false
+        parcelAccessPage = 0
+        parcelAccessPendingRemoval = null
+        parcelReturnArm = null
+        clearParcelAccessAdd()
+        parcelAccessStatus = ""
+        parcelAccessStatusError = false
+        parcelAccessRequestedAtMs = 0
         // Always-run is grid-side state the old region
         // was told; the new region was not. Re-tell a
         // standing ON on the fresh circuit (the
@@ -10582,7 +10604,17 @@ class QuestVrActivity : Activity() {
                 // its message query (step 248): the
                 // query clears with it, never to
                 // narrow the next request opened.
-                if (sessionId != null) clearFriendMessageFilter()
+                if (sessionId != null) {
+                    // Step 878 — id and status go
+                    // with the query, the lure /
+                    // request rule: the list
+                    // renders, so its taps route
+                    // to the list layout.
+                    friendSessionId = null
+                    clearFriendMessageFilter()
+                    friendStatus = ""
+                    friendStatusError = false
+                }
                 // Filter narrows before paging (step 213),
                 // page clamped against the live log.
                 val allFriends = friendLog.listedFriends()
@@ -12509,7 +12541,16 @@ profileBlockText(entry, peer),
                 )
                 muteDetailPage = muteDetailPage.coerceIn(0, detailPages - 1)
             } else if (muteListRowId != null) {
+                // Step 878 — the detail is gone, so
+                // its id and status go with its
+                // query (docs/M6-SUBVIEW-ARMS.md):
+                // the list is what renders, and a
+                // standing id would route its taps
+                // to the detail layout over it.
+                muteListRowId = null
                 clearMuteDetailFilter()
+                muteListStatus = ""
+                muteListStatusError = false
             }
             val state = if (row != null) {
                 MuteListPanelState(
@@ -13207,7 +13248,18 @@ profileBlockText(entry, peer),
                 // its message query (step 247): the
                 // query clears with it, never to
                 // narrow the next request opened.
-                if (fromId != null) clearRequestMessageFilter()
+                if (fromId != null) {
+                    // Step 878 — id and status go
+                    // with the query: the list
+                    // renders, so its taps must
+                    // route to the list layout,
+                    // never the detail's over it
+                    // (docs/M6-SUBVIEW-ARMS.md).
+                    requestFromId = null
+                    clearRequestMessageFilter()
+                    requestStatus = ""
+                    requestStatusError = false
+                }
                 // Filter narrows before paging (step 218),
                 // page clamped against the live log.
                 val allRequests = teleportRequestLog.listedRequests()
@@ -13282,7 +13334,15 @@ profileBlockText(entry, peer),
                 // its message query (step 247): the
                 // query clears with it, never to
                 // narrow the next lure opened.
-                if (sessionId != null) clearLureMessageFilter()
+                if (sessionId != null) {
+                    // Step 878 — id and status go
+                    // with the query, the request
+                    // rule above.
+                    lureSessionId = null
+                    clearLureMessageFilter()
+                    lureStatus = ""
+                    lureStatusError = false
+                }
                 // Filter narrows before paging (step 217),
                 // page clamped against the live log.
                 val allLures = lureLog.listedLures()
@@ -13705,6 +13765,17 @@ profileBlockText(entry, peer),
             return pixels
         }
         if (parcelAccessOpen) {
+            // Step 878 — page clamped against the
+            // live rows, written back (the mute
+            // rule): lists shrinking under a later
+            // page never leave PREV walking empty
+            // pages the panel only clamps locally.
+            parcelAccessPage = parcelAccessPage.coerceIn(
+                0,
+                parcelAccessPageCount(
+                    listedParcelAccessRows(parcelAccess).size,
+                ) - 1,
+            )
             // The parcel access lists (M6 step 355):
             // the lists read fresh each frame, row names
             // resolving live from the display-name
@@ -15568,6 +15639,9 @@ profileBlockText(entry, retryPeer),
                         val row = rows.firstOrNull { it.id == rowId } ?: run {
                             muteListRowId = null
                             clearMuteDetailFilter()
+                            // Step 878 — status too.
+                            muteListStatus = ""
+                            muteListStatusError = false
                             return
                         }
                         unmuteMuteListRow(row)
@@ -21199,6 +21273,14 @@ profileBlockText(entry, retryPeer),
                             } else {
                                 parcelAccessPendingRemoval = row
                                 parcelReturnArm = null
+                                // Step 878 — the three
+                                // parcel arms are a
+                                // radio: a row arm
+                                // disarms ADD (draft
+                                // and search too), as
+                                // ADD disarms this
+                                // (docs/M6-SUBVIEW-ARMS.md).
+                                clearParcelAccessAdd()
                                 val name = regionConnect?.displayNames
                                     ?.names?.get(row.agentId)
                                     ?.ifBlank { "Resident" } ?: "Resident"
@@ -21217,6 +21299,11 @@ profileBlockText(entry, retryPeer),
                     if (!parcelAccess.loading) {
                         parcelAccessPendingRemoval = null
                         parcelReturnArm = null
+                        // Step 878 — REFRESH disarms
+                        // ADD too, search included:
+                        // its reply must not add
+                        // over the refreshed lists.
+                        clearParcelAccessAdd()
                         refreshParcelAccess()
                     }
                 }
@@ -21227,6 +21314,7 @@ profileBlockText(entry, retryPeer),
                         parcelAccessPage--
                         parcelAccessPendingRemoval = null
                         parcelReturnArm = null
+                        clearParcelAccessAdd() // step 878
                     }
                 }
                 ParcelAccessPanelHit.Next -> {
@@ -21237,6 +21325,7 @@ profileBlockText(entry, retryPeer),
                         parcelAccessPage++
                         parcelAccessPendingRemoval = null
                         parcelReturnArm = null
+                        clearParcelAccessAdd() // step 878
                     }
                 }
                 ParcelAccessPanelHit.Back -> {
@@ -27965,6 +28054,12 @@ profileBlockText(entry, notesPeer),
             runOnUiThread { renderStatus() }
             return
         }
+        // Step 878 — a near sit supersedes a
+        // walk to a different seat, the ground
+        // toggle's rule: left standing, the tick
+        // steered on and sat the wearer on the
+        // far seat on arrival, off this one.
+        cancelWalkToSit()
         sendSitOnObject(target, localId)
     }
 
@@ -30208,12 +30303,28 @@ profileBlockText(entry, notesPeer),
             }
             parcelReturnArm = parcelReturnArm(parcelAccess)
             parcelAccessPendingRemoval = null
+            // Step 878 — RETURN disarms ADD too:
+            // the three parcel arms are a radio.
+            clearParcelAccessAdd()
             parcelAccessStatus = PARCEL_RETURN_ARM_LINE
             parcelAccessStatusError = false
             return
         }
         parcelReturnArm = null
-        if (parcelReturnArmStale(arm, parcelAccess)) {
+        // Step 878 — judged against the parcel
+        // and region underfoot too, the removal /
+        // add rule: the snapshot alone always
+        // agrees with itself, so walking or
+        // teleporting since arming returned
+        // objects from the parcel left behind
+        // (cross-region, the same local id is a
+        // different parcel).
+        val parcelNow = regionConnect?.parcelInfo
+        if (parcelReturnArmStale(arm, parcelAccess) ||
+            parcelNow == null ||
+            parcelNow.localId != arm.parcelLocalId ||
+            arm.regionName != (regionConnect?.region?.name ?: "")
+        ) {
             parcelAccessStatus = "PARCEL CHANGED - REFRESH FIRST"
             parcelAccessStatusError = true
             return
@@ -30336,6 +30447,10 @@ profileBlockText(entry, notesPeer),
         parcelAccessAddArmedKind = null
         parcelAccessAddDraft = ""
         parcelAccessAddCursor = 0
+        // Step 878 — the add confirm leaves no
+        // other parcel arm live behind it.
+        parcelAccessPendingRemoval = null
+        parcelReturnArm = null
         val parcel = regionConnect?.parcelInfo
         if (parcel == null || parcel.localId != parcelLocalId ||
             parcelAccess.parcelLocalId != parcelLocalId ||
@@ -39403,6 +39518,13 @@ profileBlockText(entry, notesPeer),
         lureStatusError = false
         // The lure-message filter too (step 247).
         clearLureMessageFilter()
+        // Step 878 — the list filter too, the
+        // BACK/open set: no query stands while
+        // the panel is down.
+        lureFilterQuery = ""
+        lureFilterDraft = ""
+        lureFilterCursor = 0
+        lureFilterPage = 0
         // The teleport-request view goes with it too (M6, step
         // 123) — it is a sub-view of the teleport view, so it
         // closes with the chat panel; the log stands, and the
@@ -39414,6 +39536,12 @@ profileBlockText(entry, notesPeer),
         requestStatusError = false
         // The request-message filter too (step 247).
         clearRequestMessageFilter()
+        // Step 878 — the list filter too, the
+        // lure rule above.
+        teleportRequestFilterQuery = ""
+        teleportRequestFilterDraft = ""
+        teleportRequestFilterCursor = 0
+        teleportRequestFilterPage = 0
         // The group-invite view goes with it too (M6, step 51)
         // — it is a sub-view of the group view, so it closes
         // with the chat panel; the log stands, and the wearer

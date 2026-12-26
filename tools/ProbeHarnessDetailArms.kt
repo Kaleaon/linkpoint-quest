@@ -130,4 +130,5 @@ internal fun detailArmsChecks(seed: File) {
             ).all { block.contains(it) }
         }
     }
+    subViewArmsChecks(seed)
 }

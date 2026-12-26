@@ -47127,7 +47127,19 @@ profileBlockText(entry, notesPeer),
                                 // record itself still takes the
                                 // balance from every successful
                                 // reply, notice or not.
-                                onMoneyBalance = { reply ->
+                                onMoneyBalance = moneyFeed@{ reply ->
+                                    // M6 step 863: judged before any
+                                    // side effect — this reply judged
+                                    // nothing, and a fresh login emptied
+                                    // its balance/ledger and pendings
+                                    // (docs/M6-WORLD-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@moneyFeed
                                     balance = balance.withReply(reply)
                                     // The Transactions ledger (M6 step 147 —
                                     // docs/M6-TRANSACTIONS.md): the reply
@@ -47458,17 +47470,51 @@ profileBlockText(entry, notesPeer),
                                 // <region> instead of standing on
                                 // TELEPORTING... until the wearer logs in
                                 // again.
-                                onTeleportStart = {
+                                onTeleportStart = teleportStartFeed@{
+                                    // M6 step 863: judged before any
+                                    // side effect — this start judged
+                                    // nothing and wrote the status line
+                                    // (docs/M6-WORLD-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@teleportStartFeed
                                     setTeleportStatus("TELEPORTING...", false)
                                     runOnUiThread { renderStatus() }
                                 },
-                                onTeleportProgress = { progress ->
+                                onTeleportProgress = teleportProgressFeed@{ progress ->
+                                    // M6 step 863: judged before any
+                                    // side effect — this progress judged
+                                    // nothing and wrote the status line
+                                    // (docs/M6-WORLD-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@teleportProgressFeed
                                     setTeleportStatus(
                                         progress.message.ifBlank { "TELEPORTING..." }, false,
                                     )
                                     runOnUiThread { renderStatus() }
                                 },
-                                onTeleportFailed = { failed ->
+                                onTeleportFailed = teleportFailedFeed@{ failed ->
+                                    // M6 step 863: judged before any
+                                    // side effect — this failure judged
+                                    // nothing and consumed the pending
+                                    // resident teleport
+                                    // (docs/M6-WORLD-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@teleportFailedFeed
                                     setTeleportStatus(
                                         "TELEPORT FAILED: " +
                                             failed.reason.ifBlank { "UNKNOWN REASON" },
@@ -47503,7 +47549,19 @@ profileBlockText(entry, notesPeer),
                                         runOnUiThread { renderStatus() }
                                     }
                                 },
-                                onTeleportLocal = {
+                                onTeleportLocal = teleportLocalFeed@{
+                                    // M6 step 863: judged before any
+                                    // side effect — this landing judged
+                                    // nothing and recorded history under
+                                    // the current agent
+                                    // (docs/M6-WORLD-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@teleportLocalFeed
                                     // The arrival joins the teleport
                                     // history (M6 step 60): a
                                     // same-region landing is a real
@@ -47658,7 +47716,21 @@ profileBlockText(entry, notesPeer),
                                 // in VR too. The callback fires on
                                 // the region scope, so the rewrite
                                 // posts to the UI thread.
-                                onMuteListSeeded = { seed -> seedMutedObjects(seed) },
+                                onMuteListSeeded = muteSeedFeed@{ seed ->
+                                    // M6 step 863: judged before any
+                                    // side effect — this seed judged
+                                    // nothing and merged into the fresh
+                                    // login's emptied mute set
+                                    // (docs/M6-WORLD-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@muteSeedFeed
+                                    seedMutedObjects(seed)
+                                },
                                 // One object's contents, fetched from
                                 // the simulator (M6 step 189 —
                                 // docs/M6-TASK-INVENTORY.md): the list
@@ -47670,8 +47742,36 @@ profileBlockText(entry, notesPeer),
                                 // instead of "LOADING..." forever. The
                                 // callbacks fire on the region scope,
                                 // so the rewrites post to the UI thread.
-                                onTaskInventory = { objectId, items -> onTaskContentsArrived(objectId, items) },
-                                onTaskInventoryFailed = { objectId, reason -> onTaskContentsFailed(objectId, reason) },
+                                onTaskInventory = taskInventoryFeed@{ objectId, items ->
+                                    // M6 step 863: judged before any
+                                    // side effect — this list judged only
+                                    // the object id, which a same-object
+                                    // ask in a fresh login passes
+                                    // (docs/M6-WORLD-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@taskInventoryFeed
+                                    onTaskContentsArrived(objectId, items)
+                                },
+                                onTaskInventoryFailed = taskInventoryFailedFeed@{ objectId, reason ->
+                                    // M6 step 863: judged before any
+                                    // side effect — this failure judged
+                                    // only the object id, which a
+                                    // same-object ask in a fresh login
+                                    // passes (docs/M6-WORLD-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@taskInventoryFailedFeed
+                                    onTaskContentsFailed(objectId, reason)
+                                },
                                 // The script reader's running answer
                                 // (M6 step 190 —
                                 // docs/M6-SCRIPT-RUNNING.md): the reply
@@ -47682,7 +47782,22 @@ profileBlockText(entry, notesPeer),
                                 // nothing, and the badge is read by the
                                 // frame loop's pixels provider the next
                                 // frame, so no UI-thread post is owed.
-                                onScriptRunning = { reply -> onScriptRunningReply(reply) },
+                                onScriptRunning = scriptRunningFeed@{ reply ->
+                                    // M6 step 863: judged before any
+                                    // side effect — this answer judged
+                                    // only the script/object ids, which
+                                    // the same script open in a fresh
+                                    // login passes
+                                    // (docs/M6-WORLD-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@scriptRunningFeed
+                                    onScriptRunningReply(reply)
+                                },
                                 // World sounds (M6 step 182 —
                                 // docs/M6-WORLD-SOUND.md): each
                                 // simulator sound event goes to the
@@ -47694,7 +47809,20 @@ profileBlockText(entry, notesPeer),
                                 // circuit's collection scope; the
                                 // scene is synchronized, so no UI
                                 // post is needed.
-                                onSoundEvent = { event -> worldSoundScene().onEvent(event) },
+                                onSoundEvent = soundFeed@{ event ->
+                                    // M6 step 863: judged before any
+                                    // side effect — this sound judged
+                                    // nothing and played in the fresh
+                                    // login (docs/M6-WORLD-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@soundFeed
+                                    worldSoundScene().onEvent(event)
+                                },
                                 // Parcel music (M6 step 185 —
                                 // docs/M6-PARCEL-MUSIC.md): the
                                 // parcel feed (ParcelProperties +
@@ -47706,7 +47834,19 @@ profileBlockText(entry, notesPeer),
                                 // so each posts to the UI thread.
                                 onParcelProperties = { runOnUiThread { applyParcelMusic() } },
                                 onParcelMedia = { runOnUiThread { applyParcelMusic() } },
-                                onMediaPlayback = { playback ->
+                                onMediaPlayback = mediaPlaybackFeed@{ playback ->
+                                    // M6 step 863: judged before any
+                                    // side effect — this command judged
+                                    // nothing and carried the old parcel's
+                                    // playback onto the new login's media
+                                    // (docs/M6-WORLD-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@mediaPlaybackFeed
                                     runOnUiThread { applyParcelMusic(playback) }
                                 },
                             )

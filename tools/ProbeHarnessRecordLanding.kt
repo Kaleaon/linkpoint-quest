@@ -89,7 +89,7 @@ internal fun recordLandingChecks(seed: File) {
     )
     val notice = segment(
         "onGroupNotice = groupNoticeFeed@",
-        "onMoneyBalance = {",
+        "onMoneyBalance = moneyFeed@",
     )
     val feeds = listOf(
         wearables, animation, sit, family, full,
@@ -195,14 +195,17 @@ internal fun recordLandingChecks(seed: File) {
                 judgeBefore(seg, "runOnUiThread")
             }
     }
-    check("record landing: money balance stands") {
+    check("record landing: money balance judged") {
+        // Step 863 closed this candidate: it
+        // now carries the entry judge ahead of
+        // the balance write.
         segment(
-            "onMoneyBalance = {",
-            "onTeleportStart = {",
+            "onMoneyBalance = moneyFeed@",
+            "onTeleportStart = teleportStartFeed@",
         ).let { seg ->
             seg.isNotEmpty() &&
                 seg.contains("balance = balance.withReply") &&
-                !seg.contains("connectCallbackLandingStands(")
+                seg.contains("connectCallbackLandingStands(")
         }
     }
     check("record landing: one judge, predicate stands") {

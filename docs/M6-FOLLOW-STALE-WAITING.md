@@ -68,4 +68,11 @@ linkpoint-base gaze→LookAt surface.
 
 ## Landing
 
-Step landed Dec 25, 2026: remote PENDING.
+Step landed Dec 25, 2026: remote
+30b017f72bae5302b6dc867875b0935c4d8c5d48, tree
+6ebfd393eba508ee69a20a5f99ebb884f3d3c6d2 verified
+local = remote, sync gate OK, 422 ref-create
+standing, patch_ref 200. Verify: whole `verify.sh`
+run — harness PASS 9495 / FAIL 0 (section 898 all
+9), Android compile passed, native 127 expected
+(NDK gone). UNVERIFIED-ON-DEVICE.

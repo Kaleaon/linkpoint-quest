@@ -73,3 +73,15 @@ its own residents, with no inherited marks. Candidate:
 other activity landings of blocking fetches judging
 neither connect identity nor generation (notecard/script
 text, region-handle lookup) — survey-verify.
+
+## Landing
+
+Step landed Dec 25, 2026: remote
+afa1e37c026c45994bf3a73c0fe40138d798ea68, tree
+d20fd02b0a284860cbf83312a8375a9758d2c6c7 verified
+local = remote, sync gate OK, 422 ref-create
+standing, patch_ref 200, head re-read separately.
+Verify: whole `verify.sh` run — harness rerun from
+compiled classes PASS 9575 / FAIL 0 (section 906 all
+10); Android compile stage passed; native 127 expected
+(NDK gone). UNVERIFIED-ON-DEVICE.

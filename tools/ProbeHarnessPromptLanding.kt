@@ -55,7 +55,7 @@ internal fun promptLandingChecks(seed: File) {
     )
     val question = segment(
         "onScriptQuestion = scriptQuestionFeed@",
-        "onWearables = {",
+        "onWearables = wearablesFeed@",
     )
     val profile = segment(
         "onProfile = profileFeed@",
@@ -75,7 +75,7 @@ internal fun promptLandingChecks(seed: File) {
     )
     val pickInfo = segment(
         "onPickInfo = pickInfoFeed@",
-        "onObjectPropertiesFamily = {",
+        "onObjectPropertiesFamily = objectPropertiesFamilyFeed@",
     )
     val payPrice = segment(
         "onPayPrice = payPriceFeed@",
@@ -175,21 +175,24 @@ internal fun promptLandingChecks(seed: File) {
                 judgeBefore(seg, "runOnUiThread")
             }
     }
-    check("prompt landing: wearables/animation stand") {
+    check("prompt landing: wearables/animation judged") {
+        // Step 862 closed this candidate: both
+        // now carry the entry judge ahead of
+        // their agent-id check.
         segment(
-            "onWearables = {",
-            "onAvatarAnimation = {",
+            "onWearables = wearablesFeed@",
+            "onAvatarAnimation = avatarAnimationFeed@",
         ).let { seg ->
             seg.isNotEmpty() &&
                 seg.contains("update.agentId ==") &&
-                !seg.contains("connectCallbackLandingStands(")
+                seg.contains("connectCallbackLandingStands(")
         } && segment(
-            "onAvatarAnimation = {",
-            "onSitResponse = {",
+            "onAvatarAnimation = avatarAnimationFeed@",
+            "onSitResponse = sitResponseFeed@",
         ).let { seg ->
             seg.isNotEmpty() &&
                 seg.contains("animation.avatarId ==") &&
-                !seg.contains("connectCallbackLandingStands(")
+                seg.contains("connectCallbackLandingStands(")
         }
     }
     check("prompt landing: one judge, predicate stands") {

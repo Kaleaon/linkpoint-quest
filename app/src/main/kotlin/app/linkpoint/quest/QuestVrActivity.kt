@@ -46295,7 +46295,20 @@ profileBlockText(entry, notesPeer),
                                 // The callback fires on the region
                                 // scope, so the rewrite posts to the
                                 // UI thread.
-                                onWearables = { update ->
+                                onWearables = wearablesFeed@{ update ->
+                                    // M6 step 862: judged before any
+                                    // side effect — this update judged only
+                                    // the agent id, which a same-account
+                                    // re-login passes, and a fresh login
+                                    // emptied its worn set
+                                    // (docs/M6-RECORD-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@wearablesFeed
                                     if (update.agentId == viewerSession?.agentUuid) {
                                         wearables = wearables.apply(update)
                                         runOnUiThread { renderStatus() }
@@ -46311,7 +46324,20 @@ profileBlockText(entry, notesPeer),
                                 // is ignored. The callback fires on
                                 // the region scope, so the rewrite
                                 // posts to the UI thread.
-                                onAvatarAnimation = { animation ->
+                                onAvatarAnimation = avatarAnimationFeed@{ animation ->
+                                    // M6 step 862: judged before any
+                                    // side effect — this echo judged only
+                                    // the avatar id, which a same-account
+                                    // re-login passes, and a fresh login
+                                    // emptied its sit state and playing set
+                                    // (docs/M6-RECORD-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@avatarAnimationFeed
                                     if (animation.avatarId == viewerSession?.agentUuid) {
                                         sitState = sitState.withEcho(
                                             animation.animations,
@@ -46339,7 +46365,20 @@ profileBlockText(entry, notesPeer),
                                 // callback fires on the region
                                 // scope, so the rewrite posts
                                 // to the UI thread.
-                                onSitResponse = { response, outcome ->
+                                onSitResponse = sitResponseFeed@{ response, outcome ->
+                                    // M6 step 862: judged before any
+                                    // side effect — a fresh login emptied
+                                    // its sit state, and this old login's
+                                    // answer must not confirm or refuse a
+                                    // seat there or stand its status
+                                    // (docs/M6-RECORD-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@sitResponseFeed
                                     if (outcome == SitResponseOutcome.CONFIRM) {
                                         // Step 353: record the
                                         // approval's camera
@@ -46623,7 +46662,21 @@ profileBlockText(entry, notesPeer),
                                 // reading "...". The callback fires
                                 // on the region scope, so the
                                 // rewrite posts to the UI thread.
-                                onObjectPropertiesFamily = { props ->
+                                onObjectPropertiesFamily = objectPropertiesFamilyFeed@{ props ->
+                                    // M6 step 862: judged before any
+                                    // side effect — a fresh login emptied
+                                    // its inspect cache, and this old
+                                    // login's reply must not join it, clear
+                                    // its ask clock/status, or ask for
+                                    // owner/group names on the new connect
+                                    // (docs/M6-RECORD-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@objectPropertiesFamilyFeed
                                     objectInspect = objectInspect.withEntry(objectInspectEntryOf(props))
                                     val owner = props.ownerId
                                     if (owner != UUID(0, 0) &&
@@ -46672,7 +46725,20 @@ profileBlockText(entry, notesPeer),
                                 // request owns the loading
                                 // narration, so this landing
                                 // clears no status.
-                                onObjectProperties = { full ->
+                                onObjectProperties = objectPropertiesFeed@{ full ->
+                                    // M6 step 862: judged before any
+                                    // side effect — a fresh login emptied
+                                    // its inspect cache, and this old
+                                    // login's records must not merge into
+                                    // it or ask for creator names on the
+                                    // new connect (docs/M6-RECORD-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@objectPropertiesFeed
                                     for (info in full.items) {
                                         objectInspect =
                                             objectInspect.withFullProperties(info)
@@ -46829,7 +46895,19 @@ profileBlockText(entry, notesPeer),
                                 // callback fires on the region scope,
                                 // so the rewrite posts to the UI
                                 // thread.
-                                onGroupProfile = { reply ->
+                                onGroupProfile = groupProfileFeed@{ reply ->
+                                    // M6 step 862: judged before any
+                                    // side effect — a fresh login emptied
+                                    // its group-profile cache, and this old
+                                    // login's profile must not join it
+                                    // (docs/M6-RECORD-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@groupProfileFeed
                                     groupProfiles = groupProfiles.withProfile(reply.profile)
                                     runOnUiThread { renderStatus() }
                                 },
@@ -46843,7 +46921,20 @@ profileBlockText(entry, notesPeer),
                                 // The callback fires on the region
                                 // scope, so the rewrite posts to
                                 // the UI thread.
-                                onGroupNoticesList = { reply ->
+                                onGroupNoticesList = groupNoticesListFeed@{ reply ->
+                                    // M6 step 862: judged before any
+                                    // side effect — a fresh login emptied
+                                    // its group notices, and this old
+                                    // login's list must not land there,
+                                    // mute-checked against the new mutes
+                                    // (docs/M6-RECORD-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@groupNoticesListFeed
                                     // A muted group's list never
                                     // lands (M6 step 63): the reply
                                     // is the grid's latest list for
@@ -46873,7 +46964,20 @@ profileBlockText(entry, notesPeer),
                                 // stays. The callback fires on the
                                 // region scope, so the rewrite posts
                                 // to the UI thread.
-                                onGroupMembers = { reply ->
+                                onGroupMembers = groupMembersFeed@{ reply ->
+                                    // M6 step 862: judged before any
+                                    // side effect — a fresh login emptied
+                                    // its group members, and this old
+                                    // login's list must not land there or
+                                    // ask for member names on the new
+                                    // connect (docs/M6-RECORD-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@groupMembersFeed
                                     groupMembers = groupMembers.withMembers(reply)
                                     val unresolved = reply.members
                                         .map { it.id }
@@ -46895,7 +46999,19 @@ profileBlockText(entry, notesPeer),
                                 // The callback fires on the region
                                 // scope, so the rewrite posts to the
                                 // UI thread.
-                                onGroupRoles = { reply ->
+                                onGroupRoles = groupRolesFeed@{ reply ->
+                                    // M6 step 862: judged before any
+                                    // side effect — a fresh login emptied
+                                    // its group roles, and this old login's
+                                    // list must not land there
+                                    // (docs/M6-RECORD-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@groupRolesFeed
                                     groupRoles = groupRoles.withRoles(reply)
                                     runOnUiThread { renderStatus() }
                                 },
@@ -46909,7 +47025,19 @@ profileBlockText(entry, notesPeer),
                                 // The callback fires on the region
                                 // scope, so the rewrite posts to the
                                 // UI thread.
-                                onGroupTitles = { reply ->
+                                onGroupTitles = groupTitlesFeed@{ reply ->
+                                    // M6 step 862: judged before any
+                                    // side effect — a fresh login emptied
+                                    // its group titles, and this old
+                                    // login's list must not land there
+                                    // (docs/M6-RECORD-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@groupTitlesFeed
                                     groupTitles = groupTitles.withTitles(reply)
                                     runOnUiThread { renderStatus() }
                                 },
@@ -46937,7 +47065,21 @@ profileBlockText(entry, notesPeer),
                                 // joins the store. The callback
                                 // fires on the region scope, so the
                                 // rewrite posts to the UI thread.
-                                onGroupNotice = { im ->
+                                onGroupNotice = groupNoticeFeed@{ im ->
+                                    // M6 step 862: judged before any
+                                    // side effect — a fresh login emptied
+                                    // its group notices, and this old
+                                    // login's notice must not join them or
+                                    // stand as the latest, mute-checked
+                                    // against the new login's mutes
+                                    // (docs/M6-RECORD-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@groupNoticeFeed
                                     val parsed = Messages.parseGroupNoticePayload(
                                         im.fromAgentId, im.message, im.binaryBucket,
                                     )

@@ -912,16 +912,28 @@ class FrameLoop(
         // it is planned from the LOCAL pose and then placed into
         // region space, like the laser, so the dots stay
         // head-locked once the camera is placed); a malformed
-        // pose plans nothing and the previous plan stands. It is
+        // pose plans nothing and the previous plan stands —
+        // unless nothing is live, when the mirror clears to
+        // the empty plan even on a malformed pose (M6 step
+        // 867, docs/M6-MIRROR-LANDING.md): a toggle flipped
+        // off stops the claim the same frame, malformed
+        // pose or not, so the dots and the status line
+        // never claim a capture the wearer just ended. It is
         // mirrored even on a frame the driver then skips, so the
         // dots never flicker on a skipped frame.
-        lastCaptureIndicator = planCaptureIndicator(
-            pose.position, pose.orientation,
-            eyeLive = toggles.eyeBones && solvedThisFrame?.gaze != null,
-            faceLive = toggles.face && lastFace != null,
-        )?.let { plan ->
-            if (rigPlacement != null) placeCaptureIndicatorPlan(plan, rigPlacement) else plan
-        } ?: lastCaptureIndicator
+        val eyeLive = toggles.eyeBones && solvedThisFrame?.gaze != null
+        val faceLive = toggles.face && lastFace != null
+        lastCaptureIndicator = if (!eyeLive && !faceLive) {
+            CaptureIndicatorPlan(emptyList())
+        } else {
+            planCaptureIndicator(
+                pose.position, pose.orientation,
+                eyeLive = eyeLive,
+                faceLive = faceLive,
+            )?.let { plan ->
+                if (rigPlacement != null) placeCaptureIndicatorPlan(plan, rigPlacement) else plan
+            } ?: lastCaptureIndicator
+        }
 
         val stereoFrame = driver.beginFrame(renderPose)
         if (stereoFrame == null) {

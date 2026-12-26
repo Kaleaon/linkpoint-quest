@@ -531,9 +531,16 @@ class SyncedWorldScene(
 
     /**
      * True once the skinned body failed to build: the failure is
-     * deterministic for the session (same code, same mesh), so
-     * the mesh is not retried every frame — the proxy keeps
-     * drawing as the fallback.
+     * deterministic for the login (same code, same mesh, same
+     * baked textures and hidden faces), so the mesh is not
+     * retried every frame — the proxy keeps drawing as the
+     * fallback. The latch belongs to its login (M6 step 867,
+     * docs/M6-MIRROR-LANDING.md): a snapshot-provider or
+     * texture-fetcher identity switch clears it, so a failure
+     * the old login's textures caused never keeps the new
+     * login's body on the proxy for the rest of the VR
+     * session. One retry per login switch; a deterministic
+     * failure re-latches on that retry.
      */
     private var avatarMeshFailed: Boolean = false
 
@@ -854,6 +861,11 @@ class SyncedWorldScene(
             // already standing and no null frame fell
             // between the two logins.
             standingProvider = provider
+            // The mesh-failure latch is the old
+            // login's too (step 867): the new login
+            // gets its one retry next frame, when
+            // updateAvatar runs again.
+            avatarMeshFailed = false
             clearWorldCache()
         }
         val snapshot = provider?.snapshot()
@@ -1357,7 +1369,11 @@ class SyncedWorldScene(
             // clear. The avatar, worn draw, and terrain
             // detail rebuild/rebind from the fresh
             // registry later this same frame, before
-            // anything renders.
+            // anything renders. The mesh-failure
+            // latch clears with the registry (step
+            // 867), so the body retries this same
+            // frame on the new login's textures.
+            avatarMeshFailed = false
             clearWorldCache()
             gpuTextures?.destroy()
             gpuTextures = null
@@ -2183,10 +2199,19 @@ class SyncedWorldScene(
         // carries it (our own avatar is excluded there), so
         // the keys cannot collide. The signature above stays
         // the residents' only: the listener reports other
-        // residents, never our own plate.
+        // residents, never our own plate. The merge judges
+        // the plate's identity against the standing login
+        // (M6 step 867, docs/M6-MIRROR-LANDING.md): the
+        // plate is replanned from the current providers
+        // every frame, and this judge is what keeps a
+        // plate planned under a previous login — or left
+        // standing by a frame that never replanned it —
+        // from drawing over the new login's avatar.
         val wanted = HashMap<UUID, Nameplate>().apply {
             presence.nameplates.forEach { put(it.agentId, it) }
-            ownPlate?.let { put(it.agentId, it) }
+            ownPlate
+                ?.takeIf { it.agentId == ownAgentIdProvider?.invoke() }
+                ?.let { put(it.agentId, it) }
         }
         nameplateMaxScale = wanted.values.maxOfOrNull { it.scale } ?: 0f
         val it = nameplates.entries.iterator()

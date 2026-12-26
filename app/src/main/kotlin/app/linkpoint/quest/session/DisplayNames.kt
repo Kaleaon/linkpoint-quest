@@ -150,12 +150,27 @@ class DisplayNameCache {
      * null/blank capability URL is a no-op that returns the
      * names already held. Returns the names after the merge.
      */
-    suspend fun lookup(http: Http?, url: String?, ids: Set<UUID>): Map<UUID, String> {
+    suspend fun lookup(
+        http: Http?,
+        url: String?,
+        ids: Set<UUID>,
+        stands: () -> Boolean = { true },
+    ): Map<UUID, String> {
         val missing = ids - names.keys - requested
         if (missing.isEmpty() || http == null || url.isNullOrBlank()) return names
         lookups++
         requested = requested + missing
         val resolved = DisplayNames.fetch(http, url, missing)
+        // M6 step 852: the fetch blocked while its
+        // circuit may have closed and cleared this
+        // cache for the next region — a stale answer
+        // drops whole instead of re-standing the old
+        // region's names in the new region's cache,
+        // where they would also block re-resolving.
+        // The asked mark is not unwound: clear()
+        // already reset it, and removing ids here
+        // could erase the new region's own mark.
+        if (!stands()) return names
         // Only merge names for ids this lookup asked about — a
         // reply answering ids we never sent is ignored, never
         // cached as if we had asked.

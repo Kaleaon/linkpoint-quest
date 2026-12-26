@@ -31896,6 +31896,18 @@ profileBlockText(entry, notesPeer),
             // scope's own cancellation.
             regionScope.launch {
                 val result = rc.fetchGroupMembersViaCaps(groupId)
+                // M6 step 852: a fresh login replaces
+                // the connect and clears the member
+                // lists + asked marks — a fetch still
+                // blocked in HTTP from the old login
+                // drops whole instead of re-standing
+                // its list, un-marking the new login's
+                // ask, or writing COULD NOT LOAD over
+                // the new login's status. A same-
+                // instance re-enter keeps the connect,
+                // and a group's list is the same
+                // answer on either region.
+                if (regionConnect !== rc) return@launch
                 if (result != null) {
                     groupMembers = groupMembers.withMembers(result.groupId, result.members, result.memberCount)
                 } else {

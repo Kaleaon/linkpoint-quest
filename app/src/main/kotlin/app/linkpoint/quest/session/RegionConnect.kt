@@ -2138,7 +2138,24 @@ class RegionConnect(
      * except on cancellation.
      */
     suspend fun resolveDisplayNames(ids: Set<UUID>): Map<UUID, String> {
-        val held = displayNames.lookup(http, displayNameCapability, ids)
+        // M6 step 852: judged on the circuit epoch
+        // (step 851), not state alone — a crossing
+        // re-enter reconnects inside this instance,
+        // so a fetch blocked in HTTP across it would
+        // otherwise merge the old region's names into
+        // the cleared cache and legacy-mark its
+        // presence ids on the new region, where an
+        // unanswered mark plates "Resident" for good
+        // on a region with no GetDisplayNames.
+        val epoch = circuitEpoch
+        val held = displayNames.lookup(
+            http, displayNameCapability, ids,
+        ) {
+            circuitLandingStands(
+                epoch, circuitEpoch,
+                state == RegionConnectState.CONNECTED,
+            )
+        }
         // The legacy fallback (M6 step 371,
         // docs/M6-LEGACY-NAMES.md): whatever the capability
         // left unresolved — everything, when the region
@@ -2148,7 +2165,11 @@ class RegionConnect(
         // not CONNECTED sends nothing and marks nothing, so
         // a later connected call still asks.
         val c = circuit
-        if (c != null && state == RegionConnectState.CONNECTED) {
+        if (c != null && circuitLandingStands(
+                epoch, circuitEpoch,
+                state == RegionConnectState.CONNECTED,
+            )
+        ) {
             val missing = displayNames.markLegacyRequested(ids - held.keys)
             for (chunk in legacyNameChunks(missing)) {
                 c.send(Messages.uuidNameRequest(chunk))

@@ -125,7 +125,8 @@ identity nor generation. Layer 2 still base-blocked.
 ## Landing
 
 Step landed Dec 26, 2026: remote
-PENDING, tree PENDING verified
+b16d86e34455bfefa2a1be38a8b2674234c62da5, tree
+673905d87a23209f1b772995604ab9e659f070ea verified
 local = remote, sync gate OK, 422 ref-create
 standing, patch_ref 200, head re-read separately.
 Verify: whole `verify.sh` run — harness section 917

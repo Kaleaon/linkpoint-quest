@@ -109,6 +109,13 @@ over the fresh view.
 
 ## Landing
 
-Remote and tree are named in the docs follow-up commit.
-Harness section 928, 10 checks; whole verify.sh and
-totals there. UNVERIFIED-ON-DEVICE.
+Remote 381eed39e60c91551bec4d8b6ccdbee7dc60e521,
+tree ce531daefd5cde176a3784299543025015ef069c
+verified local=remote, gate OK, 422 standing,
+patch 200, head re-read separately after the patch.
+Harness section 928, 10 checks, 9795 total; whole
+verify.sh section 928 all 10 PASS, harness +
+Android compile passed (one unrelated GetMesh
+timing check flaked on the first run under load,
+clean on the retry), native 127 expected
+(NDK gone). Local cbe3845b. UNVERIFIED-ON-DEVICE.

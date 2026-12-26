@@ -83,3 +83,15 @@ linkpoint-base gaze→LookAt surface. Next candidate:
 the silent root/COF fetches (`loadInventoryRoot` /
 `loadOutfit`) share the cross-login late-merge shape
 with no loading flag at all — survey-verify.
+
+## Landing
+
+Step landed Dec 25, 2026: remote
+579479633d5f593f48b0c0013a292aeb8a354302, tree
+0e88b3198ac32942126d6c51895e244673a88ea8 verified
+local = remote, sync gate OK, 422 ref-create
+standing, patch_ref 200, head re-read separately.
+Verify: whole `verify.sh` run — section 902 all 10
+PASS (9535 total), no flakes this run; Android
+compile stage passed; native 127 expected (NDK
+gone). UNVERIFIED-ON-DEVICE.

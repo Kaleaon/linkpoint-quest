@@ -89,3 +89,18 @@ same logout window (search replies and their info replies,
 teleport lure / request), and the covenant / parcel-access
 status clears, which judge only their surface being open.
 Layer 2 still base-blocked.
+
+## Landing
+
+Step landed Dec 26, 2026: remote
+8bb7db218c4f76fe5b5a613d03c70dd1318e1b6b, tree
+6365ea1effbdd93550092c2b0a4a4f2246a76889 verified
+local = remote, sync gate OK, 422 ref-create
+standing, patch_ref 200, head re-read separately.
+Verify: whole `verify.sh` run — harness section 913
+all 10 PASS, one unrelated connect-timing flake
+(connect auto re-enters on a region crossing);
+compiled harness re-run 9645 PASS / 0 FAIL, Android
+compile stage standalone passed, native 127
+expected (NDK gone).
+UNVERIFIED-ON-DEVICE.

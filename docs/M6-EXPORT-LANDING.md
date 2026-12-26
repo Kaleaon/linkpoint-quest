@@ -76,3 +76,15 @@ call sites; balance refresh already judges its landing)
 — survey for any still judging neither identity nor
 generation.
 Layer 2 still base-blocked.
+
+## Landing
+
+Step landed Dec 26, 2026: remote
+6f2cdf64d3523e4f5022de86bde9ff3410d497a5, tree
+a79fedab09a5e7f918ce545486b9f81c129e7e27 verified
+local = remote, sync gate OK, 422 ref-create
+standing, patch_ref 200, head re-read separately.
+Verify: whole `verify.sh` run — harness section 909
+all 10 PASS (9605 total, FAIL 0), Android compile
+stage passed (reached native), native 127 expected
+(NDK gone). UNVERIFIED-ON-DEVICE.

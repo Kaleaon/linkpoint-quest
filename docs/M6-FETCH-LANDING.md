@@ -83,3 +83,15 @@ the landing. Candidate: other `regionScope.launch`
 landings in the activity judging neither identity nor
 generation (the search / profile / group fetches around
 lines 26370-26663 and 35505+) — survey-verify.
+
+## Landing
+
+Step landed Dec 26, 2026: remote
+449cd1c5c417222838ea69f4611f1cdf4fc05200, tree
+333975af541c33e7adca551be8d6fcb4a01c926a verified
+local = remote, sync gate OK, 422 ref-create
+standing, patch_ref 200, head re-read separately.
+Verify: whole `verify.sh` run — harness section 907
+all 10 PASS (9585 total), Android compile stage
+passed (reached native), native 127 expected
+(NDK gone). UNVERIFIED-ON-DEVICE.

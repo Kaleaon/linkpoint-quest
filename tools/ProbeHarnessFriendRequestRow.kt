@@ -722,4 +722,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     drivenPoseExpiryChecks(seed)
     coarseNearbyExpiryChecks(seed)
     presenceMotionChecks(seed)
+    followStaleWaitingChecks(seed)
 }

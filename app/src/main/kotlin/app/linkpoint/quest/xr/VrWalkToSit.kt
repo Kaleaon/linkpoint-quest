@@ -134,13 +134,21 @@ fun walkToSitTick(
     } else {
         state
     }
+    // Step 844: staleness before waiting, as in the
+    // follow tick — a vanished seat used to wait
+    // forever while our pose/position was missing,
+    // and a backwards clock never aged the stamp.
+    // A fresh finite fix above re-stamps to now, so
+    // a seat the snapshot still carries never
+    // expires while we wait for a pose.
+    val ageMs = nowMs - refreshed.updatedAtMs
+    if (ageMs < 0L || ageMs > FOLLOW_STALE_MS) {
+        return WalkToSitTick(null, null, WalkToSitOutcome.LOST)
+    }
     if (ourPosition == null || ourYaw == null || !ourPosition.finite() || !ourYaw.isFinite() ||
         !refreshed.position.finite()
     ) {
         return WalkToSitTick(refreshed, null, WalkToSitOutcome.WAITING)
-    }
-    if (nowMs - refreshed.updatedAtMs > FOLLOW_STALE_MS) {
-        return WalkToSitTick(null, null, WalkToSitOutcome.LOST)
     }
     val distance = walkToSitDistance(ourPosition, refreshed.position)
         ?: return WalkToSitTick(refreshed, null, WalkToSitOutcome.WAITING)

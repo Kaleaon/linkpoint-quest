@@ -249,18 +249,31 @@ fun followTick(
     if (state.status == FollowStatus.IDLE) return FollowTick(FollowState.IDLE, null)
     if (state.status == FollowStatus.LOST) return FollowTick(state, null)
     if (stickMoving) return FollowTick(FollowState.IDLE, null)
-    val refreshed = if (targetPosition != null) {
+    // Step 844: only a finite fix refreshes the stamp —
+    // a garbage position is no sighting, so it cannot
+    // keep a vanished target alive (the walk-to-sit
+    // tick already guarded this; the follow did not).
+    val refreshed = if (targetPosition != null && targetPosition.isFinite()) {
         target.copy(position = targetPosition, updatedAtMs = nowMs)
     } else {
         target
+    }
+    // Step 844: staleness is judged BEFORE the waiting
+    // branch. It used to sit after it, so with no pose
+    // or no region position an unseen target waited
+    // forever instead of going LOST past the window —
+    // and a clock that ran backwards (stamp in the
+    // future) never aged at all. A fresh fix above
+    // re-stamps to now, so a target the feeds still
+    // carry never expires while we wait for a pose.
+    val ageMs = nowMs - refreshed.updatedAtMs
+    if (ageMs < 0L || ageMs > FOLLOW_STALE_MS) {
+        return FollowTick(state.copy(target = refreshed, status = FollowStatus.LOST), null)
     }
     if (ourPosition == null || ourYaw == null || !ourPosition.isFinite() || !ourYaw.isFinite() ||
         !refreshed.position.isFinite()
     ) {
         return FollowTick(state.copy(target = refreshed), null, waiting = true)
-    }
-    if (nowMs - refreshed.updatedAtMs > FOLLOW_STALE_MS) {
-        return FollowTick(state.copy(target = refreshed, status = FollowStatus.LOST), null)
     }
     val dx = refreshed.position.x - ourPosition.x
     val dy = refreshed.position.y - ourPosition.y

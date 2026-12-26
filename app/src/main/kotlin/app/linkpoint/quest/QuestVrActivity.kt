@@ -42675,12 +42675,14 @@ profileBlockText(entry, notesPeer),
                             var rendererError: String? = null
                             val createdRenderer = try {
                                 FilamentStereoRenderer(
-                                    // The session feed's provider
-                                    // when logged in; null before
-                                    // login, and the scene draws
-                                    // the sky until a snapshot
-                                    // arrives (docs/M2-SESSION-FEED.md).
-                                    worldSceneFactory = { engine -> SyncedWorldScene(engine, applicationContext, viewerSession?.snapshotProvider, avatarPoseProvider = { frameLoop?.lastDriven }, yawOffsetProvider = { (currentRigPlacement()?.frameOffsetRadians ?: 0f) + (followControl?.yawOffsetRadians ?: 0f) }, panelLaserProvider = { if (panelController?.visible == true) frameLoop?.lastPanelPointer?.laser else frameLoop?.lastObjectTouchLaser }, rigPlacementProvider = { frameLoop?.lastRigPlacement }, captureIndicatorProvider = { if (viewerSession != null) frameLoop?.lastCaptureIndicator else null }, highlightProvider = { frameLoop?.lastObjectHighlight }, ownAgentIdProvider = { viewerSession?.agentUuid }, presenceListener = { presence -> lastPresence = presence; runOnUiThread { renderStatus() }; val unresolved = presence.residents.filter { !it.nameResolved }.map { it.agentId }.toSet(); if (unresolved.isNotEmpty()) launchResolveDisplayNames(unresolved) }, presenceMotionListener = { presence -> lastPresence = presence }, namesProvider = { regionConnect?.displayNames?.names ?: emptyMap() }, ownNameProvider = { viewerSession?.agentUuid?.let { regionConnect?.displayNames?.names?.get(it) } }, ownGroupLabelProvider = { ownPlateGroupLabel(activeGroup, groupMembership, groupTitles) }, derenderedProvider = { derendered.ids }, terrainProvider = { viewerSession?.let { s -> TerrainFrame(s.terrainHeightfield, s.terrainInfo, s.terrainGridX, s.terrainGridY) } }, wornMesh = wornMeshAttachments, bakedTextures = bakedTextures, attachmentFaceTextures = attachmentFaceTextures, textureFetcher = { regionConnect?.textureFetcher }) },
+                                    // The session feed's provider,
+                                    // read per frame (M6 step 865
+                                    // — docs/M6-SCENE-LANDING.md):
+                                    // null before login, and the
+                                    // scene draws the sky until
+                                    // the login's snapshot arrives
+                                    // (docs/M2-SESSION-FEED.md).
+                                    worldSceneFactory = { engine -> SyncedWorldScene(engine, applicationContext, snapshotProvider = { viewerSession?.snapshotProvider }, avatarPoseProvider = { frameLoop?.lastDriven }, yawOffsetProvider = { (currentRigPlacement()?.frameOffsetRadians ?: 0f) + (followControl?.yawOffsetRadians ?: 0f) }, panelLaserProvider = { if (panelController?.visible == true) frameLoop?.lastPanelPointer?.laser else frameLoop?.lastObjectTouchLaser }, rigPlacementProvider = { frameLoop?.lastRigPlacement }, captureIndicatorProvider = { if (viewerSession != null) frameLoop?.lastCaptureIndicator else null }, highlightProvider = { frameLoop?.lastObjectHighlight }, ownAgentIdProvider = { viewerSession?.agentUuid }, presenceListener = { presence -> lastPresence = presence; runOnUiThread { renderStatus() }; val unresolved = presence.residents.filter { !it.nameResolved }.map { it.agentId }.toSet(); if (unresolved.isNotEmpty()) launchResolveDisplayNames(unresolved) }, presenceMotionListener = { presence -> lastPresence = presence }, namesProvider = { regionConnect?.displayNames?.names ?: emptyMap() }, ownNameProvider = { viewerSession?.agentUuid?.let { regionConnect?.displayNames?.names?.get(it) } }, ownGroupLabelProvider = { ownPlateGroupLabel(activeGroup, groupMembership, groupTitles) }, derenderedProvider = { derendered.ids }, terrainProvider = { viewerSession?.let { s -> TerrainFrame(s.terrainHeightfield, s.terrainInfo, s.terrainGridX, s.terrainGridY) } }, wornMeshProvider = { wornMeshAttachments }, bakedTexturesProvider = { bakedTextures }, attachmentFaceTexturesProvider = { attachmentFaceTextures }, textureFetcher = { regionConnect?.textureFetcher }) },
                                     swapchainWidth = firstView.width,
                                     swapchainHeight = firstView.height,
                                     layout = SwapchainLayout.PER_EYE,
@@ -43017,6 +43019,20 @@ profileBlockText(entry, notesPeer),
                         wornMeshAttachments = null
                         bakedTextures = null
                         attachmentFaceTextures = null
+                        // The old session disconnects before
+                        // it is replaced (M6 step 865 —
+                        // docs/M6-SCENE-LANDING.md): its media
+                        // decoders stop through its own
+                        // command hook and its store clears,
+                        // so no page or stream from the old
+                        // login plays into the new one. The
+                        // presence and the sound preview go
+                        // with it — both belong to the old
+                        // login's region and inventory.
+                        viewerSession?.disconnect()
+                        lastPresence = null
+                        soundBackend?.stop(SOUND_PREVIEW_CHANNEL)
+                        soundPreview = SoundPreviewState.IDLE
                         viewerSession = ViewerSession(result.avatarName, result.agentId)
                         // The media decoder platform half
                         // (M6 step 410): this login's

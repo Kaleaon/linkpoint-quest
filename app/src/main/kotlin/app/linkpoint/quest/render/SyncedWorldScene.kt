@@ -71,8 +71,8 @@ import java.util.concurrent.atomic.AtomicReference
  * placeholder painted: the trunk `Lighting` sky (0.36, 0.56,
  * 0.86), nothing else, and no fake world. The session feed (a
  * `ViewerSession` → scene snapshot provider, docs/M2-SESSION-FEED.md)
- * supplies the provider; until a session exists the provider is
- * null. Textures, mesh/sculpt fetching, and the
+ * supplies the provider, read per frame (step 865); until a
+ * session exists it reads null. Textures, mesh/sculpt fetching, and the
  * avatar body are follow-ups
  * (docs/M2-WORLD-SYNC.md) — the sync counts them as pending /
  * skipped rather than inventing them. The one exception is the
@@ -116,7 +116,16 @@ import java.util.concurrent.atomic.AtomicReference
 class SyncedWorldScene(
     private val engine: Engine,
     context: Context,
-    private val provider: WorldSnapshotProvider? = null,
+    /**
+     * The standing session's snapshot provider, read once
+     * per frame (M6 step 865 — docs/M6-SCENE-LANDING.md):
+     * a provider lambda like every other input, never the
+     * value captured when the scene was built — Enter VR
+     * before login built the scene with a null provider
+     * and the world never arrived, and a re-login left it
+     * drawing the old session's region.
+     */
+    private val snapshotProvider: (() -> WorldSnapshotProvider?)? = null,
     private val avatarPoseProvider: (() -> LocalAvatarPose?)? = null,
     /**
      * The snap-turn yaw offset (M4 step 2,
@@ -142,14 +151,14 @@ class SyncedWorldScene(
      * draw of ready attachments is the next chunk, this one only
      * fetches.
      */
-    private val wornMesh: WornMeshAttachments? = null,
+    private val wornMeshProvider: (() -> WornMeshAttachments?)? = null,
     /**
      * The baked-texture resolver (null before login — the
      * activity builds it with the region connect's texture
      * fetcher). Tickled once per frame from [updateAvatar];
      * its ids feed the [GpuTextures] upload below.
      */
-    private val bakedTextures: BakedTextures? = null,
+    private val bakedTexturesProvider: (() -> BakedTextures?)? = null,
     /**
      * The attachment-face-texture resolver (null before login
      * — the activity builds it with the region connect's
@@ -157,7 +166,7 @@ class SyncedWorldScene(
      * [updateAvatar] with the worn-mesh state; its ids feed
      * the same [GpuTextures] upload as the baked textures.
      */
-    private val attachmentFaceTextures: AttachmentFaceTextures? = null,
+    private val attachmentFaceTexturesProvider: (() -> AttachmentFaceTextures?)? = null,
     /**
      * The region's [TextureFetcher] (null before the caps
      * land — the upload is created lazily on the first
@@ -813,7 +822,7 @@ class SyncedWorldScene(
             terrain?.gridX ?: 0, terrain?.gridY ?: 0,
             nowNanos, gpuTextures,
         )
-        val snapshot = provider?.snapshot()
+        val snapshot = snapshotProvider?.invoke()?.snapshot()
         if (snapshot == null) {
             // No region: no residents, so no plates — and the
             // listener hears the empty presence, so the status
@@ -1613,7 +1622,13 @@ class SyncedWorldScene(
         // (hidden slots from the tick) applies to this frame's
         // body, and before the proxy early-return so fetches
         // start even while the system body draws.
-        wornMesh?.let { wornMeshState = it.update(bridged?.pose) }
+        // Step 865: the resolver is the standing login's,
+        // read per frame; no resolver (between logins)
+        // clears the state, so the old login's attachments
+        // never draw into the new one.
+        val wornMesh = wornMeshProvider?.invoke()
+        wornMeshState = wornMesh?.update(bridged?.pose)
+            ?: WornMeshState.EMPTY
         // The baked-texture tick (docs/M3-BAKED-TEXTURES.md):
         // once per frame, the resolver's ids become Filament
         // textures through the trunk's GpuTextures (created
@@ -1625,7 +1640,7 @@ class SyncedWorldScene(
         // frame, so no frame renders a face bound to a
         // destroyed texture. An invisible baked slot hides
         // its face, merged into the BoM auto-hide set.
-        val baked = bakedTextures?.update()
+        val baked = bakedTexturesProvider?.invoke()?.update()
         // Created lazily on the first non-null fetcher;
         // the upload budget's frame opened in the prim
         // rebind pass at the head of update (M6 step
@@ -1652,7 +1667,7 @@ class SyncedWorldScene(
         // texturing (the plan carries the hidden flag; the draw
         // skips the face). A null gpu (no GetTexture cap yet)
         // leaves every face on the placeholder, never a failure.
-        val attachmentFaces = attachmentFaceTextures?.update(wornMeshState)
+        val attachmentFaces = attachmentFaceTexturesProvider?.invoke()?.update(wornMeshState)
         val attachmentTextures = HashMap<Long, Map<Int, GpuTexture>>()
         attachmentFaces?.faces?.forEach { (localId, perFace) ->
             val up = HashMap<Int, GpuTexture>()

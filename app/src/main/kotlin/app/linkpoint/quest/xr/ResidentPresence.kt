@@ -113,6 +113,57 @@ const val NAMEPLATE_WHOLE_TEXT_CHARS: Int = 31
 /** What an unresolved name reads as — never a UUID fragment, never a made-up name. */
 const val NAMEPLATE_FALLBACK_TEXT: String = "Resident"
 
+/**
+ * How far a resident must move from the last presence the
+ * activity heard before the scene reports motion again
+ * (M6 step 843, docs/M6-PRESENCE-MOTION.md). The plate
+ * signature listener fires only on join / leave / name
+ * resolve, so without this the activity's copy froze at
+ * join-time positions. Half a metre: small against the
+ * 32 m plate range and a walking resident crosses it in
+ * well under a second, large enough that standing jitter
+ * does not report every frame. A starting value, tune
+ * on-device.
+ */
+const val PRESENCE_MOTION_REPORT_M: Float = 0.5f
+
+/**
+ * Whether [next] differs from [previous] enough that the
+ * activity's copy must refresh (step 843): the resident
+ * set changed (a join or leave counts — the plate
+ * signature only covers the plated subset, so a resident
+ * past [NAMEPLATE_MAX_COUNT] joining or leaving would
+ * otherwise never be heard), or some resident present in
+ * both moved at least [PRESENCE_MOTION_REPORT_M] from
+ * their position in [previous]. Judged against the last
+ * REPORTED presence, so small steps accumulate across
+ * frames until they cross the threshold. A resident whose
+ * position is non-finite on either side never trips the
+ * gate on distance alone ([presenceFromSnapshot] drops
+ * non-finite positions, so in practice they arrive and
+ * leave through the set change) — the gate can neither
+ * wedge shut nor spam open on garbage coordinates.
+ */
+fun presenceMovedEnough(
+    previous: ResidentPresence,
+    next: ResidentPresence,
+): Boolean {
+    val before = previous.residents.associateBy { it.agentId }
+    if (before.keys != next.residents.map { it.agentId }.toSet()) return true
+    val thresholdSq = PRESENCE_MOTION_REPORT_M * PRESENCE_MOTION_REPORT_M
+    for (resident in next.residents) {
+        val was = before.getValue(resident.agentId).position
+        val now = resident.position
+        if (!was.x.isFinite() || !was.y.isFinite() || !was.z.isFinite()) continue
+        if (!now.x.isFinite() || !now.y.isFinite() || !now.z.isFinite()) continue
+        val dx = now.x - was.x
+        val dy = now.y - was.y
+        val dz = now.z - was.z
+        if (dx * dx + dy * dy + dz * dz >= thresholdSq) return true
+    }
+    return false
+}
+
 /** One other resident in range: agent id + position + distance, and the name if the lookup has resolved it. */
 data class Resident(
     val agentId: UUID,

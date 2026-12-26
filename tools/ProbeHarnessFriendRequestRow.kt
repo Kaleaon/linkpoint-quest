@@ -721,4 +721,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     panelPointerExpiryChecks(seed)
     drivenPoseExpiryChecks(seed)
     coarseNearbyExpiryChecks(seed)
+    presenceMotionChecks(seed)
 }

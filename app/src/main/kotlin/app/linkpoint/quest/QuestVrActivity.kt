@@ -13559,10 +13559,13 @@ profileBlockText(entry, peer),
         if (radarOpen) {
             // The radar view (M6 step 27, RANGE in step 28):
             // the north-up plot of the nearby residents + the
-            // tap-to-IM list — the plot is read fresh each
-            // frame, so a resident walking in or out moves
-            // their dot the frame the feed says so, and a name
-            // resolving lights their dot up at once. NEARBY
+            // tap-to-IM list — the plot reads the presence
+            // the scene last reported: set changes at once,
+            // motion once a resident has walked
+            // PRESENCE_MOTION_REPORT_M from the last report
+            // (step 843 — before it, positions froze at
+            // join time), and a name resolving lights their
+            // dot up at once. NEARBY
             // plots the scene's presence (the centre is the
             // avatar's region position — the rig placement's
             // feet, the head directly above them, so the plot's
@@ -41955,7 +41958,7 @@ profileBlockText(entry, notesPeer),
                                     // login, and the scene draws
                                     // the sky until a snapshot
                                     // arrives (docs/M2-SESSION-FEED.md).
-                                    worldSceneFactory = { engine -> SyncedWorldScene(engine, applicationContext, viewerSession?.snapshotProvider, avatarPoseProvider = { frameLoop?.lastDriven }, yawOffsetProvider = { (currentRigPlacement()?.frameOffsetRadians ?: 0f) + (followControl?.yawOffsetRadians ?: 0f) }, panelLaserProvider = { if (panelController?.visible == true) frameLoop?.lastPanelPointer?.laser else frameLoop?.lastObjectTouchLaser }, rigPlacementProvider = { frameLoop?.lastRigPlacement }, captureIndicatorProvider = { if (viewerSession != null) frameLoop?.lastCaptureIndicator else null }, highlightProvider = { frameLoop?.lastObjectHighlight }, ownAgentIdProvider = { viewerSession?.agentUuid }, presenceListener = { presence -> lastPresence = presence; runOnUiThread { renderStatus() }; val unresolved = presence.residents.filter { !it.nameResolved }.map { it.agentId }.toSet(); if (unresolved.isNotEmpty()) regionScope.launch { regionConnect?.resolveDisplayNames(unresolved) } }, namesProvider = { regionConnect?.displayNames?.names ?: emptyMap() }, ownNameProvider = { viewerSession?.agentUuid?.let { regionConnect?.displayNames?.names?.get(it) } }, ownGroupLabelProvider = { ownPlateGroupLabel(activeGroup, groupMembership, groupTitles) }, derenderedProvider = { derendered.ids }, terrainProvider = { viewerSession?.let { s -> TerrainFrame(s.terrainHeightfield, s.terrainInfo, s.terrainGridX, s.terrainGridY) } }, wornMesh = wornMeshAttachments, bakedTextures = bakedTextures, attachmentFaceTextures = attachmentFaceTextures, textureFetcher = { regionConnect?.textureFetcher }) },
+                                    worldSceneFactory = { engine -> SyncedWorldScene(engine, applicationContext, viewerSession?.snapshotProvider, avatarPoseProvider = { frameLoop?.lastDriven }, yawOffsetProvider = { (currentRigPlacement()?.frameOffsetRadians ?: 0f) + (followControl?.yawOffsetRadians ?: 0f) }, panelLaserProvider = { if (panelController?.visible == true) frameLoop?.lastPanelPointer?.laser else frameLoop?.lastObjectTouchLaser }, rigPlacementProvider = { frameLoop?.lastRigPlacement }, captureIndicatorProvider = { if (viewerSession != null) frameLoop?.lastCaptureIndicator else null }, highlightProvider = { frameLoop?.lastObjectHighlight }, ownAgentIdProvider = { viewerSession?.agentUuid }, presenceListener = { presence -> lastPresence = presence; runOnUiThread { renderStatus() }; val unresolved = presence.residents.filter { !it.nameResolved }.map { it.agentId }.toSet(); if (unresolved.isNotEmpty()) regionScope.launch { regionConnect?.resolveDisplayNames(unresolved) } }, presenceMotionListener = { presence -> lastPresence = presence }, namesProvider = { regionConnect?.displayNames?.names ?: emptyMap() }, ownNameProvider = { viewerSession?.agentUuid?.let { regionConnect?.displayNames?.names?.get(it) } }, ownGroupLabelProvider = { ownPlateGroupLabel(activeGroup, groupMembership, groupTitles) }, derenderedProvider = { derendered.ids }, terrainProvider = { viewerSession?.let { s -> TerrainFrame(s.terrainHeightfield, s.terrainInfo, s.terrainGridX, s.terrainGridY) } }, wornMesh = wornMeshAttachments, bakedTextures = bakedTextures, attachmentFaceTextures = attachmentFaceTextures, textureFetcher = { regionConnect?.textureFetcher }) },
                                     swapchainWidth = firstView.width,
                                     swapchainHeight = firstView.height,
                                     layout = SwapchainLayout.PER_EYE,

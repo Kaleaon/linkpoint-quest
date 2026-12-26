@@ -30,6 +30,7 @@ import app.linkpoint.quest.xr.planPanelLaser
 import app.linkpoint.quest.xr.ResidentPresence
 import app.linkpoint.quest.xr.nameplateFace
 import app.linkpoint.quest.xr.presenceFromSnapshot
+import app.linkpoint.quest.xr.presenceMovedEnough
 import app.linkpoint.quest.xr.renderNameplatePixels
 import app.linkpoint.viewer.world.Geometry
 import app.linkpoint.viewer.world.GpuTexture
@@ -222,6 +223,20 @@ class SyncedWorldScene(
      * thread itself.
      */
     private val presenceListener: ((ResidentPresence) -> Unit)? = null,
+    /**
+     * Presence motion (M6 step 843,
+     * docs/M6-PRESENCE-MOTION.md): called when a resident
+     * has moved at least PRESENCE_MOTION_REPORT_M from the
+     * last reported presence (or the resident set changed
+     * past the plated subset), so the activity's copy —
+     * the NEARBY radar, the follow target, give
+     * recipients — tracks where residents ARE, not where
+     * they stood when they joined. Separate from
+     * [presenceListener] so motion never repaints the
+     * status line or re-runs name resolution. Runs on the
+     * render thread, like [presenceListener].
+     */
+    private val presenceMotionListener: ((ResidentPresence) -> Unit)? = null,
     /**
      * Resolved display names, by agent id (M5 social, part 2,
      * docs/M5-SOCIAL.md): the region connect's name cache, so
@@ -723,6 +738,13 @@ class SyncedWorldScene(
 
     /** The (agent, text) set the listener last heard, so motion alone never re-fires it. */
     private var lastPlateSignature: Set<Pair<UUID, String>> = emptySet()
+
+    /**
+     * The presence either listener last heard (step 843):
+     * the motion gate judges against this, so small steps
+     * accumulate until they cross the report threshold.
+     */
+    private var lastNotifiedPresence: ResidentPresence = ResidentPresence.EMPTY
 
     /** Nameplates currently drawn (0 when nobody is in range — the own plate counts when it draws). */
     val nameplatesDrawn: Int get() = nameplates.size
@@ -2061,7 +2083,10 @@ class SyncedWorldScene(
      * instance included, so no frame renders a face bound to
      * a destroyed texture; a resident who left has their
      * plate destroyed. The listener hears only set
-     * changes (join / leave / text resolve), never motion.
+     * changes (join / leave / text resolve); motion past
+     * the report threshold goes to the motion listener
+     * instead (step 843), so the activity's positions
+     * never freeze at join time.
      * This path does no I/O; if it throws, the renderer's eye
      * render fails that eye (counted) and the loop continues —
      * the plates never wedge a frame.
@@ -2077,7 +2102,15 @@ class SyncedWorldScene(
         val signature = presence.nameplates.map { it.agentId to it.text }.toSet()
         if (signature != lastPlateSignature) {
             lastPlateSignature = signature
+            lastNotifiedPresence = presence
             presenceListener?.invoke(presence)
+        } else if (presenceMovedEnough(lastNotifiedPresence, presence)) {
+            // Step 843: nobody joined, left or resolved,
+            // but somebody walked — refresh the activity's
+            // positions without the status repaint or the
+            // name lookup the set-change listener carries.
+            lastNotifiedPresence = presence
+            presenceMotionListener?.invoke(presence)
         }
         // The own plate (M6 step 142) merges into the same
         // wanted set, keyed by our own id — presence never
@@ -2174,13 +2207,22 @@ class SyncedWorldScene(
 
     /** Removes every nameplate, and tells the listener the region is empty (once). */
     private fun clearNameplates() {
-        if (nameplates.isEmpty() && lastPresence == ResidentPresence.EMPTY) return
+        if (nameplates.isEmpty() && lastPresence == ResidentPresence.EMPTY &&
+            lastNotifiedPresence == ResidentPresence.EMPTY
+        ) return
         for (drawn in nameplates.values) destroyNameplate(drawn)
         nameplates.clear()
         nameplateMaxScale = 0f
         lastPresence = ResidentPresence.EMPTY
-        if (lastPlateSignature.isNotEmpty()) {
-            lastPlateSignature = emptySet()
+        // Step 843: the motion gate's baseline resets with
+        // the plates, and a resident the activity heard
+        // about only through motion (past the plated
+        // subset) still gets the empty report.
+        val heard = lastPlateSignature.isNotEmpty() ||
+            lastNotifiedPresence.residents.isNotEmpty()
+        lastPlateSignature = emptySet()
+        lastNotifiedPresence = ResidentPresence.EMPTY
+        if (heard) {
             presenceListener?.invoke(ResidentPresence.EMPTY)
         }
     }

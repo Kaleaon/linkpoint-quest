@@ -164,9 +164,11 @@ fun loginConnectResultStands(
         connectIsCurrent
 
 /**
- * Whether a region connect's status callback may
+ * Whether a region connect's callback may
  * still land on the activity (M6 step 856 —
- * docs/M6-CALLBACK-LANDING.md): the connect's
+ * docs/M6-CALLBACK-LANDING.md; the message
+ * feeds joined in step 857 —
+ * docs/M6-FEED-LANDING.md): the connect's
  * region-change / kick / teleport-arrived /
  * teleport-retry callbacks wrote the login status
  * line (and, before posting, cancelled the follow,

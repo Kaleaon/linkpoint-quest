@@ -44621,7 +44621,21 @@ profileBlockText(entry, notesPeer),
                                 // The callback fires on the region
                                 // scope, so the rewrite posts to
                                 // the UI thread.
-                                onChat = { chat ->
+                                onChat = chatFeed@{ chat ->
+                                    // M6 step 857: judged before any
+                                    // side effect — a fresh login
+                                    // restored its own logs, and
+                                    // this old login's line must
+                                    // not append to them or persist
+                                    // under the new agent
+                                    // (docs/M6-FEED-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@chatFeed
                                     chatLog = chatLog.appendIncoming(chat, viewerSession?.agentUuid)
                                         // Lines that arrive while
                                         // the chat panel is open
@@ -44656,7 +44670,21 @@ profileBlockText(entry, notesPeer),
                                 // count as unread. The list is not
                                 // a reader: opening it marks
                                 // nothing.
-                                onInstantMessage = { im ->
+                                onInstantMessage = imFeed@{ im ->
+                                    // M6 step 857: judged before any
+                                    // side effect — a fresh login
+                                    // restored its own threads, and
+                                    // this old login's IM must not
+                                    // append to them, persist under
+                                    // the new agent, or clear its
+                                    // typing (docs/M6-FEED-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@imFeed
                                     // A muted resident's IM never
                                     // enqueues (M6 step 53,
                                     // docs/M6-MUTE-RESIDENT.md): the
@@ -44713,7 +44741,22 @@ profileBlockText(entry, notesPeer),
                                 // callback fires on the region
                                 // scope, so the rewrite posts to
                                 // the UI thread.
-                                onGroupMessage = { im ->
+                                onGroupMessage = groupFeed@{ im ->
+                                    // M6 step 857: judged before any
+                                    // side effect — a fresh login
+                                    // restored its own sessions, and
+                                    // this old login's line must not
+                                    // append to them, persist under
+                                    // the new agent, or ask the new
+                                    // connect for group names
+                                    // (docs/M6-FEED-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@groupFeed
                                     // A muted resident's group line
                                     // never enqueues (M6 step 53) —
                                     // the same drop as their IM, on
@@ -44777,7 +44820,20 @@ profileBlockText(entry, notesPeer),
                                 // but a muted resident stays quiet
                                 // in every surface — the same guard
                                 // as their IM.
-                                onTyping = { m ->
+                                onTyping = typingFeed@{ m ->
+                                    // M6 step 857: judged before any
+                                    // side effect — a fresh login
+                                    // cleared typing presence, and
+                                    // this old login's notice must
+                                    // not stand in its conversation
+                                    // (docs/M6-FEED-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@typingFeed
                                     if (m.fromAgentId == viewerSession?.agentUuid ||
                                         !mutedObjects.isResidentMuted(m.fromAgentId)
                                     ) {

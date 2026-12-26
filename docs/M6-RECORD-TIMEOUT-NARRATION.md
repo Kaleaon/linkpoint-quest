@@ -70,4 +70,13 @@ remain blocked on the linkpoint-base gaze→LookAt surface.
 
 ## Landing
 
-Step landed Dec 25, 2026: remote PENDING.
+Step landed Dec 25, 2026: remote
+3d9652d08bb624784e0ef9b8da13358404c89066, tree
+e2e9b58cde0439b6095d2a6ca72652f396c0ac39 verified
+local = remote, sync gate OK, 422 ref-create
+standing, patch_ref 200. Verify: whole `verify.sh`
+run — harness PASS 9505 / FAIL 0 (section 899 all
+10); runtime restart interrupted the Android stage,
+rerun standalone from the same script lines passed
+(ANDROID_STAGE_OK); native 127 expected (NDK gone).
+UNVERIFIED-ON-DEVICE.

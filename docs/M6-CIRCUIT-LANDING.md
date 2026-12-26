@@ -85,3 +85,15 @@ Candidate: other scope-launched landings in RegionConnect
 that judge only state (display-name resolve for presence
 ids, group-name marks) — survey-verify whether any can
 land a wrong-region answer, not just a same-resident one.
+
+## Landing
+
+Step landed Dec 25, 2026: remote
+6cef068e2efed6cc3e69e9d5cc100333a333b2b0, tree
+6ab03bc27fe28407ecfeee9bad1f0e9209514b10 verified
+local = remote, sync gate OK, 422 ref-create
+standing, patch_ref 200, head re-read separately.
+Verify: whole `verify.sh` run — harness rerun from
+compiled classes PASS 9565 / FAIL 0 (section 905 all
+10); Android compile stage passed; native 127 expected
+(NDK gone). UNVERIFIED-ON-DEVICE.

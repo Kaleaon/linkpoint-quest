@@ -77,3 +77,16 @@ assignments set without their flag, and arms across
 group/membership detail switch beyond group-pay, for
 state judging neither identity nor generation.
 Layer 2 still base-blocked.
+
+## Landing
+
+Remote 044b797babb6b1d16b58ae4088bcd47821f9c87c,
+tree 0f7b6c2ef76c04a757172d5966d2f551044fdab9
+verified local=remote, gate OK, 422 standing,
+patch 200, head re-read separately after the patch.
+Harness section 929, 10 checks, 9805 total; whole
+verify.sh section 929 all 10 PASS, no FAIL, harness +
+Android compile passed (first run OOM-killed 137 and
+second SIGTERM on a VM reboot, both in harness
+compile; third clean), native 127 expected
+(NDK gone). Local 0e45d736. UNVERIFIED-ON-DEVICE.

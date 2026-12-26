@@ -123,5 +123,11 @@ no arrival line names them later.
 
 ## Landing
 
-To be filled by the docs follow-up commit once the
-remote landing is verified.
+Remote 5004ad5234d7a632dd31f5b52a0d24a0186084e8,
+tree ff39a498489c6d531fc59ee91630fa4eddea4594
+verified local=remote, gate OK, 422 standing,
+patch 200, head re-read separately after the patch.
+Harness section 926, 10 checks, 9775 total; whole
+verify.sh section 926 all 10 PASS, no FAIL, harness
++ Android compile passed, native 127 expected
+(NDK gone). Local b843130f. UNVERIFIED-ON-DEVICE.

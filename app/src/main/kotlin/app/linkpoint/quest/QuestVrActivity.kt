@@ -44853,7 +44853,19 @@ profileBlockText(entry, notesPeer),
                                 // The callback fires on the region
                                 // scope, so the rewrite posts to
                                 // the UI thread.
-                                onGroupNames = { names ->
+                                onGroupNames = groupNamesFeed@{ names ->
+                                    // M6 step 858: judged before any
+                                    // side effect — a fresh login restored its own
+                                    // group log, and this old login's names must
+                                    // not rename its sessions
+                                    // (docs/M6-SOCIAL-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@groupNamesFeed
                                     // UUIDGroupNameReply names
                                     // (M6 step 371): name the
                                     // sessions the wearer's own
@@ -44861,7 +44873,21 @@ profileBlockText(entry, notesPeer),
                                     groupLog = groupLog.applyGroupNames(names)
                                     runOnUiThread { renderStatus() }
                                 },
-                                onAgentGroupData = { data ->
+                                onAgentGroupData = agentGroupFeed@{ data ->
+                                    // M6 step 858: judged before any
+                                    // side effect — a fresh login cleared
+                                    // membership; the agent-id check below only
+                                    // stops a different account, so this old
+                                    // login's list must not replace the new one or
+                                    // clear its tag
+                                    // (docs/M6-SOCIAL-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@agentGroupFeed
                                     if (data.agentId == viewerSession?.agentUuid) {
                                         groupLog = groupLog.applyGroupData(data.groups)
                                         // The membership list is
@@ -44912,7 +44938,19 @@ profileBlockText(entry, notesPeer),
                                 // on the event queue's scope, so
                                 // the rewrite posts to the UI
                                 // thread.
-                                onGroupListing = { listing ->
+                                onGroupListing = groupListingFeed@{ listing ->
+                                    // M6 step 858: judged before any
+                                    // side effect — a fresh login cleared
+                                    // membership, and this old login's listing
+                                    // flags must not merge into it
+                                    // (docs/M6-SOCIAL-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@groupListingFeed
                                     groupMembership = groupMembership.withListInProfile(listing)
                                     runOnUiThread { renderStatus() }
                                 },
@@ -45044,7 +45082,20 @@ profileBlockText(entry, notesPeer),
                                 // The callback fires on the region
                                 // scope, so the rewrite posts to
                                 // the UI thread.
-                                onCoarseLocations = { coarse ->
+                                onCoarseLocations = coarseFeed@{ coarse ->
+                                    // M6 step 858: judged before any
+                                    // side effect — a fresh login cleared the
+                                    // coarse list, and this old login's locations
+                                    // must not stand as its radar or ask the new
+                                    // connect for names
+                                    // (docs/M6-SOCIAL-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@coarseFeed
                                     lastCoarseNearby = coarseNearbyFor(
                                         coarse, viewerSession?.agentUuid,
                                         System.currentTimeMillis(),
@@ -45066,7 +45117,20 @@ profileBlockText(entry, notesPeer),
                                 // The callback fires on the region
                                 // scope, so the rewrite posts to
                                 // the UI thread.
-                                onInventoryOffer = { im ->
+                                onInventoryOffer = offerFeed@{ im ->
+                                    // M6 step 858: judged before any
+                                    // side effect — a fresh login restored its own
+                                    // offer log, and this old login's offer must
+                                    // not append to it or persist under the new
+                                    // agent
+                                    // (docs/M6-SOCIAL-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@offerFeed
                                     // A muted resident's inventory
                                     // offer never enqueues (M6 step
                                     // 53) — an offer is an IM, and a
@@ -45096,7 +45160,20 @@ profileBlockText(entry, notesPeer),
                                 // The callback fires on the region
                                 // scope, so the rewrite posts to
                                 // the UI thread.
-                                onFriendshipOffer = { im ->
+                                onFriendshipOffer = friendOfferFeed@{ im ->
+                                    // M6 step 858: judged before any
+                                    // side effect — a fresh login restored its own
+                                    // friend log, and this old login's offer must
+                                    // not append to it or persist under the new
+                                    // agent
+                                    // (docs/M6-SOCIAL-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@friendOfferFeed
                                     // A muted resident's friendship
                                     // offer never enqueues (M6 step
                                     // 53): muting them is the refusal
@@ -45132,7 +45209,20 @@ profileBlockText(entry, notesPeer),
                                 // The callback fires on the region
                                 // scope, so the rewrite posts to
                                 // the UI thread.
-                                onFriendshipAnswer = { im ->
+                                onFriendshipAnswer = friendAnswerFeed@{ im ->
+                                    // M6 step 858: judged before any
+                                    // side effect — a fresh login replaced the
+                                    // friends list, and this old login's answer
+                                    // must not join a friend to it or stand its
+                                    // notice
+                                    // (docs/M6-SOCIAL-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@friendAnswerFeed
                                     val answer = friendshipAnswerOf(im)
                                     if (answer != null) {
                                         val name = answer.fromName
@@ -45516,7 +45606,20 @@ profileBlockText(entry, notesPeer),
                                 // costs nothing). The callback fires
                                 // on the region scope, so the
                                 // rewrite posts to the UI thread.
-                                onOnlineStatus = { status ->
+                                onOnlineStatus = onlineFeed@{ status ->
+                                    // M6 step 858: judged before any
+                                    // side effect — a fresh login replaced the
+                                    // friends list, and this old login's presence
+                                    // must not merge into it or ask the new
+                                    // connect for names
+                                    // (docs/M6-SOCIAL-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@onlineFeed
                                     friends = friends.withOnlineStatus(status)
                                     val unresolved = friends.ids
                                         .filter { regionConnect?.displayNames?.names?.get(it) == null }
@@ -45539,7 +45642,20 @@ profileBlockText(entry, notesPeer),
                                 // words). The callback fires on the
                                 // region scope, so the rewrite posts
                                 // to the UI thread.
-                                onFriendshipTerminated = { terminated ->
+                                onFriendshipTerminated = friendTerminatedFeed@{ terminated ->
+                                    // M6 step 858: judged before any
+                                    // side effect — a fresh login replaced the
+                                    // friends list and cleared the notice, and
+                                    // this old login's termination must not remove
+                                    // from it or stand its notice
+                                    // (docs/M6-SOCIAL-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@friendTerminatedFeed
                                     val name = regionConnect?.displayNames?.names?.get(terminated.otherId)
                                         ?: "Resident"
                                     friends = friends.withoutFriend(terminated.otherId)
@@ -45561,7 +45677,20 @@ profileBlockText(entry, notesPeer),
                                 // list. The callback fires on the
                                 // region scope, so the rewrite posts to
                                 // the UI thread.
-                                onFriendRightsChanged = { change ->
+                                onFriendRightsChanged = friendRightsFeed@{ change ->
+                                    // M6 step 858: judged before any
+                                    // side effect — a fresh login replaced the
+                                    // friends list and cleared the rights editor,
+                                    // and this old login's change must not rewrite
+                                    // either
+                                    // (docs/M6-SOCIAL-LANDING.md).
+                                    if (!connectCallbackLandingStands(
+                                            loginGeneration,
+                                            loginInventoryGeneration,
+                                            viewerSession?.agentId ==
+                                                result.agentId,
+                                        )
+                                    ) return@friendRightsFeed
                                     val selfId = viewerSession?.agentUuid
                                     if (selfId != null) {
                                         friends = friends.withFriendRightsChanged(change, selfId)

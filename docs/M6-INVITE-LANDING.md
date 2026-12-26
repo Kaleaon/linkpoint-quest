@@ -64,3 +64,15 @@ offline group-invite answer is in flight — the new login
 keeps its own logs and statuses. Candidate: the seven log
 exports' unguarded status landings — survey-verify.
 Layer 2 still base-blocked.
+
+## Landing
+
+Step landed Dec 26, 2026: remote
+dc9dc44c00a021dfc92e096f3fda75f9d9dd7508, tree
+bef8759055af8feedb1943a945398ec111c380dc verified
+local = remote, sync gate OK, 422 ref-create
+standing, patch_ref 200, head re-read separately.
+Verify: whole `verify.sh` run — harness section 908
+all 10 PASS (9595 total), Android compile stage
+passed (reached native), native 127 expected
+(NDK gone). UNVERIFIED-ON-DEVICE.

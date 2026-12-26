@@ -152,5 +152,13 @@ teleport's arrival names no resident.
 
 ## Landing
 
-Pending — recorded in the docs follow-up once the
-remote head is verified.
+Remote `04158f7f58aa66740d12d738bdde56cc5a0bd3c2`
+(tree `de509f34ab18c6a15c63c21594b642f06130eb53`,
+verified local = remote; parent is step 870's docs
+follow-up `0636e2d2f8ad870cd6084ea331ab9079a9028512`).
+Harness section 925, 10 checks, 9765 total; whole
+verify.sh re-run by the recovery run: section 925 all
+10 PASS, no FAIL, harness + Android compile passed
+(set -e reached native), native 127 expected (NDK
+gone). First recovery verify OOM-killed in harness
+compile under concurrent loops; second passed.

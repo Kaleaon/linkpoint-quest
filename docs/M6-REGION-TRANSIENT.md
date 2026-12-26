@@ -116,7 +116,12 @@ pulse rides: no sit lands in the new region.
 
 ## Landing
 
-Remote and tree recorded in the docs follow-up below
-after the push. Harness section 924, 10 checks, 9755
-total expected; whole verify.sh result in the session
-note.
+Remote `ceacb4306914658bbe54e4e9e3d11c6c57dc6886`
+(tree `30c1f1faa783c967bf12e3b72e22b75913d8316a`,
+verified local = remote; gate OK, 422 standing,
+patch 200, head re-read separately after the patch).
+Harness section 924, 10 checks, 9755 total; whole
+verify.sh passed harness + Android compile, native
+127 expected (NDK gone). First verify run failed one
+section-924 check (the doc name was split across a
+comment line break); fixed and re-ran whole.

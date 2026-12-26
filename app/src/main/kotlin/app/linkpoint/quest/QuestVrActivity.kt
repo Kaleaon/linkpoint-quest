@@ -10749,6 +10749,7 @@ class QuestVrActivity : Activity() {
                 noticesGroupId = null
                 noticesNoticeId = null
                 noticesStatus = ""
+                noticesStatusError = false
                 // The composer goes with the view — and its
                 // drafts with it (M6, step 61): the draft was
                 // for this group, and the group is gone, so
@@ -11380,6 +11381,7 @@ profileBlockText(entry, peer),
                 rolesAssignPage = 0
                 memberEject = MemberEject.EMPTY
                 membersStatus = ""
+                membersStatusError = false
                 // The invite flow goes with the view (M6 step
                 // 151) — a standing name can never fire later
                 // by surprise.
@@ -11586,6 +11588,7 @@ profileBlockText(entry, peer),
                 titlesGroupId = null
                 titlesPage = 0
                 titlesStatus = ""
+                titlesStatusError = false
                 groupTitlesFilterQuery = ""
                 groupTitlesFilterDraft = ""
                 groupTitlesFilterCursor = 0
@@ -11661,6 +11664,7 @@ profileBlockText(entry, peer),
                 rolePowersDraft = RolePowersDraft.EMPTY
                 rolePowersDraftRoleId = null
                 rolesStatus = ""
+                rolesStatusError = false
                 groupRolesFilterQuery = ""
                 groupRolesFilterDraft = ""
                 groupRolesFilterCursor = 0
@@ -14341,6 +14345,7 @@ profileBlockText(entry, peer),
                     profileOpen = false
                     profilePeer = null
                     profileStatus = ""
+                    profileStatusError = false
                     // Step 91 — the timeout's clock goes with
                     // the view, so a closed view can never time
                     // out a request it no longer shows.
@@ -15140,6 +15145,7 @@ profileBlockText(entry, retryPeer),
                         offerSessionId = null
                         clearOfferDetailFilter()
                         offerStatus = ""
+                        offerStatusError = false
                     }
                     OfferDetailHit.Accept -> answerOffer(sessionId, true)
                     OfferDetailHit.Decline -> answerOffer(sessionId, false)
@@ -15216,6 +15222,7 @@ profileBlockText(entry, retryPeer),
                     offerOpen = false
                     offerSessionId = null
                     offerStatus = ""
+                    offerStatusError = false
                     // The filter goes with the view (step
                     // 212): a reopen starts on the whole
                     // list.
@@ -15250,6 +15257,7 @@ profileBlockText(entry, retryPeer),
                     offerSessionId = offer.sessionId
                     clearOfferDetailFilter()
                     offerStatus = ""
+                    offerStatusError = false
                 }
             }
             return
@@ -15284,6 +15292,7 @@ profileBlockText(entry, retryPeer),
                         // the view (step 248).
                         friendSessionId = null
                         friendStatus = ""
+                        friendStatusError = false
                         clearFriendMessageFilter()
                     }
                     FriendDetailHit.Accept -> answerFriend(sessionId, true)
@@ -15381,6 +15390,7 @@ profileBlockText(entry, retryPeer),
                     friendOpen = false
                     friendSessionId = null
                     friendStatus = ""
+                    friendStatusError = false
                     friendRequestFilterQuery = ""
                     friendRequestFilterDraft = ""
                     friendRequestFilterCursor = 0
@@ -15405,6 +15415,7 @@ profileBlockText(entry, retryPeer),
                     // by request.
                     friendSessionId = friend.sessionId
                     friendStatus = ""
+                    friendStatusError = false
                     // Fresh request: whole message,
                     // first page (step 248) — the same
                     // request reopened starts whole.
@@ -15546,6 +15557,7 @@ profileBlockText(entry, retryPeer),
                         // detail (step 256).
                         clearMuteDetailFilter()
                         muteListStatus = ""
+                        muteListStatusError = false
                     }
                     MuteListDetailHit.Unmute -> {
                         val rows = listedMuteRows(
@@ -15568,6 +15580,7 @@ profileBlockText(entry, retryPeer),
                 MuteListPanelHit.Back -> {
                     muteListOpen = false
                     muteListStatus = ""
+                    muteListStatusError = false
                     // The filter goes with the view (step
                     // 207): a reopen starts on the whole
                     // list.
@@ -15642,6 +15655,7 @@ profileBlockText(entry, retryPeer),
                     // (step 256).
                     clearMuteDetailFilter()
                     muteListStatus = ""
+                    muteListStatusError = false
                 }
             }
             return
@@ -16920,6 +16934,7 @@ profileBlockText(entry, retryPeer),
                         giveRecipientOpen = false
                         clearGiveRecipientFilter()
                         inventoryStatus = ""
+                        inventoryStatusError = false
                     } else {
                         openInventoryFolder(parent)
                     }
@@ -17342,6 +17357,7 @@ profileBlockText(entry, retryPeer),
                         // the view (step 248).
                         groupInviteSessionId = null
                         groupInviteStatus = ""
+                        groupInviteStatusError = false
                         clearGroupInviteMessageFilter()
                     }
                     GroupInviteDetailHit.Accept -> answerGroupInvite(sessionId, true)
@@ -17440,6 +17456,7 @@ profileBlockText(entry, retryPeer),
                     groupInviteOpen = false
                     groupInviteSessionId = null
                     groupInviteStatus = ""
+                    groupInviteStatusError = false
                     groupInviteFilterQuery = ""
                     groupInviteFilterDraft = ""
                     groupInviteFilterCursor = 0
@@ -17471,6 +17488,7 @@ profileBlockText(entry, retryPeer),
                     requestGroupProfileFor(invite.groupId)
                     groupInviteSessionId = invite.sessionId
                     groupInviteStatus = ""
+                    groupInviteStatusError = false
                     // Fresh invitation: whole message,
                     // first page (step 248) — the same
                     // invitation reopened starts whole.
@@ -17500,6 +17518,7 @@ profileBlockText(entry, retryPeer),
                 noticesGroupId = null
                 noticesNoticeId = null
                 noticesStatus = ""
+                noticesStatusError = false
                 // The composer goes with the view, and its
                 // drafts with it (M6, step 61): the draft was
                 // for this group, and the group is gone.
@@ -17732,6 +17751,7 @@ profileBlockText(entry, retryPeer),
                         // the list filter stands.
                         noticesNoticeId = null
                         noticesStatus = ""
+                        noticesStatusError = false
                         clearNoticeBodyFilter()
                     }
                     GroupNoticesDetailHit.Filter -> {
@@ -17801,6 +17821,7 @@ profileBlockText(entry, retryPeer),
                         groupNoticesOpen = false
                         noticesGroupId = null
                         noticesStatus = ""
+                        noticesStatusError = false
                         groupNoticesFilterQuery = ""
                         groupNoticesFilterDraft = ""
                         groupNoticesFilterCursor = 0
@@ -17866,6 +17887,7 @@ profileBlockText(entry, retryPeer),
                         // until the answer lands.
                         noticesNoticeId = row.noticeId
                         noticesStatus = ""
+                        noticesStatusError = false
                         // A fresh notice starts whole
                         // (step 244): body filter and page
                         // belonged to the notice before it.
@@ -18069,6 +18091,7 @@ profileBlockText(entry, retryPeer),
                 rolesAssignPage = 0
                 memberEject = MemberEject.EMPTY
                 membersStatus = ""
+                membersStatusError = false
                 // The invite flow goes with the view (M6 step
                 // 151) — a standing name can never fire later
                 // by surprise.
@@ -18103,6 +18126,7 @@ profileBlockText(entry, retryPeer),
                         // The picker query too (step 257).
                         clearRolePickerFilter()
                         membersStatus = ""
+                        membersStatusError = false
                     } else {
                         when (val hit = GroupMembersPanelLayout.hitAt(click.u, click.v)) {
                             null -> return
@@ -18145,6 +18169,7 @@ profileBlockText(entry, retryPeer),
                                 rolesAssignPage = 0
                                 clearRolePickerFilter()
                                 membersStatus = ""
+                                membersStatusError = false
                             }
                             GroupMembersPanelHit.Prev -> {
                                 if (rolesAssignPage > 0) rolesAssignPage--
@@ -18238,6 +18263,7 @@ profileBlockText(entry, retryPeer),
                         // detail (step 254).
                         clearMemberDetailFilter()
                         membersStatus = ""
+                        membersStatusError = false
                     }
                     GroupMembersDetailHit.Profile -> {
                         // PROFILE (M6 step 67): the open
@@ -18256,6 +18282,7 @@ profileBlockText(entry, retryPeer),
                             membersMemberId = null
                             clearMemberDetailFilter()
                             membersStatus = ""
+                            membersStatusError = false
                         } else {
                             openProfile(openMember.id)
                         }
@@ -18274,6 +18301,7 @@ profileBlockText(entry, retryPeer),
                             membersMemberId = null
                             clearMemberDetailFilter()
                             membersStatus = ""
+                            membersStatusError = false
                         } else {
                             openRoleAssign(groupId, openMember)
                         }
@@ -18297,6 +18325,7 @@ profileBlockText(entry, retryPeer),
                             membersMemberId = null
                             clearMemberDetailFilter()
                             membersStatus = ""
+                            membersStatusError = false
                         } else if (ejectingMember?.first == groupId && ejectingMember?.second == openMember.id) {
                             return
                         } else {
@@ -18372,6 +18401,7 @@ profileBlockText(entry, retryPeer),
                         groupInviteRolePage = 0
                         clearRolePickerFilter()
                         membersStatus = ""
+                        membersStatusError = false
                     }
                     GroupMembersPanelHit.Prev -> {
                         if (groupInviteRolePage > 0) groupInviteRolePage--
@@ -18455,6 +18485,7 @@ profileBlockText(entry, retryPeer),
                         memberEject = MemberEject.EMPTY
                         membersPage = 0
                         membersStatus = ""
+                        membersStatusError = false
                         // The filter clears with the view too
                         // (step 220).
                         groupMembersFilterQuery = ""
@@ -18500,6 +18531,7 @@ profileBlockText(entry, retryPeer),
                         // Fresh detail, whole lines (step 254).
                         clearMemberDetailFilter()
                         membersStatus = ""
+                        membersStatusError = false
                     }
                 }
             }
@@ -18516,6 +18548,7 @@ profileBlockText(entry, retryPeer),
                 titlesGroupId = null
                 titlesPage = 0
                 titlesStatus = ""
+                titlesStatusError = false
                 groupTitlesFilterQuery = ""
                 groupTitlesFilterDraft = ""
                 groupTitlesFilterCursor = 0
@@ -18551,6 +18584,7 @@ profileBlockText(entry, retryPeer),
                     titlesGroupId = null
                     titlesPage = 0
                     titlesStatus = ""
+                    titlesStatusError = false
                     // The filter clears with the view too
                     // (step 223).
                     groupTitlesFilterQuery = ""
@@ -18617,6 +18651,7 @@ profileBlockText(entry, retryPeer),
                 rolePowersDraft = RolePowersDraft.EMPTY
                 rolePowersDraftRoleId = null
                 rolesStatus = ""
+                rolesStatusError = false
                 groupRolesFilterQuery = ""
                 groupRolesFilterDraft = ""
                 groupRolesFilterCursor = 0
@@ -18637,6 +18672,7 @@ profileBlockText(entry, retryPeer),
                         roleCreatePickOpen = false
                         roleCreatePage = 0
                         rolesStatus = ""
+                        rolesStatusError = false
                     }
                     GroupRolesPanelHit.Prev -> {
                         if (roleCreatePage > 0) roleCreatePage--
@@ -18678,6 +18714,7 @@ profileBlockText(entry, retryPeer),
                     GroupRolesCreateHit.Back -> {
                         roleCreateOpen = false
                         rolesStatus = ""
+                        rolesStatusError = false
                     }
                     GroupRolesCreateHit.Name -> {
                         // NAME opens the VR keyboard on the new
@@ -18694,6 +18731,7 @@ profileBlockText(entry, retryPeer),
                         roleCreatePickOpen = true
                         roleCreatePage = 0
                         rolesStatus = ""
+                        rolesStatusError = false
                     }
                     GroupRolesCreateHit.Create -> {
                         createGroupRole(groupId)
@@ -18720,6 +18758,7 @@ profileBlockText(entry, retryPeer),
                         rolePowersDraft = RolePowersDraft.EMPTY
                         rolePowersDraftRoleId = null
                         rolesStatus = ""
+                        rolesStatusError = false
                     }
                     GroupRolesPanelHit.Prev -> {
                         if (rolesPowersEditPage > 0) rolesPowersEditPage--
@@ -18749,6 +18788,7 @@ profileBlockText(entry, retryPeer),
                             rolePowersDraft = RolePowersDraft.EMPTY
                             rolePowersDraftRoleId = null
                             rolesStatus = ""
+                            rolesStatusError = false
                             clearRoleDescriptionFilter()
                         } else {
                             val draftMask = if (rolePowersDraftRoleId == openRole.id) rolePowersDraft.mask else openRole.powers
@@ -18764,6 +18804,7 @@ profileBlockText(entry, retryPeer),
                             rolePowersDraft = RolePowersDraft.EMPTY
                             rolePowersDraftRoleId = null
                             rolesStatus = ""
+                            rolesStatusError = false
                             clearRoleDescriptionFilter()
                             return
                         }
@@ -18792,6 +18833,7 @@ profileBlockText(entry, retryPeer),
                         rolesPowersOpen = false
                         rolesPowersPage = 0
                         rolesStatus = ""
+                        rolesStatusError = false
                     }
                     GroupRolesPanelHit.Prev -> {
                         if (rolesPowersPage > 0) rolesPowersPage--
@@ -18825,6 +18867,7 @@ profileBlockText(entry, retryPeer),
                             rolesPowersOpen = false
                             rolesPowersPage = 0
                             rolesStatus = ""
+                            rolesStatusError = false
                             clearRoleDescriptionFilter()
                         } else {
                             rolesPowersEditOpen = true
@@ -18832,6 +18875,7 @@ profileBlockText(entry, retryPeer),
                             rolePowersDraft = RolePowersDraft(openRole.powers)
                             rolePowersDraftRoleId = openRole.id
                             rolesStatus = ""
+                            rolesStatusError = false
                         }
                     }
                     is GroupRolesPanelHit.Row -> {
@@ -18870,6 +18914,7 @@ profileBlockText(entry, retryPeer),
                         rolePowersDraft = RolePowersDraft.EMPTY
                         rolePowersDraftRoleId = null
                         rolesStatus = ""
+                        rolesStatusError = false
                         // The description filter goes with
                         // the detail too (step 246): the
                         // query belonged to this role.
@@ -18938,6 +18983,7 @@ profileBlockText(entry, retryPeer),
                         if (openRole == null) {
                             rolesRoleId = null
                             rolesStatus = ""
+                            rolesStatusError = false
                             clearRoleDescriptionFilter()
                         } else if (isEveryoneRole(openRole.id)) {
                             rolesStatus = "CANNOT RENAME EVERYONE"
@@ -18974,6 +19020,7 @@ profileBlockText(entry, retryPeer),
                         if (openRole == null) {
                             rolesRoleId = null
                             rolesStatus = ""
+                            rolesStatusError = false
                             clearRoleDescriptionFilter()
                         } else if (isEveryoneRole(openRole.id)) {
                             rolesStatus = "CANNOT EDIT EVERYONE"
@@ -19003,6 +19050,7 @@ profileBlockText(entry, retryPeer),
                         if (openRole == null) {
                             rolesRoleId = null
                             rolesStatus = ""
+                            rolesStatusError = false
                             clearRoleDescriptionFilter()
                         } else if (isEveryoneRole(openRole.id)) {
                             rolesStatus = "CANNOT EDIT EVERYONE"
@@ -19034,6 +19082,7 @@ profileBlockText(entry, retryPeer),
                         if (openRole == null) {
                             rolesRoleId = null
                             rolesStatus = ""
+                            rolesStatusError = false
                             clearRoleDescriptionFilter()
                         } else if (isEveryoneRole(openRole.id)) {
                             rolesStatus = "CANNOT DELETE EVERYONE"
@@ -19065,11 +19114,13 @@ profileBlockText(entry, retryPeer),
                         if (openRole == null) {
                             rolesRoleId = null
                             rolesStatus = ""
+                            rolesStatusError = false
                             clearRoleDescriptionFilter()
                         } else {
                             rolesPowersOpen = true
                             rolesPowersPage = 0
                             rolesStatus = ""
+                            rolesStatusError = false
                         }
                     }
                 }
@@ -19104,6 +19155,7 @@ profileBlockText(entry, retryPeer),
                         rolesGroupId = null
                         rolesPage = 0
                         rolesStatus = ""
+                        rolesStatusError = false
                         // The filter clears with the view too
                         // (step 222).
                         groupRolesFilterQuery = ""
@@ -19139,6 +19191,7 @@ profileBlockText(entry, retryPeer),
                         // holds, so no request goes out here.
                         rolesRoleId = row.id
                         rolesStatus = ""
+                        rolesStatusError = false
                         // A fresh role starts whole (step
                         // 246): the description filter
                         // belonged to the role before it.
@@ -19300,6 +19353,7 @@ profileBlockText(entry, retryPeer),
                     groupPayMemoDraft = ""
                     groupPayMemoCursor = 0
                     membershipStatus = ""
+                    membershipStatusError = false
                 } else {
                     when (MembershipDetailLayout.hitAt(click.u, click.v)) {
                         null -> return
@@ -19319,6 +19373,7 @@ profileBlockText(entry, retryPeer),
                             groupPayMemoDraft = ""
                             groupPayMemoCursor = 0
                             membershipStatus = ""
+                            membershipStatusError = false
                         }
                         MembershipDetailHit.Activate -> {
                             // ACTIVATE (M6 step 56): the tag
@@ -19562,6 +19617,7 @@ profileBlockText(entry, retryPeer),
                     groupPayMemoDraft = ""
                     groupPayMemoCursor = 0
                     membershipStatus = ""
+                    membershipStatusError = false
                     // The search flow goes with the view (M6 step
                     // 117) — a standing name or a standing arm
                     // can never fire later by surprise.
@@ -19617,6 +19673,7 @@ profileBlockText(entry, retryPeer),
                     groupPayMemoCursor = 0
                     membershipGroupId = row.id
                     membershipStatus = ""
+                    membershipStatusError = false
                     // The detail's TITLE button names the title
                     // currently shown (M6 step 134) — the titles
                     // are asked for when the detail opens, so the
@@ -19900,6 +19957,7 @@ profileBlockText(entry, retryPeer),
                 groupInviteOpen = true
                 groupInviteSessionId = null
                 groupInviteStatus = ""
+                groupInviteStatusError = false
                 // Fresh visit: whole list, first page (step 214).
                 groupInviteFilterQuery = ""
                 groupInviteFilterDraft = ""
@@ -19933,6 +19991,7 @@ profileBlockText(entry, retryPeer),
                 membershipGroupId = null
                 membershipPage = 0
                 membershipStatus = ""
+                membershipStatusError = false
                 // A fresh visit starts on the whole
                 // list, first page (step 209).
                 membershipFilterQuery = ""
@@ -20746,6 +20805,7 @@ profileBlockText(entry, retryPeer),
                 SitPanelHit.Back -> {
                     sitOpen = false
                     sitStatus = ""
+                    sitStatusError = false
                 }
             }
             return
@@ -20782,6 +20842,7 @@ profileBlockText(entry, retryPeer),
                         // clear with the view (step 247).
                         requestFromId = null
                         requestStatus = ""
+                        requestStatusError = false
                         clearRequestMessageFilter()
                     }
                     TeleportRequestDetailHit.Yes -> answerTeleportRequest(fromId, true)
@@ -20869,6 +20930,7 @@ profileBlockText(entry, retryPeer),
                     requestOpen = false
                     requestFromId = null
                     requestStatus = ""
+                    requestStatusError = false
                     teleportRequestFilterQuery = ""
                     teleportRequestFilterDraft = ""
                     teleportRequestFilterCursor = 0
@@ -20893,6 +20955,7 @@ profileBlockText(entry, retryPeer),
                     // request by request.
                     requestFromId = request.fromId
                     requestStatus = ""
+                    requestStatusError = false
                     // Fresh request: whole message,
                     // first page (step 247) — the same
                     // request reopened starts whole.
@@ -20934,6 +20997,7 @@ profileBlockText(entry, retryPeer),
                         // clear with the view (step 247).
                         lureSessionId = null
                         lureStatus = ""
+                        lureStatusError = false
                         clearLureMessageFilter()
                     }
                     LureDetailHit.Accept -> answerLure(sessionId, true)
@@ -21019,6 +21083,7 @@ profileBlockText(entry, retryPeer),
                     lureOpen = false
                     lureSessionId = null
                     lureStatus = ""
+                    lureStatusError = false
                     lureFilterQuery = ""
                     lureFilterDraft = ""
                     lureFilterCursor = 0
@@ -21043,6 +21108,7 @@ profileBlockText(entry, retryPeer),
                     // by lure.
                     lureSessionId = lure.sessionId
                     lureStatus = ""
+                    lureStatusError = false
                     // Fresh lure: whole message, first
                     // page (step 247) — the same lure
                     // reopened starts whole.
@@ -22388,6 +22454,7 @@ profileBlockText(entry, retryPeer),
                     offerOpen = true
                     offerSessionId = null
                     offerStatus = ""
+                    offerStatusError = false
                     // A fresh visit starts on the whole
                     // list, first page (step 212).
                     offerListFilterQuery = ""
@@ -22406,6 +22473,7 @@ profileBlockText(entry, retryPeer),
                     friendOpen = true
                     friendSessionId = null
                     friendStatus = ""
+                    friendStatusError = false
                     // Fresh visit: whole list, first page (step 213).
                     friendRequestFilterQuery = ""
                     friendRequestFilterDraft = ""
@@ -22465,6 +22533,7 @@ profileBlockText(entry, retryPeer),
             if (item == CaptureSettingsItem.DONE) {
                 captureOpen = false
                 captureStatus = ""
+                captureStatusError = false
                 return
             }
             if (item == CaptureSettingsItem.CALIBRATE) {
@@ -22677,6 +22746,7 @@ profileBlockText(entry, retryPeer),
                                 // picker (step 258).
                                 clearSavedAccountsFilter()
                                 accountsStatus = ""
+                                accountsStatusError = false
                                 runOnUiThread {
                                     userField.setText(account.username)
                                     userField.setSelection(account.username.length)
@@ -26497,6 +26567,7 @@ profileBlockText(entry, notesPeer),
             this.keyboardField = null
             keyboard.reset()
             captureStatus = ""
+            captureStatusError = false
         }
         // SOUND opens the sound-settings view on the next
         // frame (M6 step 183) — the panel switches from the
@@ -28455,6 +28526,54 @@ profileBlockText(entry, notesPeer),
         notesDraft = ""
         notesCursor = 0
         notesRequestedAtMs = 0
+        // Step 875 — every other profile arm judges its
+        // peer too (docs/M6-PROFILE-ARMS.md): the lure
+        // arm stored its target but the profile send
+        // never compared it, and the friend-request arm
+        // stored no target at all, so a message armed
+        // for one resident sent to the partner opened
+        // in place on the second tap. The request arm
+        // and the own-profile edit arms / picture
+        // pickers mirror the profile BACK close, so no
+        // arm from the last profile stands over this
+        // one. Step 874 did the pay arm; this is the rest.
+        lureArmed = false
+        lureTarget = null
+        lureTargetName = ""
+        lureFromRadar = false
+        lureDraft = ""
+        lureCursor = 0
+        requestArmed = false
+        requestTarget = null
+        requestTargetName = ""
+        requestDraft = ""
+        requestCursor = 0
+        friendRequestArmed = false
+        friendRequestDraft = ""
+        friendRequestCursor = 0
+        ownAboutArmed = false
+        ownAboutDraft = ""
+        ownAboutCursor = 0
+        ownUrlArmed = false
+        ownUrlDraft = ""
+        ownUrlCursor = 0
+        ownFirstLifeArmed = false
+        ownFirstLifeDraft = ""
+        ownFirstLifeCursor = 0
+        firstLifePictureOpen = false
+        clearFirstLifePictureFilter()
+        firstLifePictureFolderId = null
+        firstLifePicturePage = 0
+        firstLifePictureStatus = ""
+        firstLifePictureStatusError = false
+        firstLifePictureLoadingFolder = null
+        profilePictureOpen = false
+        clearProfilePictureFilter()
+        profilePictureFolderId = null
+        profilePicturePage = 0
+        profilePictureStatus = ""
+        profilePictureStatusError = false
+        profilePictureLoadingFolder = null
         // Step 380 — the list tab likewise: a fresh
         // profile opens on the about.
         profileListTab = ProfileListTab.NONE
@@ -31239,6 +31358,7 @@ profileBlockText(entry, notesPeer),
         inspectOpen = false
         inspectObjectId = null
         inspectStatus = ""
+        inspectStatusError = false
         // The description filter goes with the view
         // too (step 250): the query belonged to this
         // object.
@@ -38916,6 +39036,7 @@ profileBlockText(entry, notesPeer),
         friendRightsArmed = false
         friendRightsDraft = null
         friendRightsStatus = ""
+        friendRightsStatusError = false
         // The add arm goes with it too (M6 step 104) — a
         // standing name can never fire later by surprise,
         // and a search in flight dies with the panel.
@@ -38933,6 +39054,7 @@ profileBlockText(entry, notesPeer),
         profileOpen = false
         profilePeer = null
         profileStatus = ""
+        profileStatusError = false
         // M6 step 97 — the first-life tab goes with the view
         // too, so a reopened profile always opens on the
         // profile tab.
@@ -39116,6 +39238,7 @@ profileBlockText(entry, notesPeer),
         lureOpen = false
         lureSessionId = null
         lureStatus = ""
+        lureStatusError = false
         // The lure-message filter too (step 247).
         clearLureMessageFilter()
         // The teleport-request view goes with it too (M6, step
@@ -39126,6 +39249,7 @@ profileBlockText(entry, notesPeer),
         requestOpen = false
         requestFromId = null
         requestStatus = ""
+        requestStatusError = false
         // The request-message filter too (step 247).
         clearRequestMessageFilter()
         // The group-invite view goes with it too (M6, step 51)
@@ -39136,6 +39260,7 @@ profileBlockText(entry, notesPeer),
         groupInviteOpen = false
         groupInviteSessionId = null
         groupInviteStatus = ""
+        groupInviteStatusError = false
         // The invite-message filter too (step 248).
         clearGroupInviteMessageFilter()
         // The pending chat-session invitation list
@@ -39158,6 +39283,7 @@ profileBlockText(entry, notesPeer),
         landmarkCursor = 0
         sitOpen = false
         sitStatus = ""
+        sitStatusError = false
         // The object-pay view goes with it too (M6, step 109)
         // — it is a sub-view of the inspector, so it closes
         // with the chat panel; closePayObjectView is its own
@@ -39443,6 +39569,7 @@ profileBlockText(entry, notesPeer),
         inventoryPage = 0
         closePointPicker()
         inventoryStatus = ""
+        inventoryStatusError = false
         // The move-folder picker goes with it too (M6
         // step 40) — it is a sub-view of the inventory
         // view, so it closes with the chat panel; the pick
@@ -39450,6 +39577,7 @@ profileBlockText(entry, notesPeer),
         moveFolderOpen = false
         clearMoveFolderFilter()
         moveFolderStatus = ""
+        moveFolderStatusError = false
         // The copy-folder picker goes with it too (M6
         // step 44) — the move picker's shape with a "COPY
         // TO" title, a sub-view of the inventory view like
@@ -39460,6 +39588,7 @@ profileBlockText(entry, notesPeer),
         clearLinkFolderFilter()
         clearCopyFolderFilter()
         copyFolderStatus = ""
+        copyFolderStatusError = false
         // The contents-copy destination picker goes with it
         // too (step 200) — a sub-view of the contents view
         // like the folder pickers are of the inventory view,
@@ -39470,6 +39599,7 @@ profileBlockText(entry, notesPeer),
         taskCopyFolderOpen = false
         clearTaskDestinationFilter()
         taskCopyFolderStatus = ""
+        taskCopyFolderStatusError = false
         // The give-recipient picker goes with it too (M6
         // step 45) — the move picker's shape with a "GIVE
         // TO" title, a sub-view of the inventory view like
@@ -39478,6 +39608,7 @@ profileBlockText(entry, notesPeer),
         giveRecipientOpen = false
         clearGiveRecipientFilter()
         giveRecipientStatus = ""
+        giveRecipientStatusError = false
         panelController?.hide()
     }
 
@@ -42726,6 +42857,7 @@ profileBlockText(entry, notesPeer),
                     // 4) — the toggles stand, the view just closes.
                     captureOpen = false
                     captureStatus = ""
+                    captureStatusError = false
                     // The sound view goes with the panel (M6 step
                     // 183) — the settings stand, the view just
                     // closes.
@@ -42969,6 +43101,7 @@ profileBlockText(entry, notesPeer),
                             // on the form, the toggles stand.
                             captureOpen = false
                             captureStatus = ""
+                            captureStatusError = false
                             // A fresh panel is a fresh sound view
                             // too (M6 step 183) — a re-enter starts
                             // on the form, the settings stand.
@@ -43331,6 +43464,7 @@ profileBlockText(entry, notesPeer),
                         // just closes.
                         captureOpen = false
                         captureStatus = ""
+                        captureStatusError = false
                         // The sound view goes with the panel too
                         // (M6 step 183) — the settings stand (they
                         // are stored, not panel state), the view
@@ -43926,6 +44060,7 @@ profileBlockText(entry, notesPeer),
                         clearDialogFilter()
                         dialogCursor = 0
                         dialogStatus = ""
+                        dialogStatusError = false
                         // The script-question queue goes with it
                         // (M6 step 30): same fresh-conversation
                         // rule — a request from the old region is
@@ -43936,6 +44071,7 @@ profileBlockText(entry, notesPeer),
                         questionOpenedPanel = false
                         questionPickOpen = false
                         questionStatus = ""
+                        questionStatusError = false
                         // The mute set goes with it (M6 step 35):
                         // the record belongs to the login — what
                         // this login muted — so a fresh login
@@ -44146,6 +44282,7 @@ profileBlockText(entry, notesPeer),
                         friendRightsArmed = false
                         friendRightsDraft = null
                         friendRightsStatus = ""
+                        friendRightsStatusError = false
                         // The add arm goes with it too (M6 step
                         // 104): it names a friend the wearer was
                         // adding from the old account's list, so a
@@ -46338,6 +46475,7 @@ profileBlockText(entry, notesPeer),
                                                 noticesGroupId = null
                                                 noticesNoticeId = null
                                                 noticesStatus = ""
+                                                noticesStatusError = false
                                                 clearNoticeBodyFilter()
                                                 // The composer goes
                                                 // with it too (M6,
@@ -46402,6 +46540,7 @@ profileBlockText(entry, notesPeer),
                                                 memberEject = MemberEject.EMPTY
                                                 ejectingMember = null
                                                 membersStatus = ""
+                                                membersStatusError = false
                                                 groupMembersFilterQuery = ""
                                                 groupMembersFilterDraft = ""
                                                 groupMembersFilterCursor = 0
@@ -46449,6 +46588,7 @@ profileBlockText(entry, notesPeer),
                                                 rolePowersDraft = RolePowersDraft.EMPTY
                                                 rolePowersDraftRoleId = null
                                                 rolesStatus = ""
+                                                rolesStatusError = false
                                                 groupRolesFilterQuery = ""
                                                 groupRolesFilterDraft = ""
                                                 groupRolesFilterCursor = 0
@@ -46470,6 +46610,7 @@ profileBlockText(entry, notesPeer),
                                                 titlesGroupId = null
                                                 titlesPage = 0
                                                 titlesStatus = ""
+                                                titlesStatusError = false
                                                 groupTitlesFilterQuery = ""
                                                 groupTitlesFilterDraft = ""
                                                 groupTitlesFilterCursor = 0

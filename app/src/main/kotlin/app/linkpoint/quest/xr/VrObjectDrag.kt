@@ -75,6 +75,18 @@ const val OBJECT_DRAG_GROUND_GRIP_RELEASE: Float = 0.25f
 val OBJECT_DRAG_GROUND_NORMAL: Vec3 = Vec3(0f, 0f, 1f)
 
 /**
+ * How long a grab may stand without a fresh capture sample
+ * before it expires (M6 step 839,
+ * docs/M6-OBJECT-DRAG-EXPIRY.md). The drag only steps on a
+ * solved frame, so a capture feed that fails for good used to
+ * leave the sim holding a grab whose trigger release could
+ * never be seen — no ObjectDeGrab, ever. Half a second matches
+ * the face frame's freshness window: brief dropouts keep the
+ * hold, a lost feed releases it.
+ */
+const val OBJECT_DRAG_MAX_SAMPLE_GAP_NS: Long = 500_000_000L
+
+/**
  * One drag event, delivered once to the activity (loop thread),
  * which sends it on the region connect. [Grabbed] is the press
  * edge while hovering; [Moved] is a plane intersection far
@@ -276,7 +288,9 @@ private fun Vec3.isFiniteVec(): Boolean = x.isFinite() && y.isFinite() && z.isFi
  * time starts the hold on the ground plane.
  *
  * Release rule: the held hand's trigger falling under
- * [PANEL_TRIGGER_RELEASE] releases; [idle] releases too, so a
+ * [PANEL_TRIGGER_RELEASE] releases; [idle] releases too, and
+ * [expireStale] releases a hold the capture feed stopped
+ * feeding (step 839), so a
  * panel opening cancels the hold (the panel pointer owns the
  * trigger while a panel is shown, and a grab must never
  * outlive the world's attention). A release always sends —
@@ -293,6 +307,10 @@ class ObjectDrag {
 
     /** Releases so far this session. */
     var releases: Int = 0
+        private set
+
+    /** Holds dropped by the sample-gap expiry (M6 step 839). */
+    var holdsExpired: Int = 0
         private set
 
     /** Events emitted so far (grabs + updates + releases) — the delivery counter. */
@@ -328,12 +346,16 @@ class ObjectDrag {
      * silently instead of emitting the jump as an update.
      */
     private var needsReanchor: Boolean = false
+    /** When the drag last stepped on a fresh sample, null before the first (M6 step 839). */
+    private var lastSteppedAtNs: Long? = null
 
     /** Forget all state (holds, counts, trigger edges) — the harness / re-enter path. */
     fun reset() {
         grabs = 0
         updates = 0
         releases = 0
+        holdsExpired = 0
+        lastSteppedAtNs = null
         events = 0
         lastEvent = null
         lastState = null
@@ -376,6 +398,7 @@ class ObjectDrag {
      * attention. Returns the release when one fired, else null.
      */
     fun idle(leftTrigger: Float, rightTrigger: Float, sampledAtNs: Long): ObjectDragEvent.Released? {
+        lastSteppedAtNs = sampledAtNs
         trackTrigger(PanelPointerHand.LEFT, triggerOf(leftTrigger))
         trackTrigger(PanelPointerHand.RIGHT, triggerOf(rightTrigger))
         val hit = heldHit
@@ -391,6 +414,36 @@ class ObjectDrag {
         clearHold()
         emit(release)
         lastState = null
+        return release
+    }
+
+    /**
+     * Drop a standing drag state whose last fresh sample is
+     * older than [OBJECT_DRAG_MAX_SAMPLE_GAP_NS] at [nowNs]
+     * (M6 step 839): a held grab releases as cancelled — the
+     * caller delivers it, so the sim gets its ObjectDeGrab —
+     * and a hover-only state simply clears. A brief dropout
+     * inside the window keeps everything, and a clock that
+     * ran backwards expires too (the state's age cannot be
+     * known). The trigger edges stand: a trigger still held
+     * when sampling resumes does not re-grab, exactly as
+     * after [idle]. Returns the release when one fired.
+     */
+    fun expireStale(nowNs: Long): ObjectDragEvent.Released? {
+        val last = lastSteppedAtNs ?: return null
+        val ageNs = nowNs - last
+        if (ageNs in 0..OBJECT_DRAG_MAX_SAMPLE_GAP_NS) return null
+        lastState = null
+        val hit = heldHit
+        val hand = heldHand
+        if (hit == null || hand == null) return null
+        val release = ObjectDragEvent.Released(
+            hit, hand, updatesSentForHold, nowNs,
+            cancelled = true,
+        )
+        clearHold()
+        holdsExpired++
+        emit(release)
         return release
     }
 
@@ -417,6 +470,7 @@ class ObjectDrag {
         leftGrip: Float = 0f,
         rightGrip: Float = 0f,
     ): ObjectDragState {
+        lastSteppedAtNs = sampledAtNs
         val leftHit = if (leftRay.valid) {
             pickObjectTouch(leftRay.origin, leftRay.direction, objects)
         } else {

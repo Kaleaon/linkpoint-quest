@@ -250,6 +250,10 @@ class FrameLoop(
     var framesFaceExpired: Int = 0
         private set
 
+    /** Held grabs dropped by the sample-gap expiry (M6 step 839). */
+    var framesObjectDragExpired: Int = 0
+        private set
+
     /**
      * The latest driven local-avatar pose, null before the first
      * driven frame. Volatile: the activity reads it for the status
@@ -787,6 +791,22 @@ class FrameLoop(
                     lastObjectTouchLaser = null
                     lastObjectHighlight = null
                 }
+            }
+        } else if (capture != null) {
+            // M6 step 839: the capture sample failed, so the
+            // drag did not step — a brief dropout keeps the
+            // hold, but past the sample-gap window the grab
+            // expires as cancelled and the sim gets its
+            // ObjectDeGrab instead of holding a grab whose
+            // trigger release can never be seen. The laser +
+            // highlight mirrors clear with the state.
+            val release = objectDrag.expireStale(wait.predictedDisplayTimeNs)
+            if (release != null) framesObjectDragExpired++
+            deliverDragRelease(release)
+            if (objectDrag.lastState == null) {
+                lastObjectDrag = null
+                lastObjectTouchLaser = null
+                lastObjectHighlight = null
             }
         }
 

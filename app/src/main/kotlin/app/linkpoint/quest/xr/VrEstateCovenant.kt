@@ -64,6 +64,28 @@ data class VrEstateCovenant(
     /** An ask had nowhere to go: failed, any standing record kept on show. */
     fun markFailed(): VrEstateCovenant = copy(loading = false, failed = true)
 
+    /**
+     * The ask aged out (M6 step 846 —
+     * docs/M6-COVENANT-PARCEL-TIMEOUT.md): this ask had
+     * no clock at all, so an unanswered covenant stood
+     * loading forever and its REFRESH guard wedged shut.
+     * Past the record window ([recordRequestExpired],
+     * backwards clock included) a still-loading ask
+     * marks failed — a standing record kept on show —
+     * so REFRESH comes back; inside the window, with
+     * no ask outstanding, or once answered, nothing
+     * changes.
+     */
+    fun expireAskIfTimedOut(
+        requestedAtMs: Long,
+        nowMs: Long,
+    ): VrEstateCovenant =
+        if (loading && recordRequestExpired(requestedAtMs, nowMs)) {
+            markFailed()
+        } else {
+            this
+        }
+
     /** The grid answered: the record replaces whole, loading and failure clear. */
     fun withInfo(info: EstateCovenantInfo): VrEstateCovenant =
         VrEstateCovenant(info = info, regionName = regionName)

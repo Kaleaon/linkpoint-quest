@@ -4390,6 +4390,15 @@ class QuestVrActivity : Activity() {
     private var covenantStatusError: Boolean = false
 
     /**
+     * When the covenant ask went out (M6 step 846),
+     * 0 while none is outstanding — volatile: the
+     * covenant listener clears it on landing while
+     * the loop thread sets and ticks it.
+     */
+    @Volatile
+    private var covenantRequestedAtMs: Long = 0
+
+    /**
      * The parcel access view is up (M6 step 355 —
      * docs/M6-PARCEL-ACCESS.md): a sub-view of the
      * teleport view — BACK returns there, and the
@@ -4417,6 +4426,17 @@ class QuestVrActivity : Activity() {
     /** The access view's status line (M6 step 355) — loop-thread only. */
     private var parcelAccessStatus: String = ""
     private var parcelAccessStatusError: Boolean = false
+
+    /**
+     * When the access-lists ask went out (M6 step
+     * 846), 0 while none is outstanding — volatile:
+     * the access listener clears it once both lists
+     * landed while the loop thread sets and ticks it.
+     * One list landing alone keeps the clock: the
+     * other is still out.
+     */
+    @Volatile
+    private var parcelAccessRequestedAtMs: Long = 0
 
     /**
      * The access row armed for removal (M6 step 356)
@@ -29332,8 +29352,14 @@ profileBlockText(entry, notesPeer),
         covenantStatusError = false
         if (regionConnect?.requestEstateCovenant() != true) {
             estateCovenant = estateCovenant.markFailed()
+            covenantRequestedAtMs = 0
             covenantStatus = "NOT CONNECTED"
             covenantStatusError = true
+        } else {
+            // Step 846 — the ask carries the record
+            // clock now: unanswered past the window it
+            // marks failed instead of loading forever.
+            covenantRequestedAtMs = System.currentTimeMillis()
         }
     }
 
@@ -29356,6 +29382,7 @@ profileBlockText(entry, notesPeer),
         val parcel = regionConnect?.parcelInfo
         if (parcel == null || parcel.localId < 0) {
             parcelAccess = parcelAccess.markFailed()
+            parcelAccessRequestedAtMs = 0
             parcelAccessStatus = "NO PARCEL YET"
             parcelAccessStatusError = true
             return
@@ -29371,8 +29398,15 @@ profileBlockText(entry, notesPeer),
         parcelAccessStatusError = false
         if (regionConnect?.requestParcelAccessLists(parcel.localId) != true) {
             parcelAccess = parcelAccess.markFailed()
+            parcelAccessRequestedAtMs = 0
             parcelAccessStatus = "NOT CONNECTED"
             parcelAccessStatusError = true
+        } else {
+            // Step 846 — the ask carries the record
+            // clock now: a list unanswered past the
+            // window marks failed instead of pending
+            // forever, wedging REFRESH/rows/ADD.
+            parcelAccessRequestedAtMs = System.currentTimeMillis()
         }
     }
 
@@ -29800,6 +29834,42 @@ profileBlockText(entry, notesPeer),
                 inspectRequestedAtMs = 0
                 inspectObjectId?.let { objectInspect = objectInspect.markFailed(it) }
             }
+        }
+        // Step 846 — the covenant and parcel-access
+        // asks age out on the same clock; they had
+        // none, so an unanswered ask stood loading
+        // forever and every guard on loading (REFRESH,
+        // access rows, ADD) wedged shut. Judged whether
+        // or not the view is open — a closed view's
+        // narration rewrite is cleared on reopen, and
+        // the failed mark is what un-wedges it. The
+        // status pair still only rewrites a loading
+        // narration, so a REMOVE/ADD SENT confirmation
+        // standing over the re-ask is never wiped
+        // (step 845's rule).
+        if (recordRequestExpired(covenantRequestedAtMs, nowMs)) {
+            val (text, error) = recordStatusAfterTimeout(
+                covenantStatus, covenantStatusError,
+                covenantRequestedAtMs, nowMs,
+            )
+            estateCovenant = estateCovenant.expireAskIfTimedOut(
+                covenantRequestedAtMs, nowMs,
+            )
+            covenantStatus = text
+            covenantStatusError = error
+            covenantRequestedAtMs = 0
+        }
+        if (recordRequestExpired(parcelAccessRequestedAtMs, nowMs)) {
+            val (text, error) = recordStatusAfterTimeout(
+                parcelAccessStatus, parcelAccessStatusError,
+                parcelAccessRequestedAtMs, nowMs,
+            )
+            parcelAccess = parcelAccess.expireAskIfTimedOut(
+                parcelAccessRequestedAtMs, nowMs,
+            )
+            parcelAccessStatus = text
+            parcelAccessStatusError = error
+            parcelAccessRequestedAtMs = 0
         }
     }
 
@@ -43395,6 +43465,7 @@ profileBlockText(entry, notesPeer),
                         // estate.
                         covenantOpen = false
                         estateCovenant = VrEstateCovenant.EMPTY
+                        covenantRequestedAtMs = 0
                         covenantStatus = ""
                         covenantStatusError = false
                         // The parcel access lists go with
@@ -43403,6 +43474,7 @@ profileBlockText(entry, notesPeer),
                         // one's parcel.
                         parcelAccessOpen = false
                         parcelAccess = VrParcelAccess.EMPTY
+                        parcelAccessRequestedAtMs = 0
                         parcelAccessPage = 0
                         parcelAccessPendingRemoval = null
                         parcelReturnArm = null
@@ -45506,6 +45578,9 @@ profileBlockText(entry, notesPeer),
                                 // the open view's status line.
                                 onEstateCovenant = { reply ->
                                     estateCovenant = estateCovenant.withInfo(reply.info)
+                                    // Step 846 — answered: the
+                                    // ask's clock clears with it.
+                                    covenantRequestedAtMs = 0
                                     val owner = reply.info.estateOwnerId
                                     if (owner != UUID(0, 0) &&
                                         regionConnect?.displayNames?.names?.get(owner) == null
@@ -45541,6 +45616,13 @@ profileBlockText(entry, notesPeer),
                                             )
                                         },
                                     )
+                                    // Step 846 — the clock
+                                    // clears only once both
+                                    // lists landed; one alone
+                                    // leaves the other out.
+                                    if (!parcelAccess.loading) {
+                                        parcelAccessRequestedAtMs = 0
+                                    }
                                     val unnamed = reply.entries
                                         .map { it.agentId }
                                         .filter {

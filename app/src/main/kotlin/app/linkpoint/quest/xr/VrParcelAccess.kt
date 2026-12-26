@@ -153,6 +153,31 @@ data class VrParcelAccess(
     fun markFailed(): VrParcelAccess = copy(pending = emptySet(), failed = true)
 
     /**
+     * The ask aged out (M6 step 846 —
+     * docs/M6-COVENANT-PARCEL-TIMEOUT.md): this ask had
+     * no clock at all, so one unanswered list stood
+     * pending forever — REFRESH, row taps and the ADD
+     * buttons all guard on [loading], so the whole view
+     * wedged. Past the record window
+     * ([recordRequestExpired], backwards clock
+     * included) a still-pending ask marks failed: the
+     * pending flags clear, a list that did land stands,
+     * and a late reply for the other still lands whole
+     * through [withReply]. Inside the window, with no
+     * ask outstanding, or once both lists answered,
+     * nothing changes.
+     */
+    fun expireAskIfTimedOut(
+        requestedAtMs: Long,
+        nowMs: Long,
+    ): VrParcelAccess =
+        if (loading && recordRequestExpired(requestedAtMs, nowMs)) {
+            markFailed()
+        } else {
+            this
+        }
+
+    /**
      * The grid answered one list: it replaces whole
      * (duplicates and the zero id dropped — the grid
      * listing a resident twice, or nobody, is not two

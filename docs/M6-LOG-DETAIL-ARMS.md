@@ -127,3 +127,18 @@ conversation switches beyond these (IM/group session
 detail-gone fallbacks and composer arms across row
 switch in place), for state judging neither identity
 nor generation. Layer 2 still base-blocked.
+
+## Landing
+
+Remote 9d44d32bafc99632e67e191c91e61c3d35e7b2c3,
+tree 8b7eeb05b6c51a6850858ca5a6600940f7f8fad0
+verified local=remote, gate OK, 422 standing,
+patch 200, head re-read separately after the patch.
+Harness section 933, 10 checks, 9845 total; whole
+verify.sh section 933 all 10 PASS, harness +
+Android compile passed (set -e reached native),
+native 127 expected (NDK gone). First verify run
+failed only the known unrelated kick-mid-handshake
+timing flake (section 933 all 10 PASS); retry clean,
+no FAIL.
+Local bbc09892. UNVERIFIED-ON-DEVICE.

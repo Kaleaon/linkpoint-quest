@@ -332,3 +332,46 @@ data class VrInventory(
         }
     }
 }
+
+/**
+ * The status line when a folder fetch ages out (M6
+ * step 848 — docs/M6-INVENTORY-FOLDER-TIMEOUT.md):
+ * the inventory view's folder fetch and the three
+ * folder pickers' (notice attach, first-life
+ * picture, profile picture) had no clock of their
+ * own — the HTTP post underneath gives up at 60 s,
+ * but until it does the rows read LOADING... with
+ * no word why, and a reply landing after a fresh
+ * login would merge the old account's folder into
+ * the new one's inventory. The ask narrates
+ * nothing on the status line (LOADING... is
+ * derived in the pixels provider from the loading
+ * flag, never stored), so a blank line, or a
+ * stored loading narration, is this ask's own and
+ * names the miss ([RECORD_STATUS_NO_ANSWER], an
+ * error) past the record window
+ * ([recordRequestExpired], backwards clock
+ * included). Anything else stands: a give/copy/
+ * rename confirmation over a refetch, or a picker
+ * instruction, is never wiped by the timeout (step
+ * 845's rule), and a request still inside its
+ * window keeps its line. The activity drops the
+ * late HTTP reply by generation, so it can neither
+ * clear a retry's loading flag nor merge into a
+ * later login.
+ */
+fun inventoryFolderStatusAfterTimeout(
+    currentText: String,
+    currentError: Boolean,
+    requestedAtMs: Long,
+    nowMs: Long,
+): Pair<String, Boolean> =
+    if (recordRequestExpired(requestedAtMs, nowMs) &&
+        (currentText.isBlank() ||
+            currentText == RECORD_STATUS_LOADING ||
+            currentText == RECORD_STATUS_REFRESHING)
+    ) {
+        RECORD_STATUS_NO_ANSWER to true
+    } else {
+        currentText to currentError
+    }

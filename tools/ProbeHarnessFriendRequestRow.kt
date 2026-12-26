@@ -726,4 +726,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     recordTimeoutNarrationChecks(seed)
     covenantParcelTimeoutChecks(seed)
     taskLandmarkTimeoutChecks(seed)
+    inventoryFolderTimeoutChecks(seed)
 }

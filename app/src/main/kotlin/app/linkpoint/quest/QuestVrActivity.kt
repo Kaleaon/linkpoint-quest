@@ -1582,6 +1582,7 @@ import app.linkpoint.quest.xr.landmarkPageRows
 import app.linkpoint.quest.xr.landmarkPageUp
 import app.linkpoint.quest.xr.landmarks
 import app.linkpoint.quest.xr.landmarkStatusAfterTimeout
+import app.linkpoint.quest.xr.inventoryFolderStatusAfterTimeout
 import app.linkpoint.quest.xr.isLandmarkItem
 import app.linkpoint.quest.xr.landmarkEntryOf
 import app.linkpoint.quest.xr.callingCardPeerIdOf
@@ -6660,6 +6661,27 @@ class QuestVrActivity : Activity() {
     private var inventoryLoadingFolder: UUID? = null
 
     /**
+     * When the inventory folder fetch went out (M6
+     * step 848), 0 when none is outstanding — the
+     * record clock [onRecordRequestTick] ages it out
+     * on (the HTTP post underneath would give up at
+     * 60 s, the rows reading LOADING... meanwhile
+     * with no word why). Set when a fetch launches
+     * (open or refetch), cleared on landing/failure,
+     * on a fresh login, and by the tick.
+     * [inventoryFetchGeneration] names the current
+     * fetch: expiry and a fresh login bump it, so a
+     * late HTTP reply is dropped whole — it can
+     * neither clear a retry's loading flag nor merge
+     * one login's folder into another's. The three
+     * folder pickers below carry the same pair.
+     */
+    @Volatile
+    private var inventoryFetchRequestedAtMs: Long = 0
+    @Volatile
+    private var inventoryFetchGeneration: Int = 0
+
+    /**
      * The last inventory pixels rendered for the panel + the
      * state they were rendered from (M6 step 14) —
      * loop-thread only, the inventory half of the chat's cache
@@ -7362,7 +7384,14 @@ class QuestVrActivity : Activity() {
     private var noticeAttachFilterCursor: Int = 0
 
     /** The folder a picker fetch is in flight for (M6, step 62) — the inventory view's `inventoryLoadingFolder` shape. */
+    @Volatile
     private var noticeAttachLoadingFolder: UUID? = null
+
+    /** The picker fetch's record clock + generation (M6 step 848) — [inventoryFetchRequestedAtMs]'s shape. */
+    @Volatile
+    private var noticeAttachFetchRequestedAtMs: Long = 0
+    @Volatile
+    private var noticeAttachFetchGeneration: Int = 0
 
     /** The picker's last pixels + the state they were rendered from (M6, step 62) — loop-thread only. */
     private var lastNoticeAttachPixels: ByteArray? = null
@@ -7404,7 +7433,14 @@ class QuestVrActivity : Activity() {
     private var firstLifePictureFilterCursor: Int = 0
 
     /** The folder a picker fetch is in flight for (M6, step 100) — the inventory view's `inventoryLoadingFolder` shape. */
+    @Volatile
     private var firstLifePictureLoadingFolder: UUID? = null
+
+    /** The picker fetch's record clock + generation (M6 step 848) — [inventoryFetchRequestedAtMs]'s shape. */
+    @Volatile
+    private var firstLifePictureFetchRequestedAtMs: Long = 0
+    @Volatile
+    private var firstLifePictureFetchGeneration: Int = 0
 
     /** The picker's last pixels + the state they were rendered from (M6, step 100) — loop-thread only. */
     private var lastFirstLifePicturePixels: ByteArray? = null
@@ -7445,7 +7481,14 @@ class QuestVrActivity : Activity() {
     private var profilePictureFilterCursor: Int = 0
 
     /** The folder a picker fetch is in flight for (M6, step 101) — the inventory view's `inventoryLoadingFolder` shape. */
+    @Volatile
     private var profilePictureLoadingFolder: UUID? = null
+
+    /** The picker fetch's record clock + generation (M6 step 848) — [inventoryFetchRequestedAtMs]'s shape. */
+    @Volatile
+    private var profilePictureFetchRequestedAtMs: Long = 0
+    @Volatile
+    private var profilePictureFetchGeneration: Int = 0
 
     /** The picker's last pixels + the state they were rendered from (M6, step 101) — loop-thread only. */
     private var lastProfilePicturePixels: ByteArray? = null
@@ -29977,6 +30020,81 @@ profileBlockText(entry, notesPeer),
             landmarkRequestedAtMs = 0
             landmarkFetchGeneration++
         }
+        // Step 848 — the inventory folder fetch and
+        // the three folder-picker fetches (notice
+        // attach, first-life picture, profile
+        // picture) age out on the same clock; none
+        // had one, so a slow-but-dead fetch read
+        // LOADING... until its 60 s HTTP give-up and
+        // a late reply could merge one login's
+        // folder into another's. Judged whether or
+        // not the view is open, the covenant rule;
+        // the status line only rewrites while the
+        // expired folder is the open one, and only
+        // its own blank/loading narration — a
+        // confirmation over the fetch stands. Expiry
+        // bumps the fetch generation, so the late
+        // HTTP reply drops whole.
+        if (inventoryLoadingFolder != null &&
+            recordRequestExpired(inventoryFetchRequestedAtMs, nowMs)
+        ) {
+            if (inventoryFolderId == inventoryLoadingFolder) {
+                val (text, error) = inventoryFolderStatusAfterTimeout(
+                    inventoryStatus, inventoryStatusError,
+                    inventoryFetchRequestedAtMs, nowMs,
+                )
+                inventoryStatus = text
+                inventoryStatusError = error
+            }
+            inventoryLoadingFolder = null
+            inventoryFetchRequestedAtMs = 0
+            inventoryFetchGeneration++
+        }
+        if (noticeAttachLoadingFolder != null &&
+            recordRequestExpired(noticeAttachFetchRequestedAtMs, nowMs)
+        ) {
+            if (noticeAttachFolderId == noticeAttachLoadingFolder) {
+                val (text, error) = inventoryFolderStatusAfterTimeout(
+                    noticeAttachStatus, noticeAttachStatusError,
+                    noticeAttachFetchRequestedAtMs, nowMs,
+                )
+                noticeAttachStatus = text
+                noticeAttachStatusError = error
+            }
+            noticeAttachLoadingFolder = null
+            noticeAttachFetchRequestedAtMs = 0
+            noticeAttachFetchGeneration++
+        }
+        if (firstLifePictureLoadingFolder != null &&
+            recordRequestExpired(firstLifePictureFetchRequestedAtMs, nowMs)
+        ) {
+            if (firstLifePictureFolderId == firstLifePictureLoadingFolder) {
+                val (text, error) = inventoryFolderStatusAfterTimeout(
+                    firstLifePictureStatus, firstLifePictureStatusError,
+                    firstLifePictureFetchRequestedAtMs, nowMs,
+                )
+                firstLifePictureStatus = text
+                firstLifePictureStatusError = error
+            }
+            firstLifePictureLoadingFolder = null
+            firstLifePictureFetchRequestedAtMs = 0
+            firstLifePictureFetchGeneration++
+        }
+        if (profilePictureLoadingFolder != null &&
+            recordRequestExpired(profilePictureFetchRequestedAtMs, nowMs)
+        ) {
+            if (profilePictureFolderId == profilePictureLoadingFolder) {
+                val (text, error) = inventoryFolderStatusAfterTimeout(
+                    profilePictureStatus, profilePictureStatusError,
+                    profilePictureFetchRequestedAtMs, nowMs,
+                )
+                profilePictureStatus = text
+                profilePictureStatusError = error
+            }
+            profilePictureLoadingFolder = null
+            profilePictureFetchRequestedAtMs = 0
+            profilePictureFetchGeneration++
+        }
     }
 
     /**
@@ -34642,18 +34760,32 @@ profileBlockText(entry, notesPeer),
         if (folderId in inventory.state.loaded) return
         val rc = regionConnect ?: return
         inventoryLoadingFolder = folderId
+        // Step 848 — the fetch carries the record
+        // clock and a generation: past the window the
+        // tick ends the ask and bumps the generation,
+        // so this launch's late reply (the HTTP post
+        // gives up at 60 s) is dropped whole instead
+        // of clearing a retry's flag or merging into
+        // a later login.
+        inventoryFetchRequestedAtMs = System.currentTimeMillis()
+        val generation = ++inventoryFetchGeneration
         regionScope.launch {
             val contents = try {
                 rc.fetchInventoryFolder(folderId)
             } catch (_: Exception) {
-                if (inventoryLoadingFolder == folderId) inventoryLoadingFolder = null
-                if (inventoryFolderId == folderId) {
-                    inventoryStatus = "COULD NOT LOAD"
-                    inventoryStatusError = true
+                if (generation == inventoryFetchGeneration) {
+                    if (inventoryLoadingFolder == folderId) inventoryLoadingFolder = null
+                    inventoryFetchRequestedAtMs = 0
+                    if (inventoryFolderId == folderId) {
+                        inventoryStatus = "COULD NOT LOAD"
+                        inventoryStatusError = true
+                    }
                 }
                 return@launch
             }
+            if (generation != inventoryFetchGeneration) return@launch
             if (inventoryLoadingFolder == folderId) inventoryLoadingFolder = null
+            inventoryFetchRequestedAtMs = 0
             if (contents != null) {
                 inventory = inventory.withContents(contents)
             }
@@ -35286,18 +35418,32 @@ profileBlockText(entry, notesPeer),
         if (folderId in inventory.state.loaded) return
         val rc = regionConnect ?: return
         noticeAttachLoadingFolder = folderId
+        // Step 848 — the fetch carries the record
+        // clock and a generation: past the window the
+        // tick ends the ask and bumps the generation,
+        // so this launch's late reply (the HTTP post
+        // gives up at 60 s) is dropped whole instead
+        // of clearing a retry's flag or merging into
+        // a later login.
+        noticeAttachFetchRequestedAtMs = System.currentTimeMillis()
+        val generation = ++noticeAttachFetchGeneration
         regionScope.launch {
             val contents = try {
                 rc.fetchInventoryFolder(folderId)
             } catch (_: Exception) {
-                if (noticeAttachLoadingFolder == folderId) noticeAttachLoadingFolder = null
-                if (noticeAttachFolderId == folderId) {
-                    noticeAttachStatus = "COULD NOT LOAD"
-                    noticeAttachStatusError = true
+                if (generation == noticeAttachFetchGeneration) {
+                    if (noticeAttachLoadingFolder == folderId) noticeAttachLoadingFolder = null
+                    noticeAttachFetchRequestedAtMs = 0
+                    if (noticeAttachFolderId == folderId) {
+                        noticeAttachStatus = "COULD NOT LOAD"
+                        noticeAttachStatusError = true
+                    }
                 }
                 return@launch
             }
+            if (generation != noticeAttachFetchGeneration) return@launch
             if (noticeAttachLoadingFolder == folderId) noticeAttachLoadingFolder = null
+            noticeAttachFetchRequestedAtMs = 0
             if (contents != null) {
                 inventory = inventory.withContents(contents)
             }
@@ -35360,18 +35506,32 @@ profileBlockText(entry, notesPeer),
         if (folderId in inventory.state.loaded) return
         val rc = regionConnect ?: return
         firstLifePictureLoadingFolder = folderId
+        // Step 848 — the fetch carries the record
+        // clock and a generation: past the window the
+        // tick ends the ask and bumps the generation,
+        // so this launch's late reply (the HTTP post
+        // gives up at 60 s) is dropped whole instead
+        // of clearing a retry's flag or merging into
+        // a later login.
+        firstLifePictureFetchRequestedAtMs = System.currentTimeMillis()
+        val generation = ++firstLifePictureFetchGeneration
         regionScope.launch {
             val contents = try {
                 rc.fetchInventoryFolder(folderId)
             } catch (_: Exception) {
-                if (firstLifePictureLoadingFolder == folderId) firstLifePictureLoadingFolder = null
-                if (firstLifePictureFolderId == folderId) {
-                    firstLifePictureStatus = "COULD NOT LOAD"
-                    firstLifePictureStatusError = true
+                if (generation == firstLifePictureFetchGeneration) {
+                    if (firstLifePictureLoadingFolder == folderId) firstLifePictureLoadingFolder = null
+                    firstLifePictureFetchRequestedAtMs = 0
+                    if (firstLifePictureFolderId == folderId) {
+                        firstLifePictureStatus = "COULD NOT LOAD"
+                        firstLifePictureStatusError = true
+                    }
                 }
                 return@launch
             }
+            if (generation != firstLifePictureFetchGeneration) return@launch
             if (firstLifePictureLoadingFolder == folderId) firstLifePictureLoadingFolder = null
+            firstLifePictureFetchRequestedAtMs = 0
             if (contents != null) {
                 inventory = inventory.withContents(contents)
             }
@@ -35492,18 +35652,32 @@ profileBlockText(entry, notesPeer),
         if (folderId in inventory.state.loaded) return
         val rc = regionConnect ?: return
         profilePictureLoadingFolder = folderId
+        // Step 848 — the fetch carries the record
+        // clock and a generation: past the window the
+        // tick ends the ask and bumps the generation,
+        // so this launch's late reply (the HTTP post
+        // gives up at 60 s) is dropped whole instead
+        // of clearing a retry's flag or merging into
+        // a later login.
+        profilePictureFetchRequestedAtMs = System.currentTimeMillis()
+        val generation = ++profilePictureFetchGeneration
         regionScope.launch {
             val contents = try {
                 rc.fetchInventoryFolder(folderId)
             } catch (_: Exception) {
-                if (profilePictureLoadingFolder == folderId) profilePictureLoadingFolder = null
-                if (profilePictureFolderId == folderId) {
-                    profilePictureStatus = "COULD NOT LOAD"
-                    profilePictureStatusError = true
+                if (generation == profilePictureFetchGeneration) {
+                    if (profilePictureLoadingFolder == folderId) profilePictureLoadingFolder = null
+                    profilePictureFetchRequestedAtMs = 0
+                    if (profilePictureFolderId == folderId) {
+                        profilePictureStatus = "COULD NOT LOAD"
+                        profilePictureStatusError = true
+                    }
                 }
                 return@launch
             }
+            if (generation != profilePictureFetchGeneration) return@launch
             if (profilePictureLoadingFolder == folderId) profilePictureLoadingFolder = null
+            profilePictureFetchRequestedAtMs = 0
             if (contents != null) {
                 inventory = inventory.withContents(contents)
             }
@@ -37598,14 +37772,24 @@ profileBlockText(entry, notesPeer),
     private fun refetchInventoryFolder(folderId: UUID) {
         val rc = regionConnect ?: return
         inventoryLoadingFolder = folderId
+        // Step 848 — the refetch carries the same
+        // record clock + generation as an open's
+        // fetch (it shares the loading flag).
+        inventoryFetchRequestedAtMs = System.currentTimeMillis()
+        val generation = ++inventoryFetchGeneration
         regionScope.launch {
             val contents = try {
                 rc.fetchInventoryFolder(folderId)
             } catch (_: Exception) {
-                if (inventoryLoadingFolder == folderId) inventoryLoadingFolder = null
+                if (generation == inventoryFetchGeneration) {
+                    if (inventoryLoadingFolder == folderId) inventoryLoadingFolder = null
+                    inventoryFetchRequestedAtMs = 0
+                }
                 return@launch
             }
+            if (generation != inventoryFetchGeneration) return@launch
             if (inventoryLoadingFolder == folderId) inventoryLoadingFolder = null
+            inventoryFetchRequestedAtMs = 0
             if (contents != null) {
                 inventory = inventory.withContents(contents)
             }
@@ -42989,6 +43173,10 @@ profileBlockText(entry, notesPeer),
                         noticeAttachStatus = ""
                         noticeAttachStatusError = false
                         noticeAttachLoadingFolder = null
+                        // Step 848 — a fetch still out
+                        // from the old login drops whole.
+                        noticeAttachFetchRequestedAtMs = 0
+                        noticeAttachFetchGeneration++
                         // The first-life picture picker goes
                         // with it too (M6, step 100): it was
                         // for the old login's profile, and
@@ -43000,6 +43188,10 @@ profileBlockText(entry, notesPeer),
                         firstLifePictureStatus = ""
                         firstLifePictureStatusError = false
                         firstLifePictureLoadingFolder = null
+                        // Step 848 — a fetch still out
+                        // from the old login drops whole.
+                        firstLifePictureFetchRequestedAtMs = 0
+                        firstLifePictureFetchGeneration++
                         // The profile picture picker goes with
                         // it too (M6, step 101): it was for
                         // the old login's profile, and the
@@ -43011,6 +43203,10 @@ profileBlockText(entry, notesPeer),
                         profilePictureStatus = ""
                         profilePictureStatusError = false
                         profilePictureLoadingFolder = null
+                        // Step 848 — a fetch still out
+                        // from the old login drops whole.
+                        profilePictureFetchRequestedAtMs = 0
+                        profilePictureFetchGeneration++
                         // The script-dialog queue goes with it
                         // (M6 step 29): same fresh-conversation
                         // rule — a dialog from the old region is
@@ -43846,6 +44042,13 @@ profileBlockText(entry, notesPeer),
                         inventoryFolderId = null
                         inventoryStatus = ""
                         inventoryStatusError = false
+                        // Step 848 — a folder fetch still
+                        // out from the old login drops
+                        // whole (the loading flag itself
+                        // was never cleared here before).
+                        inventoryLoadingFolder = null
+                        inventoryFetchRequestedAtMs = 0
+                        inventoryFetchGeneration++
                         // The inventory filter goes with it
                         // too (step 206): a query from the
                         // old account's folder never

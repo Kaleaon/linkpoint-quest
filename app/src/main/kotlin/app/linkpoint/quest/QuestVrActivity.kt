@@ -3868,6 +3868,43 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The old region's transient object state dies with
+     * the region (M6 step 870 —
+     * docs/M6-REGION-TRANSIENT.md), beside the follow /
+     * walk-to-sit
+     * clears every region change, kick and teleport
+     * arrival already ran: the sit state (the caller
+     * passes what survives — a crossing keeps the seat
+     * pose, [VrSitState.afterRegionChange]; a teleport
+     * arrival, a kick, a failed re-enter and the
+     * teleport-retry return pass [VrSitState.EMPTY]),
+     * the sit status naming the old region's local id,
+     * the touch result naming it too, and the media
+     * hold's tap / touch local ids, with the standing
+     * session's page touch cancelled. A local id is one
+     * region's numbering; left standing, the same number
+     * in the new region is a different object — the tap
+     * mark would suppress its inspector, the touch mark
+     * would divert its drag into a page touch this
+     * region never began, and the sit target would ask
+     * for an object that is not here. On a crossing or
+     * teleport the re-enter's clearWorld already
+     * cancelled the page touch, so the cancel here is
+     * the kick's (its disconnect never cleared the
+     * world) and a no-op elsewhere. Region-scope
+     * writes, like the follow clears beside the calls.
+     */
+    private fun clearRegionTransientState(nextSitState: VrSitState) {
+        sitState = nextSitState
+        sitStatus = ""
+        sitStatusError = false
+        touchStatus = ""
+        viewerSession?.endMediaTouch(cancel = true)
+        mediaTapLocalId = null
+        mediaTouchLocalId = null
+    }
+
+    /**
      * The resident a teleport-to-resident is in flight for
      * (M6, step 139 — docs/M6-TELEPORT-TO-RESIDENT.md): the
      * thread peer the last TELEPORT tap sent for, plus their
@@ -5462,8 +5499,10 @@ class QuestVrActivity : Activity() {
     /**
      * The last object touch's send result (M6 step 23) —
      * "TOUCHED <localId> face <n>" or "NOT CONNECTED" — shown
-     * on the status line's touch line; cleared on a fresh login.
-     * Loop-thread only.
+     * on the status line's touch line; cleared on a fresh
+     * login and on every region change / kick / teleport
+     * arrival (M6 step 870). Loop-thread only, except the
+     * region-scope clear beside the follow clear.
      */
     private var touchStatus: String = ""
 
@@ -5476,12 +5515,15 @@ class QuestVrActivity : Activity() {
      * does not also open the inspector — a
      * media tap is page interaction, not a
      * selection. Cleared on every release,
-     * on a fresh login and on Exit VR
-     * (M6 step 869 — docs/M6-ACTIVITY-
-     * LANDING.md): a local id is the old
-     * login's region numbering, and the
-     * same number under a new login is a
-     * different object. Loop-thread only.
+     * on a fresh login, on Exit VR (M6 step
+     * 869 — docs/M6-ACTIVITY-LANDING.md)
+     * and on every region change / kick /
+     * teleport arrival within one login
+     * (M6 step 870): a local id is one
+     * region's numbering, and the same
+     * number in the next region is a
+     * different object. Loop-thread only,
+     * except the region-scope clear.
      */
     private var mediaTapLocalId: Long? = null
 
@@ -5493,10 +5535,12 @@ class QuestVrActivity : Activity() {
      * drag updates scroll the page instead
      * of moving the object, and the release
      * lifts the touch. Cleared on every
-     * release, on a fresh login and on
-     * Exit VR (M6 step 869 — docs/M6-
-     * ACTIVITY-LANDING.md), for the tap
-     * mark's reason. Loop-thread only.
+     * release, on a fresh login, on Exit
+     * VR (M6 step 869) and on every region
+     * change / kick / teleport arrival
+     * (M6 step 870), for the tap mark's
+     * reason. Loop-thread only, except
+     * the region-scope clear.
      */
     private var mediaTouchLocalId: Long? = null
 
@@ -6949,8 +6993,9 @@ class QuestVrActivity : Activity() {
      * pixel cache are loop-thread only, except the pose is
      * also read by the flat status line ([sitLine]) from the UI
      * thread, so it is volatile too. The status is written by
-     * the loop thread only (a panel click) — never by the
-     * region scope, since the sit sends answer at once.
+     * the loop thread (a panel click), the sit-response
+     * refusal and the region-transient clear (step 870) on
+     * the region scope.
      */
     @Volatile
     var sitOpen: Boolean = false
@@ -44603,6 +44648,18 @@ profileBlockText(entry, notesPeer),
                                     followWaiting = false
                                     followRunning = false
                                     cancelWalkToSit()
+                                    // The old region's sit target, touch
+                                    // result and media hold go with it
+                                    // (M6 step 870): a crossing keeps
+                                    // the seat pose, a failed re-enter
+                                    // keeps nothing.
+                                    clearRegionTransientState(
+                                        if (change is RegionChange.Crossed) {
+                                            sitState.afterRegionChange()
+                                        } else {
+                                            VrSitState.EMPTY
+                                        },
+                                    )
                                     // A region change stops the world sounds (M6, step 182): the old region's sounds never follow the wearer into the new one — the scene re-fills from the new region's events.
                                     worldSoundScene?.stopAll()
                                     // The parcel music stops with them (M6 step 185): the old parcel's stream never follows the wearer into the new region.
@@ -44673,6 +44730,13 @@ profileBlockText(entry, notesPeer),
                                     followWaiting = false
                                     followRunning = false
                                     cancelWalkToSit()
+                                    // The kicked region's sit, touch
+                                    // result and media hold go with it
+                                    // (M6 step 870) — the kick's
+                                    // disconnect never cleared the
+                                    // world, so the page touch is
+                                    // cancelled here.
+                                    clearRegionTransientState(VrSitState.EMPTY)
                                     worldSoundScene?.stopAll()
                                     stopParcelMusic()
                                     runOnUiThread {
@@ -47705,6 +47769,12 @@ profileBlockText(entry, notesPeer),
                                     followWaiting = false
                                     followRunning = false
                                     cancelWalkToSit()
+                                    // The old region's sit, touch result
+                                    // and media hold go with it (M6
+                                    // step 870): a teleport arrival
+                                    // stands the avatar, so no seat
+                                    // pose survives either.
+                                    clearRegionTransientState(VrSitState.EMPTY)
                                     // The arrival stops the world sounds (M6, step 182): the old region's sounds never follow the wearer into the new one — the scene re-fills from the new region's events.
                                     worldSoundScene?.stopAll()
                                     // The parcel music stops with them (M6 step 185): the old parcel's stream never follows the wearer into the new region.
@@ -47772,6 +47842,13 @@ profileBlockText(entry, notesPeer),
                                                 result.agentId,
                                         )
                                     ) return@teleportRetry
+                                    // Back in the region the teleport
+                                    // left, on a fresh circuit (M6 step
+                                    // 870): its objects renumbered
+                                    // under the re-enter, so the old
+                                    // sit / touch / media ids judge
+                                    // nothing here either.
+                                    clearRegionTransientState(VrSitState.EMPTY)
                                     setTeleportStatus("RETRYING TELEPORT...", false)
                                     runOnUiThread { renderStatus() }
                                 },

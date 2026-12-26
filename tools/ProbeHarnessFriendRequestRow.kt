@@ -748,4 +748,5 @@ internal fun rowFitSectionChecks(seed: java.io.File) {
     mirrorLandingChecks(seed)
     mirrorExpiryChecks(seed)
     activityLandingChecks(seed)
+    regionTransientChecks(seed)
 }

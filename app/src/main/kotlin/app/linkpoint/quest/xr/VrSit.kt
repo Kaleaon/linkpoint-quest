@@ -46,7 +46,8 @@ import java.util.UUID
  * The sit target is the last object a controller grabbed
  * (the drag step's Grabbed event carries the full id) — the
  * wearer touches a chair, then sits on it. The target stands
- * until the next grab replaces it or a fresh login clears it.
+ * until the next grab replaces it, a fresh login clears it,
+ * or a region change leaves it behind (step 870).
  *
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
@@ -165,6 +166,33 @@ data class VrSitState(
     /** A grab landed on an object — it becomes the sit-on-object target (replacing any earlier one). */
     fun withTouchedObject(objectId: UUID, localId: Long): VrSitState =
         copy(touchedObjectId = objectId, touchedObjectLocalId = localId)
+
+    /**
+     * The avatar crossed into a neighbour region (M6 step
+     * 870 — docs/M6-REGION-TRANSIENT.md): the touched
+     * target was the old region's object and its local id
+     * is that region's numbering, so both go — left
+     * standing, the inspector guard could match a
+     * different object carrying the same number in the
+     * new region and open the old object's inspector, and
+     * SIT ON OBJECT would ask for an object that is not
+     * here. The seat itself may have carried the avatar
+     * across (a vehicle crossing), so the pose, the
+     * sitting object's full id, the grid confirmation and
+     * the sit camera stand; only the sitting local id —
+     * the old region's label for it — clears, and the
+     * status line reads "?" until a fresh grab names a
+     * target here. A teleport arrival, a kick and a
+     * failed re-enter are not crossings: the avatar
+     * arrives standing or not at all, and the activity
+     * resets the whole state to [EMPTY] there.
+     */
+    fun afterRegionChange(): VrSitState =
+        copy(
+            touchedObjectId = null,
+            touchedObjectLocalId = null,
+            sittingObjectLocalId = null,
+        )
 
     /**
      * The simulator's AvatarAnimation echo for our own avatar

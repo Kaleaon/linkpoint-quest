@@ -2701,6 +2701,18 @@ class RegionConnect(
         // waiting on packets that can never arrive. The cache
         // store is NOT reset — it is the point of the CRC.
         muteListFetch.reset()
+        // A staged sit/stand pulse and a pending object-sit
+        // request belong to this circuit too (M6 step 870
+        // — docs/M6-REGION-TRANSIENT.md): disconnect()
+        // already cleared both, but a region re-enter
+        // closes the circuit directly, so a pulse staged
+        // in the old region rode the new region's first
+        // AgentUpdate and a pending target stood for a
+        // reply only the old simulator could send. The
+        // teleport retry is NOT cleared here — the retry
+        // return leg rides this same teardown.
+        pendingSitFlags = 0L
+        pendingSitTargetId = null
         // The task-inventory fetch belongs to this circuit too
         // (M6 step 189): a download in flight is dead with it,
         // so the next connect starts a fresh request instead of

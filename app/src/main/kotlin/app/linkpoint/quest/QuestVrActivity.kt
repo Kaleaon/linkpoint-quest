@@ -617,6 +617,7 @@ import app.linkpoint.quest.xr.VrBalance
 import app.linkpoint.quest.xr.BALANCE_STATUS_ASKING
 import app.linkpoint.quest.xr.BALANCE_STATUS_NO_ANSWER
 import app.linkpoint.quest.xr.balanceRefreshStatusAfterLanding
+import app.linkpoint.quest.xr.balanceRefreshExpired
 import app.linkpoint.quest.xr.balanceRefreshStatusAfterTimeout
 import app.linkpoint.quest.xr.PAY_AMOUNT_MAX_LENGTH
 import app.linkpoint.quest.xr.PAY_GRID_SOURCE_NAME
@@ -725,6 +726,7 @@ import app.linkpoint.quest.xr.takeNoticeLine
 import app.linkpoint.quest.xr.takeTickOutcome
 import app.linkpoint.quest.xr.takeVisible
 import app.linkpoint.quest.xr.validateBuy
+import app.linkpoint.quest.xr.recordRequestExpired
 import app.linkpoint.quest.xr.recordStatusAfterTimeout
 import app.linkpoint.quest.xr.VrObjectInspect
 import app.linkpoint.quest.xr.objectInspectEntryOf
@@ -29687,9 +29689,11 @@ profileBlockText(entry, notesPeer),
      * so the panel's body reads COULD NOT LOAD beside it and a
      * reopen retries. A view whose status is anything else — a
      * save confirmation, an instruction, an error, or a blank
-     * line — is untouched, and a request still inside its window
-     * keeps narrating; the tick fires once, because after it the
-     * status is no longer a loading narration. The edit arms'
+     * line — keeps that status (step 845: the ask still expires
+     * on its clock, only the narration rewrite is status-gated),
+     * and a request still inside its window keeps narrating; the
+     * tick fires once per ask, because after it the clock is
+     * cleared. The edit arms'
      * re-ask never sets a timestamp (it never narrates), so it
      * can never time out a save confirmation.
      */
@@ -29699,7 +29703,14 @@ profileBlockText(entry, notesPeer),
             val (text, error) = recordStatusAfterTimeout(
                 profileStatus, profileStatusError, profileRequestedAtMs, nowMs,
             )
-            if (text != profileStatus || error != profileStatusError) {
+            // Step 845 — expiry is judged on the clock
+            // (recordRequestExpired), not on the status
+            // line changing: a refresh of a standing
+            // record narrates nothing and several asks
+            // share this line, so the old gate left
+            // those asks loading forever. The status
+            // pair still only rewrites a narration.
+            if (recordRequestExpired(profileRequestedAtMs, nowMs)) {
                 profileStatus = text
                 profileStatusError = error
                 profileRequestedAtMs = 0
@@ -29712,7 +29723,7 @@ profileBlockText(entry, notesPeer),
             val (notesText, notesError) = recordStatusAfterTimeout(
                 profileStatus, profileStatusError, notesRequestedAtMs, nowMs,
             )
-            if (notesText != profileStatus || notesError != profileStatusError) {
+            if (recordRequestExpired(notesRequestedAtMs, nowMs)) {
                 profileStatus = notesText
                 profileStatusError = notesError
                 notesRequestedAtMs = 0
@@ -29725,7 +29736,7 @@ profileBlockText(entry, notesPeer),
             val (picksText, picksError) = recordStatusAfterTimeout(
                 profileStatus, profileStatusError, picksRequestedAtMs, nowMs,
             )
-            if (picksText != profileStatus || picksError != profileStatusError) {
+            if (recordRequestExpired(picksRequestedAtMs, nowMs)) {
                 profileStatus = picksText
                 profileStatusError = picksError
                 picksRequestedAtMs = 0
@@ -29734,7 +29745,7 @@ profileBlockText(entry, notesPeer),
             val (classifiedsText, classifiedsError) = recordStatusAfterTimeout(
                 profileStatus, profileStatusError, classifiedsRequestedAtMs, nowMs,
             )
-            if (classifiedsText != profileStatus || classifiedsError != profileStatusError) {
+            if (recordRequestExpired(classifiedsRequestedAtMs, nowMs)) {
                 profileStatus = classifiedsText
                 profileStatusError = classifiedsError
                 classifiedsRequestedAtMs = 0
@@ -29750,7 +29761,7 @@ profileBlockText(entry, notesPeer),
             val (pickText, pickError) = recordStatusAfterTimeout(
                 profileStatus, profileStatusError, pickDetailRequestedAtMs, nowMs,
             )
-            if (pickText != profileStatus || pickError != profileStatusError) {
+            if (recordRequestExpired(pickDetailRequestedAtMs, nowMs)) {
                 profileStatus = pickText
                 profileStatusError = pickError
                 pickDetailRequestedAtMs = 0
@@ -29768,8 +29779,9 @@ profileBlockText(entry, notesPeer),
                     profileStatus, profileStatusError,
                     profileClassifiedRequestedAtMs, nowMs,
                 )
-            if (classifiedText != profileStatus ||
-                classifiedError != profileStatusError
+            if (recordRequestExpired(
+                    profileClassifiedRequestedAtMs, nowMs,
+                )
             ) {
                 profileStatus = classifiedText
                 profileStatusError = classifiedError
@@ -29782,7 +29794,7 @@ profileBlockText(entry, notesPeer),
             val (text, error) = recordStatusAfterTimeout(
                 inspectStatus, inspectStatusError, inspectRequestedAtMs, nowMs,
             )
-            if (text != inspectStatus || error != inspectStatusError) {
+            if (recordRequestExpired(inspectRequestedAtMs, nowMs)) {
                 inspectStatus = text
                 inspectStatusError = error
                 inspectRequestedAtMs = 0
@@ -29941,10 +29953,14 @@ profileBlockText(entry, notesPeer),
      * same request's narration).
      */
     private fun onBalanceRefreshTick() {
+        val nowMs = System.currentTimeMillis()
         val (text, error) = balanceRefreshStatusAfterTimeout(
-            chatStatus, chatStatusError, balanceRequestedAtMs, System.currentTimeMillis(),
+            chatStatus, chatStatusError, balanceRequestedAtMs, nowMs,
         )
-        if (text != chatStatus || error != chatStatusError) {
+        // Step 845 — judged on the clock, as the record
+        // asks: a chat status overwriting the asking
+        // narration no longer wedges the refresh.
+        if (balanceRefreshExpired(balanceRequestedAtMs, nowMs)) {
             chatStatus = text
             chatStatusError = error
             balanceRequestedAtMs = 0

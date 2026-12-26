@@ -145,6 +145,20 @@ fun balanceRefreshStatusAfterLanding(
     }
 
 /**
+ * Whether a manual balance refresh's clock has run out (M6
+ * step 845, docs/M6-RECORD-TIMEOUT-NARRATION.md): the
+ * record asks' rule ([recordRequestExpired]) on the balance
+ * bound — judged on the clock alone, because any chat
+ * status overwriting the asking narration used to leave the
+ * clock standing and the BALANCE button dimmed forever.
+ */
+fun balanceRefreshExpired(requestedAtMs: Long, nowMs: Long): Boolean {
+    if (requestedAtMs <= 0L) return false
+    val ageMs = nowMs - requestedAtMs
+    return ageMs < 0L || ageMs >= BALANCE_REFRESH_TIMEOUT_MS
+}
+
+/**
  * The chat view's status line when a manual balance refresh has
  * been out too long: the text and the error flag to show. When the
  * line still reads the asking narration ([BALANCE_STATUS_ASKING])
@@ -162,9 +176,8 @@ fun balanceRefreshStatusAfterTimeout(
     requestedAtMs: Long,
     nowMs: Long,
 ): Pair<String, Boolean> =
-    if (requestedAtMs > 0 &&
-        currentText == BALANCE_STATUS_ASKING &&
-        nowMs - requestedAtMs >= BALANCE_REFRESH_TIMEOUT_MS
+    if (balanceRefreshExpired(requestedAtMs, nowMs) &&
+        currentText == BALANCE_STATUS_ASKING
     ) {
         BALANCE_STATUS_NO_ANSWER to true
     } else {

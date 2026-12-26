@@ -89,6 +89,25 @@ fun recordStatusAfterLanding(
     }
 
 /**
+ * Whether a record request's clock has run out (M6 step 845,
+ * docs/M6-RECORD-TIMEOUT-NARRATION.md): the request went out
+ * ([requestedAtMs], 0 meaning none outstanding) at least
+ * [RECORD_REQUEST_TIMEOUT_MS] ago — or the stamp sits in the
+ * future, a wall clock that ran backwards, whose age can
+ * never be known (the steps 838-844 expiry family rule).
+ * Judged on the clock alone, never on the status line: a
+ * refresh of a standing record narrates nothing, and several
+ * asks share one status line, so gating expiry on the line
+ * still reading a loading narration left those asks loading
+ * forever, their REFRESH guards wedged shut.
+ */
+fun recordRequestExpired(requestedAtMs: Long, nowMs: Long): Boolean {
+    if (requestedAtMs <= 0L) return false
+    val ageMs = nowMs - requestedAtMs
+    return ageMs < 0L || ageMs >= RECORD_REQUEST_TIMEOUT_MS
+}
+
+/**
  * The status line when a record request has been out too long:
  * the text and the error flag to show. When the line still reads
  * a loading narration ([RECORD_STATUS_LOADING] /
@@ -107,9 +126,8 @@ fun recordStatusAfterTimeout(
     requestedAtMs: Long,
     nowMs: Long,
 ): Pair<String, Boolean> =
-    if (requestedAtMs > 0 &&
-        (currentText == RECORD_STATUS_LOADING || currentText == RECORD_STATUS_REFRESHING) &&
-        nowMs - requestedAtMs >= RECORD_REQUEST_TIMEOUT_MS
+    if (recordRequestExpired(requestedAtMs, nowMs) &&
+        (currentText == RECORD_STATUS_LOADING || currentText == RECORD_STATUS_REFRESHING)
     ) {
         RECORD_STATUS_NO_ANSWER to true
     } else {

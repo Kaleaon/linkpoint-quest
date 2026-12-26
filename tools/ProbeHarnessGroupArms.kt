@@ -107,4 +107,5 @@ internal fun groupArmsChecks(seed: File) {
         activity.split("memberEject = memberEject.clearPending()")
             .size - 1 >= 5
     }
+    detailArmsChecks(seed)
 }

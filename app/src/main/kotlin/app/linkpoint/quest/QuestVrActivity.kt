@@ -21371,6 +21371,11 @@ profileBlockText(entry, retryPeer),
                     )
                     val row = rows.getOrNull(hit.index) ?: return
                     placeSearchDetailId = row.parcelId
+                    // Step 877 — a teleport ask for the
+                    // detail before it dies with the
+                    // switch, the detail BACK's set.
+                    placeTeleportFetch = null
+                    placeParcelInfoReply = null
                     // Fresh detail, whole lines (step 253).
                     placeDetailFilterQuery = ""
                     placeDetailFilterDraft = ""
@@ -21495,6 +21500,11 @@ profileBlockText(entry, retryPeer),
                     )
                     val row = rows.getOrNull(hit.index) ?: return
                     eventSearchDetailId = row.eventId
+                    // Step 877 — a teleport ask for the
+                    // detail before it dies with the
+                    // switch, the detail BACK's set.
+                    eventTeleportFetch = null
+                    eventInfoReply = null
                     // Fresh detail, whole lines (step 252).
                     eventDetailFilterQuery = ""
                     eventDetailFilterDraft = ""
@@ -28839,6 +28849,13 @@ profileBlockText(entry, notesPeer),
     }
 
     private fun openPickDetail(creatorId: UUID, pickId: UUID) {
+        // Step 877 (docs/M6-DETAIL-ARMS.md) — a
+        // replaced detail drops its snapshot and
+        // teleport send whole, and the classified
+        // detail beside it, the classified
+        // opener's mirror.
+        clearPickDetail()
+        clearProfileClassifiedDetail()
         pickDetailOpenId = pickId
         pickDetail = null
         pickDetailFailed = false
@@ -29544,6 +29561,12 @@ profileBlockText(entry, notesPeer),
         // another object's inspector.
         closePayObjectView()
         closeMediaControlsView() // M6 step 417, the pay rule
+        // Step 877 — the contents view belonged to
+        // the object before it: opening another
+        // inspector closes it whole, the
+        // closeInspectPanel set, instead of leaving
+        // its arms standing over the new object.
+        closeTaskContents()
         if (panelController?.visible != true) {
             inspectOpenedPanel = true
             panelController?.show()
@@ -31132,6 +31155,12 @@ profileBlockText(entry, notesPeer),
                     eventDetailFilterDraft = ""
                     eventDetailFilterCursor = 0
                     eventDetailPage = 0
+                    // Step 877 — the teleport ask goes
+                    // with the fallen-back detail too,
+                    // the detail BACK's set: its reply
+                    // never teleports from the list.
+                    eventTeleportFetch = null
+                    eventInfoReply = null
                 }
                 // The grid's status note names the line when the
                 // reply carried one (M6 step 126); a bare
@@ -31180,6 +31209,12 @@ profileBlockText(entry, notesPeer),
                     placeDetailFilterDraft = ""
                     placeDetailFilterCursor = 0
                     placeDetailPage = 0
+                    // Step 877 — the teleport ask goes
+                    // with the fallen-back detail too,
+                    // the detail BACK's set: its reply
+                    // never teleports from the list.
+                    placeTeleportFetch = null
+                    placeParcelInfoReply = null
                 }
                 // The grid's status note names the line when the
                 // reply carried one (M6 step 127); a bare
@@ -33735,6 +33770,10 @@ profileBlockText(entry, notesPeer),
         eventSearchResults = emptyList()
         eventSearchPage = 0
         eventSearchDetailId = null
+        // Step 877 — no teleport ask outlives the
+        // detail a fresh search replaced.
+        eventTeleportFetch = null
+        eventInfoReply = null
         // Fresh answer, whole list (step 235).
         eventSearchFilterQuery = ""
         eventSearchFilterDraft = ""
@@ -33829,6 +33868,10 @@ profileBlockText(entry, notesPeer),
         placeSearchResults = emptyList()
         placeSearchPage = 0
         placeSearchDetailId = null
+        // Step 877 — no teleport ask outlives the
+        // detail a fresh search replaced.
+        placeTeleportFetch = null
+        placeParcelInfoReply = null
         // Fresh answer, whole list (step 234).
         placeSearchFilterQuery = ""
         placeSearchFilterDraft = ""
@@ -34396,6 +34439,12 @@ profileBlockText(entry, notesPeer),
         classifiedDeletePending = null
         clearClassifiedEdit()
         clearClassifiedSnapshot()
+        // Step 877 — a replaced detail drops its
+        // teleport send whole, clearClassifiedDetail's
+        // set: the lookup out for the old record
+        // never fires from the new one.
+        classifiedDetailTeleportToken++
+        classifiedDetailTeleporting = false
         val sent = regionConnect?.requestClassifiedInfo(classifiedId) ?: false
         if (!sent) {
             classifiedSearchStatus = "NOT CONNECTED"
@@ -34450,6 +34499,11 @@ profileBlockText(entry, notesPeer),
         classifiedSearchArmed = false
         classifiedSearchDraft = ""
         classifiedSearchCursor = 0
+        // Step 877 — a fresh search drops the
+        // detail before it whole (arms, draft,
+        // snapshot, teleport send), the place /
+        // event fresh-answer rule.
+        clearClassifiedDetail()
         classifiedSearchOpen = true
         classifiedSearchResults = emptyList()
         classifiedSearchPage = 0
@@ -35434,6 +35488,25 @@ profileBlockText(entry, notesPeer),
      * thread; the fetch itself runs on the region scope.
      */
     private fun openInventoryFolder(folderId: UUID?) {
+        // Step 877 — the pending marks and the
+        // rename / new-folder drafts die at every
+        // folder switch, in the opener itself: the
+        // row and BACK callers cleared them by
+        // hand, the chat INVENTORY reopen did not,
+        // so a mark typed in one folder stood at
+        // the root. The arms stay latched, the
+        // step-up rule.
+        inventoryDelete = inventoryDelete.clearPending()
+        inventoryMove = inventoryMove.clearPending()
+        inventoryCopy = inventoryCopy.clearPending()
+        inventoryLink = inventoryLink.clearPending()
+        inventoryGive = inventoryGive.clearPending()
+        inventoryRename = inventoryRename.clearPending()
+        renameDraft = ""
+        renameCursor = 0
+        newFolderDraft = ""
+        newFolderCursor = 0
+        trashPurgePending = null
         inventoryFolderId = folderId
         inventoryStatus = ""
         inventoryStatusError = false
@@ -35501,6 +35574,34 @@ profileBlockText(entry, notesPeer),
      * closed view's state, never onto the panel.
      */
     private fun openNotecard(item: InventoryItem) {
+        // Step 877 — the other readers close with
+        // it, the texture / snapshot openers' set:
+        // only one reader stands at a time, so a
+        // BACK never falls back to a stale one.
+        scriptOpen = false
+        scriptItem = null
+        scriptObjectId = null
+        scriptRunStatus = null
+        scriptText = null
+        scriptLoading = false
+        scriptFailed = false
+        scriptPage = 0
+        scriptStatus = ""
+        scriptStatusError = false
+        texturePreviewOpen = false
+        texturePreviewItem = null
+        texturePreviewTexture = null
+        texturePreviewLoading = false
+        texturePreviewFailed = false
+        texturePreviewStatus = ""
+        texturePreviewStatusError = false
+        snapshotPreviewOpen = false
+        snapshotPreviewItem = null
+        snapshotPreviewTexture = null
+        snapshotPreviewLoading = false
+        snapshotPreviewFailed = false
+        snapshotPreviewStatus = ""
+        snapshotPreviewStatusError = false
         // M6 step 853: every open supersedes the
         // fetch before it, same card included.
         val generation = ++notecardFetchGeneration
@@ -35625,6 +35726,23 @@ profileBlockText(entry, notesPeer),
         notecardFilterQuery = ""
         notecardFilterDraft = ""
         notecardFilterCursor = 0
+        // Step 877 — the picture previews close
+        // with it too, the texture / snapshot
+        // openers' set.
+        texturePreviewOpen = false
+        texturePreviewItem = null
+        texturePreviewTexture = null
+        texturePreviewLoading = false
+        texturePreviewFailed = false
+        texturePreviewStatus = ""
+        texturePreviewStatusError = false
+        snapshotPreviewOpen = false
+        snapshotPreviewItem = null
+        snapshotPreviewTexture = null
+        snapshotPreviewLoading = false
+        snapshotPreviewFailed = false
+        snapshotPreviewStatus = ""
+        snapshotPreviewStatusError = false
         scriptItem = item
         scriptObjectId = objectId
         scriptRunStatus = null
@@ -39653,6 +39771,26 @@ profileBlockText(entry, notesPeer),
         clearGiveRecipientFilter()
         giveRecipientStatus = ""
         giveRecipientStatusError = false
+        // Step 877 — the inventory arms and drafts
+        // go with the panel, the BACK-to-root set
+        // (the pickers above already closed): they
+        // stood across a close, so a reopened
+        // inventory drew lit arms and a standing
+        // rename draft for a pick made before it.
+        inventoryDelete = inventoryDelete.disarm()
+        inventoryMove = inventoryMove.disarm()
+        inventoryCopy = inventoryCopy.disarm()
+        inventoryLink = inventoryLink.disarm()
+        inventoryGive = inventoryGive.disarm()
+        inventoryRename = inventoryRename.disarm()
+        renameDraft = ""
+        renameCursor = 0
+        inventoryFolderCreate = inventoryFolderCreate.disarm()
+        newFolderDraft = ""
+        newFolderCursor = 0
+        trashPurgePending = null
+        linkFolderStatus = ""
+        linkFolderStatusError = false
         panelController?.hide()
     }
 

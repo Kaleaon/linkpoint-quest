@@ -108,4 +108,4 @@ it). Layer 2 still base-blocked.
 
 ## Landing
 
-Pending.
+Landed Dec 27, 2026 as remote 27c7512dc204ce5ff539beb3e32d8a5ada07506b (tree 8effe2e5d94a7cdb31ccef2a3484f7bc3bdff1e9, verified local=remote). Whole verify.sh: run 1 section 952 8/10 (two check-shape fixes) plus the standing GetMesh timing flake; run 2 section 952 all 10 PASS, no FAIL, harness + Android compile passed, native 127 expected (NDK gone). UNVERIFIED-ON-DEVICE.

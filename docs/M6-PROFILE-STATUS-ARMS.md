@@ -118,4 +118,12 @@ base-blocked.
 
 ## Landing
 
-(Pending — filled by the docs follow-up.)
+Remote 8788c1de5af62c698278f1465a10620d7faf6e18,
+tree 03976f3ad631c239d269ba06b3c0b067212f739a
+verified local=remote, gate OK, 422 standing,
+patch 200, head re-read separately after the patch.
+Harness section 941, 10 checks, 9923 total; whole
+verify.sh section 941 all 10 PASS, no FAIL, harness +
+Android compile passed (set -e reached native),
+native 127 expected (NDK gone).
+Local dc6e51a0. UNVERIFIED-ON-DEVICE.

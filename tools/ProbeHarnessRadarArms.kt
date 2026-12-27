@@ -115,4 +115,5 @@ internal fun radarArmsChecks(seed: File) {
             block("onCoarseLocations = coarseFeed@", 900)
                 .contains("connectCallbackLandingStands(")
     }
+    teleportArmsChecks(seed)
 }

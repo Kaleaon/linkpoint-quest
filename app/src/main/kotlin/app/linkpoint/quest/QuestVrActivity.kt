@@ -4029,6 +4029,22 @@ class QuestVrActivity : Activity() {
             keyboard.reset()
         }
         disarmRadarArms()
+        // Step 883 — the landmark create arm named
+        // the old region (its draft defaults to that
+        // name): left standing, a NEW LANDMARK tap
+        // here would create this place's landmark
+        // under the old region's name unseen. The
+        // picker, its list and filter stand — they
+        // are the account's inventory, not the
+        // region's — and a keyboard standing on the
+        // create field goes with the arm.
+        landmarkCreate = landmarkCreate.disarm()
+        landmarkDraft = ""
+        landmarkCursor = 0
+        if (keyboardField == LoginFormField.LANDMARK) {
+            keyboardField = null
+            keyboard.reset()
+        }
         objectsOpen = false
         objectsPage = 0
         objectsStatus = ""
@@ -20969,6 +20985,14 @@ profileBlockText(entry, retryPeer),
                     landmarkPage = landmarkPageDown(landmarkPage, count)
                 }
                 LandmarkHit.Filter -> {
+                    // Step 883 — FILTER overwrites the
+                    // status naming the create arm, so
+                    // the arm and its draft go with it:
+                    // the next NEW LANDMARK tap can
+                    // never apply a name unseen.
+                    landmarkCreate = landmarkCreate.disarm()
+                    landmarkDraft = ""
+                    landmarkCursor = 0
                     // FILTER (step 215): no query standing
                     // opens the keyboard; a standing query
                     // clears, page back to 0.
@@ -22075,6 +22099,9 @@ profileBlockText(entry, retryPeer),
                     // second search behind the first.
                     if (placeSearchSearch != null) return
                     if (!placeSearchArmed) {
+                        // Step 883 — latching disarms the
+                        // other search arms whole.
+                        disarmTeleportSearchArms()
                         placeSearchArmed = true
                         placeSearchDraft = ""
                         placeSearchCursor = 0
@@ -22101,6 +22128,9 @@ profileBlockText(entry, retryPeer),
                     // the first.
                     if (eventSearchSearch != null) return
                     if (!eventSearchArmed) {
+                        // Step 883 — latching disarms the
+                        // other search arms whole.
+                        disarmTeleportSearchArms()
                         eventSearchArmed = true
                         eventSearchDraft = ""
                         eventSearchCursor = 0
@@ -22122,6 +22152,9 @@ profileBlockText(entry, retryPeer),
                     // A search in flight makes the tap inert.
                     if (classifiedSearchSearch != null) return
                     if (!classifiedSearchArmed) {
+                        // Step 883 — latching disarms the
+                        // other search arms whole.
+                        disarmTeleportSearchArms()
                         classifiedSearchArmed = true
                         classifiedSearchDraft = ""
                         classifiedSearchCursor = 0
@@ -28065,6 +28098,9 @@ profileBlockText(entry, notesPeer),
             runOnUiThread { renderStatus() }
             return
         }
+        // Step 883 — the send overwrites the
+        // status naming any search arm.
+        disarmTeleportSearchArms()
         val rc = regionConnect
         val generation = ++teleportLookupGeneration
         val currentRegion = rc?.region?.name ?: ""
@@ -28145,6 +28181,9 @@ profileBlockText(entry, notesPeer),
      * connected) says so at once.
      */
     private fun sendTeleportHome() {
+        // Step 883 — the send overwrites the
+        // status naming any search arm.
+        disarmTeleportSearchArms()
         val sent = regionConnect?.teleportHome() ?: false
         // M6 step 139 — a successful send owns the next
         // arrival: a standing resident teleport's pending
@@ -38976,6 +39015,30 @@ profileBlockText(entry, notesPeer),
     }
 
     /**
+     * Drops the teleport form's three search arms
+     * whole (M6 step 883 — docs/M6-TELEPORT-
+     * ARMS.md): PLACES / EVENTS / CLASSIFIEDS each
+     * latch an arm + draft the second tap fires,
+     * and the one status line names only the
+     * latest latch, so latching one disarms the
+     * others and a send that overwrites the line
+     * disarms all three — a search never fires
+     * with no naming line on screen, the radar
+     * arms' rule (step 882). Loop-thread only.
+     */
+    private fun disarmTeleportSearchArms() {
+        placeSearchArmed = false
+        placeSearchDraft = ""
+        placeSearchCursor = 0
+        eventSearchArmed = false
+        eventSearchDraft = ""
+        eventSearchCursor = 0
+        classifiedSearchArmed = false
+        classifiedSearchDraft = ""
+        classifiedSearchCursor = 0
+    }
+
+    /**
      * Clears the IM thread log filter (step 241):
      * query, draft and cursor together, so a query
      * never stands while no thread is open and never
@@ -39996,6 +40059,21 @@ profileBlockText(entry, notesPeer),
         landmarkCreate = landmarkCreate.disarm()
         landmarkDraft = ""
         landmarkCursor = 0
+        // Step 883 — the history picker goes with
+        // the panel too (docs/M6-TELEPORT-ARMS.md):
+        // it was the one teleport sub-view the
+        // close left standing, so Y / X claimed to
+        // open chat / radar while its pixels and
+        // clicks stood over them. The export
+        // generation bumps with it, so a SAVE
+        // landing after the close drops its line
+        // (the file write stands) — the chat
+        // export's rule (step 881).
+        historyOpen = false
+        historyPage = 0
+        historyStatus = ""
+        historyStatusError = false
+        historyExportGeneration++
         sitOpen = false
         sitStatus = ""
         sitStatusError = false

@@ -157,5 +157,5 @@ internal fun manifestBackupChecks(seed: File) {
                     "\"com.oculus.intent.category.VR\" />",
             ) == 1
     }
-    // Section 960 lands here next run.
+    manifestIconChecks(seed)
 }

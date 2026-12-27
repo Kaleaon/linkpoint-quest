@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Launcher icon foreground (M6 step 906,
+     docs/M6-MANIFEST-ICON.md): a teal ring (the
+     laser / panel accent) around an amber point
+     (the capture indicator's face dot) — a link
+     and a point, kept inside the adaptive-icon
+     safe zone (centre 72 of 108). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:pathData="M54,30 a24,24 0 1,0 0.01,0"
+        android:strokeWidth="7"
+        android:strokeColor="#2EC4B6"
+        android:fillColor="#00000000" />
+    <path
+        android:pathData="M54,46 a8,8 0 1,0 0.01,0"
+        android:fillColor="#F2A541" />
+</vector>

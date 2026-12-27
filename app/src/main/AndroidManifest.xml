@@ -2,8 +2,9 @@
 <!-- Linkpoint Quest manifest: the VR activity, the optional
      capture features/permissions, the network declarations
      (docs/M6-MANIFEST-NETWORK.md), the VR presentation
-     declarations (docs/M6-MANIFEST-VR.md), and the backup /
-     device-transfer exclusion (docs/M6-MANIFEST-BACKUP.md). -->
+     declarations (docs/M6-MANIFEST-VR.md), the backup /
+     device-transfer exclusion (docs/M6-MANIFEST-BACKUP.md),
+     and the launcher icon (docs/M6-MANIFEST-ICON.md). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <!-- Networking (M6 step 903, docs/M6-MANIFEST-NETWORK.md):
@@ -81,8 +82,18 @@
          (Quest OS is 12L-based), and pre-31 devices (minSdk 29)
          read the legacy rules file instead — both exclude
          every domain, so nothing migrates either way. -->
+    <!-- icon / roundIcon (M6 step 906,
+         docs/M6-MANIFEST-ICON.md): without them the Horizon
+         shell and Android settings show the default system
+         icon. Adaptive vector only — minSdk 29 is past the
+         v26 adaptive-icon floor, so no raster densities.
+         No banner: that is the Android TV / leanback form;
+         Quest store art is uploaded separately and is part
+         of Joe's open distribution question. -->
     <application
         android:label="Linkpoint Quest"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"

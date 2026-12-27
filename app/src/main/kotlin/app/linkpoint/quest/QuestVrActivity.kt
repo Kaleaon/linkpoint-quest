@@ -30913,10 +30913,10 @@ profileBlockText(entry, notesPeer),
      * list refuses "ITEM GONE" (mark dropped — there is
      * nothing left to confirm), and the object's local
      * id resolves from the live snapshot — gone refuses
-     * "OBJECT GONE" with arm and mark standing, so a
-     * retry is one more tap when the object returns. A
-     * send with nowhere to go refuses "NOT CONNECTED"
-     * the same way. On a successful send the mark
+     * "OBJECT GONE" with the mark dropped (step 896; the
+     * DELETE arm stands lit, so the next row tap
+     * re-marks). A send with nowhere to go refuses
+     * "NOT CONNECTED" the same way. On a successful send the mark
      * clears, the arm drops, and the contents line
      * names the request ("DELETED <name>") — the grid
      * sends no acknowledgement, so it never claims a
@@ -30944,12 +30944,24 @@ profileBlockText(entry, notesPeer),
                     viewerSession?.snapshotProvider?.snapshot()?.objects?.firstOrNull { it.fullId == id }?.localId
                 }
                 if (localId == null) {
+                    // Step 896 — the refusal takes
+                    // the confirm's naming line, so
+                    // the mark drops with it; the
+                    // DELETE arm stands lit and the
+                    // next row tap re-marks.
+                    disarmTaskContentsDeleteConfirm()
                     taskContentsStatus = "OBJECT GONE"
                     taskContentsStatusError = true
                     return
                 }
                 val sent = regionConnect?.deleteTaskItem(localId, live.itemId) ?: false
                 if (!sent) {
+                    // Step 896 — the refusal takes
+                    // the confirm's naming line, so
+                    // the mark drops with it; the
+                    // DELETE arm stands lit and the
+                    // next row tap re-marks.
+                    disarmTaskContentsDeleteConfirm()
                     taskContentsStatus = "NOT CONNECTED"
                     taskContentsStatusError = true
                     return
@@ -32511,6 +32523,24 @@ profileBlockText(entry, notesPeer),
     }
 
     /**
+     * Writes an inspector confirm's refusal
+     * (M6 step 896 —
+     * docs/M6-OBJECTS-CONTENTS-INSPECT-STATUS-ARMS.md):
+     * the refusal replaces the confirm's naming
+     * line, so every confirm disarms with it —
+     * a refused arm left lit fired on its next
+     * tap with nothing naming it, the refused-
+     * pending shape steps 892 / 895 dropped
+     * elsewhere. The next tap is a first tap
+     * again and re-names. Loop thread.
+     */
+    private fun refuseInspectConfirm(text: String) {
+        disarmInspectArms()
+        inspectStatus = text
+        inspectStatusError = true
+    }
+
+    /**
      * Buys the open inspector's object (M6 object buy, step
      * 95 — docs/M6-OBJECT-BUY.md) — loop thread. The BUY
      * button is a two-tap arm (the delete / remove / leave
@@ -32521,9 +32551,9 @@ profileBlockText(entry, notesPeer),
      * confirmation match needs it; a gift in flight does not
      * block a buy — the two matches key on different types).
      * The validation is the trunk's PaymentValidator on the
-     * listing's price: a refused purchase stays armed, so
-     * the wearer re-taps after the balance lands instead of
-     * starting over. The local id is the current region's:
+     * listing's price: a refused purchase disarms with its
+     * naming line (step 896), so the wearer re-arms after
+     * the balance lands instead of firing unnamed. The local id is the current region's:
      * it resolves fresh from the live world snapshot by the
      * object's full id at send time — a tap's local id goes
      * stale on a region crossing — and a snapshot that no
@@ -32534,7 +32564,7 @@ profileBlockText(entry, notesPeer),
      * confirmation itself arrives asynchronously on the
      * MoneyBalanceReply and rewrites the status (and the
      * flat line) from the onMoneyBalance listener. A send
-     * with nowhere to go (not connected) stays armed too.
+     * with nowhere to go (not connected) disarms too (step 896).
      * The send itself rides the circuit's thread-safe
      * `send`, so the loop thread may call it.
      */
@@ -32545,8 +32575,7 @@ profileBlockText(entry, notesPeer),
         // (docs/M6-INSPECT-ARMS.md).
         disarmInspectArms(keep = "buy")
         if (pendingBuy != null) {
-            inspectStatus = "BUY IN FLIGHT"
-            inspectStatusError = true
+            refuseInspectConfirm("BUY IN FLIGHT")
             return
         }
         val (arm, tap) = buyArm.tap(objectId, entry.salePrice)
@@ -32561,15 +32590,13 @@ profileBlockText(entry, notesPeer),
                 val result = validateBuy(entry, balance.balance, viewerSession?.agentUuid)
                 val refusal = buyRefusal(result)
                 if (refusal != null) {
-                    inspectStatus = refusal
-                    inspectStatusError = true
+                    refuseInspectConfirm(refusal)
                     return
                 }
                 val localId = viewerSession?.snapshotProvider?.snapshot()?.objects
                     ?.firstOrNull { it.fullId == objectId }?.localId
                 if (localId == null) {
-                    inspectStatus = "OBJECT GONE"
-                    inspectStatusError = true
+                    refuseInspectConfirm("OBJECT GONE")
                     return
                 }
                 val sent = regionConnect?.buyObject(
@@ -32578,8 +32605,7 @@ profileBlockText(entry, notesPeer),
                     categoryId = inventory.rootId ?: UUID(0, 0),
                 ) ?: false
                 if (!sent) {
-                    inspectStatus = "NOT CONNECTED"
-                    inspectStatusError = true
+                    refuseInspectConfirm("NOT CONNECTED")
                     return
                 }
                 pendingBuy = PendingBuy(objectId, entry.ownerId, tap.price, entry.name)
@@ -32622,8 +32648,7 @@ profileBlockText(entry, notesPeer),
         // (docs/M6-INSPECT-ARMS.md).
         disarmInspectArms(keep = "take")
         if (pendingTake != null) {
-            inspectStatus = "TAKE IN FLIGHT"
-            inspectStatusError = true
+            refuseInspectConfirm("TAKE IN FLIGHT")
             return
         }
         val (arm, tap) = takeArm.tap(objectId)
@@ -32639,8 +32664,7 @@ profileBlockText(entry, notesPeer),
                 val localId = viewerSession?.snapshotProvider?.snapshot()?.objects
                     ?.firstOrNull { it.fullId == objectId }?.localId
                 if (localId == null || regionHandle == null) {
-                    inspectStatus = "OBJECT GONE"
-                    inspectStatusError = true
+                    refuseInspectConfirm("OBJECT GONE")
                     return
                 }
                 val sent = regionConnect?.takeObject(
@@ -32648,8 +32672,7 @@ profileBlockText(entry, notesPeer),
                     groupId = activeGroup.activeId ?: UUID(0, 0),
                 ) ?: false
                 if (!sent) {
-                    inspectStatus = "NOT CONNECTED"
-                    inspectStatusError = true
+                    refuseInspectConfirm("NOT CONNECTED")
                     return
                 }
                 pendingTake = PendingTake(objectId, entry.name, regionHandle)
@@ -32698,8 +32721,7 @@ profileBlockText(entry, notesPeer),
                 val localId = viewerSession?.snapshotProvider?.snapshot()?.objects
                     ?.firstOrNull { it.fullId == objectId }?.localId
                 if (localId == null) {
-                    inspectStatus = "OBJECT GONE"
-                    inspectStatusError = true
+                    refuseInspectConfirm("OBJECT GONE")
                     return
                 }
                 val sent = regionConnect?.takeCopyObject(
@@ -32707,8 +32729,7 @@ profileBlockText(entry, notesPeer),
                     groupId = activeGroup.activeId ?: UUID(0, 0),
                 ) ?: false
                 if (!sent) {
-                    inspectStatus = "NOT CONNECTED"
-                    inspectStatusError = true
+                    refuseInspectConfirm("NOT CONNECTED")
                     return
                 }
                 takeCopyArm = takeCopyArm.disarm()
@@ -32728,10 +32749,9 @@ profileBlockText(entry, notesPeer),
      * id fresh from the live snapshot — "OBJECT GONE" when
      * the snapshot no longer carries it — sends through
      * `deleteObject`, "NOT CONNECTED" when the send has
-     * nowhere to go and the arm staying armed, then records
-     * the pending delete, disarms and says "DELETING...".
-     * A send with nowhere to go (not connected) stays
-     * armed too. The send itself rides the circuit's
+     * nowhere to go and the arm disarming with its naming
+     * line (step 896), then records the pending delete,
+     * disarms and says "DELETING...". The send itself rides the circuit's
      * thread-safe `send`, so the loop thread may call it.
      */
     private fun deleteFromInspect(objectId: UUID, entry: ObjectInspectEntry) {
@@ -32741,8 +32761,7 @@ profileBlockText(entry, notesPeer),
         // (docs/M6-INSPECT-ARMS.md).
         disarmInspectArms(keep = "delete")
         if (pendingDelete != null) {
-            inspectStatus = "DELETE IN FLIGHT"
-            inspectStatusError = true
+            refuseInspectConfirm("DELETE IN FLIGHT")
             return
         }
         val (arm, tap) = deleteArm.tap(objectId)
@@ -32758,8 +32777,7 @@ profileBlockText(entry, notesPeer),
                 val localId = viewerSession?.snapshotProvider?.snapshot()?.objects
                     ?.firstOrNull { it.fullId == objectId }?.localId
                 if (localId == null || regionHandle == null) {
-                    inspectStatus = "OBJECT GONE"
-                    inspectStatusError = true
+                    refuseInspectConfirm("OBJECT GONE")
                     return
                 }
                 val sent = regionConnect?.deleteObject(
@@ -32767,8 +32785,7 @@ profileBlockText(entry, notesPeer),
                     groupId = activeGroup.activeId ?: UUID(0, 0),
                 ) ?: false
                 if (!sent) {
-                    inspectStatus = "NOT CONNECTED"
-                    inspectStatusError = true
+                    refuseInspectConfirm("NOT CONNECTED")
                     return
                 }
                 pendingDelete = PendingDelete(objectId, entry.name, regionHandle)
@@ -32789,10 +32806,10 @@ profileBlockText(entry, notesPeer),
      * the live snapshot — "OBJECT GONE" when the snapshot
      * no longer carries it — sends through `returnObject`,
      * "NOT CONNECTED" when the send has nowhere to go and
-     * the arm staying armed, then records the pending
-     * return with the send time (the timeout's clock),
-     * disarms and says "RETURNING...". A send with nowhere
-     * to go (not connected) stays armed too. The send itself
+     * the arm disarming with its naming line (step 896),
+     * then records the pending return with the send time
+     * (the timeout's clock), disarms and says
+     * "RETURNING...". The send itself
      * rides the circuit's thread-safe `send`, so the loop
      * thread may call it.
      */
@@ -32803,8 +32820,7 @@ profileBlockText(entry, notesPeer),
         // (docs/M6-INSPECT-ARMS.md).
         disarmInspectArms(keep = "return")
         if (pendingReturn != null) {
-            inspectStatus = "RETURN IN FLIGHT"
-            inspectStatusError = true
+            refuseInspectConfirm("RETURN IN FLIGHT")
             return
         }
         val (arm, tap) = returnArm.tap(objectId)
@@ -32820,8 +32836,7 @@ profileBlockText(entry, notesPeer),
                 val localId = viewerSession?.snapshotProvider?.snapshot()?.objects
                     ?.firstOrNull { it.fullId == objectId }?.localId
                 if (localId == null || regionHandle == null) {
-                    inspectStatus = "OBJECT GONE"
-                    inspectStatusError = true
+                    refuseInspectConfirm("OBJECT GONE")
                     return
                 }
                 val sent = regionConnect?.returnObject(
@@ -32829,8 +32844,7 @@ profileBlockText(entry, notesPeer),
                     groupId = activeGroup.activeId ?: UUID(0, 0),
                 ) ?: false
                 if (!sent) {
-                    inspectStatus = "NOT CONNECTED"
-                    inspectStatusError = true
+                    refuseInspectConfirm("NOT CONNECTED")
                     return
                 }
                 pendingReturn = PendingReturn(objectId, entry.name, regionHandle, System.currentTimeMillis())
@@ -32855,8 +32869,8 @@ profileBlockText(entry, notesPeer),
      * when the snapshot no longer carries it —
      * sends through `duplicateObject`, "NOT
      * CONNECTED" when the send has nowhere to go
-     * and the arm staying armed, then disarms and
-     * says DUPLICATE SENT — never DUPLICATED: the
+     * and the arm disarming with its naming line
+     * (step 896), then disarms and says DUPLICATE SENT — never DUPLICATED: the
      * grid arbitrates, no local echo is drawn, and
      * the copy arrives as a new snapshot object.
      * The send itself rides the circuit's
@@ -32873,8 +32887,7 @@ profileBlockText(entry, notesPeer),
         if (refusal != null) {
             duplicateArm = duplicateArm.disarm()
             delinkArm = delinkArm.disarm() // M6 step 370
-            inspectStatus = refusal
-            inspectStatusError = true
+            refuseInspectConfirm(refusal)
             return
         }
         val (arm, tap) = duplicateArm.tap(objectId)
@@ -32889,8 +32902,7 @@ profileBlockText(entry, notesPeer),
                 val localId = viewerSession?.snapshotProvider?.snapshot()?.objects
                     ?.firstOrNull { it.fullId == objectId }?.localId
                 if (localId == null) {
-                    inspectStatus = "OBJECT GONE"
-                    inspectStatusError = true
+                    refuseInspectConfirm("OBJECT GONE")
                     return
                 }
                 val sent = regionConnect?.duplicateObject(
@@ -32898,8 +32910,7 @@ profileBlockText(entry, notesPeer),
                     groupId = activeGroup.activeId ?: UUID(0, 0),
                 ) ?: false
                 if (!sent) {
-                    inspectStatus = "NOT CONNECTED"
-                    inspectStatusError = true
+                    refuseInspectConfirm("NOT CONNECTED")
                     return
                 }
                 duplicateArm = duplicateArm.disarm()
@@ -32940,8 +32951,7 @@ profileBlockText(entry, notesPeer),
         )
         if (refusal != null) {
             delinkArm = delinkArm.disarm()
-            inspectStatus = refusal
-            inspectStatusError = true
+            refuseInspectConfirm(refusal)
             return
         }
         val (arm, tap) = delinkArm.tap(objectId)
@@ -32955,8 +32965,7 @@ profileBlockText(entry, notesPeer),
             is ObjectDelinkTap.Confirm -> {
                 val sent = regionConnect?.delinkObject(localIds) ?: false
                 if (!sent) {
-                    inspectStatus = "NOT CONNECTED"
-                    inspectStatusError = true
+                    refuseInspectConfirm("NOT CONNECTED")
                     return
                 }
                 delinkArm = delinkArm.disarm()
@@ -33209,10 +33218,11 @@ profileBlockText(entry, notesPeer),
      * keyboard on it), resolves the local id
      * fresh from the live snapshot — "OBJECT
      * GONE" when the snapshot no longer carries
-     * it, draft kept — sends through
-     * `renameObject`, "NOT CONNECTED" when the
-     * send has nowhere to go and the draft
-     * staying armed, then clears and says RENAME
+     * it, draft dropped with its naming line
+     * (step 896) — sends through `renameObject`,
+     * "NOT CONNECTED" when the send has nowhere
+     * to go, the draft dropped the same way, then
+     * clears and says RENAME
      * SENT — never RENAMED: modify permission is
      * the grid's to arbitrate, no local echo
      * rewrites the NAME row, and REFRESH re-asks
@@ -33229,8 +33239,7 @@ profileBlockText(entry, notesPeer),
         val refusal = renameRefusal(entry, viewerSession?.agentUuid)
         if (refusal != null) {
             clearObjectRename()
-            inspectStatus = refusal
-            inspectStatusError = true
+            refuseInspectConfirm(refusal)
             return
         }
         if (renameArmedFor != objectId) {
@@ -33260,8 +33269,7 @@ profileBlockText(entry, notesPeer),
         val localId = viewerSession?.snapshotProvider?.snapshot()?.objects
             ?.firstOrNull { it.fullId == objectId }?.localId
         if (localId == null) {
-            inspectStatus = "OBJECT GONE"
-            inspectStatusError = true
+            refuseInspectConfirm("OBJECT GONE")
             return
         }
         val sent = regionConnect?.renameObject(
@@ -33269,8 +33277,7 @@ profileBlockText(entry, notesPeer),
             objectRenameApplied(objectNameDraft),
         ) ?: false
         if (!sent) {
-            inspectStatus = "NOT CONNECTED"
-            inspectStatusError = true
+            refuseInspectConfirm("NOT CONNECTED")
             return
         }
         clearObjectRename()
@@ -33307,10 +33314,11 @@ profileBlockText(entry, notesPeer),
      * blank clears, it never refuses as blank),
      * resolves the local id fresh from the live
      * snapshot — "OBJECT GONE" when the snapshot
-     * no longer carries it, draft kept — sends
-     * through `setObjectDescription`, "NOT
-     * CONNECTED" when the send has nowhere to go
-     * and the draft staying armed, then clears and
+     * no longer carries it, draft dropped with its
+     * naming line (step 896) — sends through
+     * `setObjectDescription`, "NOT CONNECTED" when
+     * the send has nowhere to go, the draft dropped
+     * the same way, then clears and
      * says DESCRIPTION SENT — never a claim it
      * stands: modify permission is the grid's to
      * arbitrate, no local echo rewrites the
@@ -33326,8 +33334,7 @@ profileBlockText(entry, notesPeer),
         val refusal = descriptionEditRefusal(entry, viewerSession?.agentUuid)
         if (refusal != null) {
             clearObjectDescriptionEdit()
-            inspectStatus = refusal
-            inspectStatusError = true
+            refuseInspectConfirm(refusal)
             return
         }
         if (descriptionEditArmedFor != objectId) {
@@ -33351,8 +33358,7 @@ profileBlockText(entry, notesPeer),
         val localId = viewerSession?.snapshotProvider?.snapshot()?.objects
             ?.firstOrNull { it.fullId == objectId }?.localId
         if (localId == null) {
-            inspectStatus = "OBJECT GONE"
-            inspectStatusError = true
+            refuseInspectConfirm("OBJECT GONE")
             return
         }
         val sent = regionConnect?.setObjectDescription(
@@ -33360,8 +33366,7 @@ profileBlockText(entry, notesPeer),
             objectDescriptionApplied(objectDescriptionDraft),
         ) ?: false
         if (!sent) {
-            inspectStatus = "NOT CONNECTED"
-            inspectStatusError = true
+            refuseInspectConfirm("NOT CONNECTED")
             return
         }
         clearObjectDescriptionEdit()

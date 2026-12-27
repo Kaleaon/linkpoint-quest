@@ -133,5 +133,5 @@ internal fun covenantParcelStatusArmsChecks(seed: File) {
                 it.contains("PARCEL CHANGED - REFRESH FIRST")
         }
     }
-    // Section 950 lands here next run.
+    objectsContentsInspectStatusArmsChecks(seed)
 }

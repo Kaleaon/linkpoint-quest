@@ -97,3 +97,19 @@ switches beyond these (offer/friend detail status and
 arms across panel switches and landings writing offer
 status over a switch), for state judging neither
 identity nor generation. Layer 2 still base-blocked.
+
+## Landing
+
+Remote 07651bb777b7f1aa456dfb983d5c2a71d2753a4e,
+tree 44bafd2a2e906250404664df1b25bce79d8ca035
+verified local=remote, gate OK, 422 standing,
+patch 200, head re-read separately after the patch.
+Harness section 943, 10 checks, 9943 total; whole
+verify.sh run 1 section 943 9/10 (one harness marker
+span too short, fixed); run 2 section 943 all 10
+PASS with one unrelated kick mid-handshake timing
+FAIL (passed runs 1 and 3); run 3 section 943 all
+10 PASS, no FAIL, harness + Android compile passed
+(set -e reached native), native 127 expected
+(NDK gone).
+Local 6de1ad42. UNVERIFIED-ON-DEVICE.

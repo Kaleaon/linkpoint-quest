@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Linkpoint Quest manifest: the VR activity, the optional
      capture features/permissions, the network declarations
-     (docs/M6-MANIFEST-NETWORK.md), and the VR presentation
-     declarations (docs/M6-MANIFEST-VR.md). -->
+     (docs/M6-MANIFEST-NETWORK.md), the VR presentation
+     declarations (docs/M6-MANIFEST-VR.md), and the backup /
+     device-transfer exclusion (docs/M6-MANIFEST-BACKUP.md). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <!-- Networking (M6 step 903, docs/M6-MANIFEST-NETWORK.md):
@@ -73,10 +74,18 @@
          cloud / adb backups. The password is never persisted,
          but conversation history leaving the headset by backup
          is the same privacy family as docs/EYE-TRACKING.md —
-         on-device only. -->
+         on-device only. dataExtractionRules + fullBackupContent
+         (M6 step 905, docs/M6-MANIFEST-BACKUP.md) complete that:
+         at targetSdk 35 allowBackup=false stops cloud backup
+         but not device-to-device transfer on Android 12+
+         (Quest OS is 12L-based), and pre-31 devices (minSdk 29)
+         read the legacy rules file instead — both exclude
+         every domain, so nothing migrates either way. -->
     <application
         android:label="Linkpoint Quest"
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
         android:usesCleartextTraffic="true"
         android:theme="@android:style/Theme.Material.NoActionBar">
 

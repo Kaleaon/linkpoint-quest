@@ -122,5 +122,5 @@ internal fun manifestVrChecks(seed: File) {
             "android:usesCleartextTraffic=\"true\"",
         ) == 1
     }
-    // Section 959 lands here next run.
+    manifestBackupChecks(seed)
 }

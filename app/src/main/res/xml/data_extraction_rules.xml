@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- M6 step 905 (docs/M6-MANIFEST-BACKUP.md): nothing leaves
+     the headset. allowBackup=false alone does not stop
+     device-to-device transfer for an app targeting API 31+
+     (this app targets 35; Quest OS is Android 12L-based), so
+     both sections exclude every domain: the persisted chat /
+     IM / group logs, the L$ ledger, saved account names and
+     the mute cache (SharedPreferences), plus any files,
+     databases and external-files exports, stay on-device —
+     the same privacy family as docs/EYE-TRACKING.md. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="root" path="." />
+        <exclude domain="file" path="." />
+        <exclude domain="database" path="." />
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="external" path="." />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="root" path="." />
+        <exclude domain="file" path="." />
+        <exclude domain="database" path="." />
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="external" path="." />
+    </device-transfer>
+</data-extraction-rules>

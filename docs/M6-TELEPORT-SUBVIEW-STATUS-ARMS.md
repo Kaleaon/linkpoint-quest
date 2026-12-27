@@ -92,3 +92,18 @@ sub-views' arms across their status writers and
 landings, and any confirm named by a line another
 surface's landing can write), for state judging neither
 identity nor generation. Layer 2 still base-blocked.
+
+## Landing
+
+Remote 11790b877e0f648fff43e12a934a1e7b9b1321c3,
+tree 36dcd115f611644b1cf6b021deecd79272d61e10
+verified local=remote, gate OK, 422 standing,
+patch 200, head re-read separately after the patch.
+Harness section 948, 10 checks, 9993 total; whole
+verify.sh run 1 section 948 all 10 PASS, no FAIL,
+Android compile failed MethodTooLargeException on
+onPanelClick (fixed by the clearHistoryVisit helper);
+run 2 section 948 all 10 PASS, no FAIL, harness +
+Android compile passed (set -e reached native),
+native 127 expected (NDK gone).
+Local 12e927cf. UNVERIFIED-ON-DEVICE.

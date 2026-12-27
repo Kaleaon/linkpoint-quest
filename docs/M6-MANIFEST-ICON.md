@@ -58,3 +58,12 @@ backup exclusion) stand. Whole `verify.sh` run; native
 Install — the Horizon library / settings should show the
 teal-ring/amber-point mark on navy, not the default icon;
 the round form should mask cleanly with nothing clipped.
+
+## Landing
+
+Landed Dec 27, 2026 as remote fd92648ab781fb49e913b76065af157705879bd0
+(tree 239b6f0f2976ec17624215435f7005cbb0e1205b, verified
+local=remote). Whole verify.sh: one run, section 960 all 10
+PASS, no FAIL, harness + Android compile passed (reached
+native), native 127 expected (NDK gone). Harness total
+10113 checks. UNVERIFIED-ON-DEVICE.

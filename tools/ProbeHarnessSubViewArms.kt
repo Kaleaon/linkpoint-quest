@@ -76,7 +76,7 @@ internal fun subViewArmsChecks(seed: File) {
     check("sub-view arms: refresh and page disarm add") {
         block("REFRESH disarms", 300)
             .contains("clearParcelAccessAdd()") &&
-            count("clearParcelAccessAdd() // step 878") >= 2
+            count("disarmParcelAccessArms()") >= 2
     }
     check("sub-view arms: return judges parcel underfoot") {
         block("judged against the parcel", 900).let {

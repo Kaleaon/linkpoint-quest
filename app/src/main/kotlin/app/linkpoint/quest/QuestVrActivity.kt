@@ -21743,9 +21743,10 @@ profileBlockText(entry, retryPeer),
                 ParcelAccessPanelHit.Prev -> {
                     if (parcelAccessPage > 0) {
                         parcelAccessPage--
-                        parcelAccessPendingRemoval = null
-                        parcelReturnArm = null
-                        clearParcelAccessAdd() // step 878
+                        // Step 895 — paging disarms
+                        // and takes the arm line
+                        // with it.
+                        disarmParcelAccessArms()
                     }
                 }
                 ParcelAccessPanelHit.Next -> {
@@ -21754,9 +21755,7 @@ profileBlockText(entry, retryPeer),
                     )
                     if (parcelAccessPage < pages - 1) {
                         parcelAccessPage++
-                        parcelAccessPendingRemoval = null
-                        parcelReturnArm = null
-                        clearParcelAccessAdd() // step 878
+                        disarmParcelAccessArms() // step 895
                     }
                 }
                 ParcelAccessPanelHit.Back -> {
@@ -31140,6 +31139,12 @@ profileBlockText(entry, notesPeer),
         if (arm == null) {
             val refusal = parcelReturnRefusal(parcelAccess)
             if (refusal != null) {
+                // Step 895 — the refusal takes the
+                // line, so a standing add arm (the
+                // one arm reachable with no parcel
+                // named) disarms with it instead of
+                // sending unnamed on its next tap.
+                disarmParcelAccessArms()
                 parcelAccessStatus = refusal
                 parcelAccessStatusError = true
                 return
@@ -31224,8 +31229,10 @@ profileBlockText(entry, notesPeer),
      * lands on the onPeopleSearchResults listener,
      * which stashes the exact match for the frame
      * tick to add. A search that never went out
-     * ("NOT CONNECTED") stays armed with the draft
-     * standing; a search that went out disarms and
+     * ("NOT CONNECTED") drops the arm and draft
+     * with the naming line (step 895,
+     * docs/M6-COVENANT-PARCEL-STATUS-ARMS.md); a
+     * search that went out disarms and
      * clears the draft — the name rides in the
      * pending search now.
      */
@@ -31248,6 +31255,13 @@ profileBlockText(entry, notesPeer),
         }
         val queryId = regionConnect?.searchPeopleByName(name)
         if (queryId == null) {
+            // Step 895 — refused pending drops:
+            // the refusal takes the naming line,
+            // so the arm and draft go with it
+            // and the next ADD tap reopens the
+            // keyboard instead of searching
+            // unnamed.
+            clearParcelAccessAdd()
             parcelAccessStatus = "NOT CONNECTED"
             parcelAccessStatusError = true
             return
@@ -31339,6 +31353,25 @@ profileBlockText(entry, notesPeer),
      * view (open, BACK, the panel closing, a fresh
      * login), the friend-add clear's discipline.
      */
+    /**
+     * Disarms every parcel-access arm and clears
+     * the status line (M6 step 895 —
+     * docs/M6-COVENANT-PARCEL-STATUS-ARMS.md) —
+     * loop thread. The three arms are a radio
+     * (step 878) named by the one line; a writer
+     * that takes the line without naming an arm
+     * (paging, the RETURN refusal) must disarm
+     * with it, and paging must not leave an arm
+     * line standing over arms it just dropped.
+     */
+    private fun disarmParcelAccessArms() {
+        parcelAccessPendingRemoval = null
+        parcelReturnArm = null
+        clearParcelAccessAdd()
+        parcelAccessStatus = ""
+        parcelAccessStatusError = false
+    }
+
     private fun clearParcelAccessAdd() {
         parcelAccessAddArmedKind = null
         parcelAccessAddDraft = ""

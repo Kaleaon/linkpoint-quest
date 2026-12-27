@@ -120,4 +120,5 @@ internal fun teleportSubViewStatusArmsChecks(seed: File) {
             File(seed, xr + "VrTeleportRequestPanel.kt").readText()
                 .contains("lit = state.filterQuery.isNotBlank()")
     }
+    covenantParcelStatusArmsChecks(seed)
 }

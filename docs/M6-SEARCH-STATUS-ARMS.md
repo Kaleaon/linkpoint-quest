@@ -101,3 +101,18 @@ history sub-views' arms across their status writers and
 landings, and any confirm named by a line another
 surface's landing can write), for state judging neither
 identity nor generation. Layer 2 still base-blocked.
+
+## Landing
+
+Remote 7a8dc2cd794cf50f468c458eb86d88e8de7ebe58,
+tree dd88d8cfef652c161bbe796af532f01bd35214c7
+verified local=remote, gate OK, 422 standing,
+patch 200, head re-read separately after the patch.
+Harness section 947, 10 checks, 9983 total; whole
+verify.sh run 1 section 947 8/10 (marker span too
+short + stale count pin, fixed); run 2 section 947
+all 10 PASS with one unrelated connect timing FAIL
+(passed runs 1+3); run 3 section 947 all 10 PASS,
+no FAIL, harness + Android compile passed (set -e
+reached native), native 127 expected (NDK gone).
+Local e4fe10a1. UNVERIFIED-ON-DEVICE.

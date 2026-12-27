@@ -84,7 +84,7 @@ internal fun radarArmsChecks(seed: File) {
         }
     }
     check("radar arms: region change clears the old list") {
-        block("Step 882 — the radar's old-region state", 2600).let {
+        block("Step 882 — the radar's old-region state", 3400).let {
             it.contains("lastCoarseNearby = CoarseNearby.EMPTY") &&
                 it.contains("radarStatus = \"\"") &&
                 it.contains("clearRadarFilter()") &&

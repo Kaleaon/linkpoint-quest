@@ -107,4 +107,5 @@ internal fun teleportArmsChecks(seed: File) {
             block("TeleportHistoryHit.Back -> {", 500)
                 .contains("historyOpen = false")
     }
+    inventoryArmsChecks(seed)
 }

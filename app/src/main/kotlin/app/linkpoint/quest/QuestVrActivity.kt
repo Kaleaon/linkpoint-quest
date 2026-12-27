@@ -4045,6 +4045,27 @@ class QuestVrActivity : Activity() {
             keyboardField = null
             keyboard.reset()
         }
+        // Step 884 — the give-recipient picker
+        // lists the old region's nearby
+        // residents: it closes with the region
+        // (filter, page and status with it, and
+        // a keyboard standing on its filter),
+        // the radar objects rule (step 882).
+        // The GIVE arm and its picked item are
+        // the account's and stand — a row tap
+        // reopens the picker on this region's
+        // residents (docs/M6-INVENTORY-ARMS.md).
+        giveRecipientOpen = false
+        giveRecipientPage = 0
+        clearGiveRecipientFilter()
+        giveRecipientStatus = ""
+        giveRecipientStatusError = false
+        if (keyboardField ==
+            LoginFormField.GIVE_RECIPIENT_FILTER
+        ) {
+            keyboardField = null
+            keyboard.reset()
+        }
         objectsOpen = false
         objectsPage = 0
         objectsStatus = ""
@@ -9763,6 +9784,9 @@ class QuestVrActivity : Activity() {
             val previewId = soundPreview.itemId
             if (previewId == null) {
                 soundPreview = soundPreview.withFailed()
+                if (!soundPreviewFromContents) {
+                    disarmInventoryButtonConfirms()
+                }
                 soundPreviewStatus = soundPreview.statusLine()
                 soundPreviewStatusError = true
             } else {
@@ -9782,14 +9806,30 @@ class QuestVrActivity : Activity() {
                     val volume = audioSettings.previewVolume()
                     soundBackend().play(SOUND_PREVIEW_CHANNEL, previewId, false, volume, volume)
                     soundPreview = soundPreview.withReady()
+                    // Step 884 — a preview landing on
+                    // the inventory line overwrites a
+                    // standing button-confirm's
+                    // naming line; disarm those with
+                    // it (docs/M6-INVENTORY-ARMS.md).
+                    // The contents sink is another
+                    // view's line and drops nothing.
+                    if (!soundPreviewFromContents) {
+                        disarmInventoryButtonConfirms()
+                    }
                     soundPreviewStatus = soundPreview.statusLine()
                     soundPreviewStatusError = false
                 } else if (soundFetcher.failure(previewId) != null) {
                     soundPreview = soundPreview.withFailed()
+                    if (!soundPreviewFromContents) {
+                        disarmInventoryButtonConfirms()
+                    }
                     soundPreviewStatus = soundPreview.statusLine()
                     soundPreviewStatusError = true
                 } else if (regionConnect == null) {
                     soundPreview = soundPreview.withFailed()
+                    if (!soundPreviewFromContents) {
+                        disarmInventoryButtonConfirms()
+                    }
                     soundPreviewStatus = "NOT CONNECTED"
                     soundPreviewStatusError = true
                 }
@@ -15661,7 +15701,21 @@ profileBlockText(entry, retryPeer),
                         }
                     }
                 }
-                AttachmentPickerHit.Back -> closePointPicker()
+                AttachmentPickerHit.Back -> {
+                    closePointPicker()
+                    // Step 884 — the picker's FILTER
+                    // wrote on the inventory line
+                    // (TYPE POINT OR (HUD), the clear,
+                    // the DONE count); BACK clears it
+                    // with the picker, the other
+                    // pickers' BACK rule, instead of
+                    // leaving a point-filter line
+                    // standing over the inventory
+                    // list (docs/M6-INVENTORY-
+                    // ARMS.md).
+                    inventoryStatus = ""
+                    inventoryStatusError = false
+                }
                 AttachmentPickerHit.Prev -> {
                     pointPickerPage = (pointPickerPage - 1)
                         .coerceAtLeast(0)
@@ -17051,9 +17105,17 @@ profileBlockText(entry, retryPeer),
                     // the arms' toggle — the whole folder
                     // returns at page 0. DONE applies the
                     // typed query (blank clears the same
-                    // way). Arms and picks stand across
-                    // the change; their sends re-resolve
-                    // by id.
+                    // way). The pick arms stand across
+                    // the change (their sends re-resolve
+                    // by id, and filtering to find the
+                    // item is the point); step 884 —
+                    // FILTER overwrites the button-
+                    // confirm arms' naming line (TYPE A
+                    // NAME OR TYPE, the clear, then the
+                    // DONE count), so those disarm
+                    // whole instead of applying unseen
+                    // (docs/M6-INVENTORY-ARMS.md).
+                    disarmInventoryButtonConfirms()
                     when (inventoryFilterTap(inventoryFilterQuery)) {
                         InventoryFilterTap.OpenKeyboard -> {
                             inventoryFilterDraft = ""
@@ -35977,6 +36039,14 @@ profileBlockText(entry, notesPeer),
                     if (inventoryLoadingFolder == folderId) inventoryLoadingFolder = null
                     inventoryFetchRequestedAtMs = 0
                     if (inventoryFolderId == folderId) {
+                        // Step 884 — the failure line
+                        // overwrites a standing
+                        // button-confirm's naming
+                        // line, so those disarm with
+                        // it instead of confirming
+                        // unseen (docs/M6-INVENTORY-
+                        // ARMS.md).
+                        disarmInventoryButtonConfirms()
                         inventoryStatus = "COULD NOT LOAD"
                         inventoryStatusError = true
                     }
@@ -39036,6 +39106,41 @@ profileBlockText(entry, notesPeer),
         classifiedSearchArmed = false
         classifiedSearchDraft = ""
         classifiedSearchCursor = 0
+    }
+
+    /**
+     * Drops the inventory view's button-confirm
+     * arms whole (M6 step 884 — docs/M6-
+     * INVENTORY-ARMS.md): RENAME and NEW FOLDER
+     * apply on a second tap of their own button,
+     * EMPTY TRASH purges on its second tap, and
+     * a pending DELETE confirms on its row's
+     * second tap — each named only by the one
+     * inventory status line (APPLY RENAME TO /
+     * CREATE FOLDER / the purge arm line / TAP
+     * AGAIN TO DELETE). A switch or landing
+     * that overwrites that line calls this, so
+     * no confirm fires with its naming line
+     * gone, the landmark-create rule (step
+     * 883). The row arms whose next tap only
+     * picks / reopens a picker (MOVE / COPY /
+     * LINK / GIVE, and DELETE without a pending
+     * mark) stand — their buttons stay lit and
+     * the tap sends nothing. Loop-thread only,
+     * except the folder-fetch failure landing,
+     * which already writes the status line
+     * from the region scope.
+     */
+    private fun disarmInventoryButtonConfirms() {
+        inventoryRename = inventoryRename.disarm()
+        renameDraft = ""
+        renameCursor = 0
+        inventoryFolderCreate =
+            inventoryFolderCreate.disarm()
+        newFolderDraft = ""
+        newFolderCursor = 0
+        trashPurgePending = null
+        inventoryDelete = inventoryDelete.clearPending()
     }
 
     /**

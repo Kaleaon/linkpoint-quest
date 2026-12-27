@@ -137,5 +137,5 @@ internal fun inventoryRadarChatStatusArmsChecks(seed: File) {
             } && block("private fun sendChatDraft() {", 700)
             .contains("chatStatus = \"NOTHING TO SEND\"")
     }
-    // Section 953 lands here next run.
+    profileLandmarkStatusArmsChecks(seed)
 }

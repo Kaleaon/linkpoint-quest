@@ -23565,11 +23565,15 @@ profileBlockText(entry, retryPeer),
                         // before tapping NEW LANDMARK — or the
                         // refusal, when the draft cannot be sent.
                         val refusal = validateLandmarkName(landmarkDraft)
-                        landmarkStatus = when {
-                            refusal != null -> refusal
-                            else -> "CREATE LANDMARK $landmarkDraft"
+                        if (refusal != null) {
+                            // Step 899 — a refused DONE
+                            // disarms with its line.
+                            refuseLandmarkCreate(refusal)
+                        } else {
+                            landmarkStatus =
+                                "CREATE LANDMARK $landmarkDraft"
+                            landmarkStatusError = false
                         }
-                        landmarkStatusError = refusal != null
                     }
                     if (keyboardField == LoginFormField.PAY_AMOUNT) {
                         // Step 887 — DONE re-names its own draft; the rest disarm.
@@ -23679,21 +23683,27 @@ profileBlockText(entry, retryPeer),
                         // profile the peer is on screen, so
                         // the message alone is the confirmation.
                         if (lureFromRadar) {
-                            radarStatus = when {
-                                lureTarget == null -> "NO RESIDENT"
-                                else -> "OFFER ${lureTargetName.uppercase()}: ${lureMessageToSend(lureDraft)}"
+                            if (lureTarget == null) {
+                                // Step 899 — as the send refusal.
+                                refuseRadarOffer("NO RESIDENT")
+                            } else {
+                                radarStatus = "OFFER ${lureTargetName.uppercase()}: ${lureMessageToSend(lureDraft)}"
+                                radarStatusError = false
                             }
-                            radarStatusError = lureTarget == null
                         } else {
                             // Step 887 — DONE re-names the
                             // lure draft; the rest disarm.
                             disarmProfileArms(keep = "lure")
                             val peer = profilePeer
-                            profileStatus = when {
-                                peer == null -> "NO PROFILE OPEN"
-                                else -> "OFFER: ${lureMessageToSend(lureDraft)}"
+                            if (peer == null) {
+                                // Step 899 — a refused DONE
+                                // disarms with its line.
+                                refuseProfileConfirm("NO PROFILE OPEN")
+                            } else {
+                                profileStatus =
+                                    "OFFER: ${lureMessageToSend(lureDraft)}"
+                                profileStatusError = false
                             }
-                            profileStatusError = peer == null
                         }
                     }
                     if (keyboardField == LoginFormField.REQUEST_MESSAGE) {
@@ -23708,12 +23718,16 @@ profileBlockText(entry, retryPeer),
                         // resident alone then. The radar shows
                         // nine residents, so the name is always
                         // part of the confirmation.
-                        radarStatus = when {
-                            requestTarget == null -> "NO RESIDENT"
-                            requestDraft.isBlank() -> "REQUEST ${requestTargetName.uppercase()}"
-                            else -> "REQUEST ${requestTargetName.uppercase()}: ${requestMessageToSend(requestDraft)}"
+                        if (requestTarget == null) {
+                            refuseRadarRequest("NO RESIDENT")
+                        } else {
+                            radarStatus = if (requestDraft.isBlank()) {
+                                "REQUEST ${requestTargetName.uppercase()}"
+                            } else {
+                                "REQUEST ${requestTargetName.uppercase()}: ${requestMessageToSend(requestDraft)}"
+                            }
+                            radarStatusError = false
                         }
-                        radarStatusError = requestTarget == null
                     }
                     if (keyboardField == LoginFormField.FRIEND_MESSAGE) {
                         // Step 887 — DONE re-names its own draft; the rest disarm.
@@ -23728,11 +23742,14 @@ profileBlockText(entry, retryPeer),
                         // default, so the status names that, and the
                         // right is SEE ONLINE on accept (step 105).
                         val peer = profilePeer
-                        profileStatus = when {
-                            peer == null -> "NO PROFILE OPEN"
-                            else -> friendRequestArmedLine(friendRequestMessageToSend(friendRequestDraft))
+                        if (peer == null) {
+                            refuseProfileConfirm("NO PROFILE OPEN")
+                        } else {
+                            profileStatus = friendRequestArmedLine(
+                                friendRequestMessageToSend(friendRequestDraft),
+                            )
+                            profileStatusError = false
                         }
-                        profileStatusError = peer == null
                     }
                     if (keyboardField == LoginFormField.FRIEND_ADD_NAME) {
                         // Step 890 — DONE names ADD only.
@@ -25177,13 +25194,20 @@ profileBlockText(entry, notesPeer),
                         // gone, never as edited.
                         val entry = profilePeer?.let { profiles.entryFor(it) }
                         val refusal = entry?.let { validateOwnAbout(it, ownAboutDraft) }
-                        profileStatus = when {
-                            entry == null -> "PROFILE NO LONGER HERE"
-                            refusal != null -> refusal
-                            ownAboutDraft.isBlank() -> "CLEAR ABOUT"
-                            else -> "APPLY ABOUT TO $ownAboutDraft"
+                        if (entry == null || refusal != null) {
+                            // Step 899 — a refused DONE
+                            // disarms with its line.
+                            refuseProfileConfirm(
+                                if (entry == null) "PROFILE NO LONGER HERE" else refusal!!,
+                            )
+                        } else {
+                            profileStatus = if (ownAboutDraft.isBlank()) {
+                                "CLEAR ABOUT"
+                            } else {
+                                "APPLY ABOUT TO $ownAboutDraft"
+                            }
+                            profileStatusError = false
                         }
-                        profileStatusError = entry == null || refusal != null
                     }
                     if (keyboardField == LoginFormField.PROFILE_NOTES) {
                         // Step 887 — DONE re-names its own draft; the rest disarm.
@@ -25201,13 +25225,20 @@ profileBlockText(entry, notesPeer),
                         // keyboard read as gone, never edited.
                         val current = profilePeer?.let { avatarNotes.notesFor(it) }
                         val refusal = current?.let { validateAvatarNotes(it, notesDraft) }
-                        profileStatus = when {
-                            current == null -> "NOTES NO LONGER HERE"
-                            refusal != null -> refusal
-                            notesDraft.isBlank() -> "CLEAR NOTES"
-                            else -> "APPLY NOTES TO $notesDraft"
+                        if (current == null || refusal != null) {
+                            // Step 899 — a refused DONE
+                            // disarms with its line.
+                            refuseProfileConfirm(
+                                if (current == null) "NOTES NO LONGER HERE" else refusal!!,
+                            )
+                        } else {
+                            profileStatus = if (notesDraft.isBlank()) {
+                                "CLEAR NOTES"
+                            } else {
+                                "APPLY NOTES TO $notesDraft"
+                            }
+                            profileStatusError = false
                         }
-                        profileStatusError = current == null || refusal != null
                     }
                     if (keyboardField == LoginFormField.OBJECT_NAME) {
                         // Step 886 — DONE re-names the
@@ -25293,13 +25324,20 @@ profileBlockText(entry, notesPeer),
                         // gone, never as edited.
                         val entry = profilePeer?.let { profiles.entryFor(it) }
                         val refusal = entry?.let { validateOwnUrl(it, ownUrlDraft) }
-                        profileStatus = when {
-                            entry == null -> "PROFILE NO LONGER HERE"
-                            refusal != null -> refusal
-                            ownUrlDraft.isBlank() -> "CLEAR URL"
-                            else -> "APPLY URL TO $ownUrlDraft"
+                        if (entry == null || refusal != null) {
+                            // Step 899 — a refused DONE
+                            // disarms with its line.
+                            refuseProfileConfirm(
+                                if (entry == null) "PROFILE NO LONGER HERE" else refusal!!,
+                            )
+                        } else {
+                            profileStatus = if (ownUrlDraft.isBlank()) {
+                                "CLEAR URL"
+                            } else {
+                                "APPLY URL TO $ownUrlDraft"
+                            }
+                            profileStatusError = false
                         }
-                        profileStatusError = entry == null || refusal != null
                     }
                     if (keyboardField == LoginFormField.FIRST_LIFE_ABOUT) {
                         // Step 887 — DONE re-names its own draft; the rest disarm.
@@ -25319,13 +25357,20 @@ profileBlockText(entry, notesPeer),
                         // never as edited.
                         val entry = profilePeer?.let { profiles.entryFor(it) }
                         val refusal = entry?.let { validateOwnFirstLifeAbout(it, ownFirstLifeDraft) }
-                        profileStatus = when {
-                            entry == null -> "PROFILE NO LONGER HERE"
-                            refusal != null -> refusal
-                            ownFirstLifeDraft.isBlank() -> "CLEAR 1ST LIFE"
-                            else -> "APPLY 1ST LIFE TO $ownFirstLifeDraft"
+                        if (entry == null || refusal != null) {
+                            // Step 899 — a refused DONE
+                            // disarms with its line.
+                            refuseProfileConfirm(
+                                if (entry == null) "PROFILE NO LONGER HERE" else refusal!!,
+                            )
+                        } else {
+                            profileStatus = if (ownFirstLifeDraft.isBlank()) {
+                                "CLEAR 1ST LIFE"
+                            } else {
+                                "APPLY 1ST LIFE TO $ownFirstLifeDraft"
+                            }
+                            profileStatusError = false
                         }
-                        profileStatusError = entry == null || refusal != null
                     }
                     if (keyboardField == LoginFormField.GROUP_PAY_AMOUNT) {
                         // Step 888 — DONE names PAY only.
@@ -30330,7 +30375,8 @@ profileBlockText(entry, notesPeer),
      * `updateAvatarNotes`, send-first: the cache echoes
      * the new text only after the send succeeds (the
      * base's stored-copy rule), so a failed send never
-     * reads as saved and stays armed for a retry. Our
+     * reads as saved; every refusal drops the arm whole
+     * (step 899). Our
      * own profile never reaches here (the tab does not
      * draw); notes never answered for refuse with "NO
      * NOTES LOADED" — editing blind would overwrite
@@ -30345,8 +30391,8 @@ profileBlockText(entry, notesPeer),
         disarmProfileArms(keep = "notes")
         val current = avatarNotes.notesFor(peer)
         if (current == null) {
-            profileStatus = "NO NOTES LOADED"
-            profileStatusError = true
+            // Step 899 — the refusal drops the arm.
+            refuseProfileConfirm("NO NOTES LOADED")
             return
         }
         if (!notesArmed) {
@@ -30362,14 +30408,12 @@ profileBlockText(entry, notesPeer),
         val applied = notesDraft.take(AVATAR_NOTES_MAX_LENGTH)
         val refusal = validateAvatarNotes(current, applied)
         if (refusal != null) {
-            profileStatus = refusal
-            profileStatusError = true
+            refuseProfileConfirm(refusal)
             return
         }
         val sent = regionConnect?.updateAvatarNotes(peer, applied) ?: false
         if (!sent) {
-            profileStatus = "NOT CONNECTED"
-            profileStatusError = true
+            refuseProfileConfirm("NOT CONNECTED")
             return
         }
         notesArmed = false
@@ -33884,8 +33928,9 @@ profileBlockText(entry, notesPeer),
      * wearer who taps straight through sends exactly what
      * step 47 sent. No peer sends nothing, silently (there
      * is no peer to offer to); a send with nowhere to go
-     * (not connected) stays armed, so the wearer retries
-     * instead of starting over; offering ourselves is
+     * (not connected) drops the arm whole (step 899), so
+     * the next tap re-latches and re-names; offering
+     * ourselves is
      * refused by the connect and reads "CANNOT OFFER
      * YOURSELF". A sent offer disarms, clears the draft
      * and says "OFFER SENT" — the wearer sees the offer in
@@ -33917,12 +33962,14 @@ profileBlockText(entry, notesPeer),
         val message = lureMessageToSend(lureDraft)
         val sent = regionConnect?.offerTeleport(peer, message) ?: false
         if (!sent) {
-            profileStatus = if (peer == viewerSession?.agentUuid) {
-                "CANNOT OFFER YOURSELF"
-            } else {
-                "NOT CONNECTED"
-            }
-            profileStatusError = true
+            // Step 899 — the refusal drops the arm.
+            refuseProfileConfirm(
+                if (peer == viewerSession?.agentUuid) {
+                    "CANNOT OFFER YOURSELF"
+                } else {
+                    "NOT CONNECTED"
+                },
+            )
             return
         }
         lureArmed = false
@@ -34088,8 +34135,8 @@ profileBlockText(entry, notesPeer),
      * dialog 38, with a fresh random IM session id). A peer
      * already on the friends list refuses with "ALREADY
      * FRIENDS" — the button reads "FRIEND" then, so the tap
-     * is the answer, not a second offer; a send with nowhere
-     * to go (not connected) stays armed, and offering
+     * is the answer, not a second offer; every refusal
+     * drops the arm whole (step 899), and offering
      * ourselves refuses with "CANNOT ADD YOURSELF". A sent
      * offer disarms, clears the draft, and says "REQUEST
      * SENT - SEE ONLINE ON ACCEPT" (step 105: the right
@@ -34104,8 +34151,8 @@ profileBlockText(entry, notesPeer),
         // Step 887 — the seven confirms are a radio.
         disarmProfileArms(keep = "friend")
         if (friends.entries.containsKey(peer)) {
-            profileStatus = "ALREADY FRIENDS"
-            profileStatusError = true
+            // Step 899 — as the lure refusal.
+            refuseProfileConfirm("ALREADY FRIENDS")
             return
         }
         if (!friendRequestArmed) {
@@ -34123,12 +34170,13 @@ profileBlockText(entry, notesPeer),
             peer, message, viewerSession?.avatarName ?: "",
         ) ?: false
         if (!sent) {
-            profileStatus = if (peer == viewerSession?.agentUuid) {
-                "CANNOT ADD YOURSELF"
-            } else {
-                "NOT CONNECTED"
-            }
-            profileStatusError = true
+            refuseProfileConfirm(
+                if (peer == viewerSession?.agentUuid) {
+                    "CANNOT ADD YOURSELF"
+                } else {
+                    "NOT CONNECTED"
+                },
+            )
             return
         }
         friendRequestArmed = false
@@ -35825,9 +35873,9 @@ profileBlockText(entry, notesPeer),
      * with "NO PROFILE LOADED"; an unchanged draft refuses
      * with "ABOUT UNCHANGED"; a blank draft is a real edit
      * (it clears the about). A send with nowhere to go (not
-     * connected) stays armed, so the wearer retries instead
-     * of starting over. A sent edit disarms, clears the
-     * draft, says "ABOUT SAVED", and re-asks the profile —
+     * connected) drops the arm whole (step 899), so the
+     * next tap re-latches and re-names. A sent edit
+     * disarms, clears the draft, says "ABOUT SAVED", and re-asks the profile —
      * the dataserver sends no reply to an update, so the
      * panel shows the grid's record once the refresh lands;
      * the refresh is best-effort (the send just proved the
@@ -35843,8 +35891,8 @@ profileBlockText(entry, notesPeer),
         disarmProfileArms(keep = "ownAbout")
         val entry = profiles.entryFor(peer)
         if (entry == null) {
-            profileStatus = "NO PROFILE LOADED"
-            profileStatusError = true
+            // Step 899 — the refusal drops the arm.
+            refuseProfileConfirm("NO PROFILE LOADED")
             return
         }
         if (!ownAboutArmed) {
@@ -35870,14 +35918,12 @@ profileBlockText(entry, notesPeer),
         val applied = ownAboutDraft.take(OWN_PROFILE_ABOUT_MAX_LENGTH)
         val refusal = validateOwnAbout(entry, applied)
         if (refusal != null) {
-            profileStatus = refusal
-            profileStatusError = true
+            refuseProfileConfirm(refusal)
             return
         }
         val sent = regionConnect?.updateOwnProfileAbout(entry, applied) ?: false
         if (!sent) {
-            profileStatus = "NOT CONNECTED"
-            profileStatusError = true
+            refuseProfileConfirm("NOT CONNECTED")
             return
         }
         ownAboutArmed = false
@@ -35907,9 +35953,9 @@ profileBlockText(entry, notesPeer),
      * with "NO PROFILE LOADED"; an unchanged draft refuses
      * with "URL UNCHANGED"; a blank draft is a real edit
      * (it clears the URL). A send with nowhere to go (not
-     * connected) stays armed, so the wearer retries instead
-     * of starting over. A sent edit disarms, clears the
-     * draft, says "URL SAVED", and re-asks the profile —
+     * connected) drops the arm whole (step 899), so the
+     * next tap re-latches and re-names. A sent edit
+     * disarms, clears the draft, says "URL SAVED", and re-asks the profile —
      * the dataserver sends no reply to an update, so the
      * panel shows the grid's record once the refresh lands;
      * the refresh is best-effort (the send just proved the
@@ -35925,8 +35971,8 @@ profileBlockText(entry, notesPeer),
         disarmProfileArms(keep = "ownUrl")
         val entry = profiles.entryFor(peer)
         if (entry == null) {
-            profileStatus = "NO PROFILE LOADED"
-            profileStatusError = true
+            // Step 899 — the refusal drops the arm.
+            refuseProfileConfirm("NO PROFILE LOADED")
             return
         }
         if (!ownUrlArmed) {
@@ -35952,14 +35998,12 @@ profileBlockText(entry, notesPeer),
         val applied = ownUrlDraft.take(OWN_PROFILE_URL_MAX_LENGTH)
         val refusal = validateOwnUrl(entry, applied)
         if (refusal != null) {
-            profileStatus = refusal
-            profileStatusError = true
+            refuseProfileConfirm(refusal)
             return
         }
         val sent = regionConnect?.updateOwnProfileUrl(entry, applied) ?: false
         if (!sent) {
-            profileStatus = "NOT CONNECTED"
-            profileStatusError = true
+            refuseProfileConfirm("NOT CONNECTED")
             return
         }
         ownUrlArmed = false
@@ -35991,9 +36035,10 @@ profileBlockText(entry, notesPeer),
      * never loaded) refuses with "NO PROFILE LOADED"; an
      * unchanged draft refuses with "1ST LIFE UNCHANGED"; a
      * blank draft is a real edit (it clears the first-life
-     * about). A send with nowhere to go (not connected) stays
-     * armed, so the wearer retries instead of starting over.
-     * A sent edit disarms, clears the draft, says "1ST LIFE
+     * about). A send with nowhere to go (not connected)
+     * drops the arm whole (step 899), so the next tap
+     * re-latches and re-names. A sent edit disarms, clears
+     * the draft, says "1ST LIFE
      * SAVED", and re-asks the profile — the dataserver sends
      * no reply to an update, so the panel shows the grid's
      * record once the refresh lands; the refresh is
@@ -36009,8 +36054,8 @@ profileBlockText(entry, notesPeer),
         disarmProfileArms(keep = "ownFirstLife")
         val entry = profiles.entryFor(peer)
         if (entry == null) {
-            profileStatus = "NO PROFILE LOADED"
-            profileStatusError = true
+            // Step 899 — the refusal drops the arm.
+            refuseProfileConfirm("NO PROFILE LOADED")
             return
         }
         if (!ownFirstLifeArmed) {
@@ -36036,14 +36081,12 @@ profileBlockText(entry, notesPeer),
         val applied = ownFirstLifeDraft.take(OWN_PROFILE_FIRST_LIFE_ABOUT_MAX_LENGTH)
         val refusal = validateOwnFirstLifeAbout(entry, applied)
         if (refusal != null) {
-            profileStatus = refusal
-            profileStatusError = true
+            refuseProfileConfirm(refusal)
             return
         }
         val sent = regionConnect?.updateOwnProfileFirstLifeAbout(entry, applied) ?: false
         if (!sent) {
-            profileStatus = "NOT CONNECTED"
-            profileStatusError = true
+            refuseProfileConfirm("NOT CONNECTED")
             return
         }
         ownFirstLifeArmed = false
@@ -36162,6 +36205,38 @@ profileBlockText(entry, notesPeer),
         payObjectCursor = 0
         payObjectStatus = text
         payObjectStatusError = true
+    }
+
+    /**
+     * Step 899 (docs/M6-PROFILE-LANDMARK-STATUS-ARMS.md)
+     * — a refused profile confirm disarms before the
+     * refusal writes: the refusal replaces the naming
+     * line (OFFER: ..., the friend message, APPLY
+     * NOTES / ABOUT / URL / 1ST LIFE TO ...), so
+     * keeping the arm lit would let the next tap fire
+     * unnamed once the connection, the friends list
+     * or the cached record moved — the refused-confirm
+     * shape steps 895-898 dropped on the parcel,
+     * inspect, contents, pay, inventory and radar
+     * surfaces. Entry already radio-disarmed the rest
+     * (step 887), so dropping whole drops only the
+     * refused arm; a radar-latched lure stands, its
+     * naming line is the radar's. The next tap
+     * re-latches and re-names instead.
+     */
+    private fun refuseProfileConfirm(text: String) {
+        disarmProfileArms()
+        profileStatus = text
+        profileStatusError = true
+    }
+
+    /** Step 899 — the landmark create's mirror. */
+    private fun refuseLandmarkCreate(text: String) {
+        landmarkCreate = landmarkCreate.disarm()
+        landmarkDraft = ""
+        landmarkCursor = 0
+        landmarkStatus = text
+        landmarkStatusError = true
     }
 
     /**
@@ -40738,9 +40813,10 @@ profileBlockText(entry, notesPeer),
      * record takes no echo — the landmark's id is
      * sim-assigned — so a successful send re-fetches the
      * Landmarks folder (the step-44 copy rule) and the new
-     * row appears on the next fetch; a failed send leaves
-     * the draft standing, so the wearer retries from the
-     * same name instead of losing it. The arm drops with a
+     * row appears on the next fetch; every refusal drops
+     * the arm and draft whole (step 899), so the next tap
+     * re-latches and re-names instead of creating unnamed.
+     * The arm drops with a
      * successful send, and the picker stays open on the new
      * row.
      */
@@ -40748,19 +40824,17 @@ profileBlockText(entry, notesPeer),
         val applied = name.take(LANDMARK_NAME_MAX_LENGTH)
         val refusal = validateLandmarkName(applied)
         if (refusal != null) {
-            landmarkStatus = refusal
-            landmarkStatusError = true
+            // Step 899 — the refusal drops the arm.
+            refuseLandmarkCreate(refusal)
             return
         }
         val folder = inventory.folderByType(LANDMARKS_FOLDER_TYPE) ?: run {
-            landmarkStatus = "NO LANDMARKS FOLDER"
-            landmarkStatusError = true
+            refuseLandmarkCreate("NO LANDMARKS FOLDER")
             return
         }
         val sent = regionConnect?.createLandmark(folder, applied) ?: false
         if (!sent) {
-            landmarkStatus = "NOT CONNECTED"
-            landmarkStatusError = true
+            refuseLandmarkCreate("NOT CONNECTED")
             return
         }
         landmarkCreate = landmarkCreate.disarm()

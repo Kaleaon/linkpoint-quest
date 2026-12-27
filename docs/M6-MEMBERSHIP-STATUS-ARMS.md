@@ -105,3 +105,17 @@ switches beyond these (group session/list status and
 arms across panel switches and landings writing group
 status over a switch), for state judging neither
 identity nor generation. Layer 2 still base-blocked.
+
+## Landing
+
+Remote f3e99ffbaeec4adf87ac3e137dbc567a01881605,
+tree 963966db46a4250fa2106af4915e10653eb4fd86
+verified local=remote, gate OK, 422 standing,
+patch 200, head re-read separately after the patch.
+Harness section 942, 10 checks, 9933 total; whole
+verify.sh run 1 section 942 8/10 (two harness marker
+spans too short, fixed); run 2 section 942 all 10
+PASS, no FAIL, harness + Android compile passed
+(set -e reached native), native 127 expected
+(NDK gone).
+Local ee7406f4. UNVERIFIED-ON-DEVICE.

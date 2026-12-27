@@ -4490,7 +4490,15 @@ class QuestVrActivity : Activity() {
      * the UI-thread landing, so a slow write's
      * SAVED / EXPORT FAILED never overwrites a
      * newer export's, a switched conversation's,
-     * or a fresh login's status. The file write
+     * or a fresh login's status. Step 891
+     * (docs/M6-EXPORT-DETAIL-INVITE-ARM.md):
+     * the whole-log surfaces with a detail
+     * (offer / friend / group-invite) also
+     * judge the open detail — SAVE is
+     * list-only, so its landing writes only
+     * while that list is still the surface
+     * shown, never over a detail's line.
+     * The file write
      * itself always stands: it is the snapshot
      * the wearer asked for.
      */
@@ -17667,7 +17675,19 @@ profileBlockText(entry, retryPeer),
                         chatInviteArmedSessionId = null
                     }
                     chatInviteSelectedSessionId = invite.sessionId
-                    chatInviteListStatus = invite.selectLine()
+                    // Step 891 — re-tapping the armed
+                    // row re-names the arm (the
+                    // open-list rule) instead of
+                    // overwriting its line with the
+                    // select line while ACCEPT?
+                    // stands (docs/M6-EXPORT-DETAIL-
+                    // INVITE-ARM.md).
+                    chatInviteListStatus =
+                        if (chatInviteArmedSessionId == invite.sessionId) {
+                            invite.armLine()
+                        } else {
+                            invite.selectLine()
+                        }
                     chatInviteListStatusError = false
                 }
             }
@@ -27560,7 +27580,8 @@ profileBlockText(entry, notesPeer),
                 if (!logExportLandingStands(
                         generation,
                         offerExportGeneration,
-                        viewerSession === ownerSession,
+                        viewerSession === ownerSession &&
+                        offerOpen && offerSessionId == null,
                     )
                 ) return@runOnUiThread
                 if (ok) {
@@ -27621,7 +27642,8 @@ profileBlockText(entry, notesPeer),
                 if (!logExportLandingStands(
                         generation,
                         friendExportGeneration,
-                        viewerSession === ownerSession,
+                        viewerSession === ownerSession &&
+                        friendOpen && friendSessionId == null,
                     )
                 ) return@runOnUiThread
                 if (ok) {
@@ -27683,7 +27705,8 @@ profileBlockText(entry, notesPeer),
                 if (!logExportLandingStands(
                         generation,
                         groupInviteExportGeneration,
-                        viewerSession === ownerSession,
+                        viewerSession === ownerSession &&
+                        groupInviteOpen && groupInviteSessionId == null,
                     )
                 ) return@runOnUiThread
                 if (ok) {
@@ -38231,6 +38254,9 @@ profileBlockText(entry, notesPeer),
     private fun openChatSessionInviteList() {
         val listed = chatInviteLog.listedChatSessionInvites()
         if (listed.isEmpty()) {
+            // Step 891 — no invitation stands,
+            // so no arm stands either.
+            chatInviteArmedSessionId = null
             groupStatus = "NO CHAT INVITATION"
             groupStatusError = false
             return
@@ -38282,6 +38308,9 @@ profileBlockText(entry, notesPeer),
         )
         if (selected == null) {
             chatInviteSelectedSessionId = null
+            // Step 891 — the line leaves any
+            // arm unnamed, so the arm goes.
+            chatInviteArmedSessionId = null
             chatInviteListStatus = "NO CHAT INVITATION"
             chatInviteListStatusError = false
             return
@@ -38296,6 +38325,13 @@ profileBlockText(entry, notesPeer),
         }
         val rc = regionConnect
         if (rc == null) {
+            // Step 891 — a refused accept drops
+            // the arm, like every refused
+            // confirm: NOT CONNECTED overwrites
+            // the naming line, so the next
+            // ACCEPT tap re-arms and re-names
+            // instead of firing unseen.
+            chatInviteArmedSessionId = null
             chatInviteListStatus = "NOT CONNECTED"
             chatInviteListStatusError = true
             return
@@ -38380,15 +38416,19 @@ profileBlockText(entry, notesPeer),
         )
         if (selected == null) {
             chatInviteSelectedSessionId = null
+            // Step 891 — as the ACCEPT refusal.
+            chatInviteArmedSessionId = null
             chatInviteListStatus = "NO CHAT INVITATION"
             chatInviteListStatusError = false
             return
         }
         if (selected.sessionId in chatInviteAccepting) return
         chatInviteLog = chatInviteLog.without(selected.sessionId)
-        if (chatInviteArmedSessionId == selected.sessionId) {
-            chatInviteArmedSessionId = null
-        }
+        // Step 891 — DISMISSED overwrites the
+        // naming line, so any standing arm
+        // goes with it, not only the dismissed
+        // invitation's own.
+        chatInviteArmedSessionId = null
         chatInviteSelectedSessionId = chatInviteLog.latestSessionId
         // Step 879 — the page follows the
         // new selection, the open-list rule

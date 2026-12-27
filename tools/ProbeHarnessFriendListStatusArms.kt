@@ -147,4 +147,5 @@ internal fun friendListStatusArmsChecks(seed: File) {
         } && count("TAP AGAIN TO REMOVE") >= 1 &&
             activity.contains("removeArmed = friendRemove.armed")
     }
+    exportDetailInviteArmChecks(seed)
 }

@@ -111,3 +111,17 @@ that judge identity but not a standing sub-view, and
 any confirm named by a line another surface's
 landing can write), for state judging neither
 identity nor generation. Layer 2 still base-blocked.
+
+## Landing
+
+Remote 053f0a31ce3e99008d5ba530c31b31b7a8d666f3,
+tree b7e204dc6ebdd66d8ac7f48ca81fd7dd07da719e
+verified local=remote, gate OK, 422 standing,
+patch 200, head re-read separately after the patch.
+Harness section 945, 10 checks, 9963 total; whole
+verify.sh run 1 section 945 all 10 PASS, killed
+SIGTERM mid-Android-compile (service restart); run 2
+section 945 all 10 PASS, no FAIL, harness + Android
+compile passed (set -e reached native), native 127
+expected (NDK gone).
+Local e660ff16. UNVERIFIED-ON-DEVICE.

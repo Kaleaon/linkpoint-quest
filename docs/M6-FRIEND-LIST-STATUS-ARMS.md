@@ -109,3 +109,15 @@ open detail, unlike the group export's session judge;
 and the chat-invite list ACCEPT arm across its status
 writers), for state judging neither identity nor
 generation. Layer 2 still base-blocked.
+
+## Landing
+
+Remote eaaf432566389fb4777e4eac3d407159ad4e5f36,
+tree e6fed4db0ca0a738bba27a557837a0a3b7af3800
+verified local=remote, gate OK, 422 standing,
+patch 200, head re-read separately after the patch.
+Harness section 944, 10 checks, 9953 total; whole
+verify.sh single run section 944 all 10 PASS, no
+FAIL, harness + Android compile passed (set -e
+reached native), native 127 expected (NDK gone).
+Local 342a3aea. UNVERIFIED-ON-DEVICE.

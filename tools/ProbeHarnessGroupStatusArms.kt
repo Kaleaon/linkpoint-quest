@@ -118,4 +118,5 @@ internal fun groupStatusArmsChecks(seed: File) {
             block("private fun disarmMembershipArms(keep: String? = null)", 900)
                 .contains("groupLeave = groupLeave.clearPending()")
     }
+    friendListStatusArmsChecks(seed)
 }

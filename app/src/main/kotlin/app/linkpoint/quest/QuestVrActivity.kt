@@ -20606,6 +20606,9 @@ profileBlockText(entry, retryPeer),
                     // DONE — resolves it and offers.
                     if (friendAddSearch != null) return
                     if (!friendAddArmed) {
+                        // Step 890 — the four confirms
+                        // are a radio.
+                        disarmFriendListArms(keep = "add")
                         friendAddArmed = true
                         friendAddDraft = ""
                         friendAddCursor = 0
@@ -20632,6 +20635,8 @@ profileBlockText(entry, retryPeer),
                     // listener dispatches by id.
                     if (peopleSearchSearch != null) return
                     if (!peopleSearchArmed) {
+                        // Step 890 — radio, as ADD.
+                        disarmFriendListArms(keep = "search")
                         peopleSearchArmed = true
                         peopleSearchDraft = ""
                         peopleSearchCursor = 0
@@ -20644,12 +20649,16 @@ profileBlockText(entry, retryPeer),
                     searchPeopleByName()
                 }
                 FriendListPanelHit.Remove -> {
+                    // Step 890 — radio, as ADD.
+                    disarmFriendListArms(keep = "remove")
                     friendRemove = friendRemove.toggleArmed()
                     friendRightsArmed = false
                     friendListStatus = if (friendRemove.armed) "TAP A FRIEND TO REMOVE" else ""
                     friendListStatusError = false
                 }
                 FriendListPanelHit.Rights -> {
+                    // Step 890 — radio, as ADD.
+                    disarmFriendListArms(keep = "rights")
                     friendRightsArmed = !friendRightsArmed
                     friendRemove = FriendRemove.EMPTY
                     friendListStatus = if (friendRightsArmed) "TAP A FRIEND FOR RIGHTS" else ""
@@ -20685,9 +20694,10 @@ profileBlockText(entry, retryPeer),
                     // the arms' toggle — the whole list
                     // returns at page 0. DONE applies the
                     // typed query (blank clears the same
-                    // way). The remove/rights arms stand
-                    // across the change — they name a
-                    // friend by id, never a row index.
+                    // way). Step 890 — TYPE TEXT / the
+                    // blank line take the naming line,
+                    // so the confirms disarm with it.
+                    disarmFriendListArms()
                     when (friendListFilterTap(friendListFilterQuery)) {
                         FriendListFilterTap.OpenKeyboard -> {
                             friendListFilterDraft = ""
@@ -23609,6 +23619,8 @@ profileBlockText(entry, retryPeer),
                         profileStatusError = peer == null
                     }
                     if (keyboardField == LoginFormField.FRIEND_ADD_NAME) {
+                        // Step 890 — DONE names ADD only.
+                        disarmFriendListArms(keep = "add")
                         // DONE on the friend-add-name keyboard returns
                         // to the friends list with the draft
                         // standing: the status names the resident to
@@ -23650,6 +23662,8 @@ profileBlockText(entry, retryPeer),
                         membershipStatusError = !groupSearchNameValid(groupSearchDraft)
                     }
                     if (keyboardField == LoginFormField.PEOPLE_SEARCH_NAME) {
+                        // Step 890 — DONE names SEARCH only.
+                        disarmFriendListArms(keep = "search")
                         // DONE on the people-search-name keyboard returns
                         // to the friends list with the draft
                         // standing: the status names the resident to
@@ -23763,6 +23777,9 @@ profileBlockText(entry, retryPeer),
                         muteListStatusError = false
                     }
                     if (keyboardField == LoginFormField.FRIEND_LIST_FILTER) {
+                        // Step 890 — the count takes the
+                        // naming line; the confirms disarm.
+                        disarmFriendListArms()
                         // DONE on the friends-list-filter
                         // keyboard returns to the friends
                         // list with the query applied (step
@@ -23772,8 +23789,7 @@ profileBlockText(entry, retryPeer),
                         // and the match count against the
                         // whole list — a narrowed list
                         // never reads as the whole friends
-                        // list. The remove/rights arms stand
-                        // across the change.
+                        // list.
                         friendListFilterQuery = friendListFilterApply(friendListFilterDraft)
                         friendListPage = 0
                         val names = regionConnect?.displayNames?.names ?: emptyMap()
@@ -31699,6 +31715,9 @@ profileBlockText(entry, notesPeer),
             friendAddReply = null
             val match = reply.matchId
             if (match == null) {
+                // Step 890 — landing overwrites the
+                // naming line, sparing a keyboard draft.
+                disarmFriendListArms(keep = friendListArmKeyboardKeep())
                 friendListStatus = if (reply.matchHasNoId) {
                     FRIEND_ADD_STATUS_NO_PERSON_ID
                 } else {
@@ -31713,6 +31732,8 @@ profileBlockText(entry, notesPeer),
         val pending = friendAddSearch
         if (pending != null && friendAddTimedOut(pending, System.currentTimeMillis())) {
             friendAddSearch = null
+            // Step 890 — as the reply landing.
+            disarmFriendListArms(keep = friendListArmKeyboardKeep())
             friendListStatus = FRIEND_ADD_STATUS_NO_ANSWER
             friendListStatusError = true
         }
@@ -33961,6 +33982,10 @@ profileBlockText(entry, notesPeer),
      * thread-safe `send`, so the loop thread may call it.
      */
     private fun offerFriendshipToId(toId: UUID) {
+        // Step 890 — every outcome overwrites the
+        // naming line; the rest disarm, ADD's own
+        // refusal keeps it lit.
+        disarmFriendListArms(keep = "add")
         if (friends.entries.containsKey(toId)) {
             friendListStatus = "ALREADY FRIENDS"
             friendListStatusError = true
@@ -34003,6 +34028,8 @@ profileBlockText(entry, notesPeer),
      * the name rides in the pending search now.
      */
     private fun searchFriendByName() {
+        // Step 890 — as offerFriendshipToId.
+        disarmFriendListArms(keep = "add")
         val name = friendAddDraft.trim()
         if (!friendAddNameValid(name)) {
             friendListStatus = "TYPE A NAME"
@@ -34577,6 +34604,10 @@ profileBlockText(entry, notesPeer),
      * says "SEARCHING..." until the grid answers.
      */
     private fun searchPeopleByName() {
+        // Step 890 — refusals overwrite the naming
+        // line and the results excursion leaves it
+        // stale; the rest disarm, SEARCH keeps lit.
+        disarmFriendListArms(keep = "search")
         val name = peopleSearchDraft.trim()
         if (!peopleSearchNameValid(name)) {
             friendListStatus = "TYPE A NAME"
@@ -35969,6 +36000,58 @@ profileBlockText(entry, notesPeer),
             LoginFormField.GROUP_PAY_AMOUNT,
             LoginFormField.GROUP_PAY_MEMO -> "pay"
             LoginFormField.GROUP_SEARCH_NAME -> "search"
+            else -> null
+        }
+
+    /**
+     * Step 890 (docs/M6-FRIEND-LIST-STATUS-ARMS.md) —
+     * drops the friends list's four confirms (the
+     * REMOVE pending mark, the RIGHTS arm, the ADD
+     * and SEARCH arms with their drafts), sparing
+     * the one named by [keep]. The four are named
+     * only by the one friend-list status line, so
+     * wherever that line leaves a confirm unnamed —
+     * another confirm latching, FILTER, a keyboard
+     * DONE, a search landing, a refused removal —
+     * the unnamed confirms disarm with it instead
+     * of firing on their next tap unseen. REMOVE
+     * drops its pending mark only, the arm staying
+     * latched so the next row tap re-names it (the
+     * group-leave rule, step 889). The in-flight
+     * searches and the people-search results are
+     * not arms and stand: only arm + draft go.
+     */
+    private fun disarmFriendListArms(keep: String? = null) {
+        if (keep != "remove") {
+            friendRemove = friendRemove.clearPending()
+        }
+        if (keep != "rights") {
+            friendRightsArmed = false
+        }
+        if (keep != "add") {
+            friendAddArmed = false
+            friendAddDraft = ""
+            friendAddCursor = 0
+        }
+        if (keep != "search") {
+            peopleSearchArmed = false
+            peopleSearchDraft = ""
+            peopleSearchCursor = 0
+        }
+    }
+
+    /**
+     * Step 890 — the friend-list confirm whose
+     * keyboard stands, for a landing that
+     * overwrites the naming line: that draft
+     * stands, its DONE re-names it (the
+     * membership rule, step 888). REMOVE and
+     * RIGHTS have no keyboard.
+     */
+    private fun friendListArmKeyboardKeep(): String? =
+        when (keyboardField) {
+            LoginFormField.FRIEND_ADD_NAME -> "add"
+            LoginFormField.PEOPLE_SEARCH_NAME -> "search"
             else -> null
         }
 
@@ -38682,6 +38765,12 @@ profileBlockText(entry, notesPeer),
      * is the only confirmation the protocol sends.
      */
     private fun removeFriend(friendId: UUID, friendName: String) {
+        // Step 890 — NOT A FRIEND / NOT CONNECTED /
+        // REMOVED each overwrite the naming line,
+        // so the pending mark (and any standing
+        // draft) drops: the next row tap re-names
+        // instead of confirming unseen.
+        disarmFriendListArms()
         if (friendId !in friends.entries) {
             friendListStatus = "NOT A FRIEND"
             friendListStatusError = true
@@ -38718,6 +38807,11 @@ profileBlockText(entry, notesPeer),
         friendRightsStatusError = false
         friendRightsArmed = false
         friendRemove = FriendRemove.EMPTY
+        // Step 890 — the editor excursion leaves
+        // the list line stale (its RIGHTS naming
+        // outlives the arm), so standing ADD /
+        // SEARCH drafts disarm with the open.
+        disarmFriendListArms()
     }
 
     /**
@@ -38752,6 +38846,9 @@ profileBlockText(entry, notesPeer),
         }
         friendRightsDraft = null
         friendRightsArmed = false
+        // Step 890 — RIGHTS SENT overwrites the
+        // naming line.
+        disarmFriendListArms()
         friendListStatus = "RIGHTS SENT"
         friendListStatusError = false
     }

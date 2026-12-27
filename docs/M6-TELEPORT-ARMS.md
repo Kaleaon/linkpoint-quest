@@ -109,3 +109,19 @@ switches beyond these (inventory view status/filter arms
 across chat/radar switches and landings writing inventory
 status over a switch), for state judging neither identity
 nor generation. Layer 2 still base-blocked.
+
+## Landing
+
+Remote be4233e191b364344ee4720efc90e0ab0ff4d943,
+tree 6fc6fee45c20518e48814e81aab7b88a5554d10f
+verified local=remote, gate OK, 422 standing,
+patch 200, head re-read separately after the patch.
+Harness section 937, 10 checks, 9883 total; whole
+verify.sh section 937 all 10 PASS, harness +
+Android compile passed (set -e reached native),
+native 127 expected (NDK gone). Earlier runs: one
+killed by a service restart mid-compile; one
+section 937 8/10, two harness marker bugs (fixed)
++ one unrelated connect timing FAIL; final run
+clean, no FAIL.
+Local 878872d5. UNVERIFIED-ON-DEVICE.

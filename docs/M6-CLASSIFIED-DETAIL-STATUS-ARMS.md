@@ -111,3 +111,7 @@ take the next genuinely workable M6 parity piece. Note
 onPanelClick is at the JVM method limit — new inline
 click logic needs helper extraction (prefer shrinking
 it). Layer 2 still base-blocked.
+
+## Landing
+
+Landed Dec 27, 2026 as remote 8a4abdc64365944a830960d9fd25ec7f1c20f5f1 (tree 191e7218eab6d73889ca82edecaf0e9b982dcabb, verified local=remote). Whole verify.sh: run 1 SIGTERM-killed during harness compile; run 2 section 956 all 10 PASS, no FAIL, harness + Android compile passed (reached native), native 127 expected (NDK gone). UNVERIFIED-ON-DEVICE.

@@ -3995,6 +3995,48 @@ class QuestVrActivity : Activity() {
         parcelAccessStatus = ""
         parcelAccessStatusError = false
         parcelAccessRequestedAtMs = 0
+        // Step 882 — the radar's old-region state
+        // goes with the region too (docs/M6-RADAR-
+        // ARMS.md): the coarse feed is the old
+        // region's residents and our old slot, and
+        // left standing it plotted as this region's
+        // REGION radar (and fed the follow tick)
+        // until its 15 s expiry; the status, page
+        // and filter belonged to the old list; the
+        // arms named a resident from it; and the
+        // objects list / Area Search are its
+        // sub-views over the old region's objects,
+        // the covenant/parcel rule above. The view
+        // itself and its range stand — the list
+        // re-reads the new region live, and the
+        // range resets only on login / Exit VR.
+        // A keyboard standing on a radar field goes
+        // with them, so DONE never applies a query
+        // or names an offer over the new list; a
+        // profile-latched lure keyboard is not the
+        // radar's and stands.
+        lastCoarseNearby = CoarseNearby.EMPTY
+        radarStatus = ""
+        radarStatusError = false
+        radarPage = 0
+        clearRadarFilter()
+        if (keyboardField == LoginFormField.RADAR_FILTER ||
+            keyboardField == LoginFormField.REQUEST_MESSAGE ||
+            (keyboardField == LoginFormField.LURE_MESSAGE &&
+                lureFromRadar)
+        ) {
+            keyboardField = null
+            keyboard.reset()
+        }
+        disarmRadarArms()
+        objectsOpen = false
+        objectsPage = 0
+        objectsStatus = ""
+        objectsStatusError = false
+        objectsFilterQuery = ""
+        objectsFilterDraft = ""
+        objectsFilterCursor = 0
+        clearAreaSearch()
         // Always-run is grid-side state the old region
         // was told; the new region was not. Re-tell a
         // standing ON on the fresh circuit (the
@@ -22364,6 +22406,14 @@ profileBlockText(entry, retryPeer),
                 RadarPanelHit.Prev -> radarPage = radarPageUp(radarPage)
                 RadarPanelHit.Next -> radarPage = radarPageDown(radarPage, radarMatched.size)
                 RadarPanelHit.Range -> {
+                    // Step 882 — the flip clears the
+                    // status below, so an arm whose
+                    // confirmation that status carried
+                    // disarms with it (docs/M6-RADAR-
+                    // ARMS.md): left lit, its next row
+                    // tap sent a message whose naming
+                    // line no longer stood.
+                    disarmRadarArms()
                     radarRange = if (radarRange == RadarRangeMode.NEARBY) {
                         RadarRangeMode.REGION
                     } else {
@@ -22383,6 +22433,12 @@ profileBlockText(entry, retryPeer),
                     radarPage = 0
                 }
                 RadarPanelHit.Filter -> {
+                    // Step 882 — FILTER overwrites the
+                    // status either way (TYPE NAME, or
+                    // blank on the clear), so a standing
+                    // arm disarms here too, the RANGE
+                    // flip's rule above.
+                    disarmRadarArms()
                     // FILTER (step 233): keyboard for a
                     // query, or clear the standing one.
                     when (radarFilterTap(radarFilterQuery)) {
@@ -22462,6 +22518,12 @@ profileBlockText(entry, retryPeer),
                     imPeer = row.agentId
                     imLog = imLog.markRead(row.agentId)
                     radarOpen = false
+                    // Step 882 — the status goes with
+                    // the view too: this was the one
+                    // radar close that left it standing
+                    // (the fresh open masked it).
+                    radarStatus = ""
+                    radarStatusError = false
                     radarPage = 0
                     // The radar filter closes with the
                     // thread open too (step 233).
@@ -33144,6 +33206,12 @@ profileBlockText(entry, notesPeer),
      */
     private fun offerTeleportFromRadar(row: RadarRow) {
         if (radarOfferAction(lureArmed, lureFromRadar, lureTarget, row.agentId) == RadarOfferAction.LATCH) {
+            // Step 882 — latching disarms the
+            // request arm (docs/M6-RADAR-ARMS.md):
+            // the two arms co-stood, and the status
+            // names only the latest confirmation,
+            // so the other row tap sent unseen.
+            disarmRadarArms()
             lureArmed = true
             lureTarget = row.agentId
             lureTargetName = row.name
@@ -33207,6 +33275,9 @@ profileBlockText(entry, notesPeer),
      */
     private fun requestTeleportFromRadar(row: RadarRow) {
         if (radarRequestAction(requestArmed, requestTarget, row.agentId) == RadarRequestAction.LATCH) {
+            // Step 882 — latching disarms the
+            // offer arm, the offer latch's mirror.
+            disarmRadarArms()
             requestArmed = true
             requestTarget = row.agentId
             requestTargetName = row.name
@@ -38880,6 +38951,31 @@ profileBlockText(entry, notesPeer),
     }
 
     /**
+     * Disarms the radar's two arms (step 882 —
+     * docs/M6-RADAR-ARMS.md): the offer arm when it
+     * latched from the radar (a profile-latched lure
+     * is the profile's, never this view's to drop)
+     * and the request arm whole, drafts and targets
+     * with them, so a standing message can never
+     * fire after its confirmation line left.
+     */
+    private fun disarmRadarArms() {
+        if (lureFromRadar) {
+            lureArmed = false
+            lureTarget = null
+            lureTargetName = ""
+            lureFromRadar = false
+            lureDraft = ""
+            lureCursor = 0
+        }
+        requestArmed = false
+        requestTarget = null
+        requestTargetName = ""
+        requestDraft = ""
+        requestCursor = 0
+    }
+
+    /**
      * Clears the IM thread log filter (step 241):
      * query, draft and cursor together, so a query
      * never stands while no thread is open and never
@@ -40299,6 +40395,24 @@ profileBlockText(entry, notesPeer),
             soundOpen = false
             soundStatus = ""
             soundStatusError = false
+            // Step 882 — the objects list and its
+            // Area Search go with the radar view
+            // too (docs/M6-RADAR-ARMS.md): they are
+            // its sub-views and their pixels and
+            // clicks outrank the chat view's, so a
+            // Y switch from either left them standing
+            // over the chat it claimed to open, drafts
+            // and query with them — the sound mirror
+            // above, for the other sub-views. The
+            // objects status stands, the panel
+            // close's set; a fresh objects open
+            // clears it.
+            objectsOpen = false
+            objectsPage = 0
+            objectsFilterQuery = ""
+            objectsFilterDraft = ""
+            objectsFilterCursor = 0
+            clearAreaSearch()
             chatOpen = true
             keyboardField = null
             keyboard.reset()

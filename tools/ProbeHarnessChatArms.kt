@@ -91,4 +91,5 @@ internal fun chatArmsChecks(seed: File) {
             block("The keyboard goes with the panel", 900)
                 .contains("keyboardField = null")
     }
+    radarArmsChecks(seed)
 }

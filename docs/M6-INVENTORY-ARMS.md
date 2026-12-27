@@ -117,3 +117,18 @@ switches beyond these (contents view status/filter arms
 across inspect/panel switches and landings writing
 contents status over a switch), for state judging neither
 identity nor generation. Layer 2 still base-blocked.
+
+## Landing
+
+Remote d72597457a02ba0a2396dae4df0338c615511645,
+tree f5e6c9089d65e8cb30af32f4e7fc779d8cce40b4
+verified local=remote, gate OK, 422 standing,
+patch 200, head re-read separately after the patch.
+Harness section 938, 10 checks, 9893 total; whole
+verify.sh section 938 all 10 PASS, harness +
+Android compile passed (set -e reached native),
+native 127 expected (NDK gone). Earlier run:
+section 938 9/10 plus one radar-arms FAIL, both
+harness marker spans too short after the new
+blocks landed (fixed); final run clean, no FAIL.
+Local e4af2c76. UNVERIFIED-ON-DEVICE.

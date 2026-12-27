@@ -120,5 +120,5 @@ internal fun mediaPayStatusArmsChecks(seed: File) {
         } && block("private fun closeMediaControlsView() {", 300)
             .contains("mediaControlsOpen = false")
     }
-    // Section 952 lands here next run.
+    inventoryRadarChatStatusArmsChecks(seed)
 }

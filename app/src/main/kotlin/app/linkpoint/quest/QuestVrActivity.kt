@@ -17027,11 +17027,7 @@ profileBlockText(entry, retryPeer),
                         if (inventoryRename.pendingKind == RenamePendingKind.FOLDER) {
                             val folder = inventory.folders[pendingId]
                             if (folder == null) {
-                                inventoryRename = inventoryRename.clearPending()
-                                renameDraft = ""
-                                renameCursor = 0
-                                inventoryStatus = "FOLDER NO LONGER HERE"
-                                inventoryStatusError = true
+                                refuseInventoryConfirm("FOLDER NO LONGER HERE")
                             } else {
                                 renameInventoryFolder(folder, renameDraft)
                             }
@@ -17039,11 +17035,7 @@ profileBlockText(entry, retryPeer),
                             val item = inventory.state.items.values.flatten()
                                 .firstOrNull { it.id == pendingId }
                             if (item == null) {
-                                inventoryRename = inventoryRename.clearPending()
-                                renameDraft = ""
-                                renameCursor = 0
-                                inventoryStatus = "ITEM NO LONGER HERE"
-                                inventoryStatusError = true
+                                refuseInventoryConfirm("ITEM NO LONGER HERE")
                             } else {
                                 renameInventoryItem(item, renameDraft)
                             }
@@ -17380,10 +17372,8 @@ profileBlockText(entry, retryPeer),
                                     inventoryStatus = "TYPE THE NEW NAME"
                                     inventoryStatusError = false
                                 }
-                                is InventoryRenameTap.Refused -> {
-                                    inventoryStatus = folderTap.reason
-                                    inventoryStatusError = true
-                                }
+                                is InventoryRenameTap.Refused ->
+                                    refuseInventoryConfirm(folderTap.reason)
                                 InventoryRenameTap.NotArmed -> {
                                     // A folder opens — unless the
                                     // move arm is latched (M6 step
@@ -17478,10 +17468,8 @@ profileBlockText(entry, retryPeer),
                                                 }
                                                 is InventoryDeleteTap.Confirm ->
                                                     deleteInventoryFolder(entry.folder)
-                                                is InventoryDeleteTap.Refused -> {
-                                                    inventoryStatus = deleteTap.reason
-                                                    inventoryStatusError = true
-                                                }
+                                                is InventoryDeleteTap.Refused ->
+                                                    refuseInventoryConfirm(deleteTap.reason)
                                                 InventoryDeleteTap.NotArmed -> {
                                             inventoryDelete = inventoryDelete.clearPending()
                                             inventoryMove = inventoryMove.clearPending()
@@ -17587,8 +17575,7 @@ profileBlockText(entry, retryPeer),
                                                                 // still lands on the
                                                                 // status line rather
                                                                 // than vanishing.
-                                                                inventoryStatus = tap.reason
-                                                                inventoryStatusError = true
+                                                                refuseInventoryConfirm(tap.reason)
                                                             }
                                                         }
                                                     }
@@ -23431,23 +23418,29 @@ profileBlockText(entry, retryPeer),
                             val refusal = folder?.let {
                                 validateFolderRename(it, renameDraft, it.id == inventory.rootId)
                             }
-                            inventoryStatus = when {
-                                folder == null -> "FOLDER NO LONGER HERE"
-                                refusal != null -> refusal
-                                else -> "APPLY RENAME TO $renameDraft"
+                            if (folder == null || refusal != null) {
+                                refuseInventoryConfirm(
+                                    if (folder == null) "FOLDER NO LONGER HERE"
+                                    else refusal!!,
+                                )
+                            } else {
+                                inventoryStatus = "APPLY RENAME TO $renameDraft"
+                                inventoryStatusError = false
                             }
-                            inventoryStatusError = folder == null || refusal != null
                         } else {
                             val item = inventoryRename.pendingId?.let { id ->
                                 inventory.state.items.values.flatten().firstOrNull { it.id == id }
                             }
                             val refusal = item?.let { validateRename(it, renameDraft) }
-                            inventoryStatus = when {
-                                item == null -> "ITEM NO LONGER HERE"
-                                refusal != null -> refusal
-                                else -> "APPLY RENAME TO $renameDraft"
+                            if (item == null || refusal != null) {
+                                refuseInventoryConfirm(
+                                    if (item == null) "ITEM NO LONGER HERE"
+                                    else refusal!!,
+                                )
+                            } else {
+                                inventoryStatus = "APPLY RENAME TO $renameDraft"
+                                inventoryStatusError = false
                             }
-                            inventoryStatusError = item == null || refusal != null
                         }
                     }
                     if (keyboardField == LoginFormField.ROLE_NAME) {
@@ -23557,11 +23550,12 @@ profileBlockText(entry, retryPeer),
                         // before tapping NEW FOLDER — or the
                         // refusal, when the draft cannot be sent.
                         val refusal = validateNewFolderName(newFolderDraft)
-                        inventoryStatus = when {
-                            refusal != null -> refusal
-                            else -> "CREATE FOLDER $newFolderDraft"
+                        if (refusal != null) {
+                            refuseInventoryConfirm(refusal)
+                        } else {
+                            inventoryStatus = "CREATE FOLDER $newFolderDraft"
+                            inventoryStatusError = false
                         }
-                        inventoryStatusError = refusal != null
                     }
                     if (keyboardField == LoginFormField.LANDMARK) {
                         // DONE on the landmark keyboard returns
@@ -33958,8 +33952,9 @@ profileBlockText(entry, notesPeer),
      * another row's OFFER re-targets the arm (the draft
      * re-prefills — a message typed for one resident never
      * rides to another by surprise); a send with nowhere
-     * to go (not connected) stays armed, so the wearer
-     * retries instead of starting over; a resident can
+     * to go (not connected) drops the arm whole (step
+     * 898), so the next tap re-latches and re-names
+     * instead of sending unnamed; a resident can
      * never be ourselves — the radar never lists us — but
      * the connect refuses it all the same and it reads
      * "CANNOT OFFER YOURSELF". A sent offer disarms, clears
@@ -33991,12 +33986,13 @@ profileBlockText(entry, notesPeer),
         val message = lureMessageToSend(lureDraft)
         val sent = regionConnect?.offerTeleport(row.agentId, message) ?: false
         if (!sent) {
-            radarStatus = if (row.agentId == viewerSession?.agentUuid) {
-                "CANNOT OFFER YOURSELF"
-            } else {
-                "NOT CONNECTED"
-            }
-            radarStatusError = true
+            refuseRadarOffer(
+                if (row.agentId == viewerSession?.agentUuid) {
+                    "CANNOT OFFER YOURSELF"
+                } else {
+                    "NOT CONNECTED"
+                },
+            )
             return
         }
         lureArmed = false
@@ -34027,8 +34023,9 @@ profileBlockText(entry, notesPeer),
      * prompt sends. A tap on another row's REQUEST re-targets
      * the arm (the draft restarts blank — a message typed for
      * one resident never rides to another by surprise); a
-     * send with nowhere to go (not connected) stays armed, so
-     * the wearer retries instead of starting over; a resident
+     * send with nowhere to go (not connected) drops the
+     * arm whole (step 898), so the next tap re-latches
+     * and re-names instead of sending unnamed; a resident
      * can never be ourselves — the radar never lists us — but
      * the connect refuses it all the same and it reads
      * "CANNOT REQUEST YOURSELF". A sent request disarms,
@@ -34058,12 +34055,13 @@ profileBlockText(entry, notesPeer),
             row.agentId, message, viewerSession?.avatarName ?: "",
         ) ?: false
         if (!sent) {
-            radarStatus = if (row.agentId == viewerSession?.agentUuid) {
-                "CANNOT REQUEST YOURSELF"
-            } else {
-                "NOT CONNECTED"
-            }
-            radarStatusError = true
+            refuseRadarRequest(
+                if (row.agentId == viewerSession?.agentUuid) {
+                    "CANNOT REQUEST YOURSELF"
+                } else {
+                    "NOT CONNECTED"
+                },
+            )
             return
         }
         requestArmed = false
@@ -39819,8 +39817,7 @@ profileBlockText(entry, notesPeer),
         val name = wearDisplayName(item)
         val sent = regionConnect?.removeInventoryItem(item.id) ?: false
         if (!sent) {
-            inventoryStatus = "NOT CONNECTED"
-            inventoryStatusError = true
+            refuseInventoryConfirm("NOT CONNECTED")
             return
         }
         inventory = inventory.withoutItem(item.id)
@@ -39842,12 +39839,14 @@ profileBlockText(entry, notesPeer),
      * RemoveInventoryFolder, Low 276, carrying the folder's
      * id). A protected folder or the root is refused with
      * the reason on the status line — no packet goes out,
-     * the pending mark stands — checked again here because
+     * the pending mark drops with the refusal (step
+     * 898) — checked again here because
      * a fetch landing between the two taps can change what
      * is known about the folder. A send with nowhere to go
-     * says "NOT CONNECTED", red, and sends nothing, leaving
-     * the pending mark standing so the wearer retries from
-     * the same row — the item delete's shape. The local
+     * says "NOT CONNECTED", red, and sends nothing,
+     * dropping the pending mark (step 898) so the next
+     * tap re-marks and re-names — the item delete's
+     * shape. The local
      * record drops the folder and its known subtree only
      * when the send returns true (the step-38 delete rule),
      * and any known item filed under the subtree leaves the
@@ -39859,8 +39858,7 @@ profileBlockText(entry, notesPeer),
     private fun deleteInventoryFolder(folder: InventoryFolder) {
         val refusal = validateFolderDelete(folder, folder.id == inventory.rootId)
         if (refusal != null) {
-            inventoryStatus = refusal
-            inventoryStatusError = true
+            refuseInventoryConfirm(refusal)
             return
         }
         val subtree = inventory.state.subtreeFolderIds(folder.id)
@@ -39869,8 +39867,7 @@ profileBlockText(entry, notesPeer),
             .values.flatten()
         val sent = regionConnect?.removeInventoryFolder(folder.id) ?: false
         if (!sent) {
-            inventoryStatus = "NOT CONNECTED"
-            inventoryStatusError = true
+            refuseInventoryConfirm("NOT CONNECTED")
             return
         }
         inventory = inventory.withoutFolder(folder.id)
@@ -40348,6 +40345,57 @@ profileBlockText(entry, notesPeer),
      * membership rule, step 888). EMPTY TRASH
      * and DELETE have no keyboard.
      */
+    /**
+     * Step 898 — a refused inventory button
+     * confirm drops whole before its refusal
+     * writes the line
+     * (docs/M6-INVENTORY-RADAR-CHAT-STATUS-ARMS.md):
+     * the refusal
+     * replaces the naming line (TAP AGAIN TO
+     * DELETE / APPLY RENAME TO / CREATE
+     * FOLDER), so the arm, draft and pending
+     * mark go with it and the next tap
+     * re-latches and re-names instead of
+     * firing unnamed, the pay rule (step
+     * 897). Loop-thread only.
+     */
+    private fun refuseInventoryConfirm(text: String) {
+        disarmInventoryButtonConfirms()
+        inventoryStatus = text
+        inventoryStatusError = true
+    }
+
+    /**
+     * Step 898 — a refused radar offer drops
+     * its arm and draft before the refusal
+     * writes the radar line, so the next
+     * OFFER tap re-latches and re-names the
+     * resident and message instead of
+     * sending unnamed (docs/M6-INVENTORY-
+     * RADAR-CHAT-STATUS-ARMS.md).
+     */
+    private fun refuseRadarOffer(text: String) {
+        lureArmed = false
+        lureTarget = null
+        lureTargetName = ""
+        lureFromRadar = false
+        lureDraft = ""
+        lureCursor = 0
+        radarStatus = text
+        radarStatusError = true
+    }
+
+    /** Step 898 — [refuseRadarOffer]'s request mirror. */
+    private fun refuseRadarRequest(text: String) {
+        requestArmed = false
+        requestTarget = null
+        requestTargetName = ""
+        requestDraft = ""
+        requestCursor = 0
+        radarStatus = text
+        radarStatusError = true
+    }
+
     private fun inventoryArmKeyboardKeep(): String? =
         when (keyboardField) {
             LoginFormField.RENAME -> "rename"
@@ -40564,8 +40612,8 @@ profileBlockText(entry, notesPeer),
      * one equal to the current name is refused with the reason
      * on the status line — no packet goes out — and a send with
      * nowhere to go says "NOT CONNECTED", red, and sends
-     * nothing, leaving the draft standing so the wearer
-     * retries from the same row. The local record takes the
+     * nothing, dropping the arm and draft (step 898)
+     * so the next tap re-latches and re-names. The local record takes the
      * new name only when the send returns true (the step-38
      * delete rule), the arm drops with it, and the status
      * names the rename ("RENAMED <name>") the moment the send
@@ -40578,14 +40626,12 @@ profileBlockText(entry, notesPeer),
         val applied = newName.take(RENAME_NAME_MAX_LENGTH)
         val refusal = validateRename(item, applied)
         if (refusal != null) {
-            inventoryStatus = refusal
-            inventoryStatusError = true
+            refuseInventoryConfirm(refusal)
             return
         }
         val sent = regionConnect?.renameInventoryItem(item, applied) ?: false
         if (!sent) {
-            inventoryStatus = "NOT CONNECTED"
-            inventoryStatusError = true
+            refuseInventoryConfirm("NOT CONNECTED")
             return
         }
         inventory = inventory.withRenamed(item.id, applied)
@@ -40605,9 +40651,9 @@ profileBlockText(entry, notesPeer),
      * folder, the root, a blank draft or one equal to the
      * current name is refused with the reason on the status
      * line — no packet goes out — and a send with nowhere to
-     * go says "NOT CONNECTED", red, and sends nothing, leaving
-     * the draft standing so the wearer retries from the same
-     * row. The local record takes the new name only when the
+     * go says "NOT CONNECTED", red, and sends nothing,
+     * dropping the arm and draft (step 898) so the next
+     * tap re-latches and re-names. The local record takes the new name only when the
      * send returns true (the step-38 delete rule), the arm
      * drops with it, and the status names the rename
      * ("RENAMED <name>") the moment the send succeeds. The
@@ -40618,14 +40664,12 @@ profileBlockText(entry, notesPeer),
         val applied = newName.take(RENAME_NAME_MAX_LENGTH)
         val refusal = validateFolderRename(folder, applied, folder.id == inventory.rootId)
         if (refusal != null) {
-            inventoryStatus = refusal
-            inventoryStatusError = true
+            refuseInventoryConfirm(refusal)
             return
         }
         val sent = regionConnect?.renameInventoryFolder(folder, applied) ?: false
         if (!sent) {
-            inventoryStatus = "NOT CONNECTED"
-            inventoryStatusError = true
+            refuseInventoryConfirm("NOT CONNECTED")
             return
         }
         inventory = inventory.withRenamedFolder(folder.id, applied)
@@ -40645,8 +40689,8 @@ profileBlockText(entry, notesPeer),
      * parent, and the name). A blank draft is refused with the
      * reason on the status line — no packet goes out — and a
      * send with nowhere to go says "NOT CONNECTED", red, and
-     * sends nothing, leaving the draft standing so the wearer
-     * retries from the same name. The local record gains the
+     * sends nothing, dropping the arm and draft (step
+     * 898) so the next tap re-latches and re-names. The local record gains the
      * folder only when the send returns true (the step-38
      * delete rule), the arm drops with it, and the status
      * names the folder ("CREATED <name>") the moment the send
@@ -40662,21 +40706,18 @@ profileBlockText(entry, notesPeer),
         val applied = name.take(NEW_FOLDER_NAME_MAX_LENGTH)
         val refusal = validateNewFolderName(applied)
         if (refusal != null) {
-            inventoryStatus = refusal
-            inventoryStatusError = true
+            refuseInventoryConfirm(refusal)
             return
         }
         val parentId = inventoryFolderId ?: inventory.rootId
         if (parentId == null) {
-            inventoryStatus = "NO INVENTORY"
-            inventoryStatusError = true
+            refuseInventoryConfirm("NO INVENTORY")
             return
         }
         val folderId = UUID.randomUUID()
         val sent = regionConnect?.createInventoryFolder(folderId, parentId, applied) ?: false
         if (!sent) {
-            inventoryStatus = "NOT CONNECTED"
-            inventoryStatusError = true
+            refuseInventoryConfirm("NOT CONNECTED")
             return
         }
         inventory = inventory.withFolder(InventoryFolder(folderId, parentId, applied, -1, 0))

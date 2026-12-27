@@ -9786,6 +9786,14 @@ class QuestVrActivity : Activity() {
                 soundPreview = soundPreview.withFailed()
                 if (!soundPreviewFromContents) {
                     disarmInventoryButtonConfirms()
+                } else {
+                    // Step 885 — the contents sink
+                    // is this view's line: a landing
+                    // there overwrites a standing
+                    // delete confirm's naming line,
+                    // so its pending mark drops
+                    // (docs/M6-CONTENTS-ARMS.md).
+                    disarmTaskContentsDeleteConfirm()
                 }
                 soundPreviewStatus = soundPreview.statusLine()
                 soundPreviewStatusError = true
@@ -9811,10 +9819,20 @@ class QuestVrActivity : Activity() {
                     // standing button-confirm's
                     // naming line; disarm those with
                     // it (docs/M6-INVENTORY-ARMS.md).
-                    // The contents sink is another
-                    // view's line and drops nothing.
+                    // Step 885 — the contents sink
+                    // drops its delete confirm the
+                    // same way (docs/M6-CONTENTS-
+                    // ARMS.md).
                     if (!soundPreviewFromContents) {
                         disarmInventoryButtonConfirms()
+                    } else {
+                        // Step 885 — the contents sink
+                        // is this view's line: a landing
+                        // there overwrites a standing
+                        // delete confirm's naming line,
+                        // so its pending mark drops
+                        // (docs/M6-CONTENTS-ARMS.md).
+                        disarmTaskContentsDeleteConfirm()
                     }
                     soundPreviewStatus = soundPreview.statusLine()
                     soundPreviewStatusError = false
@@ -9822,6 +9840,14 @@ class QuestVrActivity : Activity() {
                     soundPreview = soundPreview.withFailed()
                     if (!soundPreviewFromContents) {
                         disarmInventoryButtonConfirms()
+                    } else {
+                        // Step 885 — the contents sink
+                        // is this view's line: a landing
+                        // there overwrites a standing
+                        // delete confirm's naming line,
+                        // so its pending mark drops
+                        // (docs/M6-CONTENTS-ARMS.md).
+                        disarmTaskContentsDeleteConfirm()
                     }
                     soundPreviewStatus = soundPreview.statusLine()
                     soundPreviewStatusError = true
@@ -9829,6 +9855,14 @@ class QuestVrActivity : Activity() {
                     soundPreview = soundPreview.withFailed()
                     if (!soundPreviewFromContents) {
                         disarmInventoryButtonConfirms()
+                    } else {
+                        // Step 885 — the contents sink
+                        // is this view's line: a landing
+                        // there overwrites a standing
+                        // delete confirm's naming line,
+                        // so its pending mark drops
+                        // (docs/M6-CONTENTS-ARMS.md).
+                        disarmTaskContentsDeleteConfirm()
                     }
                     soundPreviewStatus = "NOT CONNECTED"
                     soundPreviewStatusError = true
@@ -16583,6 +16617,20 @@ profileBlockText(entry, retryPeer),
                     // returns at page 0. DONE applies the
                     // typed query (blank clears the same
                     // way).
+                    // Step 885 — FILTER overwrites
+                    // the delete confirm's naming
+                    // line (TYPE A NAME OR TYPE, the
+                    // clear, then the DONE count)
+                    // while its pending mark stood,
+                    // so the next row tap deleted
+                    // unseen; drop the mark with the
+                    // line (docs/M6-CONTENTS-ARMS.md).
+                    // The COPY / MOVE pick arms stand
+                    // across a filter by design —
+                    // filtering to find the item is
+                    // the point, and their next tap
+                    // only picks.
+                    disarmTaskContentsDeleteConfirm()
                     when (taskContentsFilterTap(taskContentsFilterQuery)) {
                         TaskContentsFilterTap.OpenKeyboard -> {
                             taskContentsFilterDraft = ""
@@ -28050,6 +28098,11 @@ profileBlockText(entry, notesPeer),
             taskFetchRequestedAtMs = 0
         }
         if (taskContentsObjectId == objectId) {
+            // Step 885 — the landing clears the
+            // line a standing delete confirm was
+            // named by; drop its pending mark
+            // with it (docs/M6-CONTENTS-ARMS.md).
+            disarmTaskContentsDeleteConfirm()
             taskContentsStatus = ""
             taskContentsStatusError = false
         }
@@ -28074,6 +28127,12 @@ profileBlockText(entry, notesPeer),
             taskFetchRequestedAtMs = 0
         }
         if (taskContentsObjectId == objectId) {
+            // Step 885 — the failure line
+            // overwrites a standing delete
+            // confirm's naming line; drop its
+            // pending mark with it
+            // (docs/M6-CONTENTS-ARMS.md).
+            disarmTaskContentsDeleteConfirm()
             taskContentsStatus = reason
             taskContentsStatusError = true
         }
@@ -30167,6 +30226,15 @@ profileBlockText(entry, notesPeer),
             TaskContentsRefresh.AlreadyLoading -> return
             is TaskContentsRefresh.Ready -> decision.objectId
         }
+        // Step 885 — every path below rewrites
+        // the status line (blank / OBJECT GONE /
+        // NOT CONNECTED / TRY AGAIN), so a
+        // standing delete confirm drops its
+        // pending mark with its naming line
+        // (docs/M6-CONTENTS-ARMS.md). The
+        // already-loading return above writes
+        // nothing and keeps both.
+        disarmTaskContentsDeleteConfirm()
         val abandoned = taskFetchObjectId
         if (abandoned != null && abandoned != objectId) {
             taskContents = taskContents.markFailed(abandoned)
@@ -30234,6 +30302,47 @@ profileBlockText(entry, notesPeer),
         clearTaskDestinationFilter()
         taskCopyFolderStatus = ""
         taskCopyFolderStatusError = false
+        // Step 885 — a keyboard standing on
+        // either contents filter goes with the
+        // view (docs/M6-CONTENTS-ARMS.md): the
+        // panel close already dropped every
+        // keyboard, but a region change, an
+        // inspector switch and the inspector
+        // close all close the contents through
+        // here with the keyboard still up, and
+        // its DONE then applied a query and
+        // wrote a count over a view that was
+        // gone. Other fields' keyboards stand.
+        if (keyboardField ==
+            LoginFormField.TASK_CONTENTS_FILTER ||
+            keyboardField ==
+            LoginFormField.TASK_DESTINATION_FILTER
+        ) {
+            keyboardField = null
+            keyboard.reset()
+        }
+    }
+
+    /**
+     * Drops the contents view's delete confirm
+     * (M6 step 885 — docs/M6-CONTENTS-ARMS.md):
+     * a marked row deletes on its second tap,
+     * named only by the one contents status
+     * line (TAP AGAIN TO DELETE). A switch or
+     * landing that overwrites that line calls
+     * this, so the delete never fires with its
+     * naming line gone, the inventory rule
+     * (step 884). The DELETE arm itself stands
+     * lit — the next row tap is a first tap
+     * again — and the COPY / MOVE pick arms
+     * stand whole: their next tap only picks /
+     * reopens the destination picker and sends
+     * nothing. Loop-thread only, except the
+     * fetch landings, which already write the
+     * status line from the region scope.
+     */
+    private fun disarmTaskContentsDeleteConfirm() {
+        taskDeletePending = null
     }
 
     /**

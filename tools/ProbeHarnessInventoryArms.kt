@@ -109,4 +109,5 @@ internal fun inventoryArmsChecks(seed: File) {
             block("private fun refetchInventoryFolder(folderId: UUID)", 900)
                 .contains("generation != inventoryFetchGeneration")
     }
+    contentsArmsChecks(seed)
 }

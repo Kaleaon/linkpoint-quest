@@ -102,3 +102,7 @@ identity nor generation. Note onPanelClick is at the JVM
 method limit — new inline click logic needs helper
 extraction (prefer shrinking it). Layer 2 still
 base-blocked.
+
+## Landing
+
+Landed Dec 27, 2026 as remote d84146445d18afd1bd0522d64e167f1074abee89 (tree 7cb652ff5acb0bf8ba845890615e9583c9555f3c, verified local=remote). Whole verify.sh: section 951 all 10 PASS, no FAIL, harness + Android compile passed, native 127 expected (NDK gone). UNVERIFIED-ON-DEVICE.

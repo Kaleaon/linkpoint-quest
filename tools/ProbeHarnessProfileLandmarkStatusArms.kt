@@ -124,9 +124,9 @@ internal fun profileLandmarkStatusArmsChecks(seed: File) {
             it.contains("friendListStatus = \"ALREADY FRIENDS\"") &&
                 !it.contains("refuseProfileConfirm")
         } && block("private fun searchGroupInviteeByName(", 2600).let {
-            it.contains("membersStatus = \"TYPE A NAME\"") &&
+            it.contains("refuseGroupInvite(\"TYPE A NAME\")") &&
                 !it.contains("refuseProfileConfirm")
         }
     }
-    // Section 954 lands here next run.
+    searchInviteStatusArmsChecks(seed)
 }

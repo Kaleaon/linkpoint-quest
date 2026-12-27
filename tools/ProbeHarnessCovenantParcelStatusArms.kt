@@ -77,7 +77,7 @@ internal fun covenantParcelStatusArmsChecks(seed: File) {
     }
     check("covenant parcel status arms: refused search drops") {
         block("private fun searchParcelAccessAddByName(", 2600).let {
-            val drop = it.indexOf("clearParcelAccessAdd()")
+            val drop = it.indexOf("refuseParcelAccessAdd(\"NOT CONNECTED\")")
             val write = it.indexOf("\"NOT CONNECTED\"")
             drop >= 0 && write > drop &&
                 it.contains("\"TYPE A NAME\"")

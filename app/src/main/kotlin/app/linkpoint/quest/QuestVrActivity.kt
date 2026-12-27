@@ -23760,11 +23760,13 @@ profileBlockText(entry, retryPeer),
                         // search for, so the wearer sees the name
                         // before tapping ADD — or the refusal, when
                         // the draft cannot be searched.
-                        friendListStatus = when {
-                            !friendAddNameValid(friendAddDraft) -> "TYPE A NAME"
-                            else -> "SEARCH ${friendAddDraft.trim()}"
+                        // Step 900 — refused DONE drops.
+                        if (!friendAddNameValid(friendAddDraft)) {
+                            refuseFriendAdd("TYPE A NAME")
+                        } else {
+                            friendListStatus = "SEARCH ${friendAddDraft.trim()}"
+                            friendListStatusError = false
                         }
-                        friendListStatusError = !friendAddNameValid(friendAddDraft)
                     }
                     if (keyboardField == LoginFormField.GROUP_INVITE_NAME) {
                         // Step 892 — DONE names INVITE
@@ -23776,11 +23778,13 @@ profileBlockText(entry, retryPeer),
                         // invite, so the wearer sees the name
                         // before tapping INVITE — or the refusal, when
                         // the draft cannot be searched.
-                        membersStatus = when {
-                            !friendAddNameValid(groupInviteDraft) -> "TYPE A NAME"
-                            else -> "INVITE ${groupInviteDraft.trim()}"
+                        // Step 900 — refused DONE drops.
+                        if (!friendAddNameValid(groupInviteDraft)) {
+                            refuseGroupInvite("TYPE A NAME")
+                        } else {
+                            membersStatus = "INVITE ${groupInviteDraft.trim()}"
+                            membersStatusError = false
                         }
-                        membersStatusError = !friendAddNameValid(groupInviteDraft)
                     }
                     if (keyboardField == LoginFormField.GROUP_SEARCH_NAME) {
                         // Step 888 — DONE names SEARCH only.
@@ -23791,11 +23795,13 @@ profileBlockText(entry, retryPeer),
                         // search for, so the wearer sees the name
                         // before tapping SEARCH — or the refusal, when
                         // the draft cannot be searched.
-                        membershipStatus = when {
-                            !groupSearchNameValid(groupSearchDraft) -> "TYPE A NAME"
-                            else -> "SEARCH ${groupSearchDraft.trim()}"
+                        // Step 900 — refused DONE drops.
+                        if (!groupSearchNameValid(groupSearchDraft)) {
+                            refuseGroupSearch("TYPE A NAME")
+                        } else {
+                            membershipStatus = "SEARCH ${groupSearchDraft.trim()}"
+                            membershipStatusError = false
                         }
-                        membershipStatusError = !groupSearchNameValid(groupSearchDraft)
                     }
                     if (keyboardField == LoginFormField.PEOPLE_SEARCH_NAME) {
                         // Step 890 — DONE names SEARCH only.
@@ -23806,11 +23812,13 @@ profileBlockText(entry, retryPeer),
                         // search for, so the wearer sees the name
                         // before tapping SEARCH — or the refusal, when
                         // the draft cannot be searched.
-                        friendListStatus = when {
-                            !peopleSearchNameValid(peopleSearchDraft) -> "TYPE A NAME"
-                            else -> "SEARCH ${peopleSearchDraft.trim()}"
+                        // Step 900 — refused DONE drops.
+                        if (!peopleSearchNameValid(peopleSearchDraft)) {
+                            refusePeopleSearch("TYPE A NAME")
+                        } else {
+                            friendListStatus = "SEARCH ${peopleSearchDraft.trim()}"
+                            friendListStatusError = false
                         }
-                        friendListStatusError = !peopleSearchNameValid(peopleSearchDraft)
                     }
                     if (keyboardField == LoginFormField.TASK_CONTENTS_FILTER) {
                         // DONE on the contents-filter keyboard
@@ -25149,13 +25157,13 @@ profileBlockText(entry, notesPeer),
                         // for, so the wearer sees it before
                         // tapping CLASSIFIEDS — or the
                         // refusal, when the draft is blank.
-                        teleportStatus = when {
-                            !classifiedSearchTextValid(classifiedSearchDraft) ->
-                                "TYPE SEARCH TEXT"
-                            else -> "SEARCH ${classifiedSearchDraft.trim()}"
+                        // Step 900 — refused DONE drops.
+                        if (!classifiedSearchTextValid(classifiedSearchDraft)) {
+                            refuseTeleportSearch("TYPE SEARCH TEXT")
+                        } else {
+                            teleportStatus = "SEARCH ${classifiedSearchDraft.trim()}"
+                            teleportStatusError = false
                         }
-                        teleportStatusError =
-                            !classifiedSearchTextValid(classifiedSearchDraft)
                     }
                     if (keyboardField == LoginFormField.PARCEL_ACCESS_ADD_NAME) {
                         // DONE on the parcel-access-add-name
@@ -25167,16 +25175,16 @@ profileBlockText(entry, notesPeer),
                         // the refusal, when the draft is
                         // blank.
                         val kind = parcelAccessAddArmedKind
-                        parcelAccessStatus = when {
-                            !friendAddNameValid(parcelAccessAddDraft) ->
-                                "TYPE A NAME"
-                            kind != null ->
+                        // Step 900 — refused DONE drops.
+                        if (!friendAddNameValid(parcelAccessAddDraft) ||
+                            kind == null
+                        ) {
+                            refuseParcelAccessAdd("TYPE A NAME")
+                        } else {
+                            parcelAccessStatus =
                                 "ADD ${parcelAccessAddDraft.trim()} TO ${kind.name}?"
-                            else -> "TYPE A NAME"
+                            parcelAccessStatusError = false
                         }
-                        parcelAccessStatusError =
-                            !friendAddNameValid(parcelAccessAddDraft) ||
-                                kind == null
                     }
                     if (keyboardField == LoginFormField.PROFILE_ABOUT) {
                         // Step 887 — DONE re-names its own draft; the rest disarm.
@@ -31302,8 +31310,7 @@ profileBlockText(entry, notesPeer),
     private fun searchParcelAccessAddByName(kind: ParcelAccessKind) {
         val name = parcelAccessAddDraft.trim()
         if (!friendAddNameValid(name)) {
-            parcelAccessStatus = "TYPE A NAME"
-            parcelAccessStatusError = true
+            refuseParcelAccessAdd("TYPE A NAME") // Step 900
             return
         }
         if (parcelAccessAddSearch != null) return
@@ -31324,9 +31331,7 @@ profileBlockText(entry, notesPeer),
             // and the next ADD tap reopens the
             // keyboard instead of searching
             // unnamed.
-            clearParcelAccessAdd()
-            parcelAccessStatus = "NOT CONNECTED"
-            parcelAccessStatusError = true
+            refuseParcelAccessAdd("NOT CONNECTED")
             return
         }
         parcelAccessAddSearch = ParcelAccessAddSearch(
@@ -34268,12 +34273,14 @@ profileBlockText(entry, notesPeer),
                 toId, FRIEND_REQUEST_DEFAULT_MESSAGE, viewerSession?.avatarName ?: "",
             ) ?: false
             if (!sent) {
-                friendListStatus = if (toId == viewerSession?.agentUuid) {
-                    "CANNOT ADD YOURSELF"
-                } else {
-                    "NOT CONNECTED"
-                }
-                friendListStatusError = true
+                // Step 900 — refused send drops.
+                refuseFriendAdd(
+                    if (toId == viewerSession?.agentUuid) {
+                        "CANNOT ADD YOURSELF"
+                    } else {
+                        "NOT CONNECTED"
+                    },
+                )
                 return
             }
             friendListStatus = friendRequestSentLine()
@@ -34306,8 +34313,7 @@ profileBlockText(entry, notesPeer),
         disarmFriendListArms(keep = "add")
         val name = friendAddDraft.trim()
         if (!friendAddNameValid(name)) {
-            friendListStatus = "TYPE A NAME"
-            friendListStatusError = true
+            refuseFriendAdd("TYPE A NAME") // Step 900
             return
         }
         if (friendAddSearch != null) return
@@ -34319,8 +34325,7 @@ profileBlockText(entry, notesPeer),
         }
         val queryId = regionConnect?.searchPeopleByName(name)
         if (queryId == null) {
-            friendListStatus = "NOT CONNECTED"
-            friendListStatusError = true
+            refuseFriendAdd("NOT CONNECTED") // Step 900
             return
         }
         friendAddSearch = FriendAddSearch(queryId, name, System.currentTimeMillis())
@@ -34361,8 +34366,7 @@ profileBlockText(entry, notesPeer),
         val groupId = membersGroupId ?: return
         val name = groupInviteDraft.trim()
         if (!friendAddNameValid(name)) {
-            membersStatus = "TYPE A NAME"
-            membersStatusError = true
+            refuseGroupInvite("TYPE A NAME") // Step 900
             return
         }
         if (groupInviteSearch != null || groupInviteSent != null) return
@@ -34374,8 +34378,7 @@ profileBlockText(entry, notesPeer),
         }
         val queryId = regionConnect?.searchPeopleByName(name)
         if (queryId == null) {
-            membersStatus = "NOT CONNECTED"
-            membersStatusError = true
+            refuseGroupInvite("NOT CONNECTED") // Step 900
             return
         }
         groupInviteSearch = GroupInviteSearch(queryId, groupId, name, System.currentTimeMillis())
@@ -34559,15 +34562,13 @@ profileBlockText(entry, notesPeer),
         disarmMembershipArms(keep = "search")
         val name = groupSearchDraft.trim()
         if (!groupSearchNameValid(name)) {
-            membershipStatus = "TYPE A NAME"
-            membershipStatusError = true
+            refuseGroupSearch("TYPE A NAME") // Step 900
             return
         }
         if (groupSearchSearch != null) return
         val queryId = regionConnect?.searchGroupsByName(name)
         if (queryId == null) {
-            membershipStatus = "NOT CONNECTED"
-            membershipStatusError = true
+            refuseGroupSearch("NOT CONNECTED") // Step 900
             return
         }
         groupSearchSearch = GroupSearchSearch(queryId, name, System.currentTimeMillis())
@@ -34893,15 +34894,13 @@ profileBlockText(entry, notesPeer),
         disarmFriendListArms(keep = "search")
         val name = peopleSearchDraft.trim()
         if (!peopleSearchNameValid(name)) {
-            friendListStatus = "TYPE A NAME"
-            friendListStatusError = true
+            refusePeopleSearch("TYPE A NAME") // Step 900
             return
         }
         if (peopleSearchSearch != null) return
         val queryId = regionConnect?.searchPeopleByName(name)
         if (queryId == null) {
-            friendListStatus = "NOT CONNECTED"
-            friendListStatusError = true
+            refusePeopleSearch("NOT CONNECTED") // Step 900
             return
         }
         peopleSearchSearch = PeopleSearchSearch(queryId, name, System.currentTimeMillis())
@@ -34988,8 +34987,7 @@ profileBlockText(entry, notesPeer),
         if (eventSearchSearch != null) return
         val queryId = regionConnect?.searchEventsByName(text)
         if (queryId == null) {
-            teleportStatus = "NOT CONNECTED"
-            teleportStatusError = true
+            refuseTeleportSearch("NOT CONNECTED") // Step 900
             return
         }
         eventSearchSearch = EventSearchSearch(queryId, text, System.currentTimeMillis(), browse)
@@ -35086,8 +35084,7 @@ profileBlockText(entry, notesPeer),
         if (placeSearchSearch != null) return
         val queryId = regionConnect?.searchPlacesByName(text)
         if (queryId == null) {
-            teleportStatus = "NOT CONNECTED"
-            teleportStatusError = true
+            refuseTeleportSearch("NOT CONNECTED") // Step 900
             return
         }
         placeSearchSearch = PlaceSearchSearch(queryId, text, System.currentTimeMillis(), browse)
@@ -35749,15 +35746,13 @@ profileBlockText(entry, notesPeer),
     private fun searchClassifiedsByText() {
         val text = classifiedSearchDraft.trim()
         if (!classifiedSearchTextValid(text)) {
-            teleportStatus = "TYPE SEARCH TEXT"
-            teleportStatusError = true
+            refuseTeleportSearch("TYPE SEARCH TEXT") // Step 900
             return
         }
         if (classifiedSearchSearch != null) return
         val queryId = regionConnect?.searchClassifiedsByText(text)
         if (queryId == null) {
-            teleportStatus = "NOT CONNECTED"
-            teleportStatusError = true
+            refuseTeleportSearch("NOT CONNECTED") // Step 900
             return
         }
         classifiedSearchSearch =
@@ -36237,6 +36232,67 @@ profileBlockText(entry, notesPeer),
         landmarkCursor = 0
         landmarkStatus = text
         landmarkStatusError = true
+    }
+
+    /**
+     * Step 900 (docs/M6-SEARCH-INVITE-STATUS-ARMS.md)
+     * — the search / invite mirrors of step 899: a
+     * refused friend-add, people / group / teleport
+     * search, group-invite search or parcel-access
+     * add disarms before the refusal writes. The
+     * refusal replaces the naming line (SEARCH /
+     * INVITE / ADD <name> after DONE), so keeping
+     * arm and draft lit would let the next tap
+     * search — and for friend-add offer, for parcel
+     * add, add — unnamed once the connection or
+     * the name cache moved. Entry already
+     * radio-disarmed the rest (steps 883 / 888 /
+     * 890 / 892), so dropping whole drops only the
+     * refused arm; the next tap re-latches and
+     * re-names. The invite send itself is not
+     * here: its role picker names the invitee
+     * (rolesForName), so a refused send retries
+     * under the picker's own naming.
+     */
+    private fun refuseFriendAdd(text: String) {
+        clearFriendAdd()
+        friendListStatus = text
+        friendListStatusError = true
+    }
+
+    /** Step 900 — the people search's mirror. */
+    private fun refusePeopleSearch(text: String) {
+        disarmFriendListArms()
+        friendListStatus = text
+        friendListStatusError = true
+    }
+
+    /** Step 900 — the group search's mirror. */
+    private fun refuseGroupSearch(text: String) {
+        disarmMembershipArms()
+        membershipStatus = text
+        membershipStatusError = true
+    }
+
+    /** Step 900 — the group-invite search's mirror. */
+    private fun refuseGroupInvite(text: String) {
+        disarmMembersArms()
+        membersStatus = text
+        membersStatusError = true
+    }
+
+    /** Step 900 — the teleport searches' mirror. */
+    private fun refuseTeleportSearch(text: String) {
+        disarmTeleportSearchArms()
+        teleportStatus = text
+        teleportStatusError = true
+    }
+
+    /** Step 900 — the parcel-access add's mirror. */
+    private fun refuseParcelAccessAdd(text: String) {
+        clearParcelAccessAdd()
+        parcelAccessStatus = text
+        parcelAccessStatusError = true
     }
 
     /**

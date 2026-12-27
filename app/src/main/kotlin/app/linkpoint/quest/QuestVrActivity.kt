@@ -31181,10 +31181,11 @@ profileBlockText(entry, notesPeer),
      * past 30 s with "NO ANSWER" on the chat view's status
      * line, and the clock clears so the wearer retries. The
      * tick runs whether the chat view is up or not — closing
-     * the panel does not cancel the grid's request, and the
-     * narration stands across close, so a refresh out when
-     * the wearer closes still resolves instead of sticking
-     * the clock. A reply landing late still clears the line
+     * the panel does not cancel the grid's request (step
+     * 881: the close clears the narration with the view,
+     * the clock stands, and a fresh open re-stands the
+     * narration from it), so a refresh out when the wearer
+     * closes still resolves instead of sticking the clock. A reply landing late still clears the line
      * through the listener (the aged-out narration is the
      * same request's narration).
      */
@@ -39474,6 +39475,26 @@ profileBlockText(entry, notesPeer),
         chatLogFilterQuery = ""
         chatLogFilterDraft = ""
         chatLogFilterCursor = 0
+        // Step 881 — the chat status goes with the
+        // view (docs/M6-CHAT-ARMS.md): the filter
+        // and page above already cleared, so its
+        // count / TYPE TEXT / SENT / NOT CONNECTED
+        // line stood over the reopened unfiltered
+        // log; every sub-view's fresh open clears
+        // its own, the root was the odd one. The
+        // draft stands (unsent text, above). A
+        // balance ask's clock stands too — the
+        // request is still out, and the fresh
+        // open re-stands its narration from the
+        // clock. The export generation bumps, so
+        // a SAVE landing after a close/reopen
+        // drops its SAVED / FAILED line (the file
+        // write stands) — the IM/group rule,
+        // whose close clears the conversation
+        // the landing judges.
+        chatStatus = ""
+        chatStatusError = false
+        chatExportGeneration++
         // The thread and session log filters too
         // (step 241): no query stands while the panel
         // is down — Exit VR rides this close.
@@ -40296,6 +40317,20 @@ profileBlockText(entry, notesPeer),
             chatLogFilterQuery = ""
             chatLogFilterDraft = ""
             chatLogFilterCursor = 0
+            // Step 881: the fresh open mirrors the
+            // panel close — no status stands over
+            // the whole log — except a balance ask
+            // still out, whose narration re-stands
+            // from its clock (the close cleared the
+            // line, not the request; the landing
+            // and the timeout judge that line).
+            if (balanceRequestedAtMs != 0L) {
+                chatStatus = BALANCE_STATUS_ASKING
+                chatStatusError = false
+            } else {
+                chatStatus = ""
+                chatStatusError = false
+            }
             // The thread and session log filters too
             // (step 241).
             clearImLogFilter()

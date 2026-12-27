@@ -135,4 +135,5 @@ internal fun conversationArmsChecks(seed: File) {
             activity.contains("groupDrafts =\n                        groupDrafts.opened(session.sessionId)") &&
             activity.contains("groupLeave.tap(open.groupId)")
     }
+    chatArmsChecks(seed)
 }

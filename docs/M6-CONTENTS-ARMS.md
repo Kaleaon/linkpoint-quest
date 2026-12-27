@@ -111,3 +111,19 @@ switches beyond these (inspect view status/arms across
 contents/panel switches and landings writing inspect
 status over a switch), for state judging neither identity
 nor generation. Layer 2 still base-blocked.
+
+## Landing
+
+Remote 7862317169dec20b17cf1d7d7e79dd5e9e4bd786,
+tree 319c9096c654b9d4eb58abbc4dc2317336de8886
+verified local=remote, gate OK, 422 standing,
+patch 200, head re-read separately after the patch.
+Harness section 939, 10 checks, 9903 total; whole
+verify.sh section 939 all 10 PASS, harness +
+Android compile passed (set -e reached native),
+native 127 expected (NDK gone). Earlier runs:
+section 939 9/10 (one harness marker span too
+short, fixed), then a run killed by SIGTERM
+mid-Android-compile with section 939 all 10 PASS;
+final run clean, no FAIL.
+Local e33163b4. UNVERIFIED-ON-DEVICE.

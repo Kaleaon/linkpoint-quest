@@ -133,4 +133,5 @@ internal fun logDetailArmsChecks(seed: File) {
             .contains("chatInviteArmedSessionId = null") &&
             activity.contains("chatInviteArmedSessionId != selected.sessionId")
     }
+    conversationArmsChecks(seed)
 }

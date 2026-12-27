@@ -12152,8 +12152,30 @@ profileBlockText(entry, peer),
             // arriving while the view is open shows at once. A
             // session whose log cleared under it falls back to
             // the list, never a dead view.
-            val sessionId = groupSessionId
-            val session = sessionId?.let { groupLog.session(it) }
+            var sessionId = groupSessionId
+            var session = sessionId?.let { groupLog.session(it) }
+            if (sessionId != null && session == null) {
+                // Step 880 — a session gone under the
+                // view (leave reply, force-close, a
+                // start refusal) takes its id, leave
+                // pending, log filter, page and status
+                // with it, the BACK set: the list drawn
+                // is the list taps dispatch to, never
+                // the session layout over it
+                // (docs/M6-CONVERSATION-ARMS.md). The
+                // explicit gone paths clear first and
+                // set their own LEFT / CLOSED / MUTED
+                // line after, so this only catches a
+                // drop no path claimed.
+                groupSessionId = null
+                groupLeave = groupLeave.clearPending()
+                clearGroupLogFilter()
+                groupPage = 0
+                groupStatus = ""
+                groupStatusError = false
+                sessionId = null
+                session = null
+            }
             val state = if (session != null) {
                 // The scrollback page rides the live session
                 // (M6 step 157): a page that outlived its
@@ -12401,8 +12423,24 @@ profileBlockText(entry, peer),
             // shows "… is typing..." on its status line.
             val nowMs = System.currentTimeMillis()
             val liveTyping = typing.prune(nowMs)
-            val peer = imPeer
-            val thread = peer?.let { imLog.thread(it) }
+            var peer = imPeer
+            var thread = peer?.let { imLog.thread(it) }
+            if (peer != null && thread == null) {
+                // Step 880 — the group rule for a
+                // thread gone under the view: id, log
+                // filter, page and status go with it,
+                // so list taps never dispatch to the
+                // thread layout (PROFILE / FOLLOW /
+                // TELEPORT for a peer with no thread)
+                // over the list drawn.
+                imPeer = null
+                clearImLogFilter()
+                imPage = 0
+                imStatus = ""
+                imStatusError = false
+                peer = null
+                thread = null
+            }
             val state = if (thread != null) {
                 // The scrollback page rides the live thread
                 // (M6 step 157): a page that outlived its
@@ -12440,7 +12478,7 @@ profileBlockText(entry, peer),
                     hover = hover,
                     status = imStatus,
                     statusError = imStatusError,
-                    typingLine = liveTyping.typingLine(peer, nowMs) ?: "",
+                    typingLine = liveTyping.typingLine(thread.peerId, nowMs) ?: "",
                     // FOLLOW (M6 step 124): the thread view's
                     // bottom-left button follows this peer — or
                     // stops following them, lit while the
@@ -19668,7 +19706,13 @@ profileBlockText(entry, retryPeer),
                                     membershipStatus = "NOT CONNECTED"
                                     membershipStatusError = true
                                 } else {
+                                    // Step 880: drafts drop
+                                    // with the left chat,
+                                    // and an open session
+                                    // of it closes whole.
+                                    dropGroupDrafts(entry.id)
                                     groupLog = groupLog.leftGroupChat(entry.id)
+                                    closeGroupSessionIfGone()
                                     viewerSession?.agentUuid?.let { saveGroupLogExternal(it) }
                                     membershipStatus = GROUP_CHAT_LEAVE_SENT_LINE
                                     membershipStatusError = false
@@ -22608,6 +22652,12 @@ profileBlockText(entry, retryPeer),
                     imPeer = null
                     imStatus = ""
                     imStatusError = false
+                    // Step 880: the fresh list mirrors
+                    // the thread BACK — no log filter
+                    // or scrollback page stands over
+                    // the list.
+                    clearImLogFilter()
+                    imPage = 0
                     // A fresh visit starts on the whole
                     // list, first page (step 210).
                     imListFilterQuery = ""
@@ -22625,6 +22675,13 @@ profileBlockText(entry, retryPeer),
                     groupSessionId = null
                     groupStatus = ""
                     groupStatusError = false
+                    // Step 880: the fresh list mirrors
+                    // the session BACK — leave pending,
+                    // log filter and page go with the
+                    // session that was open.
+                    groupLeave = groupLeave.clearPending()
+                    clearGroupLogFilter()
+                    groupPage = 0
                     // A fresh visit starts on the whole
                     // list, first page (step 211).
                     groupListFilterQuery = ""
@@ -24510,35 +24567,62 @@ profileBlockText(entry, notesPeer),
                         // trimmed, blank clears, page 0
                         // (the newest matches), status
                         // counts against the whole thread.
-                        imLogFilterQuery =
-                            imLogFilterApply(imLogFilterDraft)
-                        imPage = 0
-                        val threadLines = imPeer?.let { imLog.thread(it)?.lines }
-                            ?: emptyList()
-                        imStatus = imLogFilterStatus(
-                            imLogFilterQuery,
-                            imLogFilter(threadLines, imLogFilterQuery).size,
-                            threadLines.size,
-                        )
-                        imStatusError = false
+                        // Step 880: a thread gone under
+                        // the keyboard takes the detail
+                        // with it — no query applies to
+                        // a conversation that left.
+                        val doneThread = imPeer?.let { imLog.thread(it) }
+                        if (imPeer != null && doneThread == null) {
+                            imPeer = null
+                            clearImLogFilter()
+                            imPage = 0
+                            imStatus = ""
+                            imStatusError = false
+                        } else {
+                            imLogFilterQuery =
+                                imLogFilterApply(imLogFilterDraft)
+                            imPage = 0
+                            val threadLines = doneThread?.lines
+                                ?: emptyList()
+                            imStatus = imLogFilterStatus(
+                                imLogFilterQuery,
+                                imLogFilter(threadLines, imLogFilterQuery).size,
+                                threadLines.size,
+                            )
+                            imStatusError = false
+                        }
                     }
                     if (keyboardField == LoginFormField.GROUP_LOG_FILTER) {
                         // DONE applies query (step 241):
                         // trimmed, blank clears, page 0
                         // (the newest matches), status
                         // counts against the whole session.
-                        groupLogFilterQuery =
-                            groupLogFilterApply(groupLogFilterDraft)
-                        groupPage = 0
-                        val sessionLines = groupSessionId?.let {
-                            groupLog.session(it)?.lines
-                        } ?: emptyList()
-                        groupStatus = groupLogFilterStatus(
-                            groupLogFilterQuery,
-                            groupLogFilter(sessionLines, groupLogFilterQuery).size,
-                            sessionLines.size,
-                        )
-                        groupStatusError = false
+                        // Step 880: a session gone under
+                        // the keyboard takes the detail
+                        // with it — no query applies.
+                        val doneSession = groupSessionId?.let {
+                            groupLog.session(it)
+                        }
+                        if (groupSessionId != null && doneSession == null) {
+                            groupSessionId = null
+                            groupLeave = groupLeave.clearPending()
+                            clearGroupLogFilter()
+                            groupPage = 0
+                            groupStatus = ""
+                            groupStatusError = false
+                        } else {
+                            groupLogFilterQuery =
+                                groupLogFilterApply(groupLogFilterDraft)
+                            groupPage = 0
+                            val sessionLines = doneSession?.lines
+                                ?: emptyList()
+                            groupStatus = groupLogFilterStatus(
+                                groupLogFilterQuery,
+                                groupLogFilter(sessionLines, groupLogFilterQuery).size,
+                                sessionLines.size,
+                            )
+                            groupStatusError = false
+                        }
                     }
                     if (keyboardField == LoginFormField.AREA_SEARCH_FILTER) {
                         // DONE applies query (step 242):
@@ -25044,6 +25128,14 @@ profileBlockText(entry, notesPeer),
                         return
                     }
                     if (keyboardField == LoginFormField.IM) {
+                        // Step 880: a thread gone under
+                        // the keyboard takes its draft
+                        // with it — edits never recreate
+                        // words for a conversation that
+                        // left; DONE still closes.
+                        if (imPeer != null &&
+                            imLog.thread(imPeer!!) == null
+                        ) return
                         // The IM draft is the same, on the IM
                         // field (M6 step 4): the edit applies
                         // here, on the loop thread, and the next
@@ -25059,6 +25151,11 @@ profileBlockText(entry, notesPeer),
                         return
                     }
                     if (keyboardField == LoginFormField.GROUP) {
+                        // Step 880: the IM rule for a
+                        // session gone under the keyboard.
+                        if (groupSessionId != null &&
+                            groupLog.session(groupSessionId!!) == null
+                        ) return
                         // The group draft is the same, on the
                         // GROUP field (M6 step 6): the edit applies
                         // here, on the loop thread, and the next
@@ -27717,6 +27814,9 @@ profileBlockText(entry, notesPeer),
             typing = typing.clearFor(residentId)
         }
         for (groupId in addedGroups) {
+            // Step 880: the muted group's composer
+            // drafts drop with its sessions.
+            dropGroupDrafts(groupId)
             groupLog = groupLog.withoutGroup(groupId)
             groupNotices = groupNotices.withoutGroup(groupId)
         }
@@ -27751,6 +27851,11 @@ profileBlockText(entry, notesPeer),
             // session (step 241).
             clearGroupLogFilter()
             groupPage = 0
+            // Step 880: the status goes too — a
+            // TAP LEAVE AGAIN for the muted group
+            // never stands over the list.
+            groupStatus = ""
+            groupStatusError = false
         }
         val parts = buildList {
             if (addedObjects.isNotEmpty()) add("${addedObjects.size} object(s)")
@@ -28444,6 +28549,21 @@ profileBlockText(entry, notesPeer),
         val episode = typingSend
         if (!episode.resendDue(nowMs)) return
         val target = episode.target ?: return
+        // Step 880: a conversation gone under the
+        // keyboard ends the episode silently — no
+        // typing re-send to a session/thread that
+        // left, and no stop for a presence the
+        // other side already dropped with it.
+        val targetStands = when (target) {
+            is TypingTarget.OneToOne ->
+                imLog.thread(target.peerId) != null
+            is TypingTarget.Group ->
+                groupLog.session(target.sessionId) != null
+        }
+        if (!targetStands) {
+            typingSend = VrTypingSend.EMPTY
+            return
+        }
         if (sendTypingAction(target, true)) typingSend = episode.withResent(nowMs)
     }
 
@@ -35357,6 +35477,8 @@ profileBlockText(entry, notesPeer),
         }
         mutedObjects = mutedObjects.muteGroup(groupId)
         mutedGroupNames = mutedGroupNames + (groupId to name)
+        // Step 880: its composer draft drops too.
+        dropGroupDrafts(groupId)
         groupLog = groupLog.withoutGroup(groupId)
         // The group sessions' per-account store (M6 step
         // 154): a mute drops the session, so the store is
@@ -37365,8 +37487,14 @@ profileBlockText(entry, notesPeer),
                 chatInviteListStatus = CHAT_SESSION_INVITE_SENT_LINE
                 chatInviteListStatusError = false
             }
-            groupStatus = CHAT_SESSION_INVITE_SENT_LINE
-            groupStatusError = false
+            // Step 880: the group-list line lands
+            // only while no session is open — a
+            // switch into a session during the
+            // POST keeps its own status.
+            if (groupSessionId == null) {
+                groupStatus = CHAT_SESSION_INVITE_SENT_LINE
+                groupStatusError = false
+            }
             runOnUiThread { renderStatus() }
         }
     }
@@ -38782,6 +38910,41 @@ profileBlockText(entry, notesPeer),
         groupLogFilterQuery = ""
         groupLogFilterDraft = ""
         groupLogFilterCursor = 0
+    }
+
+    /**
+     * Step 880 (docs/M6-CONVERSATION-ARMS.md): a
+     * group conversation ends — every session
+     * addressed to [groupId] drops its composer
+     * draft, standing or stashed, so a session
+     * recreated under the same id never
+     * resurrects words typed into the one that
+     * ended. Call BEFORE the log drop, while the
+     * sessions still name themselves.
+     */
+    private fun dropGroupDrafts(groupId: UUID) {
+        for (session in groupLog.sessions.values) {
+            if (session.groupId == groupId) {
+                groupDrafts = groupDrafts.cleared(session.sessionId)
+            }
+        }
+    }
+
+    /**
+     * Step 880: the open session left the log —
+     * its id, leave pending, log filter and page
+     * go with it, the session BACK set, so the
+     * list drawn is the list taps dispatch to.
+     * Status is the caller's: the gone path sets
+     * its LEFT / CLOSED / MUTED line after.
+     */
+    private fun closeGroupSessionIfGone() {
+        val openId = groupSessionId ?: return
+        if (groupLog.session(openId) != null) return
+        groupSessionId = null
+        groupLeave = groupLeave.clearPending()
+        clearGroupLogFilter()
+        groupPage = 0
     }
 
     private fun clearTransactionsFilter() {
@@ -46031,12 +46194,54 @@ profileBlockText(entry, notesPeer),
                                     val standingName = groupLog.session(reply.sessionId)?.groupName
                                         ?: reply.tempSessionId?.let { groupLog.session(it)?.groupName }
                                         ?: ""
+                                    val standingGroupId = groupLog.session(reply.sessionId)?.groupId
+                                        ?: reply.tempSessionId?.let { groupLog.session(it)?.groupId }
                                     groupLog = groupLog.appliedChatSessionStartReply(reply)
+                                    // Step 880: a temp id
+                                    // answered with the real
+                                    // one rekeys the open
+                                    // session and its draft;
+                                    // a refusal that drops
+                                    // the empty session
+                                    // closes it whole and
+                                    // drops its draft. The
+                                    // status lands only on
+                                    // its own session/list
+                                    // and its own membership
+                                    // detail/list — a switch
+                                    // during the flight keeps
+                                    // its own line.
+                                    val tempId = reply.tempSessionId
+                                    if (tempId != null && tempId != reply.sessionId &&
+                                        groupLog.session(reply.sessionId) != null
+                                    ) {
+                                        if (groupSessionId == tempId) {
+                                            groupSessionId = reply.sessionId
+                                        }
+                                        groupDrafts = groupDrafts.rekeyed(
+                                            tempId, reply.sessionId,
+                                        )
+                                    }
+                                    if (groupLog.session(reply.sessionId) == null) {
+                                        groupDrafts = groupDrafts.cleared(reply.sessionId)
+                                        tempId?.let {
+                                            groupDrafts = groupDrafts.cleared(it)
+                                        }
+                                    }
+                                    closeGroupSessionIfGone()
                                     val line = reply.statusLine(standingName)
-                                    groupStatus = line
-                                    groupStatusError = !reply.success
-                                    membershipStatus = line
-                                    membershipStatusError = !reply.success
+                                    if (groupSessionId == null ||
+                                        groupSessionId == reply.sessionId
+                                    ) {
+                                        groupStatus = line
+                                        groupStatusError = !reply.success
+                                    }
+                                    if (membershipGroupId == null ||
+                                        membershipGroupId == standingGroupId
+                                    ) {
+                                        membershipStatus = line
+                                        membershipStatusError = !reply.success
+                                    }
                                     viewerSession?.agentUuid?.let { saveGroupLogExternal(it) }
                                     runOnUiThread { renderStatus() }
                                 },
@@ -46088,10 +46293,23 @@ profileBlockText(entry, notesPeer),
                                             groupLog = groupLog.chatSessionRejoinUnsent(reply.sessionId)
                                             reply.rejoinFailedStatusLine(standingName)
                                         }
-                                        groupStatus = line
-                                        groupStatusError = !sent
-                                        membershipStatus = line
-                                        membershipStatusError = !sent
+                                        // Step 880: judged
+                                        // like the start
+                                        // reply — another
+                                        // session/detail
+                                        // keeps its line.
+                                        if (groupSessionId == null ||
+                                            groupSessionId == reply.sessionId
+                                        ) {
+                                            groupStatus = line
+                                            groupStatusError = !sent
+                                        }
+                                        if (membershipGroupId == null ||
+                                            membershipGroupId == rejoinGroup
+                                        ) {
+                                            membershipStatus = line
+                                            membershipStatusError = !sent
+                                        }
                                     }
                                     runOnUiThread { renderStatus() }
                                 },
@@ -46121,13 +46339,30 @@ profileBlockText(entry, notesPeer),
                                         )
                                     ) return@forceCloseFeed
                                     val standing = groupLog.session(close.sessionId)
+                                    // Step 880: its draft
+                                    // drops and an open
+                                    // session closes whole
+                                    // (id/pending/filter/
+                                    // page), so list taps
+                                    // never dispatch to the
+                                    // dead session layout.
+                                    groupDrafts = groupDrafts.cleared(close.sessionId)
                                     groupLog = groupLog.forceClosedChatSession(close)
+                                    closeGroupSessionIfGone()
                                     typing = typing.clearFor(close.sessionId)
                                     val line = close.statusLine(standing?.groupName ?: "")
-                                    groupStatus = line
-                                    groupStatusError = true
-                                    membershipStatus = line
-                                    membershipStatusError = true
+                                    if (groupSessionId == null ||
+                                        groupSessionId == close.sessionId
+                                    ) {
+                                        groupStatus = line
+                                        groupStatusError = true
+                                    }
+                                    if (membershipGroupId == null ||
+                                        membershipGroupId == standing?.groupId
+                                    ) {
+                                        membershipStatus = line
+                                        membershipStatusError = true
+                                    }
                                     if (standing != null) {
                                         viewerSession?.agentUuid?.let { saveGroupLogExternal(it) }
                                     }
@@ -46896,7 +47131,15 @@ profileBlockText(entry, notesPeer),
                                         // takes every session of it.
                                         val name = groupLog.sessionForGroup(leftId)?.displayName() ?: "Group chat"
                                         if (reply.success) {
+                                            // Step 880:
+                                            // drafts drop
+                                            // with the
+                                            // sessions, and
+                                            // the open one
+                                            // closes whole.
+                                            dropGroupDrafts(leftId)
                                             groupLog = groupLog.withoutGroup(leftId)
+                                            closeGroupSessionIfGone()
                                             // The group sessions'
                                             // per-account store (M6
                                             // step 154): a leave drops
@@ -47097,15 +47340,40 @@ profileBlockText(entry, notesPeer),
                                             }
                                             groupLeave = GroupLeave.EMPTY
                                             groupLeftNotice = "Left $name"
-                                            groupStatus = "LEFT $name"
-                                            groupStatusError = false
-                                            membershipStatus = "LEFT $name"
-                                            membershipStatusError = false
+                                            // Step 880:
+                                            // judged — a
+                                            // switch to
+                                            // another
+                                            // session/detail
+                                            // during the
+                                            // flight keeps
+                                            // its own line;
+                                            // the flat
+                                            // notice above
+                                            // always lands.
+                                            if (groupSessionId == null) {
+                                                groupStatus = "LEFT $name"
+                                                groupStatusError = false
+                                            }
+                                            if (membershipGroupId == null ||
+                                                membershipGroupId == leftId
+                                            ) {
+                                                membershipStatus = "LEFT $name"
+                                                membershipStatusError = false
+                                            }
                                         } else {
-                                            groupStatus = "CANNOT LEAVE - $name"
-                                            groupStatusError = true
-                                            membershipStatus = "CANNOT LEAVE - $name"
-                                            membershipStatusError = true
+                                            if (groupSessionId == null ||
+                                                groupLog.session(groupSessionId!!)?.groupId == leftId
+                                            ) {
+                                                groupStatus = "CANNOT LEAVE - $name"
+                                                groupStatusError = true
+                                            }
+                                            if (membershipGroupId == null ||
+                                                membershipGroupId == leftId
+                                            ) {
+                                                membershipStatus = "CANNOT LEAVE - $name"
+                                                membershipStatusError = true
+                                            }
                                         }
                                         runOnUiThread { renderStatus() }
                                     }

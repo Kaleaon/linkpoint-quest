@@ -96,6 +96,41 @@ class VrConversationDrafts(
             else stashed - standingOwner,
         )
 
+    /**
+     * [owner]'s conversation is gone (left, muted,
+     * force-closed — M6 step 880,
+     * docs/M6-CONVERSATION-ARMS.md): its draft drops
+     * wherever it stands, so a session recreated
+     * under the same id never resurrects words typed
+     * into the conversation that ended. Other
+     * conversations' drafts stand.
+     */
+    fun cleared(owner: UUID): VrConversationDrafts =
+        VrConversationDrafts(
+            standingOwner,
+            if (owner == standingOwner) VrDraft.EMPTY else standing,
+            stashed - owner,
+        )
+
+    /**
+     * [from]'s conversation was rekeyed to [to] (a
+     * temp session id answered with the real one —
+     * step 880): the draft follows its conversation,
+     * standing or stashed, never strands under the
+     * dead id.
+     */
+    fun rekeyed(from: UUID, to: UUID): VrConversationDrafts {
+        if (from == to) return this
+        val moved = stashed[from]
+        return VrConversationDrafts(
+            if (standingOwner == from) to else standingOwner,
+            standing,
+            (stashed - from).let {
+                if (moved == null) it else it + (to to moved)
+            },
+        )
+    }
+
     override fun equals(other: Any?): Boolean =
         other is VrConversationDrafts &&
             standingOwner == other.standingOwner &&

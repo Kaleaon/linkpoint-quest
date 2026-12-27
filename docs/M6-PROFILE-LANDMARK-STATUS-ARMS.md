@@ -122,4 +122,4 @@ base-blocked.
 
 ## Landing
 
-Pending.
+Landed Dec 27, 2026 as remote a510c6964f664b0df0550abfcda1a6cceb13dbc3 (tree 83c2631efac6b817de6c8b35494d35364d43442f, verified local=remote). Whole verify.sh: run 1 section 953 all 10 PASS with only the standing connect timing flake (kick mid-handshake); run 2 section 953 all 10 PASS, kick check PASS, no FAIL, harness + Android compile passed, native 127 expected (NDK gone). UNVERIFIED-ON-DEVICE.

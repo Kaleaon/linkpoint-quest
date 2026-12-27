@@ -136,5 +136,5 @@ internal fun roleEditStatusArmsChecks(seed: File) {
             } &&
             activity.contains("rolesForName = pending.inviteeName")
     }
-    // Section 956 lands here next run.
+    classifiedDetailStatusArmsChecks(seed)
 }

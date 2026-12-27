@@ -35194,8 +35194,9 @@ profileBlockText(entry, notesPeer),
         val refusal = classifiedSnapshotRefusal(detail)
         val assetId = classifiedSnapshotId(detail)
         if (refusal != null || assetId == null) {
-            classifiedDetailStatus = refusal ?: "NO SNAPSHOT"
-            classifiedDetailStatusError = true
+            // Step 902 — the refusal takes the
+            // naming line; no confirm stands.
+            refuseClassifiedDetailConfirm(refusal ?: "NO SNAPSHOT")
             return
         }
         classifiedSnapshotOpen = true
@@ -35253,8 +35254,7 @@ profileBlockText(entry, notesPeer),
         val refusal = classifiedTeleportRefusal(detail)
         val destination = classifiedTeleportDestination(detail)
         if (refusal != null || destination == null) {
-            classifiedDetailStatus = refusal ?: "CANNOT TELEPORT"
-            classifiedDetailStatusError = true
+            refuseClassifiedDetailConfirm(refusal ?: "CANNOT TELEPORT") // Step 902
             return
         }
         val openId = classifiedDetailOpenId
@@ -35354,20 +35354,20 @@ profileBlockText(entry, notesPeer),
         if (arm != null) {
             classifiedDeletePending = null
             if (classifiedDeleteArmStale(arm, classifiedDetail)) {
-                classifiedDetailStatus =
-                    "CLASSIFIED CHANGED - REFRESH FIRST"
-                classifiedDetailStatusError = true
+                refuseClassifiedDetailConfirm( // Step 902
+                    "CLASSIFIED CHANGED - REFRESH FIRST",
+                )
                 return
             }
             val sent = regionConnect?.deleteClassified(
                 arm.classifiedId,
             ) ?: false
-            classifiedDetailStatus = if (sent) {
-                CLASSIFIED_DELETE_SENT_LINE
+            if (sent) {
+                classifiedDetailStatus = CLASSIFIED_DELETE_SENT_LINE
+                classifiedDetailStatusError = false
             } else {
-                "NOT CONNECTED"
+                refuseClassifiedDetailConfirm("NOT CONNECTED") // Step 902
             }
-            classifiedDetailStatusError = !sent
             return
         }
         val refusal = classifiedDeleteRefusal(
@@ -35377,8 +35377,9 @@ profileBlockText(entry, notesPeer),
             classifiedDetail, viewerSession?.agentUuid,
         )
         if (refusal != null || newArm == null) {
-            classifiedDetailStatus = refusal ?: "NOT YOUR CLASSIFIED"
-            classifiedDetailStatusError = true
+            refuseClassifiedDetailConfirm( // Step 902
+                refusal ?: "NOT YOUR CLASSIFIED",
+            )
             return
         }
         classifiedDeletePending = newArm
@@ -35405,6 +35406,23 @@ profileBlockText(entry, notesPeer),
         if (keep != "edit") {
             clearClassifiedEdit()
         }
+    }
+
+    /**
+     * Step 902 — docs/M6-CLASSIFIED-DETAIL-STATUS-
+     * ARMS.md. A refusal on the classified detail
+     * drops both confirms whole before writing:
+     * the detail carries only the DELETE / EDIT
+     * light, never the draft text, so the TAP
+     * EDIT TO SEND line DONE writes is the sole
+     * naming, and a refusal replacing it while
+     * the draft stayed lit fired the next EDIT
+     * tap unnamed once the connection moved.
+     */
+    private fun refuseClassifiedDetailConfirm(text: String) {
+        disarmClassifiedDetailArms()
+        classifiedDetailStatus = text
+        classifiedDetailStatusError = true
     }
 
     /**
@@ -35502,8 +35520,10 @@ profileBlockText(entry, notesPeer),
      * send-first through `updateClassified`, which
      * echoes the whole record back apart from name
      * and description — price included, as-is.
-     * "NOT CONNECTED" keeps the draft standing for
-     * the retry; a sent edit clears it and says
+     * "NOT CONNECTED" drops the draft with the
+     * refusal (step 902), so the next EDIT tap
+     * re-opens the keyboard and re-names it; a
+     * sent edit clears it and says
      * EDIT SENT, never EDITED: the grid arbitrates,
      * no local echo rewrites the record, and a
      * fresh detail ask re-reads the truth. A draft
@@ -35518,19 +35538,16 @@ profileBlockText(entry, notesPeer),
         val draft = classifiedEditDraft
         if (draft != null) {
             if (classifiedEditDraftStale(draft, detail)) {
-                clearClassifiedEdit()
-                classifiedDetailStatus =
-                    "CLASSIFIED CHANGED - REFRESH FIRST"
-                classifiedDetailStatusError = true
+                refuseClassifiedDetailConfirm( // Step 902
+                    "CLASSIFIED CHANGED - REFRESH FIRST",
+                )
                 return
             }
             val refusal = classifiedEditRefusal(
                 detail, viewerSession?.agentUuid,
             )
             if (refusal != null) {
-                clearClassifiedEdit()
-                classifiedDetailStatus = refusal
-                classifiedDetailStatusError = true
+                refuseClassifiedDetailConfirm(refusal) // Step 902
                 return
             }
             val draftRefusal = validateClassifiedEdit(detail!!, draft)
@@ -35550,8 +35567,7 @@ profileBlockText(entry, notesPeer),
                 classifiedDescriptionApplied(draft.description),
             ) ?: false
             if (!sent) {
-                classifiedDetailStatus = "NOT CONNECTED"
-                classifiedDetailStatusError = true
+                refuseClassifiedDetailConfirm("NOT CONNECTED") // Step 902
                 return
             }
             clearClassifiedEdit()
@@ -35563,8 +35579,7 @@ profileBlockText(entry, notesPeer),
             detail, viewerSession?.agentUuid,
         )
         if (refusal != null || detail == null) {
-            classifiedDetailStatus = refusal ?: "NO DETAIL YET"
-            classifiedDetailStatusError = true
+            refuseClassifiedDetailConfirm(refusal ?: "NO DETAIL YET") // Step 902
             return
         }
         classifiedNameDraft = detail.name.take(CLASSIFIED_NAME_MAX_LENGTH)
@@ -35589,9 +35604,7 @@ profileBlockText(entry, notesPeer),
     private fun classifiedNameDone(): LoginFormField? {
         val detail = classifiedDetail
         if (detail == null) {
-            clearClassifiedEdit()
-            classifiedDetailStatus = "NO DETAIL YET"
-            classifiedDetailStatusError = true
+            refuseClassifiedDetailConfirm("NO DETAIL YET") // Step 902
             return null
         }
         val standing = classifiedEditDraft?.takeIf {
@@ -35611,8 +35624,9 @@ profileBlockText(entry, notesPeer),
      * standing draft from the two keyboard drafts
      * and returns to the detail with EDIT lit, the
      * status naming the send tap — or the refusal,
-     * the draft kept standing so the EDIT tap
-     * reopens the name keyboard on it. Ownership
+     * the draft dropped whole with it (step 902),
+     * so no lit EDIT stands under a line that
+     * names neither draft nor target. Ownership
      * is re-read here too, so a record that stopped
      * being ours under the keyboards reads refused,
      * never edited.
@@ -35620,9 +35634,7 @@ profileBlockText(entry, notesPeer),
     private fun classifiedDescriptionDone() {
         val detail = classifiedDetail
         if (detail == null) {
-            clearClassifiedEdit()
-            classifiedDetailStatus = "NO DETAIL YET"
-            classifiedDetailStatusError = true
+            refuseClassifiedDetailConfirm("NO DETAIL YET") // Step 902
             return
         }
         val draft = ClassifiedEditDraft(
@@ -35634,8 +35646,12 @@ profileBlockText(entry, notesPeer),
         val refusal = classifiedEditRefusal(
             detail, viewerSession?.agentUuid,
         ) ?: validateClassifiedEdit(detail, draft)
-        classifiedDetailStatus = refusal ?: CLASSIFIED_EDIT_SEND_LINE
-        classifiedDetailStatusError = refusal != null
+        if (refusal != null) {
+            refuseClassifiedDetailConfirm(refusal) // Step 902
+            return
+        }
+        classifiedDetailStatus = CLASSIFIED_EDIT_SEND_LINE
+        classifiedDetailStatusError = false
     }
 
     /**

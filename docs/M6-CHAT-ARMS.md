@@ -108,3 +108,18 @@ status/filter arms across chat/radar switches and
 landings writing radar status over a switch), for
 state judging neither identity nor generation. Layer 2
 still base-blocked.
+
+## Landing
+
+Remote 587cb1ebe6aef017d54b4d9f3cc77c9ff7995aa6,
+tree 9090bd78bb09f43ca3c0b8f8557e8b0416429d42
+verified local=remote, gate OK, 422 standing,
+patch 200, head re-read separately after the patch.
+Harness section 935, 8 checks, 9863 total; whole
+verify.sh section 935 all 8 PASS, harness +
+Android compile passed (set -e reached native),
+native 127 expected (NDK gone). Earlier runs:
+two section-935 harness-marker FAILs (fixed) and
+unrelated connect timing FAILs under concurrent
+load, a different one each run; final run clean.
+Local 205cada7. UNVERIFIED-ON-DEVICE.

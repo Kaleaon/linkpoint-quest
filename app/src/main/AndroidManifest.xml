@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Linkpoint Quest manifest: the VR activity, the optional
-     capture features/permissions, and the network declarations
-     (docs/M6-MANIFEST-NETWORK.md). -->
+     capture features/permissions, the network declarations
+     (docs/M6-MANIFEST-NETWORK.md), and the VR presentation
+     declarations (docs/M6-MANIFEST-VR.md). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <!-- Networking (M6 step 903, docs/M6-MANIFEST-NETWORK.md):
@@ -51,24 +52,69 @@
     <uses-feature android:name="oculus.software.face_tracking" android:required="false" />
     <uses-permission android:name="com.oculus.permission.FACE_TRACKING" />
 
+    <!-- VR presentation (M6 step 904, docs/M6-MANIFEST-VR.md):
+         headtracking is the feature Horizon OS / Android use to
+         classify an immersive app; optional (required=false) so
+         the flat probe + login panel still installs anywhere,
+         version 1 per Meta's native OpenXR samples. Advisory
+         spelling, unverified on-device, like the capture
+         features above. -->
+    <uses-feature android:name="android.hardware.vr.headtracking" android:required="false" android:version="1" />
+
     <!-- usesCleartextTraffic (M6 step 903): cleartext HTTP is
          blocked by default at targetSdk 35, but OpenSim grids
          log in over plain http (OSgrid, Kitely, custom grids)
          and seed caps / parcel streams are routinely http on
          hosts the wearer chooses, so no domain list can name
-         them. App-wide true, matching the flat trunk. -->
+         them. App-wide true, matching the flat trunk.
+         allowBackup=false (M6 step 904): the default true would
+         sweep the persisted chat / IM / group logs, the L$
+         ledger, saved account names and the mute cache into
+         cloud / adb backups. The password is never persisted,
+         but conversation history leaving the headset by backup
+         is the same privacy family as docs/EYE-TRACKING.md —
+         on-device only. -->
     <application
         android:label="Linkpoint Quest"
+        android:allowBackup="false"
         android:usesCleartextTraffic="true"
         android:theme="@android:style/Theme.Material.NoActionBar">
 
+        <!-- configChanges (M6 step 904): QuestVrActivity holds the
+             whole session (login, circuit, XR session, every panel
+             draft) in activity fields and implements neither
+             onSaveInstanceState nor onConfigurationChanged, so a
+             config change recreating it (keyboard attach, locale,
+             font scale, uiMode, panel resize) would drop the
+             wearer out of the world mid-session. The set is Meta's
+             native-sample set plus locale/fontScale/density/
+             layoutDirection; the UI is built programmatically at
+             fixed sizes, so not recreating loses no layout pass.
+             launchMode=singleTask: relaunching from the Horizon
+             shell must return to the one live activity, never
+             stack a second instance beside the circuit/native
+             session the first one holds. screenOrientation
+             landscape: the flat login panel and the immersive
+             session are both landscape surfaces. -->
         <activity
             android:name=".QuestVrActivity"
-            android:exported="true">
+            android:configChanges="screenSize|screenLayout|orientation|keyboardHidden|keyboard|navigation|uiMode|locale|fontScale|density|layoutDirection"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:screenOrientation="landscape">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+                <!-- Without the VR category Horizon OS classifies
+                     this as a 2D panel app, not an immersive one
+                     (M6 step 904). -->
+                <category android:name="com.oculus.intent.category.VR" />
             </intent-filter>
+            <!-- focusaware (M6 step 904): Meta's native samples
+                 declare it so the shell knows the app handles
+                 focus changes (guardian / system UI) itself.
+                 Advisory, unverified on-device. -->
+            <meta-data android:name="com.oculus.vr.focusaware" android:value="true" />
         </activity>
 
     </application>

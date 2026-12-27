@@ -116,5 +116,5 @@ internal fun manifestNetworkChecks(seed: File) {
                     "ACCESS_NETWORK_STATE\"",
             )
     }
-    // Section 958 lands here next run.
+    manifestVrChecks(seed)
 }

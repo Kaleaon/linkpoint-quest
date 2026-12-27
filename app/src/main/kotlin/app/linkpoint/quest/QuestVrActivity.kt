@@ -19835,7 +19835,10 @@ profileBlockText(entry, retryPeer),
                             // standing refuses by name.
                             // The leave/pay arms are
                             // untouched: independent
-                            // buttons.
+                            // buttons. Step 888: the write
+                            // overwrites the naming line, so
+                            // the confirms disarm with it.
+                            disarmMembershipArms()
                             val refusal = groupChatOpenRefusal(
                                 entry.id, groupLog.hasOpenSessionForGroup(entry.id),
                             )
@@ -19871,7 +19874,11 @@ profileBlockText(entry, retryPeer),
                             // The drop writes the
                             // persisted log through,
                             // so a restart does not
-                            // resurrect a left chat.
+                            // resurrect a left chat. Step
+                            // 888: the write overwrites the
+                            // naming line, so the confirms
+                            // disarm with it.
+                            disarmMembershipArms()
                             val refusal = groupChatLeaveRefusal(
                                 entry.id, groupLog.hasOpenSessionForGroup(entry.id),
                             )
@@ -19901,6 +19908,12 @@ profileBlockText(entry, retryPeer),
                         }
                         MembershipDetailHit.Leave -> {
                             if (leavingGroupId == entry.id) return
+                            // Step 888 — the three confirms
+                            // are a radio: LEAVE's naming
+                            // line (and its confirm copy of
+                            // the group line) overwrites
+                            // PAY's, so PAY disarms here.
+                            disarmMembershipArms(keep = "leave")
                             val (arm, tap) = groupLeave.tap(entry.id)
                             when (tap) {
                                 GroupLeaveTap.NotArmed -> {
@@ -19937,6 +19950,11 @@ profileBlockText(entry, retryPeer),
                     // wearer waits for the grid, never queues a
                     // second search behind the first.
                     if (groupSearchSearch != null) return
+                    // Step 888 — the three confirms are
+                    // a radio (a PAY draft standing
+                    // across a panel close dies here,
+                    // unnamed, instead of at the row).
+                    disarmMembershipArms(keep = "search")
                     if (!groupSearchArmed) {
                         groupSearchArmed = true
                         groupSearchDraft = ""
@@ -19957,7 +19975,10 @@ profileBlockText(entry, retryPeer),
                     // the arms' toggle — the whole list
                     // returns at page 0. DONE applies the
                     // typed query (blank clears the same
-                    // way).
+                    // way). Step 888: both branches
+                    // overwrite the naming line, so the
+                    // confirms disarm with it.
+                    disarmMembershipArms()
                     when (membershipFilterTap(membershipFilterQuery)) {
                         MembershipFilterTap.OpenKeyboard -> {
                             membershipFilterDraft = ""
@@ -23610,6 +23631,8 @@ profileBlockText(entry, retryPeer),
                         membersStatusError = !friendAddNameValid(groupInviteDraft)
                     }
                     if (keyboardField == LoginFormField.GROUP_SEARCH_NAME) {
+                        // Step 888 — DONE names SEARCH only.
+                        disarmMembershipArms(keep = "search")
                         // DONE on the group-search-name keyboard returns
                         // to the membership list with the draft
                         // standing: the status names the group to
@@ -23759,6 +23782,8 @@ profileBlockText(entry, retryPeer),
                         friendListStatusError = false
                     }
                     if (keyboardField == LoginFormField.MEMBERSHIP_FILTER) {
+                        // Step 888 — DONE overwrites the naming line.
+                        disarmMembershipArms()
                         // DONE on the membership-filter
                         // keyboard returns to the membership
                         // list with the query applied (step
@@ -25154,6 +25179,8 @@ profileBlockText(entry, notesPeer),
                         profileStatusError = entry == null || refusal != null
                     }
                     if (keyboardField == LoginFormField.GROUP_PAY_AMOUNT) {
+                        // Step 888 — DONE names PAY only.
+                        disarmMembershipArms(keep = "pay")
                         // DONE on the group-pay keyboard chains
                         // to the memo keyboard when the amount is
                         // valid (M6 step 108 — the resident
@@ -25199,6 +25226,8 @@ profileBlockText(entry, notesPeer),
                         }
                     }
                     if (keyboardField == LoginFormField.GROUP_PAY_MEMO) {
+                        // Step 888 — DONE names PAY only.
+                        disarmMembershipArms(keep = "pay")
                         // DONE on the group memo keyboard returns
                         // to the membership detail with the drafts
                         // standing (M6 step 108): the status
@@ -34198,6 +34227,8 @@ profileBlockText(entry, notesPeer),
      * until the grid answers.
      */
     private fun searchGroupsByName() {
+        // Step 888 — the three confirms are a radio.
+        disarmMembershipArms(keep = "search")
         val name = groupSearchDraft.trim()
         if (!groupSearchNameValid(name)) {
             membershipStatus = "TYPE A NAME"
@@ -35851,6 +35882,57 @@ profileBlockText(entry, notesPeer),
     }
 
     /**
+     * Step 888 (docs/M6-MEMBERSHIP-STATUS-ARMS.md) —
+     * drops the three membership confirms whole (the
+     * detail's LEAVE pending mark and PAY arm with
+     * its drafts, the list's SEARCH arm with its
+     * draft), sparing the one named by [keep]. The
+     * three are named only by the one membership
+     * status line, so wherever that line leaves a
+     * confirm unnamed — another confirm latching,
+     * FILTER, ACTIVATE, TOGGLE NOTICES, OPEN /
+     * LEAVE CHAT, a keyboard DONE, a landing — the
+     * unnamed confirms disarm with it instead of
+     * firing on their second tap unseen. The
+     * sub-view excursions (NOTICES / MEMBERS /
+     * ROLES / TITLE) carry their own status and
+     * BACK re-shows the naming line, so they do
+     * not run this.
+     */
+    private fun disarmMembershipArms(keep: String? = null) {
+        if (keep != "leave") {
+            groupLeave = groupLeave.clearPending()
+        }
+        if (keep != "pay") {
+            groupPayArmed = false
+            groupPayDraft = ""
+            groupPayCursor = 0
+            groupPayMemoDraft = ""
+            groupPayMemoCursor = 0
+        }
+        if (keep != "search") {
+            groupSearchArmed = false
+            groupSearchDraft = ""
+            groupSearchCursor = 0
+        }
+    }
+
+    /**
+     * Step 888 — the membership confirm whose
+     * keyboard stands, for a landing that
+     * overwrites the naming line: that draft
+     * stands, its DONE re-names it (the inspector
+     * rule, step 886). LEAVE has no keyboard.
+     */
+    private fun membershipArmKeyboardKeep(): String? =
+        when (keyboardField) {
+            LoginFormField.GROUP_PAY_AMOUNT,
+            LoginFormField.GROUP_PAY_MEMO -> "pay"
+            LoginFormField.GROUP_SEARCH_NAME -> "search"
+            else -> null
+        }
+
+    /**
      * Pays the open membership detail's group L$ (M6, step
      * 59 — docs/M6-PAY-GROUP.md; the memo is step 108,
      * docs/M6-PAY-GROUP-MEMO.md) — loop thread. The profile
@@ -35890,6 +35972,12 @@ profileBlockText(entry, notesPeer),
     private fun payFromGroup() {
         val openId = membershipGroupId ?: return
         val entry = groupMembership.member(openId) ?: return
+        // Step 888 — the three confirms are a radio:
+        // PAY's latch, refusals and PAYING line each
+        // overwrite the naming line, so LEAVE (and a
+        // standing SEARCH) disarm here; a refusal
+        // keeping PAY lit still disarms the rest.
+        disarmMembershipArms(keep = "pay")
         if (pendingPayment != null) {
             membershipStatus = "PAYMENT IN FLIGHT"
             membershipStatusError = true
@@ -36259,6 +36347,10 @@ profileBlockText(entry, notesPeer),
      */
     private fun showPaymentOnMembership(notice: PayNotice, groupId: UUID, error: Boolean) {
         if (!groupMembershipOpen || membershipGroupId != groupId) return
+        // Step 888 — the landing overwrites the naming
+        // line (behind a sub-view too, unseen till
+        // BACK), sparing a draft whose keyboard is up.
+        disarmMembershipArms(keep = membershipArmKeyboardKeep())
         membershipStatus = payNoticeLine(notice, { id ->
             groupMembership.member(id)?.displayName() ?: "Group chat"
         }, groupName = ::groupDividendName) ?: ""
@@ -38758,6 +38850,8 @@ profileBlockText(entry, notesPeer),
      * on the membership view — the tag button is only there.
      */
     private fun activateGroupFromMembership(entry: MembershipEntry) {
+        // Step 888 — ACTIVATE overwrites the naming line.
+        disarmMembershipArms()
         val name = entry.displayName()
         if (activeGroup.isActive(entry.id)) {
             val sent = regionConnect?.activateGroup(GROUP_ACTIVATE_ZERO_UUID) ?: false
@@ -38798,6 +38892,8 @@ profileBlockText(entry, notesPeer),
      * button is only there.
      */
     private fun toggleGroupNotices(entry: MembershipEntry) {
+        // Step 888 — TOGGLE NOTICES overwrites the naming line.
+        disarmMembershipArms()
         val name = entry.displayName()
         val next = !entry.acceptNotices
         // The listing flag rides from the membership (M6
@@ -47032,6 +47128,8 @@ profileBlockText(entry, notesPeer),
                                     if (membershipGroupId == null ||
                                         membershipGroupId == standingGroupId
                                     ) {
+                                        // Step 888 — landing overwrites the naming line.
+                                        disarmMembershipArms(keep = membershipArmKeyboardKeep())
                                         membershipStatus = line
                                         membershipStatusError = !reply.success
                                     }
@@ -47100,6 +47198,8 @@ profileBlockText(entry, notesPeer),
                                         if (membershipGroupId == null ||
                                             membershipGroupId == rejoinGroup
                                         ) {
+                                            // Step 888 — landing overwrites the naming line.
+                                            disarmMembershipArms(keep = membershipArmKeyboardKeep())
                                             membershipStatus = line
                                             membershipStatusError = !sent
                                         }
@@ -47153,6 +47253,8 @@ profileBlockText(entry, notesPeer),
                                     if (membershipGroupId == null ||
                                         membershipGroupId == standing?.groupId
                                     ) {
+                                        // Step 888 — landing overwrites the naming line.
+                                        disarmMembershipArms(keep = membershipArmKeyboardKeep())
                                         membershipStatus = line
                                         membershipStatusError = true
                                     }
@@ -48151,6 +48253,8 @@ profileBlockText(entry, notesPeer),
                                             if (membershipGroupId == null ||
                                                 membershipGroupId == leftId
                                             ) {
+                                                // Step 888 — landing overwrites the naming line.
+                                                disarmMembershipArms(keep = membershipArmKeyboardKeep())
                                                 membershipStatus = "LEFT $name"
                                                 membershipStatusError = false
                                             }
@@ -48164,6 +48268,8 @@ profileBlockText(entry, notesPeer),
                                             if (membershipGroupId == null ||
                                                 membershipGroupId == leftId
                                             ) {
+                                                // Step 888 — landing overwrites the naming line.
+                                                disarmMembershipArms(keep = membershipArmKeyboardKeep())
                                                 membershipStatus = "CANNOT LEAVE - $name"
                                                 membershipStatusError = true
                                             }

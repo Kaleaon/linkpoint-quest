@@ -177,4 +177,5 @@ internal fun profileStatusArmsChecks(seed: File) {
             block("private fun clearRegionTransientState(", 9000)
                 .let { !it.contains("profileOpen = false") }
     }
+    membershipStatusArmsChecks(seed)
 }

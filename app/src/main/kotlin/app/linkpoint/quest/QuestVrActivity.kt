@@ -24198,6 +24198,10 @@ profileBlockText(entry, notesPeer),
                         }
                     }
                     if (keyboardField == LoginFormField.OBJECT_DESCRIPTION_FILTER) {
+                        // Step 886 — the DONE count
+                        // overwrites the naming line, so
+                        // the confirms disarm with it.
+                        disarmInspectArms()
                         // DONE applies query (step 250): trimmed,
                         // blank clears, page 0, status counts
                         // against the inspected object's wrapped
@@ -25004,6 +25008,9 @@ profileBlockText(entry, notesPeer),
                         profileStatusError = current == null || refusal != null
                     }
                     if (keyboardField == LoginFormField.OBJECT_NAME) {
+                        // Step 886 — DONE re-names the
+                        // rename draft; the rest disarm.
+                        disarmInspectArms(keep = "rename")
                         // DONE on the object-name keyboard
                         // returns to the inspector with the
                         // draft standing (step 367): the
@@ -25027,6 +25034,10 @@ profileBlockText(entry, notesPeer),
                         inspectStatusError = entry == null || refusal != null
                     }
                     if (keyboardField == LoginFormField.OBJECT_DESCRIPTION) {
+                        // Step 886 — DONE re-names the
+                        // description draft; the rest
+                        // disarm.
+                        disarmInspectArms(keep = "description")
                         // DONE on the object-description
                         // keyboard returns to the inspector
                         // with the draft standing (step
@@ -32060,6 +32071,53 @@ profileBlockText(entry, notesPeer),
     }
 
     /**
+     * Drops the inspector's armed confirms
+     * whole (M6 step 886 —
+     * docs/M6-INSPECT-ARMS.md): BUY / TAKE /
+     * TAKE COPY / DELETE / RETURN / DUPLICATE /
+     * DELINK each confirm on a second tap of
+     * their own button, and the RENAME / EDIT
+     * drafts apply on theirs — each named only
+     * by the one inspector status line (BUY L$
+     * N — TAP AGAIN, DELETE — TAP AGAIN, APPLY
+     * RENAME TO, ...). The nine were not a
+     * radio: latching one overwrote the line
+     * while the others stood lit, so a second
+     * tap on any of them fired with its naming
+     * line gone. Latching one now disarms the
+     * rest ([keep] is the latch's own), and a
+     * switch or landing that overwrites the
+     * line disarms all — except a draft whose
+     * keyboard is up, whose DONE re-names it.
+     * Loop-thread only, except the notice
+     * landings, which already write the status
+     * line from the UI thread.
+     */
+    private fun disarmInspectArms(keep: String? = null) {
+        if (keep != "buy") buyArm = buyArm.disarm()
+        if (keep != "take") takeArm = takeArm.disarm()
+        if (keep != "takeCopy") {
+            takeCopyArm = takeCopyArm.disarm()
+        }
+        if (keep != "delete") {
+            deleteArm = deleteArm.disarm()
+        }
+        if (keep != "return") {
+            returnArm = returnArm.disarm()
+        }
+        if (keep != "duplicate") {
+            duplicateArm = duplicateArm.disarm()
+        }
+        if (keep != "delink") {
+            delinkArm = delinkArm.disarm()
+        }
+        if (keep != "rename") clearObjectRename()
+        if (keep != "description") {
+            clearObjectDescriptionEdit()
+        }
+    }
+
+    /**
      * Buys the open inspector's object (M6 object buy, step
      * 95 — docs/M6-OBJECT-BUY.md) — loop thread. The BUY
      * button is a two-tap arm (the delete / remove / leave
@@ -32088,6 +32146,11 @@ profileBlockText(entry, notesPeer),
      * `send`, so the loop thread may call it.
      */
     private fun buyFromInspect(objectId: UUID, entry: ObjectInspectEntry) {
+        // Step 886 — the nine confirms are a
+        // radio: this tap's status line names
+        // only its own, so the rest disarm
+        // (docs/M6-INSPECT-ARMS.md).
+        disarmInspectArms(keep = "buy")
         if (pendingBuy != null) {
             inspectStatus = "BUY IN FLIGHT"
             inspectStatusError = true
@@ -32160,6 +32223,11 @@ profileBlockText(entry, notesPeer),
      * thread-safe `send`, so the loop thread may call it.
      */
     private fun takeFromInspect(objectId: UUID, entry: ObjectInspectEntry) {
+        // Step 886 — the nine confirms are a
+        // radio: this tap's status line names
+        // only its own, so the rest disarm
+        // (docs/M6-INSPECT-ARMS.md).
+        disarmInspectArms(keep = "take")
         if (pendingTake != null) {
             inspectStatus = "TAKE IN FLIGHT"
             inspectStatusError = true
@@ -32220,6 +32288,11 @@ profileBlockText(entry, notesPeer),
      * call it.
      */
     private fun takeCopyFromInspect(objectId: UUID, entry: ObjectInspectEntry) {
+        // Step 886 — the nine confirms are a
+        // radio: this tap's status line names
+        // only its own, so the rest disarm
+        // (docs/M6-INSPECT-ARMS.md).
+        disarmInspectArms(keep = "takeCopy")
         val (arm, tap) = takeCopyArm.tap(objectId)
         takeCopyArm = arm
         when (tap) {
@@ -32269,6 +32342,11 @@ profileBlockText(entry, notesPeer),
      * thread-safe `send`, so the loop thread may call it.
      */
     private fun deleteFromInspect(objectId: UUID, entry: ObjectInspectEntry) {
+        // Step 886 — the nine confirms are a
+        // radio: this tap's status line names
+        // only its own, so the rest disarm
+        // (docs/M6-INSPECT-ARMS.md).
+        disarmInspectArms(keep = "delete")
         if (pendingDelete != null) {
             inspectStatus = "DELETE IN FLIGHT"
             inspectStatusError = true
@@ -32326,6 +32404,11 @@ profileBlockText(entry, notesPeer),
      * thread may call it.
      */
     private fun returnFromInspect(objectId: UUID, entry: ObjectInspectEntry) {
+        // Step 886 — the nine confirms are a
+        // radio: this tap's status line names
+        // only its own, so the rest disarm
+        // (docs/M6-INSPECT-ARMS.md).
+        disarmInspectArms(keep = "return")
         if (pendingReturn != null) {
             inspectStatus = "RETURN IN FLIGHT"
             inspectStatusError = true
@@ -32388,6 +32471,11 @@ profileBlockText(entry, notesPeer),
      * call it.
      */
     private fun duplicateFromInspect(objectId: UUID, entry: ObjectInspectEntry) {
+        // Step 886 — the nine confirms are a
+        // radio: this tap's status line names
+        // only its own, so the rest disarm
+        // (docs/M6-INSPECT-ARMS.md).
+        disarmInspectArms(keep = "duplicate")
         val refusal = duplicateRefusal(entry, viewerSession?.agentUuid)
         if (refusal != null) {
             duplicateArm = duplicateArm.disarm()
@@ -32445,6 +32533,11 @@ profileBlockText(entry, notesPeer),
      * grid arbitrates, no local echo is drawn.
      */
     private fun delinkFromInspect(objectId: UUID, entry: ObjectInspectEntry) {
+        // Step 886 — the nine confirms are a
+        // radio: this tap's status line names
+        // only its own, so the rest disarm
+        // (docs/M6-INSPECT-ARMS.md).
+        disarmInspectArms(keep = "delink")
         val localIds = delinkLocalIds(
             viewerSession?.snapshotProvider?.snapshot()?.objects ?: emptyList(), objectId,
         )
@@ -32499,6 +32592,11 @@ profileBlockText(entry, notesPeer),
                 // description query, or clear the
                 // standing one (page back to the
                 // top).
+                // Step 886 — both branches overwrite
+                // the naming line (TYPE TEXT, the
+                // clear, then the DONE count), so
+                // the confirms disarm with it.
+                disarmInspectArms()
                 when (objectDescriptionFilterTap(objectDescriptionFilterQuery)) {
                     ObjectDescriptionFilterTap.OpenKeyboard -> {
                         objectDescriptionFilterDraft = ""
@@ -32575,6 +32673,10 @@ profileBlockText(entry, notesPeer),
                 val id = inspectObjectId
                 val entry = id?.let { objectInspect.entryFor(it) }
                 if (id != null && entry != null) {
+                    // Step 886 — HIDE / SHOW overwrites
+                    // the naming line, so the confirms
+                    // disarm with it.
+                    disarmInspectArms()
                     if (derendered.isDerendered(id)) {
                         derendered = derendered.underender(id)
                         inspectStatus = underenderStatusLine(entry.name)
@@ -32726,6 +32828,11 @@ profileBlockText(entry, notesPeer),
      * thread may call it.
      */
     private fun renameFromInspect(objectId: UUID, entry: ObjectInspectEntry) {
+        // Step 886 — the nine confirms are a
+        // radio: this tap's status line names
+        // only its own, so the rest disarm
+        // (docs/M6-INSPECT-ARMS.md).
+        disarmInspectArms(keep = "rename")
         val refusal = renameRefusal(entry, viewerSession?.agentUuid)
         if (refusal != null) {
             clearObjectRename()
@@ -32818,6 +32925,11 @@ profileBlockText(entry, notesPeer),
      * truth.
      */
     private fun describeFromInspect(objectId: UUID, entry: ObjectInspectEntry) {
+        // Step 886 — the nine confirms are a
+        // radio: this tap's status line names
+        // only its own, so the rest disarm
+        // (docs/M6-INSPECT-ARMS.md).
+        disarmInspectArms(keep = "description")
         val refusal = descriptionEditRefusal(entry, viewerSession?.agentUuid)
         if (refusal != null) {
             clearObjectDescriptionEdit()
@@ -32960,6 +33072,10 @@ profileBlockText(entry, notesPeer),
         }
         pendingObjectPayment = PendingObjectPayment(objectId, valid, entry.name)
         closePayObjectView()
+        // Step 886 — PAYING overwrites the naming
+        // line the pay excursion preserved, so the
+        // confirms disarm with it.
+        disarmInspectArms()
         inspectStatus = "PAYING L$ $valid..."
         inspectStatusError = false
     }
@@ -35815,6 +35931,20 @@ profileBlockText(entry, notesPeer),
      */
     private fun showBuyOnInspect(notice: BuyNotice, objectId: UUID) {
         if (!inspectOpen || inspectObjectId != objectId) return
+        // Step 886 — the landing overwrites the
+        // naming line (behind the pay / media
+        // sub-view too, where inspectOpen stands),
+        // so the confirms disarm with it; a draft
+        // whose keyboard is up stands, its DONE
+        // re-names it.
+        disarmInspectArms(
+            keep = when (keyboardField) {
+                LoginFormField.OBJECT_NAME -> "rename"
+                LoginFormField.OBJECT_DESCRIPTION ->
+                    "description"
+                else -> null
+            },
+        )
         inspectStatus = buyNoticeLine(notice) ?: ""
         inspectStatusError = notice is BuyNotice.Failed
     }
@@ -35832,6 +35962,20 @@ profileBlockText(entry, notesPeer),
      */
     private fun showTakeOnInspect(notice: TakeNotice, objectId: UUID) {
         if (!inspectOpen || inspectObjectId != objectId) return
+        // Step 886 — the landing overwrites the
+        // naming line (behind the pay / media
+        // sub-view too, where inspectOpen stands),
+        // so the confirms disarm with it; a draft
+        // whose keyboard is up stands, its DONE
+        // re-names it.
+        disarmInspectArms(
+            keep = when (keyboardField) {
+                LoginFormField.OBJECT_NAME -> "rename"
+                LoginFormField.OBJECT_DESCRIPTION ->
+                    "description"
+                else -> null
+            },
+        )
         inspectStatus = takeNoticeLine(notice) ?: ""
         inspectStatusError = false
     }
@@ -35849,6 +35993,20 @@ profileBlockText(entry, notesPeer),
      */
     private fun showDeleteOnInspect(notice: DeleteNotice, objectId: UUID) {
         if (!inspectOpen || inspectObjectId != objectId) return
+        // Step 886 — the landing overwrites the
+        // naming line (behind the pay / media
+        // sub-view too, where inspectOpen stands),
+        // so the confirms disarm with it; a draft
+        // whose keyboard is up stands, its DONE
+        // re-names it.
+        disarmInspectArms(
+            keep = when (keyboardField) {
+                LoginFormField.OBJECT_NAME -> "rename"
+                LoginFormField.OBJECT_DESCRIPTION ->
+                    "description"
+                else -> null
+            },
+        )
         inspectStatus = deleteNoticeLine(notice) ?: ""
         inspectStatusError = false
     }
@@ -35868,6 +36026,20 @@ profileBlockText(entry, notesPeer),
      */
     private fun showReturnOnInspect(notice: ReturnNotice, objectId: UUID) {
         if (!inspectOpen || inspectObjectId != objectId) return
+        // Step 886 — the landing overwrites the
+        // naming line (behind the pay / media
+        // sub-view too, where inspectOpen stands),
+        // so the confirms disarm with it; a draft
+        // whose keyboard is up stands, its DONE
+        // re-names it.
+        disarmInspectArms(
+            keep = when (keyboardField) {
+                LoginFormField.OBJECT_NAME -> "rename"
+                LoginFormField.OBJECT_DESCRIPTION ->
+                    "description"
+                else -> null
+            },
+        )
         inspectStatus = returnNoticeLine(notice) ?: ""
         inspectStatusError = notice is ReturnNotice.TimedOut
     }
@@ -35885,6 +36057,20 @@ profileBlockText(entry, notesPeer),
      */
     private fun showObjectPayOnInspect(notice: ObjectPayNotice, objectId: UUID) {
         if (!inspectOpen || inspectObjectId != objectId) return
+        // Step 886 — the landing overwrites the
+        // naming line (behind the pay / media
+        // sub-view too, where inspectOpen stands),
+        // so the confirms disarm with it; a draft
+        // whose keyboard is up stands, its DONE
+        // re-names it.
+        disarmInspectArms(
+            keep = when (keyboardField) {
+                LoginFormField.OBJECT_NAME -> "rename"
+                LoginFormField.OBJECT_DESCRIPTION ->
+                    "description"
+                else -> null
+            },
+        )
         inspectStatus = objectPayNoticeLine(notice) ?: ""
         inspectStatusError = notice is ObjectPayNotice.Failed
     }

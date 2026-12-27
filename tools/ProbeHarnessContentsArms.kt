@@ -109,4 +109,5 @@ internal fun contentsArmsChecks(seed: File) {
                     it.contains("taskContentsFilterQuery = \"\"")
             }
     }
+    inspectArmsChecks(seed)
 }

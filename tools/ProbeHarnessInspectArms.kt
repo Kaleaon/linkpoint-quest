@@ -140,4 +140,5 @@ internal fun inspectArmsChecks(seed: File) {
             block("TaskInventoryPanelHit.Back -> {", 300)
                 .contains("inspectOpen = true")
     }
+    profileStatusArmsChecks(seed)
 }

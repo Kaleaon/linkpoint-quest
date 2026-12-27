@@ -8306,6 +8306,9 @@ class QuestVrActivity : Activity() {
             // the pick or profile classified detail
             // writes where the wearer tapped, the
             // search classified detail's rule.
+            // Step 887 — the write takes the naming
+            // line; a keyboard draft stands (above).
+            disarmProfileArms(keep = profileArmKeyboardKeep())
             profileStatus = status
             profileStatusError = error
         } else if (classifiedSearchOpen && classifiedDetailOpenId != null) {
@@ -14787,6 +14790,9 @@ profileBlockText(entry, peer),
                         notesArmed = false
                         notesDraft = ""
                         notesCursor = 0
+                        // Step 887 — the blank takes the
+                        // naming line; the rest disarm.
+                        disarmProfileArms()
                         profileStatus = ""
                         profileStatusError = false
                     }
@@ -14817,6 +14823,9 @@ profileBlockText(entry, peer),
                         notesCursor = 0
                         refreshProfileList()
                     } else {
+                        // Step 887 — the blank takes the
+                        // naming line; the confirms disarm.
+                        disarmProfileArms()
                         profileStatus = ""
                         profileStatusError = false
                     }
@@ -14837,6 +14846,9 @@ profileBlockText(entry, peer),
                     if (profileShowNotes) editAvatarNotesFromProfile()
                 }
                 ProfilePanelHit.Filter -> {
+                    // Step 887 — FILTER overwrites the
+                    // naming line; the confirms disarm.
+                    disarmProfileArms()
                     // FILTER (step 245): keyboard for an
                     // about query, or clear the standing
                     // one (page back to the top).
@@ -23413,6 +23425,8 @@ profileBlockText(entry, retryPeer),
                         landmarkStatusError = refusal != null
                     }
                     if (keyboardField == LoginFormField.PAY_AMOUNT) {
+                        // Step 887 — DONE re-names its own draft; the rest disarm.
+                        disarmProfileArms(keep = "pay")
                         // DONE on the pay keyboard chains to the
                         // memo keyboard when the amount is valid
                         // (M6 step 107): the keyboard re-opens on
@@ -23457,6 +23471,8 @@ profileBlockText(entry, retryPeer),
                         }
                     }
                     if (keyboardField == LoginFormField.PAY_MEMO) {
+                        // Step 887 — DONE re-names its own draft; the rest disarm.
+                        disarmProfileArms(keep = "pay")
                         // DONE on the memo keyboard returns to
                         // the profile view with the drafts
                         // standing (M6 step 107): the status
@@ -23518,6 +23534,9 @@ profileBlockText(entry, retryPeer),
                             }
                             radarStatusError = lureTarget == null
                         } else {
+                            // Step 887 — DONE re-names the
+                            // lure draft; the rest disarm.
+                            disarmProfileArms(keep = "lure")
                             val peer = profilePeer
                             profileStatus = when {
                                 peer == null -> "NO PROFILE OPEN"
@@ -23546,6 +23565,8 @@ profileBlockText(entry, retryPeer),
                         radarStatusError = requestTarget == null
                     }
                     if (keyboardField == LoginFormField.FRIEND_MESSAGE) {
+                        // Step 887 — DONE re-names its own draft; the rest disarm.
+                        disarmProfileArms(keep = "friend")
                         // DONE on the friend-message keyboard returns
                         // to the profile view with the draft
                         // standing: the status names the message to
@@ -24018,6 +24039,9 @@ profileBlockText(entry, retryPeer),
                         noticeComposeStatusError = false
                     }
                     if (keyboardField == LoginFormField.PROFILE_ABOUT_FILTER) {
+                        // Step 887 — the count takes the
+                        // naming line; the confirms disarm.
+                        disarmProfileArms()
                         // DONE applies query (step 245): trimmed,
                         // blank clears, page 0, status counts
                         // against the open tab's wrapped
@@ -24964,6 +24988,8 @@ profileBlockText(entry, notesPeer),
                                 kind == null
                     }
                     if (keyboardField == LoginFormField.PROFILE_ABOUT) {
+                        // Step 887 — DONE re-names its own draft; the rest disarm.
+                        disarmProfileArms(keep = "ownAbout")
                         // DONE on the own-about keyboard returns to
                         // the profile view with the draft standing
                         // (M6 step 86): the status names the about
@@ -24986,6 +25012,8 @@ profileBlockText(entry, notesPeer),
                         profileStatusError = entry == null || refusal != null
                     }
                     if (keyboardField == LoginFormField.PROFILE_NOTES) {
+                        // Step 887 — DONE re-names its own draft; the rest disarm.
+                        disarmProfileArms(keep = "notes")
                         // DONE on the notes keyboard returns to
                         // the profile view with the draft
                         // standing (step 349): the status
@@ -25076,6 +25104,8 @@ profileBlockText(entry, notesPeer),
                         classifiedDescriptionDone()
                     }
                     if (keyboardField == LoginFormField.PROFILE_URL) {
+                        // Step 887 — DONE re-names its own draft; the rest disarm.
+                        disarmProfileArms(keep = "ownUrl")
                         // DONE on the own-URL keyboard returns to
                         // the profile view with the draft standing
                         // (M6 step 87): the status names the URL
@@ -25098,6 +25128,8 @@ profileBlockText(entry, notesPeer),
                         profileStatusError = entry == null || refusal != null
                     }
                     if (keyboardField == LoginFormField.FIRST_LIFE_ABOUT) {
+                        // Step 887 — DONE re-names its own draft; the rest disarm.
+                        disarmProfileArms(keep = "ownFirstLife")
                         // DONE on the own first-life-about
                         // keyboard returns to the profile view
                         // with the draft standing (M6 step 98):
@@ -29049,6 +29081,87 @@ profileBlockText(entry, notesPeer),
     }
 
     /**
+     * Step 887 (docs/M6-PROFILE-STATUS-ARMS.md) —
+     * drops the seven profile confirms whole (pay /
+     * lure / friend-request / notes / own-about /
+     * own-URL / own-first-life, drafts with them),
+     * sparing the one named by [keep]. The seven are
+     * named only by the one profile status line, so
+     * wherever that line leaves a confirm unnamed —
+     * another confirm latching, FILTER, a tab flip
+     * blanking or narrating, REFRESH, MUTE, a publish
+     * toggle, a picture save, a detail excursion's
+     * write, a landing — the unnamed confirms disarm
+     * with it instead of firing on their second tap
+     * unseen. A radar-latched lure stands: its
+     * naming line is the radar's, not this view's
+     * (step 882's arm, and opening a profile already
+     * disarmed it whole, step 875).
+     */
+    private fun disarmProfileArms(keep: String? = null) {
+        if (keep != "pay") {
+            payArmed = false
+            payDraft = ""
+            payCursor = 0
+            payMemoDraft = ""
+            payMemoCursor = 0
+        }
+        if (keep != "lure" && !lureFromRadar) {
+            lureArmed = false
+            lureTarget = null
+            lureTargetName = ""
+            lureDraft = ""
+            lureCursor = 0
+        }
+        if (keep != "friend") {
+            friendRequestArmed = false
+            friendRequestDraft = ""
+            friendRequestCursor = 0
+        }
+        if (keep != "notes") {
+            notesArmed = false
+            notesDraft = ""
+            notesCursor = 0
+        }
+        if (keep != "ownAbout") {
+            ownAboutArmed = false
+            ownAboutDraft = ""
+            ownAboutCursor = 0
+        }
+        if (keep != "ownUrl") {
+            ownUrlArmed = false
+            ownUrlDraft = ""
+            ownUrlCursor = 0
+        }
+        if (keep != "ownFirstLife") {
+            ownFirstLifeArmed = false
+            ownFirstLifeDraft = ""
+            ownFirstLifeCursor = 0
+        }
+    }
+
+    /**
+     * Step 887 — the profile confirm whose keyboard
+     * stands, for a landing that overwrites the
+     * naming line: that draft stands, its DONE
+     * re-names it (the inspector rule, step 886).
+     * A radar lure keyboard names no profile arm.
+     */
+    private fun profileArmKeyboardKeep(): String? =
+        when (keyboardField) {
+            LoginFormField.PAY_AMOUNT,
+            LoginFormField.PAY_MEMO -> "pay"
+            LoginFormField.LURE_MESSAGE ->
+                if (lureFromRadar) null else "lure"
+            LoginFormField.FRIEND_MESSAGE -> "friend"
+            LoginFormField.PROFILE_NOTES -> "notes"
+            LoginFormField.PROFILE_ABOUT -> "ownAbout"
+            LoginFormField.PROFILE_URL -> "ownUrl"
+            LoginFormField.FIRST_LIFE_ABOUT -> "ownFirstLife"
+            else -> null
+        }
+
+    /**
      * Opens one resident's profile (M6 step 46) — loop thread.
      * The view opens at once (the panel shows "LOADING..." while
      * the first request is in flight); a cached profile opens
@@ -29198,6 +29311,9 @@ profileBlockText(entry, notesPeer),
      */
     private fun refreshProfile() {
         val peerId = profilePeer ?: return
+        // Step 887 — REFRESH / RETRY narrate over
+        // the naming line; the confirms disarm.
+        disarmProfileArms()
         // Step 85 — the refresh: a cached profile re-asks on
         // reopen (markLoading keeps the entry, so the panel
         // shows the old record while the refresh is in
@@ -29302,11 +29418,15 @@ profileBlockText(entry, notesPeer),
                 val had = profileLists.picksFor(peerId) != null
                 profileLists = profileLists.markPicksLoading(peerId)
                 if (!had) {
+                    // Step 887 — the narration takes
+                    // the naming line; confirms disarm.
+                    disarmProfileArms()
                     profileStatus = RECORD_STATUS_LOADING
                     profileStatusError = false
                 }
                 if (regionConnect?.requestAvatarPicks(peerId) != true) {
                     profileLists = profileLists.markPicksFailed(peerId)
+                    disarmProfileArms() // Step 887
                     profileStatus = "NOT CONNECTED"
                     profileStatusError = true
                 } else {
@@ -29317,11 +29437,15 @@ profileBlockText(entry, notesPeer),
                 val had = profileLists.classifiedsFor(peerId) != null
                 profileLists = profileLists.markClassifiedsLoading(peerId)
                 if (!had) {
+                    // Step 887 — the narration takes
+                    // the naming line; confirms disarm.
+                    disarmProfileArms()
                     profileStatus = RECORD_STATUS_LOADING
                     profileStatusError = false
                 }
                 if (regionConnect?.requestAvatarClassifieds(peerId) != true) {
                     profileLists = profileLists.markClassifiedsFailed(peerId)
+                    disarmProfileArms() // Step 887
                     profileStatus = "NOT CONNECTED"
                     profileStatusError = true
                 } else {
@@ -29382,6 +29506,8 @@ profileBlockText(entry, notesPeer),
         clearPickDetail()
         clearProfileClassifiedDetail()
         clearProfileAboutFilter()
+        // Step 887 — BACK blanks the naming line.
+        disarmProfileArms()
         profileStatus = ""
         profileStatusError = false
     }
@@ -29418,6 +29544,7 @@ profileBlockText(entry, notesPeer),
     /** Sends one pick-detail ask and arms its clock (step 381) — loop thread. */
     private fun askPickDetail(creatorId: UUID, pickId: UUID) {
         if (pickDetail == null) {
+            disarmProfileArms() // Step 887
             profileStatus = RECORD_STATUS_LOADING
             profileStatusError = false
         }
@@ -29425,6 +29552,7 @@ profileBlockText(entry, notesPeer),
             pickDetailFetch = null
             pickDetailRequestedAtMs = 0
             pickDetailFailed = true
+            disarmProfileArms() // Step 887
             profileStatus = "NOT CONNECTED"
             profileStatusError = true
         } else {
@@ -29494,6 +29622,7 @@ profileBlockText(entry, notesPeer),
         val refusal = pickSnapshotRefusal(detail)
         val assetId = pickSnapshotId(detail)
         if (refusal != null || assetId == null) {
+            disarmProfileArms() // Step 887
             profileStatus = refusal ?: "NO SNAPSHOT"
             profileStatusError = true
             return
@@ -29546,6 +29675,7 @@ profileBlockText(entry, notesPeer),
         val refusal = pickTeleportRefusal(detail)
         val destination = pickTeleportDestination(detail)
         if (refusal != null || destination == null) {
+            disarmProfileArms() // Step 887
             profileStatus = refusal ?: "CANNOT TELEPORT"
             profileStatusError = true
             return
@@ -29677,6 +29807,8 @@ profileBlockText(entry, notesPeer),
     private fun closeClassifiedDetailToList() {
         clearProfileClassifiedDetail()
         clearProfileAboutFilter()
+        // Step 887 — BACK blanks the naming line.
+        disarmProfileArms()
         profileStatus = ""
         profileStatusError = false
     }
@@ -29716,6 +29848,7 @@ profileBlockText(entry, notesPeer),
      */
     private fun askProfileClassifiedDetail(classifiedId: UUID) {
         if (profileClassifiedDetail == null) {
+            disarmProfileArms() // Step 887
             profileStatus = RECORD_STATUS_LOADING
             profileStatusError = false
         }
@@ -29723,6 +29856,7 @@ profileBlockText(entry, notesPeer),
             profileClassifiedFetch = null
             profileClassifiedRequestedAtMs = 0
             profileClassifiedFailed = true
+            disarmProfileArms() // Step 887
             profileStatus = "NOT CONNECTED"
             profileStatusError = true
         } else {
@@ -29796,6 +29930,7 @@ profileBlockText(entry, notesPeer),
         val refusal = classifiedSnapshotRefusal(detail)
         val assetId = classifiedSnapshotId(detail)
         if (refusal != null || assetId == null) {
+            disarmProfileArms() // Step 887
             profileStatus = refusal ?: "NO SNAPSHOT"
             profileStatusError = true
             return
@@ -29851,6 +29986,7 @@ profileBlockText(entry, notesPeer),
         val refusal = classifiedTeleportRefusal(detail)
         val destination = classifiedTeleportDestination(detail)
         if (refusal != null || destination == null) {
+            disarmProfileArms() // Step 887
             profileStatus = refusal ?: "CANNOT TELEPORT"
             profileStatusError = true
             return
@@ -29950,11 +30086,13 @@ profileBlockText(entry, notesPeer),
         val hadNotes = avatarNotes.notesFor(peerId) != null
         avatarNotes = avatarNotes.markLoading(peerId)
         if (!hadNotes) {
+            disarmProfileArms() // Step 887
             profileStatus = RECORD_STATUS_LOADING
             profileStatusError = false
         }
         if (regionConnect?.requestAvatarNotes(peerId) != true) {
             avatarNotes = avatarNotes.markFailed(peerId)
+            disarmProfileArms() // Step 887
             profileStatus = "NOT CONNECTED"
             profileStatusError = true
         } else {
@@ -29987,6 +30125,8 @@ profileBlockText(entry, notesPeer),
     private fun editAvatarNotesFromProfile() {
         val peer = profilePeer ?: return
         if (peer == viewerSession?.agentUuid) return
+        // Step 887 — the seven confirms are a radio.
+        disarmProfileArms(keep = "notes")
         val current = avatarNotes.notesFor(peer)
         if (current == null) {
             profileStatus = "NO NOTES LOADED"
@@ -33465,6 +33605,8 @@ profileBlockText(entry, notesPeer),
      */
     private fun offerTeleportFromProfile() {
         val peer = profilePeer ?: return
+        // Step 887 — the seven confirms are a radio.
+        disarmProfileArms(keep = "lure")
         if (!lureArmed || lureFromRadar) {
             // A radar-latched arm re-latches here: the
             // profile's peer is a different resident, and a
@@ -33665,6 +33807,8 @@ profileBlockText(entry, notesPeer),
      */
     private fun offerFriendshipFromProfile() {
         val peer = profilePeer ?: return
+        // Step 887 — the seven confirms are a radio.
+        disarmProfileArms(keep = "friend")
         if (friends.entries.containsKey(peer)) {
             profileStatus = "ALREADY FRIENDS"
             profileStatusError = true
@@ -35344,6 +35488,8 @@ profileBlockText(entry, notesPeer),
     private fun editOwnAboutFromProfile() {
         val peer = profilePeer ?: return
         if (peer != viewerSession?.agentUuid) return
+        // Step 887 — the seven confirms are a radio.
+        disarmProfileArms(keep = "ownAbout")
         val entry = profiles.entryFor(peer)
         if (entry == null) {
             profileStatus = "NO PROFILE LOADED"
@@ -35424,6 +35570,8 @@ profileBlockText(entry, notesPeer),
     private fun editOwnUrlFromProfile() {
         val peer = profilePeer ?: return
         if (peer != viewerSession?.agentUuid) return
+        // Step 887 — the seven confirms are a radio.
+        disarmProfileArms(keep = "ownUrl")
         val entry = profiles.entryFor(peer)
         if (entry == null) {
             profileStatus = "NO PROFILE LOADED"
@@ -35506,6 +35654,8 @@ profileBlockText(entry, notesPeer),
     private fun editOwnFirstLifeAboutFromProfile() {
         val peer = profilePeer ?: return
         if (peer != viewerSession?.agentUuid) return
+        // Step 887 — the seven confirms are a radio.
+        disarmProfileArms(keep = "ownFirstLife")
         val entry = profiles.entryFor(peer)
         if (entry == null) {
             profileStatus = "NO PROFILE LOADED"
@@ -35588,6 +35738,8 @@ profileBlockText(entry, notesPeer),
     private fun toggleOwnProfilePublishFlag(mature: Boolean) {
         val peer = profilePeer ?: return
         if (peer != viewerSession?.agentUuid) return
+        // Step 887 — the toggle overwrites the line.
+        disarmProfileArms()
         val entry = profiles.entryFor(peer)
         if (entry == null) {
             profileStatus = "NO PROFILE LOADED"
@@ -35653,6 +35805,8 @@ profileBlockText(entry, notesPeer),
      */
     private fun payFromProfile() {
         val peer = profilePeer ?: return
+        // Step 887 — the seven confirms are a radio.
+        disarmProfileArms(keep = "pay")
         if (pendingPayment != null) {
             profileStatus = "PAYMENT IN FLIGHT"
             profileStatusError = true
@@ -35803,6 +35957,8 @@ profileBlockText(entry, notesPeer),
      */
     private fun muteResidentFromProfile() {
         val peer = profilePeer ?: return
+        // Step 887 — MUTE overwrites the naming line.
+        disarmProfileArms()
         if (peer == viewerSession?.agentUuid) {
             profileStatus = "CANNOT MUTE YOURSELF"
             profileStatusError = true
@@ -35912,6 +36068,10 @@ profileBlockText(entry, notesPeer),
      */
     private fun showPaymentOnProfile(notice: PayNotice, peerId: UUID, error: Boolean) {
         if (!profileOpen || profilePeer != peerId) return
+        // Step 887 — the landing overwrites the
+        // naming line; a draft whose keyboard is up
+        // stands, its DONE re-names it.
+        disarmProfileArms(keep = profileArmKeyboardKeep())
         profileStatus = payNoticeLine(notice, { id ->
             regionConnect?.displayNames?.names?.get(id) ?: "Resident"
         }) ?: ""
@@ -37107,6 +37267,7 @@ profileBlockText(entry, notesPeer),
         if (profiles.entryFor(peer) == null) return
         val folderId = inventory.folderByType(TEXTURES_FOLDER_TYPE) ?: inventory.rootId
         if (folderId == null) {
+            disarmProfileArms() // Step 887
             profileStatus = "NO INVENTORY"
             profileStatusError = true
             return
@@ -37225,6 +37386,7 @@ profileBlockText(entry, notesPeer),
         firstLifePictureStatus = ""
         firstLifePictureStatusError = false
         firstLifePictureLoadingFolder = null
+        disarmProfileArms() // Step 887
         profileStatus = "PICTURE SAVED"
         profileStatusError = false
         profiles = profiles.markLoading(peer)
@@ -37254,6 +37416,7 @@ profileBlockText(entry, notesPeer),
         if (profiles.entryFor(peer) == null) return
         val folderId = inventory.folderByType(TEXTURES_FOLDER_TYPE) ?: inventory.rootId
         if (folderId == null) {
+            disarmProfileArms() // Step 887
             profileStatus = "NO INVENTORY"
             profileStatusError = true
             return
@@ -37371,6 +37534,7 @@ profileBlockText(entry, notesPeer),
         profilePictureStatus = ""
         profilePictureStatusError = false
         profilePictureLoadingFolder = null
+        disarmProfileArms() // Step 887
         profileStatus = "PICTURE SAVED"
         profileStatusError = false
         profiles = profiles.markLoading(peer)
@@ -37457,6 +37621,7 @@ profileBlockText(entry, notesPeer),
         profilePictureStatus = ""
         profilePictureStatusError = false
         profilePictureLoadingFolder = null
+        disarmProfileArms() // Step 887
         profileStatus = "PICTURE CLEARED"
         profileStatusError = false
         profiles = profiles.markLoading(peer)
@@ -37511,6 +37676,7 @@ profileBlockText(entry, notesPeer),
         firstLifePictureStatus = ""
         firstLifePictureStatusError = false
         firstLifePictureLoadingFolder = null
+        disarmProfileArms() // Step 887
         profileStatus = "PICTURE CLEARED"
         profileStatusError = false
         profiles = profiles.markLoading(peer)

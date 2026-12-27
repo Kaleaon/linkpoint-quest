@@ -85,3 +85,7 @@ stands (http OSgrid/Kitely login URLs, the circuit's
 harness + Android compile pass, native 127 expected
 (NDK gone). The real proof is still the first Quest
 login — this step unblocks it rather than replacing it.
+
+## Landing
+
+Landed Dec 27, 2026 as remote 07598f534a058396f8dd4afc7cfbe7d0e634f9e0 (tree 44148fa8a6d4a753bff2e6f9d337956076a4f7c9, verified local=remote). Whole verify.sh: run 1 section 957 eight PASS, two pins counting comment mentions (capture permission names, ACCESS_NETWORK_STATE in the manifest comment) fixed to count declarations; run 2 section 957 all 10 PASS, no FAIL, harness + Android compile passed (reached native), native 127 expected (NDK gone). UNVERIFIED-ON-DEVICE.

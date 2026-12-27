@@ -115,3 +115,18 @@ arms across their status writers and landings, and any
 confirm named by a line another surface's landing can
 write), for state judging neither identity nor
 generation. Layer 2 still base-blocked.
+
+## Landing
+
+Remote b5c9c3e686fb7f9303ec8f107e96758ee5c41caf,
+tree 1fc9b91d5dc0d6144435a8b0031ee13fe0577e70
+verified local=remote, gate OK, 422 standing,
+patch 200, head re-read separately after the patch.
+Harness section 946, 10 checks, 9973 total; whole
+verify.sh run 1 section 946 all 10 PASS with one
+stale pin failing (group arms eject pending, now
+routed through disarmMembersArms; pin updated);
+run 2 section 946 all 10 PASS, no FAIL, harness +
+Android compile passed (set -e reached native),
+native 127 expected (NDK gone).
+Local d18fb007. UNVERIFIED-ON-DEVICE.

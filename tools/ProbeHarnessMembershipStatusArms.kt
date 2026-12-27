@@ -155,4 +155,5 @@ internal fun membershipStatusArmsChecks(seed: File) {
             activity.contains("membershipGroupId == standing?.groupId") &&
             count("membershipGroupId == leftId") >= 2
     }
+    groupStatusArmsChecks(seed)
 }

@@ -20124,7 +20124,11 @@ profileBlockText(entry, retryPeer),
                         ChatScrollbackItem.FILTER -> {
                             // FILTER (step 241): keyboard
                             // for a query, or clear the
-                            // standing one.
+                            // standing one. Step 889:
+                            // both branches overwrite the
+                            // LEAVE naming line, so the
+                            // pending mark goes with it.
+                            disarmGroupLeaveConfirm()
                             when (groupLogFilterTap(groupLogFilterQuery)) {
                                 GroupLogFilterTap.OpenKeyboard -> {
                                     groupLogFilterDraft = ""
@@ -24869,6 +24873,11 @@ profileBlockText(entry, notesPeer),
                             groupStatus = ""
                             groupStatusError = false
                         } else {
+                            // Step 889 — the DONE count
+                            // overwrites the LEAVE naming
+                            // line, so the pending mark
+                            // goes with it.
+                            disarmGroupLeaveConfirm()
                             groupLogFilterQuery =
                                 groupLogFilterApply(groupLogFilterDraft)
                             groupPage = 0
@@ -27434,6 +27443,10 @@ profileBlockText(entry, notesPeer),
     private fun exportGroupLog() {
         val sessionId = groupSessionId ?: return
         val session = groupLog.session(sessionId) ?: return
+        // Step 889 — NOTHING TO SAVE / EXPORT
+        // FAILED overwrite the LEAVE naming
+        // line, so the pending mark goes first.
+        disarmGroupLeaveConfirm()
         val generation = ++groupExportGeneration
         val ownerSession = viewerSession
         if (session.lines.isEmpty()) {
@@ -27468,6 +27481,11 @@ profileBlockText(entry, notesPeer),
                         groupSessionId == sessionId,
                     )
                 ) return@runOnUiThread
+                // Step 889 — a LEAVE re-armed while
+                // the write was in flight loses its
+                // naming line to SAVED / EXPORT
+                // FAILED, so its mark goes too.
+                disarmGroupLeaveConfirm()
                 if (ok) {
                     groupStatus = "SAVED $fileName"
                     groupStatusError = false
@@ -35882,6 +35900,28 @@ profileBlockText(entry, notesPeer),
     }
 
     /**
+     * Step 889 (docs/M6-GROUP-STATUS-ARMS.md) —
+     * drops the group session's LEAVE pending
+     * mark, the arm itself staying latched so
+     * the next LEAVE tap re-names it instead
+     * of confirming. The confirm is named only
+     * by the one group status line (TAP LEAVE
+     * AGAIN TO LEAVE ...), so wherever that
+     * line leaves it unnamed — FILTER and its
+     * DONE, SEND, MUTE's refusal, SAVE and its
+     * landing, a refused leave send, a session
+     * landing — the pending mark goes with it
+     * instead of firing on its second tap
+     * unseen. Paging, the composer keyboard
+     * and the profile excursion write no group
+     * status, so they do not run this: BACK
+     * re-shows the naming line as left.
+     */
+    private fun disarmGroupLeaveConfirm() {
+        groupLeave = groupLeave.clearPending()
+    }
+
+    /**
      * Step 888 (docs/M6-MEMBERSHIP-STATUS-ARMS.md) —
      * drops the three membership confirms whole (the
      * detail's LEAVE pending mark and PAY arm with
@@ -36113,6 +36153,10 @@ profileBlockText(entry, notesPeer),
         val groupId = session.groupId
         val name = session.displayName()
         if (mutedObjects.isGroupMuted(groupId)) {
+            // Step 889 — the refusal overwrites
+            // the LEAVE naming line (a mute that
+            // lands clears the mark below).
+            disarmGroupLeaveConfirm()
             groupStatus = "ALREADY MUTED"
             groupStatusError = false
             return
@@ -36373,6 +36417,11 @@ profileBlockText(entry, notesPeer),
     private fun sendGroupDraft() {
         val sessionId = groupSessionId ?: return
         val session = groupLog.session(sessionId) ?: return
+        // Step 889 — every SEND outcome (NOTHING
+        // TO SEND, NOT CONNECTED, the blank
+        // success) overwrites the LEAVE naming
+        // line, so the pending mark goes first.
+        disarmGroupLeaveConfirm()
         val send = GroupSend.parse(
             sessionId, session.groupId,
             groupDrafts.standing.text,
@@ -38716,8 +38765,13 @@ profileBlockText(entry, notesPeer),
      * (reliable LeaveGroupRequest, Low 347, carrying the
      * group id — the base's `ViewerSession.leaveGroup`). A
      * send with nowhere to go says "NOT CONNECTED", red, and
-     * sends nothing, leaving the arm latched so the wearer
-     * retries from the same session. A successful send
+     * sends nothing; the arm stays latched but
+     * the pending mark drops (step 889 — the
+     * refusal overwrote its naming line, in
+     * the session view and in the membership
+     * detail's copy of it), so the wearer
+     * re-names it with one tap and confirms
+     * with the next. A successful send
      * disarms the arm and marks the leave in flight — the
      * session drops only when the grid's LeaveGroupReply
      * answers success (see the `onLeaveGroupReply`
@@ -38729,6 +38783,7 @@ profileBlockText(entry, notesPeer),
     private fun leaveGroup(groupId: UUID, groupName: String) {
         val sent = regionConnect?.leaveGroup(groupId) ?: false
         if (!sent) {
+            disarmGroupLeaveConfirm()
             groupStatus = "NOT CONNECTED"
             groupStatusError = true
             return
@@ -47122,6 +47177,8 @@ profileBlockText(entry, notesPeer),
                                     if (groupSessionId == null ||
                                         groupSessionId == reply.sessionId
                                     ) {
+                                        // Step 889 — landing overwrites the naming line.
+                                        disarmGroupLeaveConfirm()
                                         groupStatus = line
                                         groupStatusError = !reply.success
                                     }
@@ -47192,6 +47249,8 @@ profileBlockText(entry, notesPeer),
                                         if (groupSessionId == null ||
                                             groupSessionId == reply.sessionId
                                         ) {
+                                            // Step 889 — landing overwrites the naming line.
+                                            disarmGroupLeaveConfirm()
                                             groupStatus = line
                                             groupStatusError = !sent
                                         }
@@ -47247,6 +47306,8 @@ profileBlockText(entry, notesPeer),
                                     if (groupSessionId == null ||
                                         groupSessionId == close.sessionId
                                     ) {
+                                        // Step 889 — landing overwrites the naming line.
+                                        disarmGroupLeaveConfirm()
                                         groupStatus = line
                                         groupStatusError = true
                                     }

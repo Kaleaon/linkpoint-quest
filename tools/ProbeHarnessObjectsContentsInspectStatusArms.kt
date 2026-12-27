@@ -143,5 +143,5 @@ internal fun objectsContentsInspectStatusArmsChecks(seed: File) {
         } && block("private fun pickTaskContentsMove(", 1400)
             .contains("\"NO INVENTORY\"")
     }
-    // Section 951 lands here next run.
+    mediaPayStatusArmsChecks(seed)
 }

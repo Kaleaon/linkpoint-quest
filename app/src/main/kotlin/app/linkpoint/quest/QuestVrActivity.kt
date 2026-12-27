@@ -23615,12 +23615,13 @@ profileBlockText(entry, retryPeer),
                             profileStatus = "ENTER MEMO"
                             profileStatusError = false
                         } else {
-                            profileStatus = when {
+                            // Step 897 — a refused DONE
+                            // disarms with its line.
+                            refuseProfilePay(when {
                                 peer == null -> "NO PROFILE OPEN"
                                 refusal != null -> refusal
                                 else -> "INVALID AMOUNT"
-                            }
-                            profileStatusError = peer == null || refusal != null
+                            })
                         }
                     }
                     if (keyboardField == LoginFormField.PAY_MEMO) {
@@ -23654,17 +23655,20 @@ profileBlockText(entry, retryPeer),
                         val name = peer?.let {
                             regionConnect?.displayNames?.names?.get(it)
                         } ?: "Resident"
-                        profileStatus = when {
-                            peer == null -> "NO PROFILE OPEN"
-                            refusal != null -> refusal
-                            result is PaymentValidationResult.Valid ->
-                                payApplyLine(
-                                    result.amount, name,
-                                    payMemoToSend(payMemoDraft),
-                                )
-                            else -> "INVALID AMOUNT"
+                        if (result is PaymentValidationResult.Valid) {
+                            profileStatus = payApplyLine(
+                                result.amount, name,
+                                payMemoToSend(payMemoDraft),
+                            )
+                            profileStatusError = false
+                        } else {
+                            // Step 897 — as the amount DONE.
+                            refuseProfilePay(when {
+                                peer == null -> "NO PROFILE OPEN"
+                                refusal != null -> refusal
+                                else -> "INVALID AMOUNT"
+                            })
                         }
-                        profileStatusError = peer == null || refusal != null
                     }
                     if (keyboardField == LoginFormField.LURE_MESSAGE) {
                         // DONE on the lure-message keyboard
@@ -25368,12 +25372,13 @@ profileBlockText(entry, notesPeer),
                             membershipStatus = "ENTER MEMO"
                             membershipStatusError = false
                         } else {
-                            membershipStatus = when {
+                            // Step 897 — a refused DONE
+                            // disarms with its line.
+                            refuseGroupPay(when {
                                 entry == null -> "NO GROUP OPEN"
                                 refusal != null -> refusal
                                 else -> "INVALID AMOUNT"
-                            }
-                            membershipStatusError = entry == null || refusal != null
+                            })
                         }
                     }
                     if (keyboardField == LoginFormField.GROUP_PAY_MEMO) {
@@ -25406,17 +25411,20 @@ profileBlockText(entry, notesPeer),
                         }
                         val refusal = result?.let { payRefusal(it) }
                         val name = entry?.displayName() ?: "Group chat"
-                        membershipStatus = when {
-                            entry == null -> "NO GROUP OPEN"
-                            refusal != null -> refusal
-                            result is PaymentValidationResult.Valid ->
-                                payApplyLine(
-                                    result.amount, name,
-                                    payMemoToSend(groupPayMemoDraft),
-                                )
-                            else -> "INVALID AMOUNT"
+                        if (result is PaymentValidationResult.Valid) {
+                            membershipStatus = payApplyLine(
+                                result.amount, name,
+                                payMemoToSend(groupPayMemoDraft),
+                            )
+                            membershipStatusError = false
+                        } else {
+                            // Step 897 — as the amount DONE.
+                            refuseGroupPay(when {
+                                entry == null -> "NO GROUP OPEN"
+                                refusal != null -> refusal
+                                else -> "INVALID AMOUNT"
+                            })
                         }
-                        membershipStatusError = entry == null || refusal != null
                     }
                     if (keyboardField == LoginFormField.PAY_OBJECT_AMOUNT) {
                         // DONE on the object-pay amount keyboard
@@ -25457,12 +25465,17 @@ profileBlockText(entry, notesPeer),
                             payObjectStatus = objectPayApplyLine(result.amount, entry?.name ?: "")
                             payObjectStatusError = false
                         } else {
-                            payObjectStatus = when {
+                            // Step 897 — a refused DONE
+                            // drops the selection and
+                            // draft with its line, so a
+                            // standing preset cannot send
+                            // under the typed amount's
+                            // refusal.
+                            refuseObjectPay(when {
                                 entry == null || payPrice == null -> "NO OBJECT OPEN"
                                 refusal != null -> refusal
                                 else -> "INVALID AMOUNT"
-                            }
-                            payObjectStatusError = entry == null || payPrice == null || refusal != null
+                            })
                         }
                     }
                     if (keyboardField == LoginFormField.MEDIA_PAGE) {
@@ -33428,9 +33441,10 @@ profileBlockText(entry, notesPeer),
      * a buy in flight does not block an object payment —
      * the matches key on different types). The validation is
      * the trunk's PaymentValidator on the amount, with the
-     * pay price's rules: a refused payment stays open, so
-     * the wearer re-taps after the balance lands instead of
-     * starting over. A sent payment records the pending
+     * pay price's rules: a refused payment stays open
+     * but drops its selection and draft with the
+     * refusal line (step 897), so the next SEND cannot
+     * fire under it. A sent payment records the pending
      * object payment and closes the pay view back to the
      * inspector — the confirmation lands on the inspector's
      * status line (the buy's idiom), so the wearer sees it
@@ -33441,8 +33455,7 @@ profileBlockText(entry, notesPeer),
         val entry = objectInspect.entryFor(objectId) ?: return
         val payPrice = objectInspect.payPriceFor(objectId) ?: return
         if (pendingObjectPayment != null) {
-            payObjectStatus = "PAYMENT IN FLIGHT"
-            payObjectStatusError = true
+            refuseObjectPay("PAYMENT IN FLIGHT")
             return
         }
         val amount = objectPayAmountToSend(payObjectSelected, payObjectDraft)
@@ -33457,15 +33470,13 @@ profileBlockText(entry, notesPeer),
         )
         val refusal = objectPayRefusal(result)
         if (refusal != null) {
-            payObjectStatus = refusal
-            payObjectStatusError = true
+            refuseObjectPay(refusal)
             return
         }
         val valid = (result as PaymentValidationResult.Valid).amount
         val sent = regionConnect?.payObject(objectId, valid, entry.name) ?: false
         if (!sent) {
-            payObjectStatus = "NOT CONNECTED"
-            payObjectStatusError = true
+            refuseObjectPay("NOT CONNECTED")
             return
         }
         pendingObjectPayment = PendingObjectPayment(objectId, valid, entry.name)
@@ -36113,6 +36124,49 @@ profileBlockText(entry, notesPeer),
     }
 
     /**
+     * Step 897 (docs/M6-MEDIA-PAY-STATUS-ARMS.md) —
+     * a refused pay confirm disarms before the
+     * refusal writes: the refusal replaces the
+     * naming line (PAY L$ N TO ... plus the memo,
+     * which no button label carries), so keeping
+     * the arm lit would let the next PAY / SEND
+     * tap fire unnamed once the balance, the
+     * in-flight payment or the connection moved —
+     * the refused-confirm shape steps 895 and 896
+     * dropped on the parcel and inspect surfaces.
+     * The next tap re-latches and re-names instead.
+     */
+    private fun refuseProfilePay(text: String) {
+        payArmed = false
+        payDraft = ""
+        payCursor = 0
+        payMemoDraft = ""
+        payMemoCursor = 0
+        profileStatus = text
+        profileStatusError = true
+    }
+
+    /** Step 897 — the group pay's refuse helper. */
+    private fun refuseGroupPay(text: String) {
+        groupPayArmed = false
+        groupPayDraft = ""
+        groupPayCursor = 0
+        groupPayMemoDraft = ""
+        groupPayMemoCursor = 0
+        membershipStatus = text
+        membershipStatusError = true
+    }
+
+    /** Step 897 — the object pay's refuse helper. */
+    private fun refuseObjectPay(text: String) {
+        payObjectSelected = null
+        payObjectDraft = ""
+        payObjectCursor = 0
+        payObjectStatus = text
+        payObjectStatusError = true
+    }
+
+    /**
      * Pays the profile's peer L$ (M6, step 49 —
      * docs/M6-PAY.md; the memo is step 107,
      * docs/M6-PAY-MEMO.md) — loop thread. The first PAY tap
@@ -36132,10 +36186,10 @@ profileBlockText(entry, notesPeer),
      * No peer sends nothing, silently (there is no peer
      * to pay); a payment already in flight refuses with
      * "PAYMENT IN FLIGHT" (one payment at a time — the
-     * confirmation match needs it); a refused draft stays
-     * armed, so the wearer corrects the amount instead of
-     * starting over; a send with nowhere to go (not
-     * connected) stays armed too. A sent gift records the
+     * confirmation match needs it); every refusal
+     * disarms with its line (step 897), so the next PAY
+     * tap re-latches and re-names instead of firing
+     * under the refusal. A sent gift records the
      * pending payment (destination + amount — the
      * confirmation match), disarms, clears the draft, and
      * says "PAYING L$ N..." — the confirmation itself
@@ -36150,8 +36204,7 @@ profileBlockText(entry, notesPeer),
         // Step 887 — the seven confirms are a radio.
         disarmProfileArms(keep = "pay")
         if (pendingPayment != null) {
-            profileStatus = "PAYMENT IN FLIGHT"
-            profileStatusError = true
+            refuseProfilePay("PAYMENT IN FLIGHT")
             return
         }
         if (!payArmed) {
@@ -36171,15 +36224,13 @@ profileBlockText(entry, notesPeer),
         )
         val refusal = payRefusal(result)
         if (refusal != null) {
-            profileStatus = refusal
-            profileStatusError = true
+            refuseProfilePay(refusal)
             return
         }
         val amount = (result as PaymentValidationResult.Valid).amount
         val sent = regionConnect?.payResident(peer, amount, payMemoToSend(payMemoDraft)) ?: false
         if (!sent) {
-            profileStatus = "NOT CONNECTED"
-            profileStatusError = true
+            refuseProfilePay("NOT CONNECTED")
             return
         }
         pendingPayment = PendingPayment(peer, amount)
@@ -36447,10 +36498,10 @@ profileBlockText(entry, notesPeer),
      * pay — the detail closed under the view); a payment
      * already in flight refuses with "PAYMENT IN FLIGHT"
      * (one payment at a time — the confirmation match
-     * needs it); a refused draft stays armed, so the
-     * wearer corrects the amount instead of starting over;
-     * a send with nowhere to go (not connected) stays armed
-     * too. A sent gift records the pending payment
+     * needs it); every refusal disarms with its line
+     * (step 897), so the next PAY tap re-latches and
+     * re-names instead of firing under the refusal.
+     * A sent gift records the pending payment
      * (destination + amount + isGroup — the confirmation
      * match, and the line's name source), disarms, clears
      * the drafts, and says "PAYING L$ N..." — the
@@ -36470,8 +36521,7 @@ profileBlockText(entry, notesPeer),
         // keeping PAY lit still disarms the rest.
         disarmMembershipArms(keep = "pay")
         if (pendingPayment != null) {
-            membershipStatus = "PAYMENT IN FLIGHT"
-            membershipStatusError = true
+            refuseGroupPay("PAYMENT IN FLIGHT")
             return
         }
         if (!groupPayArmed) {
@@ -36492,15 +36542,13 @@ profileBlockText(entry, notesPeer),
         )
         val refusal = payRefusal(result)
         if (refusal != null) {
-            membershipStatus = refusal
-            membershipStatusError = true
+            refuseGroupPay(refusal)
             return
         }
         val amount = (result as PaymentValidationResult.Valid).amount
         val sent = regionConnect?.payGroup(entry.id, amount, payMemoToSend(groupPayMemoDraft)) ?: false
         if (!sent) {
-            membershipStatus = "NOT CONNECTED"
-            membershipStatusError = true
+            refuseGroupPay("NOT CONNECTED")
             return
         }
         pendingPayment = PendingPayment(entry.id, amount, isGroup = true)

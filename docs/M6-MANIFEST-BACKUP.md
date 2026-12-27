@@ -84,3 +84,12 @@ verify.sh: harness + Android compile pass, native 127
 expected (NDK gone). The real proof is a device-transfer
 setup on a second Quest — this step makes that transfer
 carry nothing rather than replacing it.
+
+## Landing
+
+Landed Dec 27, 2026 as remote fe28cdc8401086366d91d5a04739111fc425825c
+(tree c1f9045ad33ad9ba10cb31c4bac4a3c904f629f9, verified
+local=remote). Whole verify.sh: one run, section 959 all 10
+PASS, no FAIL, harness + Android compile passed (reached
+native), native 127 expected (NDK gone). Harness total
+10103 checks. UNVERIFIED-ON-DEVICE.

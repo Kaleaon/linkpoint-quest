@@ -154,4 +154,5 @@ internal fun searchStatusArmsChecks(seed: File) {
             block("private fun onPlaceSearchTick() {", 1600)
                 .contains("placeTeleportFetch = null")
     }
+    teleportSubViewStatusArmsChecks(seed)
 }

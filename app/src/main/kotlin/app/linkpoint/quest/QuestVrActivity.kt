@@ -21793,6 +21793,9 @@ profileBlockText(entry, retryPeer),
                         historyFilterDraft = ""
                         historyFilterCursor = 0
                         historyPage = 0
+                        // Step 894 — leaving by a row
+                        // is leaving the visit.
+                        clearHistoryVisit()
                         setTeleportStatus(
                             "FILLED IN ${entry.region.uppercase()}",
                             false,
@@ -21837,6 +21840,9 @@ profileBlockText(entry, retryPeer),
                     historyFilterDraft = ""
                     historyFilterCursor = 0
                     historyPage = 0
+                    // Step 894 — the status and the
+                    // export visit go with it too.
+                    clearHistoryVisit()
                 }
                 // SAVE exports the whole history while a
                 // filter stands (step 216) — the export
@@ -22305,8 +22311,9 @@ profileBlockText(entry, retryPeer),
                     // greets the wearer on this one.
                     historyOpen = true
                     historyPage = 0
-                    historyStatus = ""
-                    historyStatusError = false
+                    // Step 894 — a fresh visit owns
+                    // its line (clearHistoryVisit).
+                    clearHistoryVisit()
                     // Fresh visit: whole history, first
                     // page (step 216).
                     historyFilterQuery = ""
@@ -27836,6 +27843,21 @@ profileBlockText(entry, notesPeer),
      * instead of throwing. One-shot, no view state: nothing to
      * reset on close or a fresh login.
      */
+    /**
+     * Step 894 — a history visit boundary (BACK, a row
+     * tap, a fresh open): the status clears and a SAVE
+     * landing from the visit before drops whole, the
+     * panel-close rule (step 883) at the visit boundary
+     * (docs/M6-TELEPORT-SUBVIEW-STATUS-ARMS.md). A
+     * helper, not inline: onPanelClick is at the JVM
+     * 64 KB method limit.
+     */
+    private fun clearHistoryVisit() {
+        historyStatus = ""
+        historyStatusError = false
+        historyExportGeneration++
+    }
+
     private fun exportTeleportHistory() {
         val generation = ++historyExportGeneration
         val ownerSession = viewerSession
@@ -45869,6 +45891,14 @@ profileBlockText(entry, notesPeer),
                         )
                         historyOpen = false
                         historyPage = 0
+                        // Step 894 — its status too,
+                        // the lure/request rule above:
+                        // a SAVED line from the old
+                        // login never stands in this
+                        // one (the landing already
+                        // judges the session).
+                        historyStatus = ""
+                        historyStatusError = false
                         // The history filter too (step 216).
                         historyFilterQuery = ""
                         historyFilterDraft = ""

@@ -8323,6 +8323,13 @@ class QuestVrActivity : Activity() {
             // M6 step 360 — a teleport sent from the
             // classified detail writes where the wearer
             // tapped, the place/event rule.
+            // Step 893 (docs/M6-SEARCH-STATUS-ARMS.md)
+            // — the write takes the line naming the
+            // DELETE arm / edit draft; a keyboard
+            // draft stands, its DONE re-names it.
+            disarmClassifiedDetailArms(
+                keep = classifiedDetailArmKeyboardKeep(),
+            )
             classifiedDetailStatus = status
             classifiedDetailStatusError = error
         } else if (classifiedSearchOpen) {
@@ -8335,6 +8342,14 @@ class QuestVrActivity : Activity() {
             eventSearchStatus = status
             eventSearchStatusError = error
         } else if (landmarkOpen) {
+            // Step 893 — the write takes the line
+            // naming the create arm; its keyboard
+            // draft stands, DONE re-names it.
+            if (keyboardField != LoginFormField.LANDMARK) {
+                landmarkCreate = landmarkCreate.disarm()
+                landmarkDraft = ""
+                landmarkCursor = 0
+            }
             landmarkStatus = status
             landmarkStatusError = error
         } else if (inventoryOpen) {
@@ -8352,11 +8367,29 @@ class QuestVrActivity : Activity() {
             // every inventory action and a wear would read
             // as a teleport — and a later-opened teleport
             // view both carry the same last result.
+            // Step 893 — both lines leave their
+            // confirms unnamed: the inventory
+            // button confirms and the teleport
+            // view's search arms disarm, sparing
+            // a standing keyboard draft.
+            disarmInventoryButtonConfirms(
+                keep = inventoryArmKeyboardKeep(),
+            )
+            disarmTeleportSearchArms(
+                keep = teleportSearchArmKeyboardKeep(),
+            )
             inventoryStatus = status
             inventoryStatusError = error
             teleportStatus = status
             teleportStatusError = error
         } else {
+            // Step 893 — the write takes the line
+            // naming a PLACES / EVENTS /
+            // CLASSIFIEDS arm; its keyboard draft
+            // stands, DONE re-names it.
+            disarmTeleportSearchArms(
+                keep = teleportSearchArmKeyboardKeep(),
+            )
             teleportStatus = status
             teleportStatusError = error
         }
@@ -28410,14 +28443,16 @@ profileBlockText(entry, notesPeer),
     private fun sendTeleport() {
         val form = teleportForm
         val destination = form.parse()
+        // Step 883 — the send overwrites the
+        // status naming any search arm; step 893
+        // — the refusal overwrites it too, so the
+        // disarm stands before either write.
+        disarmTeleportSearchArms()
         if (destination == null) {
             setTeleportStatus(form.refusal() ?: "CANNOT TELEPORT", true)
             runOnUiThread { renderStatus() }
             return
         }
-        // Step 883 — the send overwrites the
-        // status naming any search arm.
-        disarmTeleportSearchArms()
         val rc = regionConnect
         val generation = ++teleportLookupGeneration
         val currentRegion = rc?.region?.name ?: ""
@@ -35250,6 +35285,42 @@ profileBlockText(entry, notesPeer),
         classifiedDetailStatusError = false
     }
 
+    /**
+     * Step 893 (docs/M6-SEARCH-STATUS-ARMS.md) —
+     * drops the classified detail's two confirms
+     * (the DELETE pending mark, the edit draft),
+     * sparing the one named by [keep]. The two
+     * are named only by the one detail status
+     * line and already drop each other on their
+     * own taps; a teleport landing writing that
+     * line (setTeleportStatus) disarms them
+     * here instead of leaving a second tap to
+     * fire unseen. Loop-thread only.
+     */
+    private fun disarmClassifiedDetailArms(keep: String? = null) {
+        if (keep != "delete") {
+            classifiedDeletePending = null
+        }
+        if (keep != "edit") {
+            clearClassifiedEdit()
+        }
+    }
+
+    /**
+     * Step 893 — the classified-detail confirm
+     * whose keyboard stands, for a landing that
+     * overwrites the naming line: that draft
+     * stands, its DONE re-names it (the
+     * membership rule, step 888). DELETE has
+     * no keyboard.
+     */
+    private fun classifiedDetailArmKeyboardKeep(): String? =
+        when (keyboardField) {
+            LoginFormField.CLASSIFIED_NAME,
+            LoginFormField.CLASSIFIED_DESCRIPTION -> "edit"
+            else -> null
+        }
+
     /** Drops the edit draft outright — page change, TELEPORT/SNAPSHOT/DELETE, BACK, panel close, fresh login, a sent edit (step 372). */
     private fun clearClassifiedEdit() {
         classifiedEditDraft = null
@@ -40090,17 +40161,37 @@ profileBlockText(entry, notesPeer),
      * with no naming line on screen, the radar
      * arms' rule (step 882). Loop-thread only.
      */
-    private fun disarmTeleportSearchArms() {
-        placeSearchArmed = false
-        placeSearchDraft = ""
-        placeSearchCursor = 0
-        eventSearchArmed = false
-        eventSearchDraft = ""
-        eventSearchCursor = 0
-        classifiedSearchArmed = false
-        classifiedSearchDraft = ""
-        classifiedSearchCursor = 0
+    private fun disarmTeleportSearchArms(keep: String? = null) {
+        if (keep != "places") {
+            placeSearchArmed = false
+            placeSearchDraft = ""
+            placeSearchCursor = 0
+        }
+        if (keep != "events") {
+            eventSearchArmed = false
+            eventSearchDraft = ""
+            eventSearchCursor = 0
+        }
+        if (keep != "classifieds") {
+            classifiedSearchArmed = false
+            classifiedSearchDraft = ""
+            classifiedSearchCursor = 0
+        }
     }
+
+    /**
+     * Step 893 — the search arm whose keyboard
+     * stands, for a landing that overwrites the
+     * naming line: that draft stands, its DONE
+     * re-names it (the membership rule, step 888).
+     */
+    private fun teleportSearchArmKeyboardKeep(): String? =
+        when (keyboardField) {
+            LoginFormField.PLACE_SEARCH_NAME -> "places"
+            LoginFormField.EVENT_SEARCH_NAME -> "events"
+            LoginFormField.CLASSIFIED_SEARCH_NAME -> "classifieds"
+            else -> null
+        }
 
     /**
      * Drops the inventory view's button-confirm
@@ -40125,17 +40216,36 @@ profileBlockText(entry, notesPeer),
      * which already writes the status line
      * from the region scope.
      */
-    private fun disarmInventoryButtonConfirms() {
-        inventoryRename = inventoryRename.disarm()
-        renameDraft = ""
-        renameCursor = 0
-        inventoryFolderCreate =
-            inventoryFolderCreate.disarm()
-        newFolderDraft = ""
-        newFolderCursor = 0
+    private fun disarmInventoryButtonConfirms(keep: String? = null) {
+        if (keep != "rename") {
+            inventoryRename = inventoryRename.disarm()
+            renameDraft = ""
+            renameCursor = 0
+        }
+        if (keep != "folder") {
+            inventoryFolderCreate =
+                inventoryFolderCreate.disarm()
+            newFolderDraft = ""
+            newFolderCursor = 0
+        }
         trashPurgePending = null
         inventoryDelete = inventoryDelete.clearPending()
     }
+
+    /**
+     * Step 893 — the inventory confirm whose
+     * keyboard stands, for a landing that
+     * overwrites the naming line: that draft
+     * stands, its DONE re-names it (the
+     * membership rule, step 888). EMPTY TRASH
+     * and DELETE have no keyboard.
+     */
+    private fun inventoryArmKeyboardKeep(): String? =
+        when (keyboardField) {
+            LoginFormField.RENAME -> "rename"
+            LoginFormField.NEW_FOLDER -> "folder"
+            else -> null
+        }
 
     /**
      * Clears the IM thread log filter (step 241):

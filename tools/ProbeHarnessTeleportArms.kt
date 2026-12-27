@@ -57,10 +57,10 @@ internal fun teleportArmsChecks(seed: File) {
     }
     check("teleport arms: latching disarms the others") {
         count("Step 883 — latching disarms the") == 3 &&
-            count("disarmTeleportSearchArms()") >= 6
+            count("disarmTeleportSearchArms()") >= 5
     }
     check("teleport arms: helper clears all three arms") {
-        block("private fun disarmTeleportSearchArms()", 500).let {
+        block("private fun disarmTeleportSearchArms(", 900).let {
             it.contains("placeSearchArmed = false") &&
                 it.contains("eventSearchArmed = false") &&
                 it.contains("classifiedSearchArmed = false") &&

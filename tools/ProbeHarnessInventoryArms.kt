@@ -51,7 +51,7 @@ internal fun inventoryArmsChecks(seed: File) {
         activity.contains("M6-INVENTORY-ARMS")
     }
     check("inventory arms: helper drops button confirms only") {
-        block("private fun disarmInventoryButtonConfirms()", 500).let {
+        block("private fun disarmInventoryButtonConfirms(", 900).let {
             it.contains("inventoryRename = inventoryRename.disarm()") &&
                 it.contains("inventoryFolderCreate =") &&
                 it.contains("trashPurgePending = null") &&

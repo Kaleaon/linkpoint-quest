@@ -156,4 +156,5 @@ internal fun subViewStatusArmsChecks(seed: File) {
             } && block("private fun openGroupRoles(", 1400)
                 .contains("roleDelete = roleDelete.disarm()")
     }
+    searchStatusArmsChecks(seed)
 }

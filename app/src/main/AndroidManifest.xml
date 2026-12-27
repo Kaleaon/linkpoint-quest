@@ -1,8 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- M1 skeleton manifest. VR presentation flags and OpenXR feature
-     declarations land with the M2 session attach; this manifest only
-     launches the flat probe + login activity. -->
+<!-- Linkpoint Quest manifest: the VR activity, the optional
+     capture features/permissions, and the network declarations
+     (docs/M6-MANIFEST-NETWORK.md). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Networking (M6 step 903, docs/M6-MANIFEST-NETWORK.md):
+         without INTERNET Android denies every socket, so login
+         (HttpURLConnection), the UDP region circuit
+         (DatagramSocket), caps/asset fetches and parcel media
+         streams all fail at first use on-device. Normal
+         install-time permission, no runtime prompt. Deliberately
+         no ACCESS_NETWORK_STATE: nothing here reads
+         ConnectivityManager yet. -->
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <!-- Eye tracking (M1 probe / M3): the feature is optional —
          Quest 2/3/3S have no eye-tracking cameras and must still
@@ -41,8 +51,15 @@
     <uses-feature android:name="oculus.software.face_tracking" android:required="false" />
     <uses-permission android:name="com.oculus.permission.FACE_TRACKING" />
 
+    <!-- usesCleartextTraffic (M6 step 903): cleartext HTTP is
+         blocked by default at targetSdk 35, but OpenSim grids
+         log in over plain http (OSgrid, Kitely, custom grids)
+         and seed caps / parcel streams are routinely http on
+         hosts the wearer chooses, so no domain list can name
+         them. App-wide true, matching the flat trunk. -->
     <application
         android:label="Linkpoint Quest"
+        android:usesCleartextTraffic="true"
         android:theme="@android:style/Theme.Material.NoActionBar">
 
         <activity

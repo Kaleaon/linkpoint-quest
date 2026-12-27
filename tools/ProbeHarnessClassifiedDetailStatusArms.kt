@@ -148,5 +148,5 @@ internal fun classifiedDetailStatusArmsChecks(seed: File) {
                 it.contains("friendRightsStatus = \"NOT CONNECTED\"")
             }
     }
-    // Section 957 lands here next run.
+    manifestNetworkChecks(seed)
 }

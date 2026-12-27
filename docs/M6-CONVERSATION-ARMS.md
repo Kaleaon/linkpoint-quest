@@ -125,3 +125,19 @@ switches beyond these (chat composer/filter arms across
 panel switches and landings writing chat status over a
 switch), for state judging neither identity nor
 generation. Layer 2 still base-blocked.
+
+## Landing
+
+Remote fd38a93b8df1b7fa0129c1c1dcc2eca1677a4143,
+tree 6320e255f47e77d687fa40b9bfb26d86a6d249fe
+verified local=remote, gate OK, 422 standing,
+patch 200, head re-read separately after the patch.
+Harness section 934, 10 checks, 9855 total; whole
+verify.sh section 934 all 10 PASS, harness +
+Android compile passed (set -e reached native),
+native 127 expected (NDK gone). First verify run
+caught a nullable-peer Android compile error
+(section 934 all 10 PASS); fixed to thread.peerId,
+one retry OOM-killed in harness compile, final
+run clean.
+Local a0ed15c2. UNVERIFIED-ON-DEVICE.

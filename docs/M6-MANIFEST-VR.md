@@ -93,5 +93,9 @@ rather than replacing it.
 
 ## Landing
 
-Pending — filled in by the follow-up docs commit, as in
-step 903.
+Landed Dec 27, 2026 as remote fa543a825adb9f23657053d45242e0a0d889c872
+(tree 4413053137dddc18d30e9702280d3ee8b48437c9, verified
+local=remote). Whole verify.sh: one run, section 958 all 10
+PASS, no FAIL, harness + Android compile passed (reached
+native), native 127 expected (NDK gone). Harness total
+10093 checks. UNVERIFIED-ON-DEVICE.

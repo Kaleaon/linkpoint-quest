@@ -100,4 +100,4 @@ extraction. Layer 2 still base-blocked.
 
 ## Landing
 
-Placeholder — updated after landing.
+Landed Dec 27, 2026 as remote b5e74cc50caaa4735e872796fe9691de90357712 (tree 41a10b6ab96acfee42b37b11216d977725ab572f, verified local=remote). Whole verify.sh: run 1 section 950 all 10 PASS with one unrelated connect texture-fetcher timing FAIL; run 2 section 950 all 10 PASS, no FAIL, harness + Android compile passed, native 127 expected (NDK gone). UNVERIFIED-ON-DEVICE.

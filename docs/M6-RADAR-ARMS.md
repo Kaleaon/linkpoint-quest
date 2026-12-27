@@ -108,3 +108,18 @@ switches beyond these (teleport view status/form arms
 across chat/radar switches and landings writing teleport
 status over a switch), for state judging neither identity
 nor generation. Layer 2 still base-blocked.
+
+## Landing
+
+Remote 680a34ebd745e6e87c66cd2bb12429a2ce10b37f,
+tree 7aa71087f9581aad45dc858216b7421e47bd9dda
+verified local=remote, gate OK, 422 standing,
+patch 200, head re-read separately after the patch.
+Harness section 936, 10 checks, 9873 total; whole
+verify.sh section 936 all 10 PASS, harness +
+Android compile passed (set -e reached native),
+native 127 expected (NDK gone). Earlier run:
+section 936 9/10, the close-set check's source
+window too short to reach the request arm (fixed);
+final run clean, no FAIL.
+Local af6d8109. UNVERIFIED-ON-DEVICE.

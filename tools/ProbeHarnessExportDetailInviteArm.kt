@@ -137,4 +137,5 @@ internal fun exportDetailInviteArmChecks(seed: File) {
             "if (chatInviteArmedSessionId == latest.sessionId)",
         )
     }
+    subViewStatusArmsChecks(seed)
 }

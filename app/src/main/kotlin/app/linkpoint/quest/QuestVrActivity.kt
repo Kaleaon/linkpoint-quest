@@ -18496,7 +18496,7 @@ profileBlockText(entry, retryPeer),
                         rolesAssignPage = 0
                         // Step 876: eject pending dies
                         // with the member (detail BACK).
-                        memberEject = memberEject.clearPending()
+                        disarmMembersArms() // Step 892
                         // The detail query goes with the
                         // member (step 254).
                         clearMemberDetailFilter()
@@ -18508,6 +18508,9 @@ profileBlockText(entry, retryPeer),
                         when (val hit = GroupMembersPanelLayout.hitAt(click.u, click.v)) {
                             null -> return
                             GroupMembersPanelHit.Filter -> {
+                                // Step 892 — FILTER takes
+                                // the naming line.
+                                disarmMembersArms()
                                 // FILTER (step 257): keyboard
                                 // for a role query, or clear
                                 // the standing one (page back
@@ -18579,6 +18582,9 @@ profileBlockText(entry, retryPeer),
                 } else when (GroupMembersDetailLayout.hitAt(click.u, click.v)) {
                     null -> return
                     GroupMembersDetailHit.DetailFilter -> {
+                        // Step 892 — FILTER takes the
+                        // naming line.
+                        disarmMembersArms()
                         // Detail FILTER (step 254): keyboard
                         // for a detail-line query, or clear
                         // the standing one (page back to
@@ -18635,7 +18641,7 @@ profileBlockText(entry, retryPeer),
                         // 69): a standing confirm can never
                         // fire later by surprise.
                         membersMemberId = null
-                        memberEject = memberEject.clearPending()
+                        disarmMembersArms() // Step 892
                         // The detail query goes with the
                         // detail (step 254).
                         clearMemberDetailFilter()
@@ -18660,7 +18666,7 @@ profileBlockText(entry, retryPeer),
                             // Step 876: the eject pending
                             // mark dies with the member,
                             // like the detail BACK.
-                            memberEject = memberEject.clearPending()
+                            disarmMembersArms() // Step 892
                             clearMemberDetailFilter()
                             membersStatus = ""
                             membersStatusError = false
@@ -18683,7 +18689,7 @@ profileBlockText(entry, retryPeer),
                             // Step 876: the eject pending
                             // mark dies with the member,
                             // like the detail BACK.
-                            memberEject = memberEject.clearPending()
+                            disarmMembersArms() // Step 892
                             clearMemberDetailFilter()
                             membersStatus = ""
                             membersStatusError = false
@@ -18711,7 +18717,7 @@ profileBlockText(entry, retryPeer),
                             // Step 876: the eject pending
                             // mark dies with the member,
                             // like the detail BACK.
-                            memberEject = memberEject.clearPending()
+                            disarmMembersArms() // Step 892
                             clearMemberDetailFilter()
                             membersStatus = ""
                             membersStatusError = false
@@ -18753,6 +18759,9 @@ profileBlockText(entry, retryPeer),
                 when (val hit = GroupMembersPanelLayout.hitAt(click.u, click.v)) {
                     null -> return
                     GroupMembersPanelHit.Filter -> {
+                        // Step 892 — FILTER takes the
+                        // naming line.
+                        disarmMembersArms()
                         // FILTER (step 257): keyboard for
                         // a role query, or clear the
                         // standing one (page back to the
@@ -18819,6 +18828,9 @@ profileBlockText(entry, retryPeer),
                 when (val hit = GroupMembersPanelLayout.hitAt(click.u, click.v)) {
                     null -> return
                     GroupMembersPanelHit.Filter -> {
+                        // Step 892 — FILTER takes the
+                        // naming line.
+                        disarmMembersArms()
                         // FILTER (step 220): keyboard for a
                         // query, or clear the standing one.
                         when (groupMembersFilterTap(groupMembersFilterQuery)) {
@@ -18851,6 +18863,9 @@ profileBlockText(entry, retryPeer),
                         // and invites.
                         if (groupInviteSearch != null || groupInviteSent != null) return
                         if (!groupInviteArmed) {
+                            // Step 892 — the confirms
+                            // are a radio.
+                            disarmMembersArms(keep = "invite")
                             groupInviteArmed = true
                             groupInviteDraft = ""
                             groupInviteCursor = 0
@@ -18916,6 +18931,11 @@ profileBlockText(entry, retryPeer),
                         // Opening a member marks nothing — the
                         // detail reads the row the list already
                         // holds, so no request goes out here.
+                        // Step 892 — entering the
+                        // detail takes the naming
+                        // line; no invite arm
+                        // carries in.
+                        disarmMembersArms()
                         membersMemberId = row.id
                         // Fresh detail, whole lines (step 254).
                         clearMemberDetailFilter()
@@ -19310,6 +19330,9 @@ profileBlockText(entry, retryPeer),
                         clearRoleDescriptionFilter()
                     }
                     GroupRolesDetailHit.Filter -> {
+                        // Step 892 — FILTER takes the
+                        // naming line.
+                        disarmRolesArms()
                         // FILTER (step 246): keyboard for a
                         // description query, or clear the
                         // standing one (page back to the
@@ -19371,10 +19394,14 @@ profileBlockText(entry, retryPeer),
                         val openRole = groupRoles.listedRoles(groupId).firstOrNull { it.id == rolesRoleId }
                         if (openRole == null) {
                             rolesRoleId = null
+                            // Step 892 — no confirm
+                            // stands for a gone role.
+                            disarmRolesArms()
                             rolesStatus = ""
                             rolesStatusError = false
                             clearRoleDescriptionFilter()
                         } else if (isEveryoneRole(openRole.id)) {
+                            disarmRolesArms() // Step 892
                             rolesStatus = "CANNOT RENAME EVERYONE"
                             rolesStatusError = true
                         } else if (roleRenameRoleId == openRole.id &&
@@ -19382,6 +19409,9 @@ profileBlockText(entry, retryPeer),
                         ) {
                             renameGroupRole(groupId, openRole, roleRenameDraft)
                         } else {
+                            // Step 892 — the confirms
+                            // are a radio.
+                            disarmRolesArms(keep = "rename")
                             roleRenameRoleId = openRole.id
                             roleRenameDraft = openRole.name
                             roleRenameCursor = openRole.name.length
@@ -19408,10 +19438,12 @@ profileBlockText(entry, retryPeer),
                         val openRole = groupRoles.listedRoles(groupId).firstOrNull { it.id == rolesRoleId }
                         if (openRole == null) {
                             rolesRoleId = null
+                            disarmRolesArms() // Step 892
                             rolesStatus = ""
                             rolesStatusError = false
                             clearRoleDescriptionFilter()
                         } else if (isEveryoneRole(openRole.id)) {
+                            disarmRolesArms() // Step 892
                             rolesStatus = "CANNOT EDIT EVERYONE"
                             rolesStatusError = true
                         } else if (roleDescriptionRoleId == openRole.id &&
@@ -19419,6 +19451,7 @@ profileBlockText(entry, retryPeer),
                         ) {
                             editGroupRoleDescription(groupId, openRole, roleDescriptionDraft)
                         } else {
+                            disarmRolesArms(keep = "description") // Step 892
                             roleDescriptionRoleId = openRole.id
                             roleDescriptionDraft = openRole.description
                             roleDescriptionCursor = openRole.description.length
@@ -19438,10 +19471,12 @@ profileBlockText(entry, retryPeer),
                         val openRole = groupRoles.listedRoles(groupId).firstOrNull { it.id == rolesRoleId }
                         if (openRole == null) {
                             rolesRoleId = null
+                            disarmRolesArms() // Step 892
                             rolesStatus = ""
                             rolesStatusError = false
                             clearRoleDescriptionFilter()
                         } else if (isEveryoneRole(openRole.id)) {
+                            disarmRolesArms() // Step 892
                             rolesStatus = "CANNOT EDIT EVERYONE"
                             rolesStatusError = true
                         } else if (roleTitleRoleId == openRole.id &&
@@ -19449,6 +19484,7 @@ profileBlockText(entry, retryPeer),
                         ) {
                             editGroupRoleTitle(groupId, openRole, roleTitleDraft)
                         } else {
+                            disarmRolesArms(keep = "title") // Step 892
                             roleTitleRoleId = openRole.id
                             roleTitleDraft = openRole.title
                             roleTitleCursor = openRole.title.length
@@ -19470,13 +19506,18 @@ profileBlockText(entry, retryPeer),
                         val openRole = groupRoles.listedRoles(groupId).firstOrNull { it.id == rolesRoleId }
                         if (openRole == null) {
                             rolesRoleId = null
+                            disarmRolesArms() // Step 892
                             rolesStatus = ""
                             rolesStatusError = false
                             clearRoleDescriptionFilter()
                         } else if (isEveryoneRole(openRole.id)) {
+                            disarmRolesArms() // Step 892
                             rolesStatus = "CANNOT DELETE EVERYONE"
                             rolesStatusError = true
                         } else {
+                            // Step 892 — the confirms
+                            // are a radio.
+                            disarmRolesArms(keep = "delete")
                             val (arm, tap) = roleDelete.tap(groupId, openRole.id)
                             when (tap) {
                                 RoleDeleteTap.NotArmed -> {
@@ -19502,10 +19543,15 @@ profileBlockText(entry, retryPeer),
                         val openRole = groupRoles.listedRoles(groupId).firstOrNull { it.id == rolesRoleId }
                         if (openRole == null) {
                             rolesRoleId = null
+                            disarmRolesArms() // Step 892
                             rolesStatus = ""
                             rolesStatusError = false
                             clearRoleDescriptionFilter()
                         } else {
+                            // Step 892 — the powers
+                            // excursion shares the
+                            // naming line.
+                            disarmRolesArms()
                             rolesPowersOpen = true
                             rolesPowersPage = 0
                             rolesStatus = ""
@@ -19517,6 +19563,7 @@ profileBlockText(entry, retryPeer),
                 when (val hit = GroupRolesPanelLayout.hitAt(click.u, click.v)) {
                     null -> return
                     GroupRolesPanelHit.Filter -> {
+                        disarmRolesArms() // Step 892
                         // FILTER (step 222): keyboard for a
                         // query, or clear the standing one.
                         when (groupRolesFilterTap(groupRolesFilterQuery)) {
@@ -19578,6 +19625,7 @@ profileBlockText(entry, retryPeer),
                         // Opening a role marks nothing — the
                         // detail reads the row the list already
                         // holds, so no request goes out here.
+                        disarmRolesArms() // Step 892
                         rolesRoleId = row.id
                         rolesStatus = ""
                         rolesStatusError = false
@@ -19598,6 +19646,7 @@ profileBlockText(entry, retryPeer),
                             groupRoles.hasList(groupId),
                             groupRoles.roleCount(groupId),
                         )
+                        disarmRolesArms() // Step 892
                         if (refusal != null) {
                             rolesStatus = refusal
                             rolesStatusError = true
@@ -23363,6 +23412,9 @@ profileBlockText(entry, retryPeer),
                         }
                     }
                     if (keyboardField == LoginFormField.ROLE_NAME) {
+                        // Step 892 — DONE names this
+                        // confirm only.
+                        disarmRolesArms(keep = "rename")
                         // DONE on the role-rename keyboard returns
                         // to the role detail with the draft
                         // standing: the status names the rename to
@@ -23384,6 +23436,9 @@ profileBlockText(entry, retryPeer),
                         rolesStatusError = openRole == null || refusal != null
                     }
                     if (keyboardField == LoginFormField.ROLE_DESCRIPTION) {
+                        // Step 892 — DONE names this
+                        // confirm only.
+                        disarmRolesArms(keep = "description")
                         // DONE on the role-description keyboard
                         // returns to the role detail with the
                         // draft standing: the status names the
@@ -23408,6 +23463,9 @@ profileBlockText(entry, retryPeer),
                         rolesStatusError = openRole == null || refusal != null
                     }
                     if (keyboardField == LoginFormField.ROLE_TITLE) {
+                        // Step 892 — DONE names this
+                        // confirm only.
+                        disarmRolesArms(keep = "title")
                         // DONE on the role-title keyboard returns
                         // to the role detail with the draft
                         // standing: the status names the title to
@@ -23428,6 +23486,7 @@ profileBlockText(entry, retryPeer),
                         rolesStatusError = openRole == null || refusal != null
                     }
                     if (keyboardField == LoginFormField.ROLE_CREATE_NAME) {
+                        disarmRolesArms() // Step 892
                         // DONE on the role-create keyboard returns
                         // to the composer with the draft standing:
                         // the status names the role to create, so
@@ -23654,6 +23713,9 @@ profileBlockText(entry, retryPeer),
                         friendListStatusError = !friendAddNameValid(friendAddDraft)
                     }
                     if (keyboardField == LoginFormField.GROUP_INVITE_NAME) {
+                        // Step 892 — DONE names INVITE
+                        // only.
+                        disarmMembersArms(keep = "invite")
                         // DONE on the group-invite-name keyboard returns
                         // to the members list with the draft
                         // standing: the status names the resident to
@@ -24135,6 +24197,7 @@ profileBlockText(entry, notesPeer),
                         profileStatusError = false
                     }
                     if (keyboardField == LoginFormField.ROLE_DESCRIPTION_FILTER) {
+                        disarmRolesArms() // Step 892
                         // DONE applies query (step 246): trimmed,
                         // blank clears, page 0, status counts
                         // against the open role's wrapped
@@ -24318,6 +24381,7 @@ profileBlockText(entry, notesPeer),
                         inspectStatusError = false
                     }
                     if (keyboardField == LoginFormField.GROUP_MEMBERS_FILTER) {
+                        disarmMembersArms() // Step 892
                         // DONE applies query (step 220): trimmed,
                         // blank clears, page 0, status counts.
                         groupMembersFilterQuery =
@@ -24335,6 +24399,7 @@ profileBlockText(entry, notesPeer),
                         membersStatusError = false
                     }
                     if (keyboardField == LoginFormField.MEMBER_DETAIL_FILTER) {
+                        disarmMembersArms() // Step 892
                         // DONE applies query (step 254):
                         // trimmed, blank clears, page 0,
                         // status counts against the open
@@ -24366,6 +24431,7 @@ profileBlockText(entry, notesPeer),
                         membersStatusError = false
                     }
                     if (keyboardField == LoginFormField.ROLE_PICKER_FILTER) {
+                        disarmMembersArms() // Step 892
                         // DONE applies query (step 257):
                         // trimmed, blank clears, picker
                         // pages 0, status counts against
@@ -24434,6 +24500,7 @@ profileBlockText(entry, notesPeer),
                         objectsStatusError = false
                     }
                     if (keyboardField == LoginFormField.GROUP_ROLES_FILTER) {
+                        disarmRolesArms() // Step 892
                         // DONE applies query (step 222): trimmed,
                         // blank clears, page 0, status counts.
                         groupRolesFilterQuery =
@@ -31838,6 +31905,9 @@ profileBlockText(entry, notesPeer),
             val sent = groupInviteSent
             if (groupInviteResponseMatches(response, sent)) {
                 groupInviteSent = null
+                // Step 892 — landing overwrites
+                // the naming line.
+                disarmMembersArms(keep = membersArmKeyboardKeep())
                 membersStatus = groupInviteSentLine(response.membershipFee)
                 membersStatusError = false
             }
@@ -31849,6 +31919,7 @@ profileBlockText(entry, notesPeer),
             if (groupId != null && reply.groupId == groupId) {
                 val match = reply.matchId
                 if (match == null) {
+                    disarmMembersArms(keep = membersArmKeyboardKeep()) // Step 892
                     membersStatus = if (reply.matchHasNoId) {
                         GROUP_INVITE_STATUS_NO_PERSON_ID
                     } else {
@@ -31864,6 +31935,7 @@ profileBlockText(entry, notesPeer),
         val pending = groupInviteSearch
         if (pending != null && groupInviteTimedOut(pending, System.currentTimeMillis())) {
             groupInviteSearch = null
+            disarmMembersArms(keep = membersArmKeyboardKeep()) // Step 892
             membersStatus = GROUP_INVITE_STATUS_NO_ANSWER
             membersStatusError = true
         }
@@ -33403,8 +33475,12 @@ profileBlockText(entry, notesPeer),
         noticesListsRequested = noticesListsRequested + groupId
         if (regionConnect?.requestGroupNotices(groupId) != true) {
             noticesListsRequested = noticesListsRequested - groupId
-            noticesStatus = "COULD NOT LOAD"
-            noticesStatusError = true
+            // Step 892 — the refusal judges the
+            // standing sub-view.
+            if (groupNoticesOpen && noticesGroupId == groupId) {
+                noticesStatus = "COULD NOT LOAD"
+                noticesStatusError = true
+            }
         }
     }
 
@@ -33495,16 +33571,27 @@ profileBlockText(entry, notesPeer),
                     groupMembers = groupMembers.withMembers(result.groupId, result.members, result.memberCount)
                 } else {
                     membersListsRequested = membersListsRequested - groupId
-                    membersStatus = "COULD NOT LOAD"
-                    membersStatusError = true
+                    // Step 892 — the landing judges
+                    // the standing sub-view, not
+                    // only the connect: a view
+                    // closed or switched meanwhile
+                    // keeps its own line.
+                    if (groupMembersOpen && membersGroupId == groupId) {
+                        disarmMembersArms(keep = membersArmKeyboardKeep())
+                        membersStatus = "COULD NOT LOAD"
+                        membersStatusError = true
+                    }
                 }
             }
             return
         }
         if (rc?.requestGroupMembers(groupId) != true) {
             membersListsRequested = membersListsRequested - groupId
-            membersStatus = "COULD NOT LOAD"
-            membersStatusError = true
+            if (groupMembersOpen && membersGroupId == groupId) {
+                disarmMembersArms(keep = membersArmKeyboardKeep()) // Step 892
+                membersStatus = "COULD NOT LOAD"
+                membersStatusError = true
+            }
         }
     }
 
@@ -33576,8 +33663,15 @@ profileBlockText(entry, notesPeer),
         rolesListsRequested = rolesListsRequested + groupId
         if (regionConnect?.requestGroupRoles(groupId) != true) {
             rolesListsRequested = rolesListsRequested - groupId
-            rolesStatus = "COULD NOT LOAD"
-            rolesStatusError = true
+            // Step 892 — judged like the members
+            // load: the pickers that ask from
+            // the members view name the failure
+            // on their own line.
+            if (groupRolesOpen && rolesGroupId == groupId) {
+                disarmRolesArms(keep = rolesArmKeyboardKeep())
+                rolesStatus = "COULD NOT LOAD"
+                rolesStatusError = true
+            }
         }
     }
 
@@ -33623,8 +33717,13 @@ profileBlockText(entry, notesPeer),
         titlesListsRequested = titlesListsRequested + groupId
         if (regionConnect?.requestGroupTitles(groupId) != true) {
             titlesListsRequested = titlesListsRequested - groupId
-            titlesStatus = "COULD NOT LOAD"
-            titlesStatusError = true
+            // Step 892 — judged like notices: the
+            // membership detail's prefetch names
+            // nothing on a closed picker.
+            if (groupTitlesOpen && titlesGroupId == groupId) {
+                titlesStatus = "COULD NOT LOAD"
+                titlesStatusError = true
+            }
         }
     }
 
@@ -34103,6 +34202,10 @@ profileBlockText(entry, notesPeer),
      * fallback's, never a send to nowhere.
      */
     private fun searchGroupInviteeByName() {
+        // Step 892 — every outcome overwrites
+        // the naming line; EJECT disarms, the
+        // invite's own refusal keeps it lit.
+        disarmMembersArms(keep = "invite")
         val groupId = membersGroupId ?: return
         val name = groupInviteDraft.trim()
         if (!friendAddNameValid(name)) {
@@ -34158,6 +34261,7 @@ profileBlockText(entry, notesPeer),
      * thread may call it.
      */
     private fun inviteToGroupId(groupId: UUID, toId: UUID, roleId: UUID = UUID(0, 0)) {
+        disarmMembersArms(keep = "invite") // Step 892
         if (groupMembers.member(groupId, toId) != null) {
             membersStatus = "ALREADY A MEMBER"
             membersStatusError = true
@@ -34207,6 +34311,10 @@ profileBlockText(entry, notesPeer),
      * never went out never reads as a list still coming.
      */
     private fun openInviteRolePicker(groupId: UUID, inviteeId: UUID, inviteeName: String) {
+        // Step 892 — the picker takes the
+        // naming line, even landing over a
+        // detail the wearer opened meanwhile.
+        disarmMembersArms()
         if (groupMembers.member(groupId, inviteeId) != null) {
             membersStatus = "ALREADY A MEMBER"
             membersStatusError = true
@@ -36075,6 +36183,112 @@ profileBlockText(entry, notesPeer),
         when (keyboardField) {
             LoginFormField.FRIEND_ADD_NAME -> "add"
             LoginFormField.PEOPLE_SEARCH_NAME -> "search"
+            else -> null
+        }
+
+    /**
+     * Step 892 (docs/M6-SUBVIEW-STATUS-ARMS.md) —
+     * drops the members sub-view's two confirms
+     * (the detail's EJECT pending mark, the
+     * list's INVITE arm with its draft),
+     * sparing the one named by [keep]. The two
+     * are named only by the one members status
+     * line, so wherever that line leaves a
+     * confirm unnamed — the other latching,
+     * FILTER, the role-picker excursion (it
+     * shares the line, unlike the profile
+     * excursion), a keyboard DONE, an invite /
+     * eject / load landing — the unnamed
+     * confirm disarms with it instead of
+     * firing on its next tap unseen. EJECT
+     * drops its pending mark only, the arm
+     * staying latched so the next EJECT tap
+     * re-names it (the group-leave rule, step
+     * 889). The in-flight search, sent invite
+     * and role picker are not arms and stand:
+     * only arm + draft go.
+     */
+    private fun disarmMembersArms(keep: String? = null) {
+        if (keep != "eject") {
+            memberEject = memberEject.clearPending()
+        }
+        if (keep != "invite") {
+            groupInviteArmed = false
+            groupInviteDraft = ""
+            groupInviteCursor = 0
+        }
+    }
+
+    /**
+     * Step 892 — the members confirm whose
+     * keyboard stands, for a landing that
+     * overwrites the naming line: that draft
+     * stands, its DONE re-names it (the
+     * membership rule, step 888). EJECT has
+     * no keyboard.
+     */
+    private fun membersArmKeyboardKeep(): String? =
+        when (keyboardField) {
+            LoginFormField.GROUP_INVITE_NAME -> "invite"
+            else -> null
+        }
+
+    /**
+     * Step 892 (docs/M6-SUBVIEW-STATUS-ARMS.md) —
+     * drops the roles sub-view's four confirms
+     * (the detail's DELETE pending mark and
+     * the RENAME / DESCRIPTION / TITLE drafts
+     * with their role ids), sparing the one
+     * named by [keep]. The four are named
+     * only by the one roles status line, so
+     * wherever that line leaves a confirm
+     * unnamed — another latching, FILTER, the
+     * powers excursion (it shares the line),
+     * a keyboard DONE, a send's outcome — the
+     * unnamed confirms disarm with it instead
+     * of firing on their next tap unseen.
+     * DELETE drops its pending mark only, the
+     * arm staying latched so the next DELETE
+     * tap re-names it (step 889). The create
+     * composer and powers-editor drafts are
+     * not arms here: each stands visible in
+     * its own sub-view, whose button is the
+     * only confirm tap, so they stand.
+     */
+    private fun disarmRolesArms(keep: String? = null) {
+        if (keep != "delete") {
+            roleDelete = roleDelete.clearPending()
+        }
+        if (keep != "rename") {
+            roleRenameDraft = ""
+            roleRenameCursor = 0
+            roleRenameRoleId = null
+        }
+        if (keep != "description") {
+            roleDescriptionDraft = ""
+            roleDescriptionCursor = 0
+            roleDescriptionRoleId = null
+        }
+        if (keep != "title") {
+            roleTitleDraft = ""
+            roleTitleCursor = 0
+            roleTitleRoleId = null
+        }
+    }
+
+    /**
+     * Step 892 — the roles confirm whose
+     * keyboard stands, for a landing that
+     * overwrites the naming line: that draft
+     * stands, its DONE re-names it (step
+     * 888). DELETE and the create composer
+     * have no detail keyboard.
+     */
+    private fun rolesArmKeyboardKeep(): String? =
+        when (keyboardField) {
+            LoginFormField.ROLE_NAME -> "rename"
+            LoginFormField.ROLE_DESCRIPTION -> "description"
+            LoginFormField.ROLE_TITLE -> "title"
             else -> null
         }
 
@@ -38955,12 +39169,19 @@ profileBlockText(entry, notesPeer),
      * ("EJECTING <name>…") — the reply names the outcome.
      */
     private fun ejectMember(groupId: UUID, memberId: UUID, memberName: String) {
+        // Step 892 — every outcome overwrites
+        // the naming line; INVITE disarms.
+        disarmMembersArms(keep = "eject")
         val sent = regionConnect?.ejectGroupMember(groupId, memberId) ?: false
         if (!sent) {
             if (memberId == viewerSession?.agentUuid) {
                 memberEject = MemberEject.EMPTY
                 membersStatus = "CANNOT EJECT YOURSELF"
             } else {
+                // Step 892 — a refused eject drops
+                // its pending mark; the next tap
+                // re-names it (step 889).
+                memberEject = memberEject.clearPending()
                 membersStatus = "NOT CONNECTED"
             }
             membersStatusError = true
@@ -38985,6 +39206,10 @@ profileBlockText(entry, notesPeer),
      * as a list still coming.
      */
     private fun openRoleAssign(groupId: UUID, openMember: GroupMemberRow) {
+        // Step 892 — the picker shares the
+        // naming line; no confirm stands
+        // across it unnamed.
+        disarmMembersArms()
         rolesAssignPage = 0
         // Fresh picker, whole list (step 257).
         clearRolePickerFilter()
@@ -39010,6 +39235,7 @@ profileBlockText(entry, notesPeer),
      * view — the picker is only there.
      */
     private fun toggleMemberRole(groupId: UUID, openMember: GroupMemberRow, role: GroupRoleRow) {
+        disarmMembersArms() // Step 892
         val add = roleAssignments.assignOnTap(groupId, role.id, openMember.id)
         val sent = regionConnect?.assignGroupRole(groupId, role.id, openMember.id, add) ?: false
         if (!sent) {
@@ -39127,6 +39353,10 @@ profileBlockText(entry, notesPeer),
      * as while typing, so the grid never sees a longer one.
      */
     private fun renameGroupRole(groupId: UUID, role: GroupRoleRow, newName: String) {
+        // Step 892 — every outcome overwrites
+        // the naming line; the rest disarm,
+        // this draft's refusal keeps it lit.
+        disarmRolesArms(keep = "rename")
         val applied = newName.take(ROLE_NAME_MAX_LENGTH)
         val refusal = validateRoleRename(role, applied)
         if (refusal != null) {
@@ -39173,6 +39403,10 @@ profileBlockText(entry, notesPeer),
      * as while typing, so the grid never sees a longer one.
      */
     private fun editGroupRoleDescription(groupId: UUID, role: GroupRoleRow, newDescription: String) {
+        // Step 892 — every outcome overwrites
+        // the naming line; the rest disarm,
+        // this draft's refusal keeps it lit.
+        disarmRolesArms(keep = "description")
         val applied = newDescription.take(ROLE_DESCRIPTION_MAX_LENGTH)
         val refusal = validateRoleDescription(role, applied)
         if (refusal != null) {
@@ -39218,6 +39452,10 @@ profileBlockText(entry, notesPeer),
      * one.
      */
     private fun editGroupRoleTitle(groupId: UUID, role: GroupRoleRow, newTitle: String) {
+        // Step 892 — every outcome overwrites
+        // the naming line; the rest disarm,
+        // this draft's refusal keeps it lit.
+        disarmRolesArms(keep = "title")
         val applied = newTitle.take(ROLE_TITLE_MAX_LENGTH)
         val refusal = validateRoleTitle(role, applied)
         if (refusal != null) {
@@ -39258,6 +39496,7 @@ profileBlockText(entry, notesPeer),
      * panel leaves the abilities editable for Everyone.
      */
     private fun editGroupRolePowers(groupId: UUID, role: GroupRoleRow, newPowers: Long) {
+        disarmRolesArms() // Step 892
         val refusal = validateRolePowers(role, newPowers)
         if (refusal != null) {
             rolesStatus = refusal
@@ -39299,6 +39538,7 @@ profileBlockText(entry, notesPeer),
      * applies to another role.
      */
     private fun deleteGroupRole(groupId: UUID, role: GroupRoleRow) {
+        disarmRolesArms(keep = "delete") // Step 892
         val refusal = validateRoleDelete(role.id)
         if (refusal != null) {
             rolesStatus = refusal
@@ -39307,6 +39547,10 @@ profileBlockText(entry, notesPeer),
         }
         val sent = regionConnect?.deleteGroupRole(groupId, role.id) ?: false
         if (!sent) {
+            // Step 892 — a refused delete drops
+            // its pending mark; the next tap
+            // re-names it (step 889).
+            roleDelete = roleDelete.clearPending()
             rolesStatus = "NOT CONNECTED"
             rolesStatusError = true
             return
@@ -39353,6 +39597,7 @@ profileBlockText(entry, notesPeer),
      * longer one.
      */
     private fun createGroupRole(groupId: UUID) {
+        disarmRolesArms() // Step 892
         val applied = roleCreateName.take(ROLE_NAME_MAX_LENGTH)
         val refusal = validateRoleCreate(
             groupRoles.hasList(groupId),
@@ -48554,6 +48799,10 @@ profileBlockText(entry, notesPeer),
                                         val name = groupMembers.listedMembers(reply.groupId, names)
                                             .firstOrNull { it.id == ejecting.second }?.displayName
                                             ?: CHAT_FALLBACK_SENDER
+                                        // Step 892 — landing
+                                        // overwrites the
+                                        // naming line.
+                                        disarmMembersArms(keep = membersArmKeyboardKeep())
                                         if (reply.success) {
                                             groupMembers = groupMembers.withoutMember(reply.groupId, ejecting.second)
                                             if (membersMemberId == ejecting.second) {

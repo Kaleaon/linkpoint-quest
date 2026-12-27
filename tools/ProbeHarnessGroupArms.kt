@@ -104,8 +104,11 @@ internal fun groupArmsChecks(seed: File) {
             .contains("groupPayArmed = false")
     }
     check("group arms: eject pending dies with member") {
-        activity.split("memberEject = memberEject.clearPending()")
-            .size - 1 >= 5
+        // Step 892: the gone-member sites now route through
+        // disarmMembersArms(), which clears the pending mark.
+        activity.split("disarmMembersArms()")
+            .size - 1 >= 5 &&
+            activity.contains("memberEject = memberEject.clearPending()")
     }
     detailArmsChecks(seed)
 }

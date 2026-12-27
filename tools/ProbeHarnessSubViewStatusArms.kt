@@ -111,9 +111,9 @@ internal fun subViewStatusArmsChecks(seed: File) {
     }
     check("sub-view status arms: roles radio entries") {
         count("disarmRolesArms(keep = \"delete\")") == 2 &&
-            count("disarmRolesArms(keep = \"rename\")") == 3 &&
-            count("disarmRolesArms(keep = \"description\")") == 3 &&
-            count("disarmRolesArms(keep = \"title\")") == 3 &&
+            count("disarmRolesArms(keep = \"rename\")") == 2 &&
+            count("disarmRolesArms(keep = \"description\")") == 2 &&
+            count("disarmRolesArms(keep = \"title\")") == 2 &&
             block("GroupRolesDetailHit.Delete -> {", 2600)
                 .contains("disarmRolesArms(keep = \"delete\")")
     }
@@ -138,7 +138,7 @@ internal fun subViewStatusArmsChecks(seed: File) {
             val refused = it.indexOf("\"NOT CONNECTED\"")
             refused > 0 &&
                 it.substring(0, refused)
-                    .contains("roleDelete.clearPending()")
+                    .contains("refuseRolesConfirm(refusal)")
         }
     }
     check("sub-view status arms: notices/titles judge, no confirm") {

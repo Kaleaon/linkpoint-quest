@@ -125,5 +125,5 @@ internal fun searchInviteStatusArmsChecks(seed: File) {
                     !it.contains("refuseGroupInvite(")
             }
     }
-    // Section 955 lands here next run.
+    roleEditStatusArmsChecks(seed)
 }

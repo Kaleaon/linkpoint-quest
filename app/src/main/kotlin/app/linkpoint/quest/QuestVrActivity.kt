@@ -23444,9 +23444,6 @@ profileBlockText(entry, retryPeer),
                         }
                     }
                     if (keyboardField == LoginFormField.ROLE_NAME) {
-                        // Step 892 — DONE names this
-                        // confirm only.
-                        disarmRolesArms(keep = "rename")
                         // DONE on the role-rename keyboard returns
                         // to the role detail with the draft
                         // standing: the status names the rename to
@@ -23460,17 +23457,14 @@ profileBlockText(entry, retryPeer),
                             groupRoles.listedRoles(gid).firstOrNull { it.id == rolesRoleId }
                         }
                         val refusal = openRole?.let { validateRoleRename(it, roleRenameDraft) }
-                        rolesStatus = when {
-                            openRole == null -> "ROLE NO LONGER HERE"
-                            refusal != null -> refusal
-                            else -> "APPLY RENAME TO $roleRenameDraft"
-                        }
-                        rolesStatusError = openRole == null || refusal != null
+                        // Step 901 — a refused DONE
+                        // disarms with its line.
+                        finishRoleEditDone(
+                            "rename", openRole == null, refusal,
+                            "APPLY RENAME TO $roleRenameDraft",
+                        )
                     }
                     if (keyboardField == LoginFormField.ROLE_DESCRIPTION) {
-                        // Step 892 — DONE names this
-                        // confirm only.
-                        disarmRolesArms(keep = "description")
                         // DONE on the role-description keyboard
                         // returns to the role detail with the
                         // draft standing: the status names the
@@ -23486,18 +23480,13 @@ profileBlockText(entry, retryPeer),
                             groupRoles.listedRoles(gid).firstOrNull { it.id == rolesRoleId }
                         }
                         val refusal = openRole?.let { validateRoleDescription(it, roleDescriptionDraft) }
-                        rolesStatus = when {
-                            openRole == null -> "ROLE NO LONGER HERE"
-                            refusal != null -> refusal
-                            roleDescriptionDraft.isBlank() -> "CLEAR DESCRIPTION"
-                            else -> "APPLY DESCRIPTION TO $roleDescriptionDraft"
-                        }
-                        rolesStatusError = openRole == null || refusal != null
+                        finishRoleEditDone(
+                            "description", openRole == null, refusal,
+                            if (roleDescriptionDraft.isBlank()) "CLEAR DESCRIPTION"
+                            else "APPLY DESCRIPTION TO $roleDescriptionDraft",
+                        )
                     }
                     if (keyboardField == LoginFormField.ROLE_TITLE) {
-                        // Step 892 — DONE names this
-                        // confirm only.
-                        disarmRolesArms(keep = "title")
                         // DONE on the role-title keyboard returns
                         // to the role detail with the draft
                         // standing: the status names the title to
@@ -23509,13 +23498,11 @@ profileBlockText(entry, retryPeer),
                             groupRoles.listedRoles(gid).firstOrNull { it.id == rolesRoleId }
                         }
                         val refusal = openRole?.let { validateRoleTitle(it, roleTitleDraft) }
-                        rolesStatus = when {
-                            openRole == null -> "ROLE NO LONGER HERE"
-                            refusal != null -> refusal
-                            roleTitleDraft.isBlank() -> "CLEAR TITLE"
-                            else -> "APPLY TITLE TO $roleTitleDraft"
-                        }
-                        rolesStatusError = openRole == null || refusal != null
+                        finishRoleEditDone(
+                            "title", openRole == null, refusal,
+                            if (roleTitleDraft.isBlank()) "CLEAR TITLE"
+                            else "APPLY TITLE TO $roleTitleDraft",
+                        )
                     }
                     if (keyboardField == LoginFormField.ROLE_CREATE_NAME) {
                         disarmRolesArms() // Step 892
@@ -36588,6 +36575,51 @@ profileBlockText(entry, notesPeer),
     }
 
     /**
+     * Step 901 — docs/M6-ROLE-EDIT-STATUS-ARMS.md.
+     * A refused role-detail
+     * confirm drops whole before the
+     * refusal writes. The detail carries
+     * only the buttons' light, never the
+     * draft text, so the APPLY line after
+     * DONE is the sole naming; a refusal
+     * replacing it while the draft stayed
+     * lit fired the next tap unnamed.
+     * The create composer and powers
+     * editor stand apart: their drafts
+     * are visible in their own sub-views.
+     */
+    private fun refuseRolesConfirm(text: String) {
+        disarmRolesArms()
+        rolesStatus = text
+        rolesStatusError = true
+    }
+
+    /**
+     * Step 901 — DONE on a role-edit
+     * keyboard: a gone role or a refused
+     * draft disarms whole under its
+     * refusal; a sendable draft keeps
+     * only its own arm and the naming
+     * line stands over the detail.
+     */
+    private fun finishRoleEditDone(
+        keep: String,
+        gone: Boolean,
+        refusal: String?,
+        naming: String,
+    ) {
+        if (gone) {
+            refuseRolesConfirm("ROLE NO LONGER HERE")
+        } else if (refusal != null) {
+            refuseRolesConfirm(refusal)
+        } else {
+            disarmRolesArms(keep = keep)
+            rolesStatus = naming
+            rolesStatusError = false
+        }
+    }
+
+    /**
      * Step 892 — the roles confirm whose
      * keyboard stands, for a landing that
      * overwrites the naming line: that draft
@@ -39650,8 +39682,9 @@ profileBlockText(entry, notesPeer),
      * current name is refused with the reason on the status
      * line — no packet goes out — and a send with nowhere to
      * go says "NOT CONNECTED", red, and sends nothing,
-     * leaving the draft standing so the wearer retries from
-     * the same role. The local record takes the new name
+     * dropping the draft with the refusal (step 901), so
+     * the next RENAME tap re-opens the keyboard and
+     * re-names it. The local record takes the new name
      * only when the send returns true (the step-38 delete
      * rule), the draft drops with it, and the status names
      * the rename ("RENAMED <name>") the moment the send
@@ -39662,20 +39695,19 @@ profileBlockText(entry, notesPeer),
      */
     private fun renameGroupRole(groupId: UUID, role: GroupRoleRow, newName: String) {
         // Step 892 — every outcome overwrites
-        // the naming line; the rest disarm,
-        // this draft's refusal keeps it lit.
+        // the naming line; the rest disarm.
+        // Step 901 — a refusal drops this
+        // draft too, before it writes.
         disarmRolesArms(keep = "rename")
         val applied = newName.take(ROLE_NAME_MAX_LENGTH)
         val refusal = validateRoleRename(role, applied)
         if (refusal != null) {
-            rolesStatus = refusal
-            rolesStatusError = true
+            refuseRolesConfirm(refusal)
             return
         }
         val sent = regionConnect?.renameGroupRole(groupId, role, applied) ?: false
         if (!sent) {
-            rolesStatus = "NOT CONNECTED"
-            rolesStatusError = true
+            refuseRolesConfirm("NOT CONNECTED")
             return
         }
         groupRoles = groupRoles.withRenamed(groupId, role.id, applied)
@@ -39698,8 +39730,9 @@ profileBlockText(entry, notesPeer),
      * one is refused with the reason on the status line —
      * no packet goes out — and a send with nowhere to go
      * says "NOT CONNECTED", red, and sends nothing,
-     * leaving the draft standing so the wearer retries
-     * from the same role. A blank draft clears the
+     * dropping the draft with the refusal (step 901), so
+     * the next DESCRIPTION tap re-opens the keyboard and
+     * re-names it. A blank draft clears the
      * description — a real edit, not a refusal. The local
      * record takes the new description only when the send
      * returns true (the step-38 delete rule), the draft
@@ -39712,20 +39745,19 @@ profileBlockText(entry, notesPeer),
      */
     private fun editGroupRoleDescription(groupId: UUID, role: GroupRoleRow, newDescription: String) {
         // Step 892 — every outcome overwrites
-        // the naming line; the rest disarm,
-        // this draft's refusal keeps it lit.
+        // the naming line; the rest disarm.
+        // Step 901 — a refusal drops this
+        // draft too, before it writes.
         disarmRolesArms(keep = "description")
         val applied = newDescription.take(ROLE_DESCRIPTION_MAX_LENGTH)
         val refusal = validateRoleDescription(role, applied)
         if (refusal != null) {
-            rolesStatus = refusal
-            rolesStatusError = true
+            refuseRolesConfirm(refusal)
             return
         }
         val sent = regionConnect?.editGroupRoleDescription(groupId, role, applied) ?: false
         if (!sent) {
-            rolesStatus = "NOT CONNECTED"
-            rolesStatusError = true
+            refuseRolesConfirm("NOT CONNECTED")
             return
         }
         groupRoles = groupRoles.withEditedDescription(groupId, role.id, applied)
@@ -39747,9 +39779,10 @@ profileBlockText(entry, notesPeer),
      * Everyone role, an unchanged draft or a too-long one
      * is refused with the reason on the status line — no
      * packet goes out — and a send with nowhere to go says
-     * "NOT CONNECTED", red, and sends nothing, leaving the
-     * draft standing so the wearer retries from the same
-     * role. A blank draft clears the title — a real edit,
+     * "NOT CONNECTED", red, and sends nothing, dropping
+     * the draft with the refusal (step 901), so the next
+     * TITLE tap re-opens the keyboard and re-names it.
+     * A blank draft clears the title — a real edit,
      * not a refusal. The local record takes the new title
      * only when the send returns true (the step-38 delete
      * rule), the draft drops with it, and the status names
@@ -39761,20 +39794,19 @@ profileBlockText(entry, notesPeer),
      */
     private fun editGroupRoleTitle(groupId: UUID, role: GroupRoleRow, newTitle: String) {
         // Step 892 — every outcome overwrites
-        // the naming line; the rest disarm,
-        // this draft's refusal keeps it lit.
+        // the naming line; the rest disarm.
+        // Step 901 — a refusal drops this
+        // draft too, before it writes.
         disarmRolesArms(keep = "title")
         val applied = newTitle.take(ROLE_TITLE_MAX_LENGTH)
         val refusal = validateRoleTitle(role, applied)
         if (refusal != null) {
-            rolesStatus = refusal
-            rolesStatusError = true
+            refuseRolesConfirm(refusal)
             return
         }
         val sent = regionConnect?.editGroupRoleTitle(groupId, role, applied) ?: false
         if (!sent) {
-            rolesStatus = "NOT CONNECTED"
-            rolesStatusError = true
+            refuseRolesConfirm("NOT CONNECTED")
             return
         }
         groupRoles = groupRoles.withEditedTitle(groupId, role.id, applied)
@@ -39835,9 +39867,9 @@ profileBlockText(entry, notesPeer),
      * Everyone role is refused with the reason on the status
      * line — no packet goes out — and a send with nowhere to
      * go says "NOT CONNECTED", red, and sends nothing,
-     * leaving the arm standing so the wearer confirms again
-     * from the same role. The local record drops the role
-     * only when the send returns true (the step-38 delete
+     * dropping the pending mark with the refusal, so the
+     * next DELETE tap re-names it. The local record drops
+     * the role only when the send returns true (the step-38 delete
      * rule), the arm disarms with it, the detail closes back
      * to the list (its role is gone), and the status names
      * the delete ("DELETED <name>") the moment the send
@@ -39849,18 +39881,16 @@ profileBlockText(entry, notesPeer),
         disarmRolesArms(keep = "delete") // Step 892
         val refusal = validateRoleDelete(role.id)
         if (refusal != null) {
-            rolesStatus = refusal
-            rolesStatusError = true
+            refuseRolesConfirm(refusal)
             return
         }
         val sent = regionConnect?.deleteGroupRole(groupId, role.id) ?: false
         if (!sent) {
             // Step 892 — a refused delete drops
             // its pending mark; the next tap
-            // re-names it (step 889).
-            roleDelete = roleDelete.clearPending()
-            rolesStatus = "NOT CONNECTED"
-            rolesStatusError = true
+            // re-names it (step 889). Step 901
+            // routes it through the one refusal.
+            refuseRolesConfirm("NOT CONNECTED")
             return
         }
         groupRoles = groupRoles.withoutRole(groupId, role.id)

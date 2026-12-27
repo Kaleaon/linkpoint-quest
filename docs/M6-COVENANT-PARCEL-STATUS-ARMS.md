@@ -94,3 +94,17 @@ landing can write), for state judging neither identity
 nor generation. Note onPanelClick is at the JVM method
 limit — new inline click logic needs helper extraction.
 Layer 2 still base-blocked.
+
+## Landing
+
+Remote 73858b7baca7d63a2fa7550a4af8aa5a10f1a0f9,
+tree e31ae6f95cac22222a955aa0c8bd4f04d553a5a2
+verified local=remote, gate OK, 422 standing,
+patch 200, head re-read separately after the patch.
+Harness section 949, 10 checks, 10003 total; whole
+verify.sh run 1 section 949 9/10 plus one stale
+paging pin (both fixed); run 2 section 949 all 10
+PASS, no FAIL, harness + Android compile passed
+(set -e reached native), native 127 expected
+(NDK gone).
+Local 9435c5d3. UNVERIFIED-ON-DEVICE.

@@ -116,7 +116,7 @@ internal fun mediaDecoderLifecycleChecks(seed: File) {
         source.contains(
             "override fun setForeground(foreground: Boolean)",
         ) &&
-            source.contains("decoder.gatePaused = !activityForeground") &&
+            source.contains("decoder.gatePaused = !gateOpen()") &&
             source.contains("if (!decoder.gatePaused)") &&
             source.contains("gatePause(decoder)") &&
             source.contains("gateResume(decoder)")
@@ -127,7 +127,7 @@ internal fun mediaDecoderLifecycleChecks(seed: File) {
         // instead of starting; a source
         // created while paused is seeded.
         source.contains(
-            "if (!activityForeground) {\n" +
+            "if (!gateOpen()) {\n" +
                 "            decoder.gatePaused = true",
         ) &&
             activity.contains(

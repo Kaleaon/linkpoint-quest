@@ -181,6 +181,26 @@ fun audioFocusWanted(
     connected && musicOn && foreground && hasParcelAudio
 
 /**
+ * Whether a non-parcel sounding surface
+ * (M6 step 919 — world sound/preview,
+ * object-media decoders) may sound at
+ * all: the step-916/917 lifecycle gate
+ * and this focus gate are one combined
+ * gate, open only in the foreground
+ * with no focus pause claimed. Either
+ * closing silences; both must clear
+ * before anything the gate claimed
+ * resumes, so a focus gain while
+ * backgrounded (or a foreground return
+ * under a focus pause) restarts
+ * nothing.
+ */
+fun audioFocusGateOpen(
+    foreground: Boolean,
+    focusPaused: Boolean,
+): Boolean = foreground && !focusPaused
+
+/**
  * The volume a stream sounds at: the
  * wearer's [volume] clamped to 0..1,
  * scaled by the duck factor while the

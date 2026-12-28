@@ -28,6 +28,11 @@ import java.util.UUID
  * attached sound or a preview never sounds through an activity pause and a load completing while backgrounded defers.
  * Per-stream, not autoPause/autoResume: the return resumes only what the gate claimed, never a finished or
  * commanded-stopped channel. A one-shot's finish timer suspends with its stream and re-posts with the time left.
+ *
+ * M6 step 919: the parcel streams' audio-focus gate (step 918) reaches this pool too
+ * (docs/M6-AUDIO-FOCUS-SURFACES.md) — [setAudioFocus] ducks every stream's commanded left/right volumes and a
+ * focus pause closes the same combined gate as the foreground (audioFocusGateOpen), so either closing silences
+ * and both must clear before a claimed channel resumes. Commanded volumes are stored unducked, never rewritten.
  * UNVERIFIED-ON-DEVICE.
  */
 class AndroidSoundBackend(context: Context, private val sounds: SoundFetcher) : SoundBackend {
@@ -54,6 +59,10 @@ class AndroidSoundBackend(context: Context, private val sounds: SoundFetcher) : 
 
     /** The activity foreground the gate reads (step 917); seeded at creation, then onPause/onResume. Guarded by [lock]. */
     private var activityForeground = true
+
+    /** The focus gate's claims (step 919); seeded at creation, then every focus change. Guarded by [lock]. */
+    private var focusDucked = false
+    private var focusPaused = false
     private val channels = HashMap<Int, Chan>()
 
     /** Called (on any thread) when a one-shot has finished, so the scene can free the channel. */
@@ -92,7 +101,11 @@ class AndroidSoundBackend(context: Context, private val sounds: SoundFetcher) : 
         synchronized(lock) {
             val c = channels[channel] ?: return
             c.left = left; c.right = right
-            if (c.stream != 0) pool.setVolume(c.stream, left, right)
+            if (c.stream != 0) pool.setVolume(
+                c.stream,
+                audioFocusVolume(left, focusDucked),
+                audioFocusVolume(right, focusDucked),
+            )
         }
     }
 
@@ -114,40 +127,70 @@ class AndroidSoundBackend(context: Context, private val sounds: SoundFetcher) : 
     fun setForeground(foreground: Boolean) {
         synchronized(lock) {
             activityForeground = foreground
-            for ((channel, c) in channels.toMap()) {
-                val action = soundLifecycle(
-                    foreground = foreground,
-                    streamStarted = c.stream != 0,
-                    gatePaused = c.gatePaused,
-                    waitingForSample = c.stream == 0,
-                )
-                c.gatePaused = soundLifecycleGatePausedAfter(action, c.gatePaused)
-                when (action) {
-                    SoundLifecycle.PAUSE_STREAM -> {
-                        pool.pause(c.stream)
-                        c.finish?.let { finish ->
-                            main.removeCallbacks(finish)
-                            c.finishRemainingMs = soundFinishRemainingMs(c.finishDeadlineMs, SystemClock.uptimeMillis())
-                        }
-                    }
-                    SoundLifecycle.RESUME_STREAM -> {
-                        pool.resume(c.stream)
-                        val finish = c.finish
-                        val remaining = c.finishRemainingMs
-                        if (finish != null && remaining != null) {
-                            c.finishDeadlineMs = SystemClock.uptimeMillis() + remaining
-                            main.postDelayed(finish, remaining)
-                        }
-                        c.finishRemainingMs = null
-                    }
-                    SoundLifecycle.START_DEFERRED -> {
-                        val sample = samples[c.soundId]
-                        if (sample != null && sample in readySamples) start(channel, c)
-                        // Sample not ready yet: the claim is dropped and the load-complete starts it,
-                        // now that the activity is foreground again.
-                    }
-                    SoundLifecycle.DEFER_START, SoundLifecycle.HOLD -> Unit
+            applyGateLocked()
+        }
+    }
+
+    /**
+     * The focus gate (M6 step 919): a duck re-volumes every sounding stream at the duck factor of its commanded
+     * left/right (stored unducked, so the unduck restores exactly); a focus pause closes the combined gate
+     * exactly like backgrounding — sounding streams pause in place, waiting channels defer, finish timers
+     * suspend — and the gain reopens it only if the activity also stands foreground. Idempotent.
+     */
+    fun setAudioFocus(ducked: Boolean, paused: Boolean) {
+        synchronized(lock) {
+            val duckChanged = ducked != focusDucked
+            focusDucked = ducked
+            focusPaused = paused
+            if (duckChanged) {
+                for (c in channels.values) {
+                    if (c.stream != 0) pool.setVolume(
+                        c.stream,
+                        audioFocusVolume(c.left, focusDucked),
+                        audioFocusVolume(c.right, focusDucked),
+                    )
                 }
+            }
+            applyGateLocked()
+        }
+    }
+
+    /** One combined-gate pass (steps 917+919); caller holds [lock]. */
+    private fun applyGateLocked() {
+        val gateOpen = audioFocusGateOpen(activityForeground, focusPaused)
+        for ((channel, c) in channels.toMap()) {
+            val action = soundLifecycle(
+                foreground = gateOpen,
+                streamStarted = c.stream != 0,
+                gatePaused = c.gatePaused,
+                waitingForSample = c.stream == 0,
+            )
+            c.gatePaused = soundLifecycleGatePausedAfter(action, c.gatePaused)
+            when (action) {
+                SoundLifecycle.PAUSE_STREAM -> {
+                    pool.pause(c.stream)
+                    c.finish?.let { finish ->
+                        main.removeCallbacks(finish)
+                        c.finishRemainingMs = soundFinishRemainingMs(c.finishDeadlineMs, SystemClock.uptimeMillis())
+                    }
+                }
+                SoundLifecycle.RESUME_STREAM -> {
+                    pool.resume(c.stream)
+                    val finish = c.finish
+                    val remaining = c.finishRemainingMs
+                    if (finish != null && remaining != null) {
+                        c.finishDeadlineMs = SystemClock.uptimeMillis() + remaining
+                        main.postDelayed(finish, remaining)
+                    }
+                    c.finishRemainingMs = null
+                }
+                SoundLifecycle.START_DEFERRED -> {
+                    val sample = samples[c.soundId]
+                    if (sample != null && sample in readySamples) start(channel, c)
+                    // Sample not ready yet: the claim is dropped and the load-complete starts it,
+                    // now that the activity is foreground again.
+                }
+                SoundLifecycle.DEFER_START, SoundLifecycle.HOLD -> Unit
             }
         }
     }
@@ -164,9 +207,14 @@ class AndroidSoundBackend(context: Context, private val sounds: SoundFetcher) : 
     private fun start(channel: Int, c: Chan) {
         // A start ordered or load-completed while backgrounded defers under the gate (step 917) — the
         // foreground return starts it whole, finish timer included.
-        if (!soundStartAllowed(activityForeground)) { c.gatePaused = true; return }
+        if (!soundStartAllowed(audioFocusGateOpen(activityForeground, focusPaused))) { c.gatePaused = true; return }
         val sample = samples[c.soundId] ?: return
-        c.stream = pool.play(sample, c.left, c.right, 1, if (c.loop) -1 else 0, 1f)
+        c.stream = pool.play(
+            sample,
+            audioFocusVolume(c.left, focusDucked),
+            audioFocusVolume(c.right, focusDucked),
+            1, if (c.loop) -1 else 0, 1f,
+        )
         if (c.stream == 0) { Log.w(TAG, "SoundPool refused to play ${c.soundId}"); finishNow(channel); return }
         if (!c.loop) {
             val ms = (sounds.peek(c.soundId)?.info?.durationMs ?: 3_000L) + 150L

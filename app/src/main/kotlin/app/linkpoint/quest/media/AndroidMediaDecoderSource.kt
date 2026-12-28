@@ -184,6 +184,8 @@ import app.linkpoint.quest.session.mediaDecoderLifecycle
 import app.linkpoint.quest.session.mediaSeekMs
 import app.linkpoint.quest.session.packArgbMediaFrame
 import app.linkpoint.quest.session.packYuv420MediaFrame
+import app.linkpoint.quest.audio.audioFocusGateOpen
+import app.linkpoint.quest.audio.audioFocusVolume
 
 /**
  * M6 step 410 — the Android media decoder
@@ -1877,6 +1879,14 @@ class AndroidMediaDecoderSource(
         override var gatePaused: Boolean = false
         override var lastFrameMs: Long? = null
         var prepared: Boolean = false
+        /**
+         * The commanded volume (M6 step
+         * 919), stored unducked so a focus
+         * duck scales it and the unduck
+         * restores it exactly; null until
+         * a volume word lands.
+         */
+        var commandedVolume: Float? = null
         var pendingSeekMs: Int? = null
         var pauseAfterFirstFrame: Boolean = false
         /**
@@ -2064,6 +2074,19 @@ class AndroidMediaDecoderSource(
      */
     private var activityForeground = true
 
+    /**
+     * The focus gate's claims (M6 step
+     * 919); seeded at creation, then
+     * every focus change. Main thread
+     * only, like [standing].
+     */
+    private var focusDucked = false
+    private var focusPaused = false
+
+    /** The combined lifecycle+focus gate (steps 916+919). */
+    private fun gateOpen(): Boolean =
+        audioFocusGateOpen(activityForeground, focusPaused)
+
     override fun apply(commands: List<MediaDecoderCommand>) {
         if (commands.isEmpty()) return
         handler.post {
@@ -2103,25 +2126,65 @@ class AndroidMediaDecoderSource(
         handler.post {
             if (released) return@post
             this.activityForeground = foreground
+            applyGate()
+        }
+    }
+
+    /**
+     * The focus gate (M6 step 919): a
+     * focus pause closes the combined
+     * gate exactly like backgrounding —
+     * playing decoders pause behind it,
+     * decoders ordered under it stand
+     * claimed — and the gain reopens it
+     * only if the activity also stands
+     * foreground. A duck scales each
+     * VIDEO decoder's commanded volume
+     * (stored unducked; WEB has no
+     * volume verb and stands, not
+     * faked). Commanded pause/volume
+     * words are never rewritten; ended
+     * players are never restarted.
+     * Marshals in order with commands,
+     * like [setForeground].
+     */
+    override fun setAudioFocus(ducked: Boolean, paused: Boolean) {
+        handler.post {
+            if (released) return@post
+            this.focusDucked = ducked
+            this.focusPaused = paused
             for (decoder in standing.values.toList()) {
-                val action = mediaDecoderLifecycle(
-                    foreground = foreground,
-                    commandedPaused = decoder.paused,
-                    gatePaused = decoder.gatePaused,
-                    ended = (decoder as? VideoStanding)
-                        ?.ended ?: false,
-                )
-                decoder.gatePaused =
-                    mediaDecoderGatePausedAfter(
-                        action, decoder.gatePaused,
-                    )
-                when (action) {
-                    MediaDecoderLifecycle.PAUSE ->
-                        gatePause(decoder)
-                    MediaDecoderLifecycle.RESUME ->
-                        gateResume(decoder)
-                    MediaDecoderLifecycle.HOLD -> Unit
+                if (decoder is VideoStanding) {
+                    decoder.commandedVolume?.let { volume ->
+                        val scaled = audioFocusVolume(volume, focusDucked)
+                        runCatching { decoder.player.setVolume(scaled, scaled) }
+                    }
                 }
+            }
+            applyGate()
+        }
+    }
+
+    /** One combined-gate pass (steps 916+919); main thread only. */
+    private fun applyGate() {
+        for (decoder in standing.values.toList()) {
+            val action = mediaDecoderLifecycle(
+                foreground = gateOpen(),
+                commandedPaused = decoder.paused,
+                gatePaused = decoder.gatePaused,
+                ended = (decoder as? VideoStanding)
+                    ?.ended ?: false,
+            )
+            decoder.gatePaused =
+                mediaDecoderGatePausedAfter(
+                    action, decoder.gatePaused,
+                )
+            when (action) {
+                MediaDecoderLifecycle.PAUSE ->
+                    gatePause(decoder)
+                MediaDecoderLifecycle.RESUME ->
+                    gateResume(decoder)
+                MediaDecoderLifecycle.HOLD -> Unit
             }
         }
     }
@@ -5764,7 +5827,7 @@ class AndroidMediaDecoderSource(
         // it loads paused and the
         // foreground return (or a commanded
         // Resume there) is what starts it.
-        decoder.gatePaused = !activityForeground
+        decoder.gatePaused = !gateOpen()
         standing[command.key] = decoder
         // M6 step 591: no legitimate media
         // page is a local file or content
@@ -12164,7 +12227,7 @@ class AndroidMediaDecoderSource(
         // backgrounded, the gate claims it
         // (startWeb's rule) — the prepared
         // listener does not start it.
-        decoder.gatePaused = !activityForeground
+        decoder.gatePaused = !gateOpen()
         standing[command.key] = decoder
         reader.setOnImageAvailableListener(
             { available -> onVideoImage(decoder, available) },
@@ -12179,7 +12242,9 @@ class AndroidMediaDecoderSource(
         player.setSurface(reader.surface)
         player.isLooping = command.autoLoop
         mediaDecoderVolume(command.volume)?.let {
-            player.setVolume(it, it)
+            decoder.commandedVolume = it
+            val scaled = audioFocusVolume(it, focusDucked)
+            player.setVolume(scaled, scaled)
         }
         decoder.pendingSeekMs = mediaSeekMs(command.seekSeconds)
             ?.takeIf { it > 0 }
@@ -12268,7 +12333,7 @@ class AndroidMediaDecoderSource(
                 if (mediaDecoderSeekFromEndedResumes(
                         decoder.seekFromEnded,
                         decoder.paused,
-                    ) && activityForeground
+                    ) && gateOpen()
                 ) {
                     decoder.seekFromEnded = false
                     runCatching { player.start() }
@@ -12705,7 +12770,7 @@ class AndroidMediaDecoderSource(
         // landed under it, so the return
         // held) is dropped here, where the
         // start it was holding back runs.
-        if (!activityForeground) {
+        if (!gateOpen()) {
             decoder.gatePaused = true
             return
         }
@@ -12755,7 +12820,9 @@ class AndroidMediaDecoderSource(
         // WEB has no volume verb; dropped, not faked.
         if (decoder !is VideoStanding) return
         val clamped = mediaDecoderVolume(volume) ?: return
-        runCatching { decoder.player.setVolume(clamped, clamped) }
+        decoder.commandedVolume = clamped
+        val scaled = audioFocusVolume(clamped, focusDucked)
+        runCatching { decoder.player.setVolume(scaled, scaled) }
     }
 
     /**

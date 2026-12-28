@@ -278,6 +278,23 @@ interface MediaDecoderSource {
      */
     fun setForeground(foreground: Boolean) {}
 
+    /**
+     * The parcel streams' audio-focus
+     * gate moved (M6 step 919 —
+     * docs/M6-AUDIO-FOCUS-SURFACES.md):
+     * a focus pause silences decoders
+     * behind the same combined gate as
+     * [setForeground] (both must clear
+     * before a claimed decoder resumes),
+     * a duck scales VIDEO volume (WEB
+     * has no volume verb; dropped, not
+     * faked). The commanded pause and
+     * volume words are never rewritten.
+     * The default drops it, like
+     * [setForeground].
+     */
+    fun setAudioFocus(ducked: Boolean, paused: Boolean) {}
+
     fun release()
 }
 

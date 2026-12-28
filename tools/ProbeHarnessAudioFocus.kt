@@ -193,4 +193,5 @@ internal fun audioFocusChecks(seed: File) {
             ) &&
             activity.contains("audioFocusVolume(")
     }
+    audioFocusSurfacesChecks(seed)
 }

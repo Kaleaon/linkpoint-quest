@@ -9142,6 +9142,11 @@ class QuestVrActivity : Activity() {
         // while paused starts backgrounded,
         // so its first start defers.
         created.setForeground(activityForeground)
+        // M6 step 919: seed the focus gate
+        // the same way — a backend first
+        // created under a duck/focus pause
+        // starts ducked/deferred.
+        created.setAudioFocus(audioFocusDucked, audioFocusPaused)
         soundBackend = created
         return created
     }
@@ -9229,9 +9234,40 @@ class QuestVrActivity : Activity() {
                 audioFocusHeld =
                     audioFocusHeldAfter(action, audioFocusHeld)
                 if (!audioFocusHeld) abandonAudioFocus()
+                // M6 step 919: world sound/
+                // preview + object-media
+                // decoders yield under the
+                // same gate.
+                applyAudioFocusToSurfaces()
                 applyParcelMusic()
             }
         }
+
+    /**
+     * Pushes the gate's standing claims
+     * to the non-parcel sounding
+     * surfaces (M6 step 919): the
+     * SoundPool backend and the
+     * object-media decoder source duck
+     * and pause with the parcel streams.
+     * Nullable calls create nothing — a
+     * cold start, or a focus change
+     * before any sound/media, opens no
+     * pool and no decoder source. Also
+     * called when claims clear (streams
+     * unwanted, stopParcelMusic), so no
+     * surface stands ducked/paused
+     * after the request is abandoned
+     * and no GAIN is owed.
+     */
+    private fun applyAudioFocusToSurfaces() {
+        soundBackend?.setAudioFocus(
+            audioFocusDucked, audioFocusPaused,
+        )
+        mediaDecoderSource?.setAudioFocus(
+            audioFocusDucked, audioFocusPaused,
+        )
+    }
 
     private fun audioManager(): AudioManager =
         getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -9382,6 +9418,11 @@ class QuestVrActivity : Activity() {
             audioFocusDucked = false
             audioFocusPaused = false
         }
+        // Step 919: a delayed/failed
+        // request's pause claim, and a
+        // clear on unwanted, reach the
+        // other surfaces with the plan.
+        applyAudioFocusToSurfaces()
         val result = parcelMusicPlan(
             connected = connected,
             settings = audioSettings.copy(
@@ -9457,6 +9498,9 @@ class QuestVrActivity : Activity() {
         abandonAudioFocus()
         audioFocusDucked = false
         audioFocusPaused = false
+        // Step 919: the cleared claims
+        // release the other surfaces too.
+        applyAudioFocusToSurfaces()
         // Step 412: the parcel video stops with the
         // music — the feed clears, the next snapshot
         // stops its decoder and faces revert.
@@ -9771,6 +9815,9 @@ class QuestVrActivity : Activity() {
         // (a decoder ordered then) stands
         // backgrounded, not playing.
         created.setForeground(activityForeground)
+        // M6 step 919: seed the focus gate
+        // the same way.
+        created.setAudioFocus(audioFocusDucked, audioFocusPaused)
         mediaDecoderSource = created
         return created
     }

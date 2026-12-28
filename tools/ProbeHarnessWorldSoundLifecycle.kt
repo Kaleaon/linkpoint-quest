@@ -137,7 +137,7 @@ internal fun worldSoundLifecycleChecks(seed: File) {
             "fun setForeground(foreground: Boolean)",
         ) &&
             backend.contains(
-                "if (!soundStartAllowed(activityForeground))",
+                "soundStartAllowed(audioFocusGateOpen(",
             ) &&
             backend.contains("channels[channel] === c")
     }

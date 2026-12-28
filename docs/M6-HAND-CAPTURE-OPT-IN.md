@@ -65,10 +65,24 @@ nothing, flagged as what they are.
 ## Verification
 
 Harness section 966
-(`tools/ProbeHarnessHandCaptureOptIn.kt`, 10 checks).
-Whole verify.sh results recorded in the landing follow-up
-below. UNVERIFIED-ON-DEVICE; native compile still 127
-(NDK gone), so the C++ gate is source-reviewed only.
+(`tools/ProbeHarnessHandCaptureOptIn.kt`, 10 checks):
+permission mapping + only-denied prompts, default off +
+prefs, effective needs PRESENT, toggle refusal, row
+layout, activity/session wiring, sampler + native gates.
+Whole verify.sh: run 1 three FAIL (two capture-render
+pixel pins at the old row geometry, one pref-count pin);
+run 2 section 966 all 10 PASS, 10173 PASS, no FAIL,
+harness + Android compile passed (reached native),
+native 127 expected (NDK gone), so the C++ gate is
+source-reviewed only. UNVERIFIED-ON-DEVICE.
+
+## Landing
+
+Landed Dec 27, 2026 as remote
+ffb186f6703749dc2c3891eaad85183f55fab2e2
+(tree 9bea06daaa76331b7d58b7e189b148029277d25b, verified
+local=remote). Harness total 10173 checks.
+UNVERIFIED-ON-DEVICE.
 
 ## First Quest run
 

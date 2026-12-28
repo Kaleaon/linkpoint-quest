@@ -154,4 +154,5 @@ internal fun worldSoundLifecycleChecks(seed: File) {
                 "created.setForeground(activityForeground)",
             )
     }
+    audioFocusChecks(seed)
 }

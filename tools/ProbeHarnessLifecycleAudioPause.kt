@@ -140,8 +140,10 @@ internal fun lifecycleAudioPauseChecks(seed: File) {
             "foreground = activityForeground",
         ) &&
             activity.contains(
+                // Step 918: the focus pause
+                // joins the foreground gate.
                 "musicOn = activityForeground && " +
-                    "audioSettings.musicOn",
+                    "!audioFocusPaused &&",
             ) &&
             activity.contains(
                 "parcelMusicLifecycleReapply(",

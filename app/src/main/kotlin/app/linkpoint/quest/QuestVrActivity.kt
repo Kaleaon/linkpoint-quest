@@ -4,7 +4,12 @@ import android.app.Activity
 import android.content.Context
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
@@ -63,7 +68,14 @@ import app.linkpoint.quest.login.loadQuestMfaHash
 import app.linkpoint.quest.login.questDeviceId
 import app.linkpoint.quest.login.saveQuestMfaHash
 import app.linkpoint.quest.audio.AndroidSoundBackend
+import app.linkpoint.quest.audio.AudioFocusAction
 import app.linkpoint.quest.audio.ParcelMusicPlayer
+import app.linkpoint.quest.audio.audioFocusAction
+import app.linkpoint.quest.audio.audioFocusDuckedAfter
+import app.linkpoint.quest.audio.audioFocusHeldAfter
+import app.linkpoint.quest.audio.audioFocusPausedAfter
+import app.linkpoint.quest.audio.audioFocusVolume
+import app.linkpoint.quest.audio.audioFocusWanted
 import app.linkpoint.quest.media.AndroidMediaDecoderSource
 import app.linkpoint.quest.login.validateLoginRequest
 import app.linkpoint.quest.render.EyeCopyPipeline
@@ -9187,6 +9199,87 @@ class QuestVrActivity : Activity() {
      */
     private var activityForeground: Boolean = true
 
+    /**
+     * The parcel streams' audio-focus gate
+     * (M6 step 918 — docs/M6-AUDIO-FOCUS.md):
+     * the request held while a parcel
+     * stream is wanted, and the gate's
+     * duck / pause claims. Nothing is
+     * requested on a cold start; the first
+     * wanted plan asks, a plan that stops
+     * wanting abandons and clears both
+     * claims. UI thread only — the focus
+     * listener is posted to the main
+     * looper and re-applies the plan there.
+     */
+    private var audioFocusHeld: Boolean = false
+    private var audioFocusDucked: Boolean = false
+    private var audioFocusPaused: Boolean = false
+    private var audioFocusRequest: AudioFocusRequest? = null
+    private val audioFocusListener =
+        AudioManager.OnAudioFocusChangeListener { change ->
+            val action = audioFocusAction(
+                change, audioFocusDucked, audioFocusPaused,
+            )
+            if (action != AudioFocusAction.HOLD) {
+                audioFocusDucked =
+                    audioFocusDuckedAfter(action, audioFocusDucked)
+                audioFocusPaused =
+                    audioFocusPausedAfter(action, audioFocusPaused)
+                audioFocusHeld =
+                    audioFocusHeldAfter(action, audioFocusHeld)
+                if (!audioFocusHeld) abandonAudioFocus()
+                applyParcelMusic()
+            }
+        }
+
+    private fun audioManager(): AudioManager =
+        getSystemService(Context.AUDIO_SERVICE) as AudioManager
+
+    /**
+     * Asks for focus once per wanted run.
+     * A granted request clears any pause
+     * claim; a delayed or failed one
+     * pauses the streams until the
+     * delayed gain arrives (the request
+     * accepts it), and the held flag
+     * stands either way so event-driven
+     * re-applies never re-ask in a loop.
+     */
+    private fun requestAudioFocus() {
+        if (audioFocusHeld) return
+        val request = AudioFocusRequest.Builder(
+            AudioManager.AUDIOFOCUS_GAIN,
+        )
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(
+                        AudioAttributes.CONTENT_TYPE_MUSIC,
+                    )
+                    .build(),
+            )
+            .setAcceptsDelayedFocusGain(true)
+            .setOnAudioFocusChangeListener(
+                audioFocusListener,
+                Handler(Looper.getMainLooper()),
+            )
+            .build()
+        audioFocusRequest = request
+        audioFocusHeld = true
+        val result = audioManager().requestAudioFocus(request)
+        audioFocusPaused =
+            result != AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+    }
+
+    /** Abandons the standing request, if any — nothing created to abandon. */
+    private fun abandonAudioFocus() {
+        val request = audioFocusRequest ?: return
+        audioFocusRequest = null
+        audioFocusHeld = false
+        audioManager().abandonAudioFocusRequest(request)
+    }
+
     /** The seek clock the parcel-music plan carries between frames — the flat player's `lastSeek`. */
     private var parcelMusicLastSeekSeconds: Float = Float.NaN
 
@@ -9263,9 +9356,39 @@ class QuestVrActivity : Activity() {
             lastParcelMediaForControl = rc?.parcelMedia
             userMediaControl = UserMediaControl.FOLLOW
         }
+        // Step 918: the focus gate rides the
+        // plan. Wanted asks once (a standing
+        // pause claim never re-asks — a
+        // permanent loss stands until the
+        // streams stop being wanted);
+        // unwanted abandons and clears both
+        // claims. A focus pause plans
+        // silence exactly like the step-915
+        // foreground pause (seek clock
+        // unadvanced); a duck scales the
+        // music volume the plan reads.
+        val focusWanted = audioFocusWanted(
+            connected = connected,
+            musicOn = audioSettings.musicOn,
+            foreground = activityForeground,
+            hasParcelAudio =
+                !rc?.parcelInfo?.musicUrl.isNullOrBlank() ||
+                    rc?.parcelMedia != null,
+        )
+        if (focusWanted) {
+            if (!audioFocusPaused) requestAudioFocus()
+        } else {
+            abandonAudioFocus()
+            audioFocusDucked = false
+            audioFocusPaused = false
+        }
         val result = parcelMusicPlan(
             connected = connected,
-            settings = audioSettings,
+            settings = audioSettings.copy(
+                musicVolume = audioFocusVolume(
+                    audioSettings.musicVolume, audioFocusDucked,
+                ),
+            ),
             parcel = rc?.parcelInfo,
             media = rc?.parcelMedia,
             playback = playback,
@@ -9273,7 +9396,7 @@ class QuestVrActivity : Activity() {
             lastSeekSeconds = parcelMusicLastSeekSeconds,
             lastSeekUrl = parcelMusicLastSeekUrl,
             lastPlaybackState = parcelMusicLastPlaybackState,
-            foreground = activityForeground,
+            foreground = activityForeground && !audioFocusPaused,
         )
         parcelMusicLastSeekSeconds = result.lastSeekSeconds
         parcelMusicLastSeekUrl = result.lastSeekUrl
@@ -9294,9 +9417,15 @@ class QuestVrActivity : Activity() {
             // Step 915: paused, the parcel video/page
             // impl drops with the music (musicOn=false
             // is its standing drop rule); resume
-            // re-applies and it stands again.
-            musicOn = activityForeground && audioSettings.musicOn,
-            musicVolume = audioSettings.musicVolume,
+            // re-applies and it stands again. Step
+            // 918: a focus pause drops it the same
+            // way, a duck scales its volume with
+            // the streams'.
+            musicOn = activityForeground && !audioFocusPaused &&
+                audioSettings.musicOn,
+            musicVolume = audioFocusVolume(
+                audioSettings.musicVolume, audioFocusDucked,
+            ),
         )
     }
 
@@ -9321,6 +9450,13 @@ class QuestVrActivity : Activity() {
         userMediaControl = UserMediaControl.FOLLOW
         lastParcelMediaForControl = null
         parcelMusicPlayer?.stop()
+        // Step 918: the stopped streams want
+        // no focus — abandon and clear the
+        // claims, so the next region's plan
+        // asks afresh.
+        abandonAudioFocus()
+        audioFocusDucked = false
+        audioFocusPaused = false
         // Step 412: the parcel video stops with the
         // music — the feed clears, the next snapshot
         // stops its decoder and faces revert.
@@ -9940,6 +10076,11 @@ class QuestVrActivity : Activity() {
         // outlives the activity.
         parcelMusicPlayer?.release()
         parcelMusicPlayer = null
+        // The focus request goes with it too
+        // (M6 step 918): no request outlives
+        // the activity, and abandoning a
+        // request never held creates nothing.
+        abandonAudioFocus()
         // The media decoders go with it too (M6
         // step 410): every WebView/MediaPlayer
         // released, so no decoder outlives the

@@ -113,6 +113,16 @@ the follow-up chunk.
 
 ## Landing
 
-Recorded in the follow-up docs commit, with the
-remote SHA and the whole-verify result.
+Landed Dec 28, 2026: remote
+237f0bb84d1a8a8d04e59ebbec3b7e6c40dbbbf4, tree
+ad55687ac5a4da1796daaa5a24a6acf938596045 verified
+local=remote. Whole verify.sh, three runs: section
+980 all 11 PASS in every run; runs 1-2 each stopped
+at the harness on one unrelated timing failure
+(run 1 "kick mid-handshake fails the connect with
+the reason", run 2 "connect falls back to GetMesh
+when GetMesh2 is absent" — a different check each
+run, neither near this step); run 3 no FAIL, harness
++ Android compile passed (reached native), native
+127 expected (NDK gone).
 UNVERIFIED-ON-DEVICE.

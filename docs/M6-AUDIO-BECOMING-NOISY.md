@@ -119,3 +119,19 @@ parcel event:
 - Confirm Horizon OS delivers the broadcast to a VR
   activity at all, for both the wired jack and
   Bluetooth routes.
+
+## Landing
+
+Whole verify.sh, two runs: run 1 section 976 all
+10 PASS, sole failures three stale pins the change
+legitimately moved (lifecycle-audio and audio-focus
+plan/feed gate strings, focus-surfaces creation-seed
+string — all updated to the effective-pause shape);
+run 2 section 976 all 10 PASS, no FAIL, harness +
+Android compile passed (reached native), native 127
+expected (NDK gone). Harness total 10273 checks.
+
+Landed Dec 28, 2026 as remote
+f898da70340390006fe067ae5a6f6b72890792be
+(tree 12c9b1dae53e0aa183217c553c310f3e8d2ea3ff,
+verified local=remote). UNVERIFIED-ON-DEVICE.

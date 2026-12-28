@@ -87,3 +87,18 @@ stall, no grey prims that never resolve), a looping
 attached sound must keep its sample through a critical
 trim, and a shed one-shot must re-download and play on
 its next trigger rather than finishing silently.
+
+## Landing
+
+Whole verify.sh, two runs: run 1 section 975 all
+10 PASS, sole failures the two stale blob pins
+(SoundFetcher seam, sound backend port — updated,
+SEAM.md divergence recorded); run 2 section 975
+all 10 PASS, no FAIL, harness + Android compile
+passed (reached native), native 127 expected
+(NDK gone). Harness total 10263 checks.
+
+Landed Dec 28, 2026 as remote
+00faa4dfdc2b876a66d21b37e5ca74592dd2f956
+(tree 4db2bfc61cde661f703605e0bc1f0c727117a92e,
+verified local=remote). UNVERIFIED-ON-DEVICE.

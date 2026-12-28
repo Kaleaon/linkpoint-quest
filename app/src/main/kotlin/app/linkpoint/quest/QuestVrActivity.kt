@@ -114,6 +114,10 @@ import app.linkpoint.quest.power.PowerSaveState
 import app.linkpoint.quest.power.powerSaveLoopLine
 import app.linkpoint.quest.power.powerSaveState
 import app.linkpoint.quest.power.powerSaveStatusWord
+import app.linkpoint.quest.storage.StorageState
+import app.linkpoint.quest.storage.storageLoopLine
+import app.linkpoint.quest.storage.storageState
+import app.linkpoint.quest.storage.storageStatusWord
 import app.linkpoint.quest.media.AndroidMediaDecoderSource
 import app.linkpoint.quest.login.validateLoginRequest
 import app.linkpoint.quest.render.EyeCopyPipeline
@@ -9715,6 +9719,61 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The device storage state (M6
+     * step 928 — docs/M6-STORAGE-
+     * STATE.md): the usable space on
+     * the volume holding filesDir,
+     * read at create and refreshed on
+     * every resume, so every write is
+     * UI-thread. UNKNOWN until a read
+     * lands and forever if the read
+     * is refused — an unread state
+     * reads unknown and never alarms,
+     * and unknown is not OK. It
+     * surfaces only; it never gates
+     * login, tears anything down, or
+     * purges any cache.
+     */
+    private var storageStateValue: StorageState =
+        StorageState.UNKNOWN
+    private var storageUsableBytes: Long? = null
+
+    /**
+     * Folds one storage read through
+     * the pure decision. filesDir is
+     * the volume the shell's caches
+     * write to; a read answering zero
+     * usable and zero total is a
+     * broken read, not a full volume,
+     * and leaves unknown standing.
+     */
+    private fun applyStorageRead() {
+        val read = try {
+            val usable = filesDir.usableSpace
+            if (usable == 0L &&
+                filesDir.totalSpace == 0L
+            ) {
+                null
+            } else {
+                usable
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = storageState(read)
+        if (state == storageStateValue &&
+            read == storageUsableBytes
+        ) {
+            return
+        }
+        storageStateValue = state
+        storageUsableBytes = read
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -10830,6 +10889,12 @@ class QuestVrActivity : Activity() {
         // and the in-world line speaks
         // while saver defers work.
         registerPowerSaveReceiver()
+        // M6 step 928: the storage read,
+        // so the flat status names the
+        // free space beside saver and
+        // the in-world line speaks when
+        // space runs low or critical.
+        applyStorageRead()
         renderStatus()
     }
 
@@ -10883,6 +10948,12 @@ class QuestVrActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        // M6 step 928: space changes
+        // while the wearer is in Horizon
+        // settings deleting apps;
+        // returning re-reads it. One
+        // stat, nothing created.
+        applyStorageRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -45620,6 +45691,19 @@ profileBlockText(entry, notesPeer),
                     powerSaveStateValue,
                 ) + "\n",
         )
+        // The free storage beside power
+        // save (M6 step 928): "how much
+        // room is left on this headset?"
+        // is asked at this form. Unknown
+        // when no read landed, never a
+        // guessed size.
+        lines.append(
+            "Storage: " +
+                storageStatusWord(
+                    storageStateValue,
+                    storageUsableBytes,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -45740,6 +45824,7 @@ profileBlockText(entry, notesPeer),
             ) +
             thermalLoopLine(thermalLevelValue) +
             powerSaveLoopLine(powerSaveStateValue) +
+            storageLoopLine(storageStateValue) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }
 

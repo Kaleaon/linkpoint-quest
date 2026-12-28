@@ -147,4 +147,5 @@ internal fun powerSaveStateChecks(seed: File) {
             ) &&
             !activity.contains("WakeLock")
     }
+    storageStateChecks(seed)
 }

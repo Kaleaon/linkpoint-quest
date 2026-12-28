@@ -256,4 +256,5 @@ internal fun appStandbyBucketStateChecks(seed: File) {
                 appStandbyBucketState(40),
             ) == ""
     }
+    interactiveStateChecks(seed)
 }

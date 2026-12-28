@@ -141,6 +141,10 @@ import app.linkpoint.quest.power.appStandbyBucketStatusWord
 import app.linkpoint.quest.power.backgroundRestrictedLoopLine
 import app.linkpoint.quest.power.backgroundRestrictedState
 import app.linkpoint.quest.power.backgroundRestrictedStatusWord
+import app.linkpoint.quest.power.InteractiveState
+import app.linkpoint.quest.power.interactiveLoopLine
+import app.linkpoint.quest.power.interactiveState
+import app.linkpoint.quest.power.interactiveStatusWord
 import app.linkpoint.quest.media.AndroidMediaDecoderSource
 import app.linkpoint.quest.login.validateLoginRequest
 import app.linkpoint.quest.render.EyeCopyPipeline
@@ -10192,6 +10196,110 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The interactive state (M6 step
+     * 934 — docs/M6-INTERACTIVE-
+     * STATE.md): PowerManager's
+     * isInteractive, read once at
+     * create and re-read on every
+     * ACTION_SCREEN_ON /
+     * ACTION_SCREEN_OFF broadcast for
+     * the activity's life, so every
+     * write is UI-thread. UNKNOWN
+     * until a read lands and forever
+     * if the platform refuses — an
+     * unread state reads unknown and
+     * never alarms, and unknown is
+     * not on. Screen off is not
+     * doze: idle is the platform's
+     * sleep decision, this is whether
+     * the display is on at all. It
+     * surfaces only; it never gates
+     * login, tears anything down, or
+     * forces the screen on.
+     */
+    private var interactiveStateValue: InteractiveState =
+        InteractiveState.UNKNOWN
+    private var interactiveReceiver: BroadcastReceiver? = null
+
+    /** Folds one interactive read through the pure decision. */
+    private fun applyInteractiveRead() {
+        val read = try {
+            (getSystemService(Context.POWER_SERVICE)
+                as? PowerManager)?.isInteractive
+        } catch (t: Throwable) {
+            null
+        }
+        val state = interactiveState(read)
+        if (state == interactiveStateValue) return
+        interactiveStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
+     * Takes the initial read and
+     * registers for changes. Each
+     * broadcast re-reads
+     * isInteractive rather than
+     * trusting the action as the
+     * state. A refused registration
+     * leaves whatever the initial
+     * read gave (or unknown)
+     * standing. No permission is
+     * needed for these broadcasts,
+     * and nothing heavy is created:
+     * one receiver.
+     */
+    private fun registerInteractiveReceiver() {
+        if (interactiveReceiver != null) return
+        applyInteractiveRead()
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(
+                context: Context?,
+                intent: Intent?,
+            ) {
+                if (intent?.action ==
+                    Intent.ACTION_SCREEN_ON ||
+                    intent?.action ==
+                    Intent.ACTION_SCREEN_OFF
+                ) {
+                    applyInteractiveRead()
+                }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(
+                    receiver, filter,
+                    RECEIVER_NOT_EXPORTED,
+                )
+            } else {
+                registerReceiver(receiver, filter)
+            }
+            interactiveReceiver = receiver
+        } catch (t: Throwable) {
+            interactiveReceiver = null
+        }
+    }
+
+    /** Unregisters it; no receiver outlives the activity. */
+    private fun unregisterInteractiveReceiver() {
+        val receiver = interactiveReceiver ?: return
+        interactiveReceiver = null
+        try {
+            unregisterReceiver(receiver)
+        } catch (t: Throwable) {
+            // Already gone with the process
+            // or the platform; nothing to do.
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -11350,6 +11458,13 @@ class QuestVrActivity : Activity() {
         // the in-world line speaks at
         // restricted/never.
         applyAppStandbyBucketRead()
+        // M6 step 934: the interactive
+        // read + receiver, so the flat
+        // status names the screen
+        // beside standby and the
+        // in-world line speaks while
+        // the display is off.
+        registerInteractiveReceiver()
         renderStatus()
     }
 
@@ -11546,6 +11661,9 @@ class QuestVrActivity : Activity() {
         // Step 931: no data-saver receiver
         // outlives the activity.
         unregisterDataSaverReceiver()
+        // Step 934: no interactive receiver
+        // outlives the activity.
+        unregisterInteractiveReceiver()
         // The media decoders go with it too (M6
         // step 410): every WebView/MediaPlayer
         // released, so no decoder outlives the
@@ -46243,6 +46361,18 @@ profileBlockText(entry, notesPeer),
                     appStandbyBucketStateValue,
                 ) + "\n",
         )
+        // The interactive state beside
+        // standby (M6 step 934): "was
+        // the screen even on?" is asked
+        // at this form. Unknown when no
+        // read landed, never a guessed
+        // on.
+        lines.append(
+            "Screen: " +
+                interactiveStatusWord(
+                    interactiveStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -46372,6 +46502,9 @@ profileBlockText(entry, notesPeer),
             ) +
             appStandbyBucketLoopLine(
                 appStandbyBucketStateValue,
+            ) +
+            interactiveLoopLine(
+                interactiveStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

@@ -81,13 +81,18 @@ volume; activity request wired (gain request, delayed
 gain, abandon, no re-ask under a pause claim); gate
 rides plan + feed. The step-915 harness pin on the
 feed's `musicOn` string was updated to the step-918
-shape. Whole verify.sh: see Landing.
+shape. Whole verify.sh, one run: section 972 all
+10 PASS, no FAIL, harness + Android compile passed
+(reached native), native 127 expected (NDK gone).
 UNVERIFIED-ON-DEVICE.
 
 ## Landing
 
-Pending this run's landing; remote sha recorded in
-the follow-up docs commit. UNVERIFIED-ON-DEVICE.
+Landed Dec 28, 2026 as remote
+e08246d5db35384bb333b46fcae6069920a67449
+(tree 605b4ddc2ae707dc61c96aa98766dc046ca64970,
+verified local=remote). Harness total
+10233 checks. UNVERIFIED-ON-DEVICE.
 
 ## First Quest run
 

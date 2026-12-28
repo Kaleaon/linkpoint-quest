@@ -114,13 +114,22 @@ excluded, WEB null volume sounding); backend query
 excluded; activity one-request update + triggers
 create nothing; latch/no-op standing answer;
 abandon-on-none + destroy/stop paths. Whole
-verify.sh outcome recorded in the session note.
+verify.sh: run 1 section 974 all 10 PASS, sole
+failure the stale sound-backend blob pin (updated);
+run 2 killed by a service restart mid-compile;
+run 3 section 974 all 10 PASS, two unrelated
+connect timing flakes; run 4 section 974 all 10
+PASS, no FAIL, harness + Android compile passed
+(reached native), native 127 expected (NDK gone).
 UNVERIFIED-ON-DEVICE.
 
 ## Landing
 
-Recorded in the follow-up docs commit.
-UNVERIFIED-ON-DEVICE.
+Landed Dec 28, 2026 as remote
+97086fe19cf1d328a3fdfa9497302a16efa63bb7
+(tree 3001727cc52522a3b23fe47f6324713eacb61fea,
+verified local=remote). Harness total
+10253 checks. UNVERIFIED-ON-DEVICE.
 
 ## First Quest run
 

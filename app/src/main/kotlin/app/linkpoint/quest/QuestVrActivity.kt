@@ -97,6 +97,10 @@ import app.linkpoint.quest.audio.audioFocusWanted
 import app.linkpoint.quest.audio.becomingNoisyAction
 import app.linkpoint.quest.audio.becomingNoisySounding
 import app.linkpoint.quest.audio.volumeStreamWord
+import app.linkpoint.quest.audio.RingerModeState
+import app.linkpoint.quest.audio.ringerModeLoopLine
+import app.linkpoint.quest.audio.ringerModeState
+import app.linkpoint.quest.audio.ringerModeStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -10520,6 +10524,110 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The ringer-mode state (M6
+     * step 937 — docs/M6-RINGER-
+     * MODE-STATE.md):
+     * AudioManager's ringerMode,
+     * read once at create, re-read
+     * on every RINGER_MODE_
+     * CHANGED_ACTION broadcast and
+     * on resume, so every write is
+     * UI-thread. UNKNOWN until a
+     * read lands and forever if the
+     * platform refuses — an unread
+     * state reads unknown and never
+     * alarms, and unknown is not
+     * normal. Ringer mode is not
+     * volume and not DND. It
+     * surfaces only; it never gates
+     * login, tears anything down,
+     * or sets the mode.
+     */
+    private var ringerModeStateValue: RingerModeState =
+        RingerModeState.UNKNOWN
+    private var ringerModeReceiver: BroadcastReceiver? = null
+
+    /** Folds one ringer-mode read through the pure decision. */
+    private fun applyRingerModeRead() {
+        val read = try {
+            (getSystemService(Context.AUDIO_SERVICE)
+                as? AudioManager)
+                ?.ringerMode
+        } catch (t: Throwable) {
+            null
+        }
+        val state = ringerModeState(read)
+        if (state == ringerModeStateValue) return
+        ringerModeStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
+     * Takes the initial read and
+     * registers for changes. Each
+     * broadcast re-reads ringerMode
+     * rather than trusting the
+     * action as the state. A refused
+     * registration leaves whatever
+     * the initial read gave (or
+     * unknown) standing. No
+     * permission is needed to read
+     * the mode or receive this
+     * broadcast, and nothing heavy
+     * is created: one receiver.
+     */
+    private fun registerRingerModeReceiver() {
+        if (ringerModeReceiver != null) return
+        applyRingerModeRead()
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(
+                context: Context?,
+                intent: Intent?,
+            ) {
+                if (intent?.action ==
+                    AudioManager
+                        .RINGER_MODE_CHANGED_ACTION
+                ) {
+                    applyRingerModeRead()
+                }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(
+                AudioManager
+                    .RINGER_MODE_CHANGED_ACTION,
+            )
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(
+                    receiver, filter,
+                    RECEIVER_NOT_EXPORTED,
+                )
+            } else {
+                registerReceiver(receiver, filter)
+            }
+            ringerModeReceiver = receiver
+        } catch (t: Throwable) {
+            ringerModeReceiver = null
+        }
+    }
+
+    /** Unregisters it; no receiver outlives the activity. */
+    private fun unregisterRingerModeReceiver() {
+        val receiver = ringerModeReceiver ?: return
+        ringerModeReceiver = null
+        try {
+            unregisterReceiver(receiver)
+        } catch (t: Throwable) {
+            // Already gone with the process
+            // or the platform; nothing to do.
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -11697,6 +11805,12 @@ class QuestVrActivity : Activity() {
         // and the in-world line speaks
         // while filtering.
         registerDoNotDisturbReceiver()
+        // M6 step 937: the ringer-mode
+        // read + receiver, so the flat
+        // status names the mode beside
+        // DND and the in-world line
+        // speaks while silent/vibrate.
+        registerRingerModeReceiver()
         renderStatus()
     }
 
@@ -11779,6 +11893,11 @@ class QuestVrActivity : Activity() {
         // too; returning re-reads it.
         // One read, nothing created.
         applyDoNotDisturbRead()
+        // M6 step 937: the mode moves
+        // in settings too; returning
+        // re-reads it. One read,
+        // nothing created.
+        applyRingerModeRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -11913,6 +12032,10 @@ class QuestVrActivity : Activity() {
         // Step 936: no DND receiver
         // outlives the activity.
         unregisterDoNotDisturbReceiver()
+        // Step 937: no ringer-mode
+        // receiver outlives the
+        // activity.
+        unregisterRingerModeReceiver()
         // The media decoders go with it too (M6
         // step 410): every WebView/MediaPlayer
         // released, so no decoder outlives the
@@ -46646,6 +46769,18 @@ profileBlockText(entry, notesPeer),
                     doNotDisturbStateValue,
                 ) + "\n",
         )
+        // The ringer-mode state beside
+        // DND (M6 step 937): "was the
+        // ringer silent?" is asked at
+        // this form. Unknown when no
+        // read landed, never a guessed
+        // normal.
+        lines.append(
+            "Ringer: " +
+                ringerModeStatusWord(
+                    ringerModeStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -46784,6 +46919,9 @@ profileBlockText(entry, notesPeer),
             ) +
             doNotDisturbLoopLine(
                 doNotDisturbStateValue,
+            ) +
+            ringerModeLoopLine(
+                ringerModeStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

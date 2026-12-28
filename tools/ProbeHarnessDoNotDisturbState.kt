@@ -215,4 +215,5 @@ internal fun doNotDisturbStateChecks(seed: File) {
                 DoNotDisturbState.ALARMS,
             )
     }
+    ringerModeStateChecks(seed)
 }

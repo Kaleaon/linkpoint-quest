@@ -181,6 +181,91 @@ fun audioFocusWanted(
     connected && musicOn && foreground && hasParcelAudio
 
 /**
+ * Whether a non-parcel surface wants
+ * focus on its own (M6 step 920 —
+ * docs/M6-AUDIO-FOCUS-STANDALONE.md):
+ * a looping world sound or a sounding
+ * object-media decoder, connected and
+ * in the foreground. Both are
+ * long-form, indefinite surfaces, so
+ * they ask with the same
+ * AUDIOFOCUS_GAIN the parcel streams
+ * use; one-shot world sounds and the
+ * sound preview are transient and
+ * deliberately do not ask — a chirp
+ * must not pause another app's music
+ * (they still duck/pause under the
+ * gate when something else holds it).
+ * The parcel music toggle does not
+ * gate this: it is the parcel
+ * streams' word, not the world's.
+ */
+fun audioFocusStandaloneWanted(
+    connected: Boolean,
+    foreground: Boolean,
+    loopingSound: Boolean,
+    soundingMedia: Boolean,
+): Boolean =
+    connected && foreground &&
+        (loopingSound || soundingMedia)
+
+/**
+ * Whether any surface wants the one
+ * standing focus request: the parcel
+ * streams (step 918) or a standalone
+ * surface (step 920). One request,
+ * one listener, one pair of claims —
+ * the holder is whichever surface is
+ * sounding, and the request is
+ * abandoned only when none is.
+ */
+fun audioFocusAnyWanted(
+    parcelWanted: Boolean,
+    standaloneWanted: Boolean,
+): Boolean = parcelWanted || standaloneWanted
+
+/**
+ * Whether one SoundPool channel is
+ * focus-worthy on its own: looping
+ * (indefinite) and commanded audible
+ * on at least one side. A one-shot —
+ * world trigger or preview — never
+ * is, however loud.
+ */
+fun audioFocusLoopingSoundWorthy(
+    loop: Boolean,
+    left: Float,
+    right: Float,
+): Boolean = loop && (left > 0f || right > 0f)
+
+/**
+ * Whether one object-media decoder
+ * counts as sounding for focus: not
+ * commanded paused, not ended, and
+ * not commanded to zero volume. A
+ * null [commandedVolume] is the
+ * decoder's own default (WEB has no
+ * volume word at all) and counts as
+ * sounding — a page may carry audio
+ * the shell cannot measure, and
+ * asking is the honest side. The
+ * gate's own pause claim is not read
+ * here: a decoder the focus gate
+ * silenced still wants the request
+ * held, or abandoning would clear
+ * the claim and restart it over the
+ * app that took focus.
+ */
+fun audioFocusMediaSounding(
+    commandedPaused: Boolean,
+    ended: Boolean,
+    commandedVolume: Float?,
+): Boolean =
+    !commandedPaused && !ended &&
+        (commandedVolume == null ||
+            commandedVolume > 0f)
+
+/**
  * Whether a non-parcel sounding surface
  * (M6 step 919 — world sound/preview,
  * object-media decoders) may sound at

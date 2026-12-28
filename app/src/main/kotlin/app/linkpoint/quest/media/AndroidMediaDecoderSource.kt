@@ -185,6 +185,7 @@ import app.linkpoint.quest.session.mediaSeekMs
 import app.linkpoint.quest.session.packArgbMediaFrame
 import app.linkpoint.quest.session.packYuv420MediaFrame
 import app.linkpoint.quest.audio.audioFocusGateOpen
+import app.linkpoint.quest.audio.audioFocusMediaSounding
 import app.linkpoint.quest.audio.audioFocusVolume
 
 /**
@@ -2083,6 +2084,45 @@ class AndroidMediaDecoderSource(
     private var focusDucked = false
     private var focusPaused = false
 
+    /**
+     * Called on the main thread after
+     * commands land, a decoder ends or
+     * dies, or the source is released
+     * (M6 step 920 —
+     * docs/M6-AUDIO-FOCUS-STANDALONE.md),
+     * so the activity can re-ask whether
+     * a sounding object-media decoder
+     * wants audio focus held on its own.
+     */
+    @Volatile var onSoundingChanged: () -> Unit = {}
+
+    /**
+     * Whether an object-media decoder
+     * stands sounding for focus (M6
+     * step 920): not commanded paused,
+     * not ended, not commanded to zero
+     * volume. The parcel decoder is
+     * excluded — the parcel streams
+     * already hold focus for it (step
+     * 918). Main thread only, like
+     * [standing]; the gate's own pause
+     * claim is not read, so a decoder
+     * the focus gate silenced still
+     * wants the request held.
+     */
+    fun hasSoundingDecoder(): Boolean =
+        standing.values.any { decoder ->
+            decoder.key != PARCEL_MEDIA_KEY &&
+                audioFocusMediaSounding(
+                    commandedPaused = decoder.paused,
+                    ended = (decoder as? VideoStanding)
+                        ?.ended ?: false,
+                    commandedVolume =
+                        (decoder as? VideoStanding)
+                            ?.commandedVolume,
+                )
+        }
+
     /** The combined lifecycle+focus gate (steps 916+919). */
     private fun gateOpen(): Boolean =
         audioFocusGateOpen(activityForeground, focusPaused)
@@ -2092,6 +2132,10 @@ class AndroidMediaDecoderSource(
         handler.post {
             if (released) return@post
             for (command in commands) applyOne(command)
+            // Step 920: the batch may have
+            // started/stopped/paused/resumed
+            // a sounding decoder.
+            onSoundingChanged()
         }
     }
 
@@ -2531,6 +2575,7 @@ class AndroidMediaDecoderSource(
                 teardown(decoder)
             }
             standing.clear()
+            onSoundingChanged()
         }
     }
 
@@ -12664,6 +12709,9 @@ class AndroidMediaDecoderSource(
                 // began from ended.
                 decoder.ended = true
                 decoder.seekFromEnded = false
+                // Step 920: an ended decoder
+                // no longer wants focus held.
+                onSoundingChanged()
                 val decision = mediaEnded(
                     alreadyReported =
                         decoder.endedReported,
@@ -12853,6 +12901,7 @@ class AndroidMediaDecoderSource(
         if (!current(decoder)) return
         standing.remove(decoder.key)
         teardown(decoder)
+        onSoundingChanged()
         onFailure(decoder.key, decoder.url)
     }
 

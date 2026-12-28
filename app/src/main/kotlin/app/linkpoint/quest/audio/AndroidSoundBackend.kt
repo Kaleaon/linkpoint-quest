@@ -33,6 +33,9 @@ import java.util.UUID
  * (docs/M6-AUDIO-FOCUS-SURFACES.md) — [setAudioFocus] ducks every stream's commanded left/right volumes and a
  * focus pause closes the same combined gate as the foreground (audioFocusGateOpen), so either closing silences
  * and both must clear before a claimed channel resumes. Commanded volumes are stored unducked, never rewritten.
+ * M6 step 920: a looping channel is focus-worthy on its own (docs/M6-AUDIO-FOCUS-STANDALONE.md) —
+ * [hasLoopingChannel] answers it and [onChannelsChanged] tells the activity to re-ask who holds focus
+ * whenever a channel starts, stops, finishes or the pool is released. One-shots (preview included) never ask.
  * UNVERIFIED-ON-DEVICE.
  */
 class AndroidSoundBackend(context: Context, private val sounds: SoundFetcher) : SoundBackend {
@@ -68,6 +71,17 @@ class AndroidSoundBackend(context: Context, private val sounds: SoundFetcher) : 
     /** Called (on any thread) when a one-shot has finished, so the scene can free the channel. */
     @Volatile var onFinished: (Int) -> Unit = {}
 
+    /**
+     * Called (on any thread, never under [lock]) after a channel starts, stops, finishes or the pool is
+     * released (M6 step 920), so the activity can re-ask whether a looping sound wants audio focus held.
+     */
+    @Volatile var onChannelsChanged: () -> Unit = {}
+
+    /** Whether a looping, commanded-audible channel stands (M6 step 920) — the standalone focus holder. */
+    fun hasLoopingChannel(): Boolean = synchronized(lock) {
+        channels.values.any { audioFocusLoopingSoundWorthy(it.loop, it.left, it.right) }
+    }
+
     init {
         pool.setOnLoadCompleteListener { _, sampleId, status ->
             synchronized(lock) {
@@ -95,6 +109,7 @@ class AndroidSoundBackend(context: Context, private val sounds: SoundFetcher) : 
             if (sample == null) finishNow(channel)
             else if (sample in readySamples) start(channel, c)
         }
+        onChannelsChanged()
     }
 
     override fun setVolume(channel: Int, left: Float, right: Float) {
@@ -115,6 +130,7 @@ class AndroidSoundBackend(context: Context, private val sounds: SoundFetcher) : 
             c.finish?.let { main.removeCallbacks(it) }
             if (c.stream != 0) pool.stop(c.stream)
         }
+        onChannelsChanged()
     }
 
     /**
@@ -202,6 +218,7 @@ class AndroidSoundBackend(context: Context, private val sounds: SoundFetcher) : 
             channels.clear(); samples.clear(); readySamples.clear()
             pool.release()
         }
+        onChannelsChanged()
     }
 
     private fun start(channel: Int, c: Chan) {
@@ -224,6 +241,7 @@ class AndroidSoundBackend(context: Context, private val sounds: SoundFetcher) : 
                     // and a finished channel is gone — the gate never restarts it (step 917).
                     if (channels[channel] === c) { channels.remove(channel); onFinished(channel) }
                 }
+                onChannelsChanged()
             }
             c.finish = r
             c.finishDeadlineMs = SystemClock.uptimeMillis() + ms

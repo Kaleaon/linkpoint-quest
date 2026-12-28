@@ -135,4 +135,5 @@ internal fun audioFocusSurfacesChecks(seed: File) {
         activity.split("applyAudioFocusToSurfaces()")
             .size - 1 >= 4
     }
+    audioFocusStandaloneChecks(seed)
 }

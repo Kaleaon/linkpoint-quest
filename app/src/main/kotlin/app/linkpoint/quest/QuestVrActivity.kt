@@ -71,9 +71,11 @@ import app.linkpoint.quest.audio.AndroidSoundBackend
 import app.linkpoint.quest.audio.AudioFocusAction
 import app.linkpoint.quest.audio.ParcelMusicPlayer
 import app.linkpoint.quest.audio.audioFocusAction
+import app.linkpoint.quest.audio.audioFocusAnyWanted
 import app.linkpoint.quest.audio.audioFocusDuckedAfter
 import app.linkpoint.quest.audio.audioFocusHeldAfter
 import app.linkpoint.quest.audio.audioFocusPausedAfter
+import app.linkpoint.quest.audio.audioFocusStandaloneWanted
 import app.linkpoint.quest.audio.audioFocusVolume
 import app.linkpoint.quest.audio.audioFocusWanted
 import app.linkpoint.quest.media.AndroidMediaDecoderSource
@@ -9147,6 +9149,13 @@ class QuestVrActivity : Activity() {
         // created under a duck/focus pause
         // starts ducked/deferred.
         created.setAudioFocus(audioFocusDucked, audioFocusPaused)
+        // M6 step 920: a looping channel
+        // starting/stopping re-asks who
+        // holds focus — it may be the only
+        // sounding surface.
+        created.onChannelsChanged = {
+            runOnUiThread { refreshAudioFocus() }
+        }
         soundBackend = created
         return created
     }
@@ -9220,6 +9229,13 @@ class QuestVrActivity : Activity() {
     private var audioFocusHeld: Boolean = false
     private var audioFocusDucked: Boolean = false
     private var audioFocusPaused: Boolean = false
+    // M6 step 920: whether any surface
+    // wanted the request at the last
+    // update, so polls and callbacks
+    // that change nothing stay no-ops
+    // and a permanent-loss latch stands
+    // until every surface stops wanting.
+    private var audioFocusWantedStanding: Boolean = false
     private var audioFocusRequest: AudioFocusRequest? = null
     private val audioFocusListener =
         AudioManager.OnAudioFocusChangeListener { change ->
@@ -9316,6 +9332,95 @@ class QuestVrActivity : Activity() {
         audioManager().abandonAudioFocusRequest(request)
     }
 
+    /**
+     * Re-asks who wants the one standing
+     * focus request (M6 step 920 —
+     * docs/M6-AUDIO-FOCUS-STANDALONE.md):
+     * the parcel streams (step 918) or a
+     * standalone long-form surface — a
+     * looping world sound or a sounding
+     * object-media decoder — with no
+     * parcel audio at all. Wanted asks
+     * once (a standing pause claim never
+     * re-asks: a permanent loss stands
+     * until every surface stops
+     * wanting); unwanted abandons and
+     * clears both claims, so a cold
+     * start requests nothing and no
+     * surface stands ducked/paused after
+     * the last holder stops. One-shot
+     * sounds and the preview never ask.
+     * Nullable surface reads create
+     * nothing. UI thread only. Answers
+     * whether the claims moved, so an
+     * outside trigger can re-plan the
+     * parcel streams under a delayed
+     * request's pause claim.
+     */
+    private fun updateAudioFocus(): Boolean {
+        val rc = regionConnect
+        val connected =
+            rc?.state == RegionConnectState.CONNECTED
+        val wanted = audioFocusAnyWanted(
+            parcelWanted = audioFocusWanted(
+                connected = connected,
+                musicOn = audioSettings.musicOn,
+                foreground = activityForeground,
+                hasParcelAudio =
+                    !rc?.parcelInfo?.musicUrl
+                        .isNullOrBlank() ||
+                        rc?.parcelMedia != null,
+            ),
+            standaloneWanted =
+                audioFocusStandaloneWanted(
+                    connected = connected,
+                    foreground = activityForeground,
+                    loopingSound = soundBackend
+                        ?.hasLoopingChannel() ?: false,
+                    soundingMedia = mediaDecoderSource
+                        ?.hasSoundingDecoder() ?: false,
+                ),
+        )
+        if (wanted == audioFocusWantedStanding &&
+            (audioFocusHeld || audioFocusPaused ||
+                !wanted)
+        ) {
+            return false
+        }
+        audioFocusWantedStanding = wanted
+        if (wanted) {
+            if (!audioFocusPaused) requestAudioFocus()
+        } else {
+            abandonAudioFocus()
+            audioFocusDucked = false
+            audioFocusPaused = false
+        }
+        applyAudioFocusToSurfaces()
+        return true
+    }
+
+    /**
+     * An outside trigger (a looping
+     * channel or media decoder starting/
+     * stopping, the world-sound tick
+     * poll, a lifecycle return) re-asks
+     * focus (M6 step 920); a claim that
+     * moved re-plans the parcel streams
+     * too, unless nothing parcel-side
+     * stands to plan (a cold start
+     * creates no player for a sound).
+     */
+    private fun refreshAudioFocus() {
+        if (updateAudioFocus() && !isDestroyed &&
+            parcelMusicLifecycleReapply(
+                parcelMusicPlayer != null,
+                viewerSession != null,
+            )
+        ) {
+            applyParcelMusic()
+        }
+    }
+
     /** The seek clock the parcel-music plan carries between frames — the flat player's `lastSeek`. */
     private var parcelMusicLastSeekSeconds: Float = Float.NaN
 
@@ -9403,26 +9508,15 @@ class QuestVrActivity : Activity() {
         // foreground pause (seek clock
         // unadvanced); a duck scales the
         // music volume the plan reads.
-        val focusWanted = audioFocusWanted(
-            connected = connected,
-            musicOn = audioSettings.musicOn,
-            foreground = activityForeground,
-            hasParcelAudio =
-                !rc?.parcelInfo?.musicUrl.isNullOrBlank() ||
-                    rc?.parcelMedia != null,
-        )
-        if (focusWanted) {
-            if (!audioFocusPaused) requestAudioFocus()
-        } else {
-            abandonAudioFocus()
-            audioFocusDucked = false
-            audioFocusPaused = false
-        }
-        // Step 919: a delayed/failed
-        // request's pause claim, and a
-        // clear on unwanted, reach the
-        // other surfaces with the plan.
-        applyAudioFocusToSurfaces()
+        // Step 920: the holder may be a
+        // looping sound or media prim
+        // instead of (or beside) the
+        // parcel streams; the update asks/
+        // abandons for whoever sounds and
+        // pushes a delayed request's pause
+        // claim, or a clear, to the other
+        // surfaces with the plan.
+        updateAudioFocus()
         val result = parcelMusicPlan(
             connected = connected,
             settings = audioSettings.copy(
@@ -9498,6 +9592,12 @@ class QuestVrActivity : Activity() {
         abandonAudioFocus()
         audioFocusDucked = false
         audioFocusPaused = false
+        // Step 920: the next update asks
+        // afresh for whoever still sounds
+        // (a looping sound the stop did
+        // not touch re-asks via its
+        // callback or the tick poll).
+        audioFocusWantedStanding = false
         // Step 919: the cleared claims
         // release the other surfaces too.
         applyAudioFocusToSurfaces()
@@ -9818,6 +9918,12 @@ class QuestVrActivity : Activity() {
         // M6 step 919: seed the focus gate
         // the same way.
         created.setAudioFocus(audioFocusDucked, audioFocusPaused)
+        // M6 step 920: a sounding media
+        // prim starting/stopping/ending
+        // re-asks who holds focus.
+        created.onSoundingChanged = {
+            refreshAudioFocus()
+        }
         mediaDecoderSource = created
         return created
     }
@@ -10070,6 +10176,13 @@ class QuestVrActivity : Activity() {
         // nothing: a pause before any
         // sound opens no SoundPool.
         soundBackend?.setForeground(false)
+        // M6 step 920: backgrounded, no
+        // surface wants focus — a looping
+        // sound or media prim holding it
+        // alone abandons here (the parcel
+        // plan above already did when it
+        // stood). Creates nothing.
+        refreshAudioFocus()
         super.onPause()
     }
 
@@ -10104,6 +10217,14 @@ class QuestVrActivity : Activity() {
         // gone. A cold start has no
         // backend and creates none.
         soundBackend?.setForeground(true)
+        // M6 step 920: back in the
+        // foreground, a looping sound or
+        // media prim the pause silenced
+        // asks for focus again even with
+        // no parcel audio. A cold start
+        // wants nothing and creates
+        // nothing.
+        refreshAudioFocus()
     }
 
     override fun onDestroy() {
@@ -29568,6 +29689,13 @@ profileBlockText(entry, notesPeer),
             frameLoop?.lastRigPlacement,
         ) ?: return
         scene?.tick(listener, session.store)
+        // M6 step 920: the tick is the
+        // backstop poll for standalone
+        // focus (a loop the scene stopped
+        // for inaudibility, a decoder that
+        // ended between callbacks); an
+        // unchanged answer is a no-op.
+        runOnUiThread { refreshAudioFocus() }
     }
 
     /**

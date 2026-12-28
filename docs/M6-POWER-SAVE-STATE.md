@@ -108,4 +108,13 @@ harmless.
 
 ## Landing
 
-Recorded in the follow-up commit once the push lands.
+Landed Dec 28, 2026: remote
+4f753a2f867d0b74f9d067a920291698a29e9310, tree
+284fc3bf29e1d2e389a10b980e519bfcaee5f2cc verified
+local=remote. Whole verify.sh, two runs: run 1
+section 981 all 10 PASS, sole failures two unrelated
+connect timing checks (region-crossing re-enter,
+texture-fetcher create — the flake class step 926
+also hit, a different check each run). Run 2 no FAIL,
+harness + Android compile passed (reached native),
+native 127 expected (NDK gone).

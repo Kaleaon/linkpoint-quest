@@ -9546,6 +9546,17 @@ class QuestVrActivity : Activity() {
     private lateinit var loginButton: Button
     private lateinit var loginStatusView: TextView
 
+    /**
+     * The installed package version, read once in
+     * onCreate (M6 step 909, docs/M6-ABOUT-VERSION.md):
+     * login sends it, the flat form's about subtitle
+     * shows it, and every form snapshot carries it to
+     * the VR panel — one identity on all three
+     * surfaces, no second PackageManager query and no
+     * hand-synced copy.
+     */
+    private lateinit var packageVersion: String
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -9561,12 +9572,17 @@ class QuestVrActivity : Activity() {
         // the flat defaults — sound on at 0.8, music on at 0.6.
         audioSettings = loadAudioSettings()
 
+        // The installed package version, read once: login,
+        // the flat about subtitle, and the VR panel all
+        // report this same value (M6 step 909).
+        packageVersion = questPackageVersionName(this)
+
         // The real M1 login binding: trunk LoginClient over plain
         // java.net HTTP, per-install device id, this shell's version.
         coreLogin = TrunkCoreLogin(
             http = UrlConnectionHttp(),
             deviceId = questDeviceId(this),
-            viewerVersion = questPackageVersionName(this),
+            viewerVersion = packageVersion,
             loadMfaHash = { loadQuestMfaHash(this) },
             saveMfaHash = { saveQuestMfaHash(this, it) },
         )
@@ -9606,6 +9622,15 @@ class QuestVrActivity : Activity() {
             text = "Log in"
             textSize = 22f
             setPadding(0, 32, 0, 8)
+        }, fullWidth())
+        // The about line (M6 step 909): the build identity
+        // under the heading, so the wearer can read the
+        // version in-viewer — the same package version
+        // login sends and the VR panel shows under its
+        // title. Static text, no click handling.
+        root.addView(TextView(this).apply {
+            text = QuestBuildInfo.aboutLine(packageVersion)
+            setPadding(0, 0, 0, 8)
         }, fullWidth())
 
         userField = EditText(this).apply { hint = "Avatar name (First Last)" }
@@ -9767,6 +9792,11 @@ class QuestVrActivity : Activity() {
                 LoginFormField.START to caretOf(startField),
                 LoginFormField.MFA to caretOf(mfaField),
             ),
+            // The build version for the panel's about line
+            // (M6 step 909) — the value read once in
+            // onCreate, so the panel, the flat form, and
+            // login all name the same build.
+            version = packageVersion,
         )
     }
 

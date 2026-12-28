@@ -1248,6 +1248,14 @@ data class LoginFormState(
     val statusError: Boolean = false,
     val loggingIn: Boolean = false,
     val cursors: Map<LoginFormField, Int> = emptyMap(),
+    /**
+     * The installed package version (M6 step 909,
+     * docs/M6-ABOUT-VERSION.md), drawn under the
+     * LINKPOINT title so the wearer can see the build
+     * identity in-viewer. "" (the default, before the
+     * activity's first snapshot) draws nothing.
+     */
+    val version: String = "",
 ) {
     // M6 step 494: the generated toString
     // printed the real password and the MFA
@@ -1262,7 +1270,7 @@ data class LoginFormState(
             "criticalRead=$criticalRead, focused=$focused, " +
             "hover=$hover, status=$status, " +
             "statusError=$statusError, loggingIn=$loggingIn, " +
-            "cursors=$cursors)"
+            "cursors=$cursors, version=$version)"
 }
 
 /** The caret position of a text field in this snapshot — the end of its text when unrecorded. */
@@ -2134,6 +2142,24 @@ fun renderLoginFormPixels(
         pixels, width, height, "LINKPOINT", titleScale,
         width / 2, (0.039f * height).toInt(), TITLE_TEXT,
     )
+
+    // The build version under the title (M6 step 909,
+    // docs/M6-ABOUT-VERSION.md) — the installed package
+    // version the activity snapshotted, in the free row
+    // between the title (ends ~0.094 of height) and the
+    // first field row (0.1758), clear of the top-corner
+    // buttons. Blank draws nothing, so a snapshot taken
+    // before the version is known renders as before.
+    // Not a field: no rect, no click — onPanelClick is
+    // untouched.
+    if (state.version.isNotBlank()) {
+        drawTextCentred(
+            pixels, width, height,
+            "VERSION " + state.version.trim(),
+            labelScale,
+            width / 2, (0.109f * height).toInt(), LABEL_TEXT,
+        )
+    }
 
     // The five text fields: label + box + value (or password squares).
     drawTextField(pixels, width, height, state, LoginFormField.USERNAME, state.username, labelScale, valueScale)

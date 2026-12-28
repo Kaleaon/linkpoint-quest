@@ -37,4 +37,17 @@ object QuestBuildInfo {
     fun resolve(reported: String?): String =
         reported?.trim()?.takeIf { it.isNotEmpty() }
             ?: VERSION_NAME
+
+    /**
+     * The wearer-visible about line (M6 step 909,
+     * docs/M6-ABOUT-VERSION.md): the flat login form's
+     * subtitle and the VR login panel's line under the
+     * LINKPOINT title both show this, fed the same
+     * installed package version login sends — so what
+     * the wearer reads, what the grid is told, and what
+     * Horizon settings show are one identity. Pure, so
+     * the harness pins the format and the fallback.
+     */
+    fun aboutLine(reported: String?): String =
+        "Linkpoint Quest " + resolve(reported)
 }

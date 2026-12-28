@@ -94,11 +94,17 @@ internal fun buildVersionChecks(seed: File) {
                 QuestBuildInfo.VERSION_NAME
     }
     check("build version: login reads package") {
+        // Step 909: read once into packageVersion,
+        // shared by login + about surfaces.
         countIn(
             activity,
-            "viewerVersion = " +
-                "questPackageVersionName(this),",
+            "packageVersion = " +
+                "questPackageVersionName(this)",
         ) == 1 &&
+            countIn(
+                activity,
+                "viewerVersion = packageVersion,",
+            ) == 1 &&
             countIn(
                 activity,
                 "QuestBuildInfo.VERSION_NAME",
@@ -145,5 +151,5 @@ internal fun buildVersionChecks(seed: File) {
                     "\"com.oculus.intent.category.VR\" />",
             ) == 1
     }
-    // Section 963 lands here next run.
+    aboutVersionChecks(seed)
 }

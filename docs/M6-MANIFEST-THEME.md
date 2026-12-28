@@ -73,7 +73,8 @@ succeeded and `dump badging` resolved
 icon — so every `@string` / `@style` / `@color` /
 `@mipmap` reference resolves. One stale pin updated (section 958's
 "theme stands" check now names the viewer's own style).
-Whole `verify.sh` run; native 127 expected (NDK gone).
+Whole `verify.sh` runs below; native 127
+expected (NDK gone).
 
 ## First Quest run
 
@@ -85,4 +86,13 @@ Quest".
 
 ## Landing
 
-Pending.
+Landed Dec 27, 2026 as remote
+b3e8d30e6095c812a8936aef175dcd4f65a9437d
+(tree 6b02cec8e633a3db6aba7ddda2f5ed1bd764271d, verified
+local=remote). Whole verify.sh: run 1 section 961 all 10
+PASS, only failure the stale section-958 theme pin; run 2
+section 961 all 10 PASS, only failure a timing-flaky
+texture-fetcher check (passed run 1 and run 3); run 3
+10123 PASS, no FAIL, harness + Android compile passed
+(reached native), native 127 expected (NDK gone).
+Harness total 10123 checks. UNVERIFIED-ON-DEVICE.

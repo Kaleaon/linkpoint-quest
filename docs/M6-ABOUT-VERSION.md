@@ -87,4 +87,11 @@ settings and the grid login version.
 
 ## Landing
 
-Recorded in the follow-up commit. UNVERIFIED-ON-DEVICE.
+Landed Dec 27, 2026 as remote
+53776491cb4369f28ece17a270246fe956b24af9
+(tree 859f220bb1b730985cefa6792363badd3b8c0fc2, verified
+local=remote). Whole verify.sh: one run, section 963
+all 10 PASS, 10143 PASS, no FAIL, harness + Android
+compile passed (reached native), native 127 expected
+(NDK gone). Harness total 10143 checks.
+UNVERIFIED-ON-DEVICE.

@@ -119,5 +119,8 @@ all is part of what this run learns.
 
 ## Landing
 
-Remote pending at write time; filled by the docs
-follow-up commit. UNVERIFIED-ON-DEVICE.
+Remote 925f37c7b275dd67e9d3d4f1a97f5dc9397bc733,
+tree 56de733ec7a8ff35295284fa14c9c1744c48f39b
+verified local=remote, gate OK, 422 standing,
+patch 200, head re-read separately after patch.
+Local c38a9ba0. UNVERIFIED-ON-DEVICE.

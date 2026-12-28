@@ -18,6 +18,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
@@ -105,6 +106,10 @@ import app.linkpoint.quest.power.batteryIsFull
 import app.linkpoint.quest.power.batteryLoopLine
 import app.linkpoint.quest.power.batteryPercent
 import app.linkpoint.quest.power.batteryStatusWord
+import app.linkpoint.quest.power.ThermalLevel
+import app.linkpoint.quest.power.thermalLevel
+import app.linkpoint.quest.power.thermalLoopLine
+import app.linkpoint.quest.power.thermalStatusWord
 import app.linkpoint.quest.media.AndroidMediaDecoderSource
 import app.linkpoint.quest.login.validateLoginRequest
 import app.linkpoint.quest.render.EyeCopyPipeline
@@ -9508,6 +9513,105 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The headset thermal state (M6
+     * step 926 — docs/M6-THERMAL-
+     * STATE.md): PowerManager's
+     * thermal status, read once at
+     * create and followed by a
+     * listener on the main executor
+     * for the activity's life, so
+     * every write is UI-thread.
+     * UNKNOWN until a read lands and
+     * forever if the platform refuses
+     * — an unread thermal state reads
+     * unknown and never alarms. It
+     * surfaces only; it never gates
+     * login, tears anything down, or
+     * throttles rendering (reporting
+     * only — a render answer needs
+     * hardware to tune against).
+     * The thermal APIs are API 29 and
+     * minSdk is 29, so no version
+     * guard stands between here and
+     * the platform.
+     */
+    private var thermalLevelValue: ThermalLevel =
+        ThermalLevel.UNKNOWN
+    private var thermalPowerManager: PowerManager? = null
+    private var thermalListener:
+        PowerManager.OnThermalStatusChangedListener? = null
+
+    /** Folds one thermal status through the pure decision. */
+    private fun applyThermalStatus(status: Int) {
+        val level = thermalLevel(status)
+        if (level == thermalLevelValue) return
+        thermalLevelValue = level
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
+     * Takes the initial read and
+     * registers for changes. A null
+     * or refused PowerManager leaves
+     * unknown standing — the viewer
+     * behaves as it did before this
+     * step rather than alarming on a
+     * guess. No permission is needed
+     * to read thermal status, and
+     * nothing heavy is created: one
+     * system-service lookup and one
+     * listener.
+     */
+    private fun registerThermalListener() {
+        if (thermalListener != null) return
+        val powerManager = try {
+            getSystemService(Context.POWER_SERVICE)
+                as? PowerManager
+        } catch (t: Throwable) {
+            null
+        } ?: return
+        try {
+            applyThermalStatus(
+                powerManager.currentThermalStatus,
+            )
+        } catch (t: Throwable) {
+            // No initial read; unknown stands.
+        }
+        val listener =
+            PowerManager.OnThermalStatusChangedListener {
+                status -> applyThermalStatus(status)
+            }
+        try {
+            powerManager.addThermalStatusListener(
+                mainExecutor, listener,
+            )
+            thermalPowerManager = powerManager
+            thermalListener = listener
+        } catch (t: Throwable) {
+            thermalPowerManager = null
+            thermalListener = null
+        }
+    }
+
+    /** Unregisters it; no listener outlives the activity. */
+    private fun unregisterThermalListener() {
+        val listener = thermalListener ?: return
+        val powerManager = thermalPowerManager
+        thermalListener = null
+        thermalPowerManager = null
+        try {
+            powerManager?.removeThermalStatusListener(
+                listener,
+            )
+        } catch (t: Throwable) {
+            // Already gone with the process
+            // or the platform; nothing to do.
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -10610,6 +10714,13 @@ class QuestVrActivity : Activity() {
         // low/critical before the
         // headset dies mid-session.
         registerBatteryReceiver()
+        // M6 step 926: the thermal read +
+        // listener, so the flat status
+        // names the heat beside the
+        // charge and the in-world line
+        // warns severe+ before Horizon
+        // OS throttles or shuts down.
+        registerThermalListener()
         renderStatus()
     }
 
@@ -10773,6 +10884,9 @@ class QuestVrActivity : Activity() {
         // Step 925: no battery receiver
         // outlives the activity.
         unregisterBatteryReceiver()
+        // Step 926: no thermal listener
+        // outlives the activity.
+        unregisterThermalListener()
         // The media decoders go with it too (M6
         // step 410): every WebView/MediaPlayer
         // released, so no decoder outlives the
@@ -45369,6 +45483,19 @@ profileBlockText(entry, notesPeer),
                     batteryFull,
                 ) + "\n",
         )
+        // The headset heat beside
+        // network + volume + battery
+        // (M6 step 926): "is it already
+        // hot from the last session?"
+        // is asked at this form.
+        // Unknown when no read landed,
+        // never a guessed level.
+        lines.append(
+            "Thermal: " +
+                thermalStatusWord(
+                    thermalLevelValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -45487,6 +45614,7 @@ profileBlockText(entry, notesPeer),
                 batteryPercentValue,
                 batteryCharging,
             ) +
+            thermalLoopLine(thermalLevelValue) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }
 

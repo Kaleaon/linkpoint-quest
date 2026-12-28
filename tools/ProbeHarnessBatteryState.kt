@@ -170,4 +170,5 @@ internal fun batteryStateChecks(seed: File) {
                 "ACTION_BATTERY_LOW",
             )
     }
+    thermalStateChecks(seed)
 }

@@ -9125,6 +9125,11 @@ class QuestVrActivity : Activity() {
                 worldSoundScene?.onChannelFinished(channel)
             }
         }
+        // M6 step 917: seed the lifecycle
+        // gate — a backend first created
+        // while paused starts backgrounded,
+        // so its first start defers.
+        created.setForeground(activityForeground)
         soundBackend = created
         return created
     }
@@ -9874,6 +9879,14 @@ class QuestVrActivity : Activity() {
         // pause before any media gates no
         // source into being.
         mediaDecoderSource?.setForeground(false)
+        // M6 step 917: world sounds + the
+        // preview gate with the rest — a
+        // looping attached sound must not
+        // keep sounding through the pause.
+        // The nullable call creates
+        // nothing: a pause before any
+        // sound opens no SoundPool.
+        soundBackend?.setForeground(false)
         super.onPause()
     }
 
@@ -9900,6 +9913,14 @@ class QuestVrActivity : Activity() {
         // paused. A cold start has no source
         // and creates none.
         mediaDecoderSource?.setForeground(true)
+        // M6 step 917: resume only the
+        // streams the gate paused and
+        // start only the starts it
+        // deferred — a sound stopped or
+        // finished under the pause stays
+        // gone. A cold start has no
+        // backend and creates none.
+        soundBackend?.setForeground(true)
     }
 
     override fun onDestroy() {

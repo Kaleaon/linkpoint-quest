@@ -134,4 +134,5 @@ internal fun mediaDecoderLifecycleChecks(seed: File) {
                 "created.setForeground(activityForeground)",
             )
     }
+    worldSoundLifecycleChecks(seed)
 }

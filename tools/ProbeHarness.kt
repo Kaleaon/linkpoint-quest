@@ -43089,7 +43089,7 @@ fun main(args: Array<String>) {
     }
     check("sound backend port blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/quest/audio/AndroidSoundBackend.kt").readBytes()
-        gitBlobSha(bytes) == "fe6280bf4afd7880660f15b43f70d4e6bfcd0682"
+        gitBlobSha(bytes) == "ebdf08015740ca1581e04f809e3dda34db6791ae"
     }
     check("stream player port blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/quest/audio/StreamPlayer.kt").readBytes()

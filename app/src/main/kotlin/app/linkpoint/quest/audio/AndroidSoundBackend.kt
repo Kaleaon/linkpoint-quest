@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.SoundPool
 import android.os.Handler
+import android.os.SystemClock
 import android.os.Looper
 import android.util.Log
 import app.linkpoint.core.audio.SoundBackend
@@ -21,6 +22,13 @@ import java.util.UUID
  *
  * Not exercised on a device from the build environment; the logic around it (what plays, where, how loud) is covered by
  * the core tests with a recording backend.
+ *
+ * M6 step 917: the activity foreground gates the pool per stream (docs/M6-WORLD-SOUND-LIFECYCLE.md) — [setForeground]
+ * pauses each sounding stream and claims each waiting channel under the pure [soundLifecycle] decision, so a looping
+ * attached sound or a preview never sounds through an activity pause and a load completing while backgrounded defers.
+ * Per-stream, not autoPause/autoResume: the return resumes only what the gate claimed, never a finished or
+ * commanded-stopped channel. A one-shot's finish timer suspends with its stream and re-posts with the time left.
+ * UNVERIFIED-ON-DEVICE.
  */
 class AndroidSoundBackend(context: Context, private val sounds: SoundFetcher) : SoundBackend {
     private val dir = File(context.cacheDir, "sounds").apply { mkdirs() }
@@ -37,7 +45,15 @@ class AndroidSoundBackend(context: Context, private val sounds: SoundFetcher) : 
     private class Chan(val soundId: UUID, val loop: Boolean, var left: Float, var right: Float) {
         var stream = 0
         var finish: Runnable? = null
+        /** Claimed by the lifecycle gate (step 917): stream paused, or start deferred, until the foreground return. */
+        var gatePaused = false
+        /** Uptime deadline the finish timer was posted for; the gate suspends it against this. */
+        var finishDeadlineMs = 0L
+        var finishRemainingMs: Long? = null
     }
+
+    /** The activity foreground the gate reads (step 917); seeded at creation, then onPause/onResume. Guarded by [lock]. */
+    private var activityForeground = true
     private val channels = HashMap<Int, Chan>()
 
     /** Called (on any thread) when a one-shot has finished, so the scene can free the channel. */
@@ -58,6 +74,12 @@ class AndroidSoundBackend(context: Context, private val sounds: SoundFetcher) : 
 
     override fun play(channel: Int, soundId: UUID, loop: Boolean, left: Float, right: Float) {
         synchronized(lock) {
+            // A play replacing a standing channel stops the old stream whole — gate-paused or sounding, it must
+            // never be orphaned for the foreground return to restart (step 917).
+            channels.remove(channel)?.let { old ->
+                old.finish?.let { main.removeCallbacks(it) }
+                if (old.stream != 0) pool.stop(old.stream)
+            }
             val c = Chan(soundId, loop, left, right)
             channels[channel] = c
             val sample = sampleFor(soundId)
@@ -82,6 +104,54 @@ class AndroidSoundBackend(context: Context, private val sounds: SoundFetcher) : 
         }
     }
 
+    /**
+     * The lifecycle gate (M6 step 917): backgrounding pauses every sounding stream in place and claims every
+     * channel still waiting for its sample, so nothing sounds to an empty headset; foregrounding resumes/starts
+     * only what the gate claimed. A commanded [stop] while backgrounded removes its channel whole and stands.
+     * Idempotent — a repeated word holds. Called on the UI thread; every pool verb runs under [lock] with the
+     * play/stop/load paths, so a load completing mid-gate cannot slip a start past it.
+     */
+    fun setForeground(foreground: Boolean) {
+        synchronized(lock) {
+            activityForeground = foreground
+            for ((channel, c) in channels.toMap()) {
+                val action = soundLifecycle(
+                    foreground = foreground,
+                    streamStarted = c.stream != 0,
+                    gatePaused = c.gatePaused,
+                    waitingForSample = c.stream == 0,
+                )
+                c.gatePaused = soundLifecycleGatePausedAfter(action, c.gatePaused)
+                when (action) {
+                    SoundLifecycle.PAUSE_STREAM -> {
+                        pool.pause(c.stream)
+                        c.finish?.let { finish ->
+                            main.removeCallbacks(finish)
+                            c.finishRemainingMs = soundFinishRemainingMs(c.finishDeadlineMs, SystemClock.uptimeMillis())
+                        }
+                    }
+                    SoundLifecycle.RESUME_STREAM -> {
+                        pool.resume(c.stream)
+                        val finish = c.finish
+                        val remaining = c.finishRemainingMs
+                        if (finish != null && remaining != null) {
+                            c.finishDeadlineMs = SystemClock.uptimeMillis() + remaining
+                            main.postDelayed(finish, remaining)
+                        }
+                        c.finishRemainingMs = null
+                    }
+                    SoundLifecycle.START_DEFERRED -> {
+                        val sample = samples[c.soundId]
+                        if (sample != null && sample in readySamples) start(channel, c)
+                        // Sample not ready yet: the claim is dropped and the load-complete starts it,
+                        // now that the activity is foreground again.
+                    }
+                    SoundLifecycle.DEFER_START, SoundLifecycle.HOLD -> Unit
+                }
+            }
+        }
+    }
+
     /** Stops everything and gives the pool's memory back; the backend cannot be used afterwards. */
     fun release() {
         synchronized(lock) {
@@ -92,13 +162,24 @@ class AndroidSoundBackend(context: Context, private val sounds: SoundFetcher) : 
     }
 
     private fun start(channel: Int, c: Chan) {
+        // A start ordered or load-completed while backgrounded defers under the gate (step 917) — the
+        // foreground return starts it whole, finish timer included.
+        if (!soundStartAllowed(activityForeground)) { c.gatePaused = true; return }
         val sample = samples[c.soundId] ?: return
         c.stream = pool.play(sample, c.left, c.right, 1, if (c.loop) -1 else 0, 1f)
         if (c.stream == 0) { Log.w(TAG, "SoundPool refused to play ${c.soundId}"); finishNow(channel); return }
         if (!c.loop) {
             val ms = (sounds.peek(c.soundId)?.info?.durationMs ?: 3_000L) + 150L
-            val r = Runnable { synchronized(lock) { if (channels.remove(channel) != null) onFinished(channel) } }
+            val r = Runnable {
+                synchronized(lock) {
+                    // Identity, not presence: a replaced channel's timer never finishes its successor,
+                    // and a finished channel is gone — the gate never restarts it (step 917).
+                    if (channels[channel] === c) { channels.remove(channel); onFinished(channel) }
+                }
+            }
             c.finish = r
+            c.finishDeadlineMs = SystemClock.uptimeMillis() + ms
+            c.finishRemainingMs = null
             main.postDelayed(r, ms)
         }
     }

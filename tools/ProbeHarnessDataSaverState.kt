@@ -161,4 +161,5 @@ internal fun dataSaverStateChecks(seed: File) {
             dataSaverStatusWord(dataSaverState(3)) !=
             "off"
     }
+    backgroundRestrictedStateChecks(seed)
 }

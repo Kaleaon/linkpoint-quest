@@ -1,6 +1,7 @@
 package app.linkpoint.quest
 
 import android.app.Activity
+import android.app.ActivityManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -131,6 +132,10 @@ import app.linkpoint.quest.network.DataSaverState
 import app.linkpoint.quest.network.dataSaverLoopLine
 import app.linkpoint.quest.network.dataSaverState
 import app.linkpoint.quest.network.dataSaverStatusWord
+import app.linkpoint.quest.power.BackgroundRestrictedState
+import app.linkpoint.quest.power.backgroundRestrictedLoopLine
+import app.linkpoint.quest.power.backgroundRestrictedState
+import app.linkpoint.quest.power.backgroundRestrictedStatusWord
 import app.linkpoint.quest.media.AndroidMediaDecoderSource
 import app.linkpoint.quest.login.validateLoginRequest
 import app.linkpoint.quest.render.EyeCopyPipeline
@@ -10100,6 +10105,46 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The background-restricted state
+     * (M6 step 932 — docs/M6-
+     * BACKGROUND-RESTRICTED-STATE.md):
+     * ActivityManager's per-app
+     * verdict, read once at create
+     * and refreshed on resume —
+     * there is no broadcast for the
+     * bucket, the wearer toggles it
+     * in settings and returns, so
+     * every write is UI-thread.
+     * UNKNOWN until a read lands and
+     * forever if the platform
+     * refuses — unknown is not
+     * unrestricted. It surfaces only;
+     * it never gates login, tears
+     * anything down, or asks to be
+     * let out of the bucket.
+     */
+    private var backgroundRestrictedStateValue: BackgroundRestrictedState =
+        BackgroundRestrictedState.UNKNOWN
+
+    /** Folds one background-restricted read through the pure decision. */
+    private fun applyBackgroundRestrictedRead() {
+        val read = try {
+            val manager = getSystemService(
+                Context.ACTIVITY_SERVICE,
+            ) as ActivityManager
+            manager.isBackgroundRestricted
+        } catch (t: Throwable) {
+            null
+        }
+        val state = backgroundRestrictedState(read)
+        if (state == backgroundRestrictedStateValue) return
+        backgroundRestrictedStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -11243,6 +11288,14 @@ class QuestVrActivity : Activity() {
         // this app's background data
         // is restricted.
         registerDataSaverReceiver()
+        // M6 step 932: the background-
+        // restricted read, so the flat
+        // status names the bucket
+        // beside data saver and the
+        // in-world line speaks while
+        // this app's background work
+        // is restricted.
+        applyBackgroundRestrictedRead()
         renderStatus()
     }
 
@@ -11302,6 +11355,12 @@ class QuestVrActivity : Activity() {
         // returning re-reads it. One
         // stat, nothing created.
         applyStorageRead()
+        // M6 step 932: the bucket is
+        // toggled in settings too, and
+        // no broadcast announces it;
+        // returning re-reads it. One
+        // read, nothing created.
+        applyBackgroundRestrictedRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -46099,6 +46158,19 @@ profileBlockText(entry, notesPeer),
                     dataSaverStateValue,
                 ) + "\n",
         )
+        // The background-restricted
+        // state beside data saver (M6
+        // step 932): this app alone in
+        // the restricted bucket is its
+        // own cause. Unknown when no
+        // read landed, never a guessed
+        // unrestricted.
+        lines.append(
+            "Background: " +
+                backgroundRestrictedStatusWord(
+                    backgroundRestrictedStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -46223,6 +46295,9 @@ profileBlockText(entry, notesPeer),
             deviceIdleLoopLine(deviceIdleStateValue) +
             airplaneModeLoopLine(airplaneModeStateValue) +
             dataSaverLoopLine(dataSaverStateValue) +
+            backgroundRestrictedLoopLine(
+                backgroundRestrictedStateValue,
+            ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }
 

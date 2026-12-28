@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Theme colours (M6 step 907,
+     docs/M6-MANIFEST-THEME.md): the panel palette's teal
+     accent (the laser / icon ring). The navy ground is
+     ic_launcher_background, reused so the splash, window
+     and icon can never drift apart. -->
+<resources>
+    <color name="linkpoint_accent">#2EC4B6</color>
+</resources>

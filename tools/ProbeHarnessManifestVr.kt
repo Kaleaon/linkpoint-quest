@@ -116,8 +116,10 @@ internal fun manifestVrChecks(seed: File) {
         !manifest.contains(
             "android:name=\"com.oculus.supportedDevices\"",
         ) && count(
+            // Step 907 replaced the stock theme
+            // with the viewer's own style.
             "android:theme=" +
-                "\"@android:style/Theme.Material.NoActionBar\"",
+                "\"@style/Theme.LinkpointQuest\"",
         ) == 1 && count(
             "android:usesCleartextTraffic=\"true\"",
         ) == 1

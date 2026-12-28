@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- App theme (M6 step 907, docs/M6-MANIFEST-THEME.md).
+     Until now the manifest pointed straight at the stock
+     @android:style/Theme.Material.NoActionBar, so the flat
+     login form and the cold-start window wore the generic
+     material-dark grey instead of this viewer's navy/teal
+     panel palette. The base style keeps the stock dark
+     NoActionBar parent (the flat form is built
+     programmatically and reads its colours from the theme)
+     and only re-grounds it. Theme.LinkpointQuest is the
+     name the manifest uses; values-v31 overrides it to add
+     the Android 12+ splash items, which do not exist on
+     the minSdk 29 floor. -->
+<resources>
+    <style name="Theme.LinkpointQuest.Base"
+        parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/ic_launcher_background</item>
+        <item name="android:colorBackground">@color/ic_launcher_background</item>
+        <item name="android:colorAccent">@color/linkpoint_accent</item>
+        <item name="android:statusBarColor">@color/ic_launcher_background</item>
+        <item name="android:navigationBarColor">@color/ic_launcher_background</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+    <style name="Theme.LinkpointQuest"
+        parent="@style/Theme.LinkpointQuest.Base" />
+</resources>

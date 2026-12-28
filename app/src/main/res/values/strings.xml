@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- App label (M6 step 907, docs/M6-MANIFEST-THEME.md):
+     extracted from the manifest's hardcoded android:label
+     so the name has one resource home. A proper name, not
+     translated; no locale directories are invented here —
+     the panel UI strings are not extracted yet, so a
+     values-xx tree would fake a localization that does
+     not exist. -->
+<resources>
+    <string name="app_name" translatable="false">Linkpoint Quest</string>
+</resources>

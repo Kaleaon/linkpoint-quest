@@ -4,7 +4,8 @@
      (docs/M6-MANIFEST-NETWORK.md), the VR presentation
      declarations (docs/M6-MANIFEST-VR.md), the backup /
      device-transfer exclusion (docs/M6-MANIFEST-BACKUP.md),
-     and the launcher icon (docs/M6-MANIFEST-ICON.md). -->
+     the launcher icon (docs/M6-MANIFEST-ICON.md), and the
+     label / theme / splash (docs/M6-MANIFEST-THEME.md). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <!-- Networking (M6 step 903, docs/M6-MANIFEST-NETWORK.md):
@@ -90,15 +91,21 @@
          No banner: that is the Android TV / leanback form;
          Quest store art is uploaded separately and is part
          of Joe's open distribution question. -->
+    <!-- label / theme (M6 step 907,
+         docs/M6-MANIFEST-THEME.md): the label is the
+         @string/app_name resource, not a hardcoded literal,
+         and the theme is the viewer's own navy/teal style
+         (values/themes.xml, splash items in values-v31)
+         instead of the stock material-dark grey. -->
     <application
-        android:label="Linkpoint Quest"
+        android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
         android:usesCleartextTraffic="true"
-        android:theme="@android:style/Theme.Material.NoActionBar">
+        android:theme="@style/Theme.LinkpointQuest">
 
         <!-- configChanges (M6 step 904): QuestVrActivity holds the
              whole session (login, circuit, XR session, every panel

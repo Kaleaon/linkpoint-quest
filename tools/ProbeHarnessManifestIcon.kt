@@ -146,5 +146,5 @@ internal fun manifestIconChecks(seed: File) {
                 "\"com.oculus.intent.category.VR\" />",
         ) == 1
     }
-    // Section 961 lands here next run.
+    manifestThemeChecks(seed)
 }

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+ splash (M6 step 907,
+     docs/M6-MANIFEST-THEME.md): Quest OS is 12L-based, so
+     cold start shows the system splash screen. Without
+     these items it derives its background from the window
+     background and centres the launcher icon on its own
+     default disc; naming all three keeps the splash on
+     the same navy ground as the icon and the first frame.
+     The windowSplashScreen* attributes exist only from
+     API 31, hence values-v31 (minSdk is 29) — the base
+     style carries everything else. -->
+<resources>
+    <style name="Theme.LinkpointQuest"
+        parent="@style/Theme.LinkpointQuest.Base">
+        <item name="android:windowSplashScreenBackground">@color/ic_launcher_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/ic_launcher_background</item>
+    </style>
+</resources>

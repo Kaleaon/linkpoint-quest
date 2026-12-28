@@ -92,6 +92,14 @@ quieter word, and either way nothing here fights it.
 
 ## Landing
 
-Recorded in the follow-up docs commit, with the
-remote SHA and the whole-verify result.
+Landed Dec 28, 2026: remote
+f2bf317faea91b3c554bf51f22d77d6143f01e40, tree
+0aafa49ea0ccea298db66d21b69d1f67af5888bc verified
+local=remote. Whole verify.sh, two runs: run 1
+section 979 10/11 PASS, sole failures the new
+sticky-read pin's anchor and the step-923
+adjacency pin the battery register moved between
+(both pins updated); run 2 section 979 all 11
+PASS, no FAIL, harness + Android compile passed
+(reached native), native 127 expected (NDK gone).
 UNVERIFIED-ON-DEVICE.

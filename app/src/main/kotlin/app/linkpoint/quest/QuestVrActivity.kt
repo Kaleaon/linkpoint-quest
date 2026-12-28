@@ -320,6 +320,7 @@ import app.linkpoint.quest.xr.UserMediaControl
 import app.linkpoint.quest.xr.mediaControlToggle
 import app.linkpoint.quest.xr.mediaRowActionLabel
 import app.linkpoint.quest.xr.mediaRowStatus
+import app.linkpoint.quest.xr.parcelMusicLifecycleReapply
 import app.linkpoint.quest.xr.parcelMusicPlan
 import app.linkpoint.quest.xr.parcelMusicStatusLine
 import app.linkpoint.quest.xr.parcelMediaWanted
@@ -9168,6 +9169,19 @@ class QuestVrActivity : Activity() {
      */
     private var parcelMusicPlayer: ParcelMusicPlayer? = null
 
+    /**
+     * Whether the activity is in the foreground (M6
+     * step 915 — docs/M6-LIFECYCLE-AUDIO-PAUSE.md):
+     * false between onPause and onResume (headset off,
+     * shell overlay). The parcel-music plan and the
+     * parcel-media feed both read it, so streams
+     * silence while paused and re-apply on resume;
+     * parcel events landing while paused plan silence
+     * instead of restarting audio nobody hears.
+     * UI thread only, like the player it gates.
+     */
+    private var activityForeground: Boolean = true
+
     /** The seek clock the parcel-music plan carries between frames — the flat player's `lastSeek`. */
     private var parcelMusicLastSeekSeconds: Float = Float.NaN
 
@@ -9254,6 +9268,7 @@ class QuestVrActivity : Activity() {
             lastSeekSeconds = parcelMusicLastSeekSeconds,
             lastSeekUrl = parcelMusicLastSeekUrl,
             lastPlaybackState = parcelMusicLastPlaybackState,
+            foreground = activityForeground,
         )
         parcelMusicLastSeekSeconds = result.lastSeekSeconds
         parcelMusicLastSeekUrl = result.lastSeekUrl
@@ -9271,7 +9286,11 @@ class QuestVrActivity : Activity() {
             media = rc?.parcelMedia,
             playback = playback,
             control = userMediaControl,
-            musicOn = audioSettings.musicOn,
+            // Step 915: paused, the parcel video/page
+            // impl drops with the music (musicOn=false
+            // is its standing drop rule); resume
+            // re-applies and it stands again.
+            musicOn = activityForeground && audioSettings.musicOn,
             musicVolume = audioSettings.musicVolume,
         )
     }
@@ -9823,6 +9842,44 @@ class QuestVrActivity : Activity() {
 
         setContentView(root)
         renderStatus()
+    }
+
+    override fun onPause() {
+        // M6 step 915: the headset coming off (or a
+        // shell overlay) pauses the activity — parcel
+        // music/media must not keep sounding to an
+        // empty headset. Re-applying the plan with
+        // foreground=false releases both streams and
+        // drops the parcel video impl; nothing is
+        // created just to silence it.
+        activityForeground = false
+        if (parcelMusicLifecycleReapply(
+                parcelMusicPlayer != null,
+                viewerSession != null,
+            )
+        ) {
+            applyParcelMusic()
+        }
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // M6 step 915: back in the headset — re-apply
+        // the standing parcel plan so music/media the
+        // pause silenced sound again (a fresh player
+        // re-opens the stream; the seek clock never
+        // advanced while paused, so the media position
+        // is asked again). A cold start has neither
+        // player nor session and applies nothing.
+        activityForeground = true
+        if (parcelMusicLifecycleReapply(
+                parcelMusicPlayer != null,
+                viewerSession != null,
+            )
+        ) {
+            applyParcelMusic()
+        }
     }
 
     override fun onDestroy() {

@@ -223,4 +223,5 @@ internal fun bodyCaptureOptInChecks(seed: File) {
             scene.contains("indicatorBodyEntity") &&
             scene.contains("CaptureIndicatorKind.BODY")
     }
+    lifecycleAudioPauseChecks(seed)
 }

@@ -505,11 +505,18 @@ fun parcelMusicPlan(
     lastSeekSeconds: Float,
     lastSeekUrl: String? = null,
     lastPlaybackState: MediaState = MediaState.STOPPED,
+    // M6 step 915 (docs/M6-LIFECYCLE-AUDIO-PAUSE.md):
+    // false while the activity is paused (headset off,
+    // shell overlay) — no stream is wanted then, exactly
+    // as if disconnected, and the seek clock does not
+    // advance past a position never asked (step 479).
+    // Last parameter: existing positional callers stand.
+    foreground: Boolean = true,
 ): ParcelMusicPlanResult {
     val musicUrl = parcel?.musicUrl?.let(::parcelStreamUrlOrNull)
-    val musicWanted = connected && settings.musicOn && musicUrl != null
+    val musicWanted = foreground && connected && settings.musicOn && musicUrl != null
     val audio = playableParcelMedia(media)
-    val mediaWanted = connected && settings.musicOn && audio != null &&
+    val mediaWanted = foreground && connected && settings.musicOn && audio != null &&
         mediaWantedByControl(userMediaControl, playback.state == MediaState.PLAYING)
     val mediaLoop = playback.loop || (audio?.loop == true)
     // M6 step 479: the seek is asked —
@@ -527,7 +534,7 @@ fun parcelMusicPlan(
     // from the beginning out of step
     // with the parcel
     // (docs/M6-AUDIO-STREAM-SEEK-WHILE-SILENCED.md).
-    val mediaStreamStands = connected && settings.musicOn && audio != null
+    val mediaStreamStands = foreground && connected && settings.musicOn && audio != null
     // M6 step 480: the clock stands only
     // for the stream it was asked of. A
     // stream that fell (music off,
@@ -569,7 +576,7 @@ fun parcelMusicPlan(
             // or a music-off drops the MediaPlayer, and a
             // fresh want re-opens it.
             music = ParcelStreamPlan(if (musicWanted) musicUrl else null, musicWanted, true, settings.musicVolume.coerceIn(0f, 1f)),
-            media = ParcelStreamPlan(if (connected && settings.musicOn) audio?.url else null, mediaWanted, mediaLoop, settings.musicVolume.coerceIn(0f, 1f)),
+            media = ParcelStreamPlan(if (foreground && connected && settings.musicOn) audio?.url else null, mediaWanted, mediaLoop, settings.musicVolume.coerceIn(0f, 1f)),
             mediaSeekMs = seekMs,
         ),
         lastSeekSeconds = nextSeek,
@@ -1210,3 +1217,16 @@ fun audioStreamErrorLog(
  */
 fun audioStreamOpenFailureLog(): String =
     "Could not open the stream"
+
+/**
+ * Whether an activity pause/resume should re-apply the
+ * parcel-music plan (M6 step 915): only once something
+ * exists to silence or restart — a started player or a
+ * live session. A cold start's first onResume must not
+ * create the lazy player a silent region never opens,
+ * and a pause before login has nothing to silence.
+ */
+fun parcelMusicLifecycleReapply(
+    playerStarted: Boolean,
+    sessionStarted: Boolean,
+): Boolean = playerStarted || sessionStarted

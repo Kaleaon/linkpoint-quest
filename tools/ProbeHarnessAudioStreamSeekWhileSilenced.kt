@@ -119,8 +119,11 @@ internal fun audioStreamSeekWhileSilencedChecks(seed: File) {
                 "lastSeekSeconds, sameStream,",
         ).size - 1 == 1 &&
             src.contains(
-                "val mediaStreamStands = connected && " +
-                    "settings.musicOn && audio != null",
+                // Step 915: foreground joined the
+                // standing condition.
+                "val mediaStreamStands = foreground && " +
+                    "connected && settings.musicOn && " +
+                    "audio != null",
             )
     }
     check("clock resets while no stream stands, step 480") {

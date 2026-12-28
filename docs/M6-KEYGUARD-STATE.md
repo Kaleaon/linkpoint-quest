@@ -115,4 +115,8 @@ blanking is part of what this run learns.
 
 ## Landing
 
-Pending.
+Remote `06d5461a418267b98801f75a84bcb094457f898e`
+(tree `63b1522f712297792aa1b0bb30a6595af9ae0257`,
+verified local=remote, gate OK, 422 standing on
+ref-create, patch 200, head re-read separately after
+the patch). Local `ef5238ad`. UNVERIFIED-ON-DEVICE.

@@ -174,5 +174,5 @@ internal fun manifestThemeChecks(seed: File) {
                     ".category.VR\" />",
             ) == 1
     }
-    // Section 962 lands here next run.
+    buildVersionChecks(seed)
 }

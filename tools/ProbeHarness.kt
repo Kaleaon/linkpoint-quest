@@ -2528,8 +2528,8 @@ fun main(args: Array<String>) {
             "53f8f2b969995acab389f45ba4a462cb17908ebd"
     }
     check("build version in sync") {
-        QuestBuildInfo.VERSION_NAME == "0.1.0-M1" &&
-            File(seed, "app/build.gradle.kts").readText().contains("versionName = \"0.1.0-M1\"")
+        QuestBuildInfo.VERSION_NAME == "0.1.0-M6" &&
+            File(seed, "app/build.gradle.kts").readText().contains("versionName = \"0.1.0-M6\"")
     }
     check("login success maps to LoggedIn") {
         val http = FakeHttp(HttpResponse(200, SUCCESS_XML.toByteArray(Charsets.UTF_8)))

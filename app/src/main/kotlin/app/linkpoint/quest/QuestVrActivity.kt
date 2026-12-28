@@ -9566,7 +9566,7 @@ class QuestVrActivity : Activity() {
         coreLogin = TrunkCoreLogin(
             http = UrlConnectionHttp(),
             deviceId = questDeviceId(this),
-            viewerVersion = QuestBuildInfo.VERSION_NAME,
+            viewerVersion = questPackageVersionName(this),
             loadMfaHash = { loadQuestMfaHash(this) },
             saveMfaHash = { saveQuestMfaHash(this, it) },
         )

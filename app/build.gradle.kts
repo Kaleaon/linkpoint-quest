@@ -40,9 +40,22 @@ android {
         // builds are Android 12L/13/14-based, so 35 is the
         // conservative pin and 37 stays compile-only.
         targetSdk = 35
-        versionCode = 1
-        // M1 skeleton: probe + login form, UNVERIFIED-ON-DEVICE.
-        versionName = "0.1.0-M1"
+        // Build identity (M6 step 908,
+        // docs/M6-BUILD-VERSION.md): this declaration is the
+        // single source of truth — the shell reads the
+        // installed package's versionName back at runtime
+        // (questPackageVersionName) for the login `version`,
+        // so the grid, Horizon settings and any future about /
+        // self-update surface cannot disagree. Still 0.1.0
+        // pre-release (no release scheme is claimed; that
+        // stays Joe's call with distribution), suffix
+        // advanced M1 -> M6 to name the current milestone,
+        // versionCode 1 -> 2, the smallest monotonic step,
+        // so an M6 build installs as newer than every M1
+        // build without burning headroom a future scheme
+        // Joe picks might want. UNVERIFIED-ON-DEVICE.
+        versionCode = 2
+        versionName = "0.1.0-M6"
 
         // Filament native dirs (zero-copy M2) as CMake -D defines.
         // They live HERE, not in android.externalNativeBuild.cmake:

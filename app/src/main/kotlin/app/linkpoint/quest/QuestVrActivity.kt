@@ -110,6 +110,10 @@ import app.linkpoint.quest.power.ThermalLevel
 import app.linkpoint.quest.power.thermalLevel
 import app.linkpoint.quest.power.thermalLoopLine
 import app.linkpoint.quest.power.thermalStatusWord
+import app.linkpoint.quest.power.PowerSaveState
+import app.linkpoint.quest.power.powerSaveLoopLine
+import app.linkpoint.quest.power.powerSaveState
+import app.linkpoint.quest.power.powerSaveStatusWord
 import app.linkpoint.quest.media.AndroidMediaDecoderSource
 import app.linkpoint.quest.login.validateLoginRequest
 import app.linkpoint.quest.render.EyeCopyPipeline
@@ -9612,6 +9616,105 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The power-save state (M6 step
+     * 927 — docs/M6-POWER-SAVE-
+     * STATE.md): PowerManager's
+     * isPowerSaveMode, read once at
+     * create and re-read on every
+     * ACTION_POWER_SAVE_MODE_CHANGED
+     * broadcast for the activity's
+     * life, so every write is
+     * UI-thread. UNKNOWN until a read
+     * lands and forever if the
+     * platform refuses — an unread
+     * state reads unknown and never
+     * alarms, and unknown is not off.
+     * It surfaces only; it never gates
+     * login, tears anything down, asks
+     * for a battery-optimization
+     * exemption, or fights the
+     * wearer's own saver choice.
+     */
+    private var powerSaveStateValue: PowerSaveState =
+        PowerSaveState.UNKNOWN
+    private var powerSaveReceiver: BroadcastReceiver? = null
+
+    /** Folds one power-save read through the pure decision. */
+    private fun applyPowerSaveRead() {
+        val read = try {
+            (getSystemService(Context.POWER_SERVICE)
+                as? PowerManager)?.isPowerSaveMode
+        } catch (t: Throwable) {
+            null
+        }
+        val state = powerSaveState(read)
+        if (state == powerSaveStateValue) return
+        powerSaveStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
+     * Takes the initial read and
+     * registers for changes. The
+     * broadcast carries no state of
+     * its own, so each one re-reads
+     * isPowerSaveMode. A refused
+     * registration leaves whatever the
+     * initial read gave (or unknown)
+     * standing. No permission is
+     * needed for this broadcast, and
+     * nothing heavy is created: one
+     * receiver.
+     */
+    private fun registerPowerSaveReceiver() {
+        if (powerSaveReceiver != null) return
+        applyPowerSaveRead()
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(
+                context: Context?,
+                intent: Intent?,
+            ) {
+                if (intent?.action ==
+                    PowerManager
+                        .ACTION_POWER_SAVE_MODE_CHANGED
+                ) {
+                    applyPowerSaveRead()
+                }
+            }
+        }
+        val filter = IntentFilter(
+            PowerManager.ACTION_POWER_SAVE_MODE_CHANGED,
+        )
+        try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(
+                    receiver, filter,
+                    RECEIVER_NOT_EXPORTED,
+                )
+            } else {
+                registerReceiver(receiver, filter)
+            }
+            powerSaveReceiver = receiver
+        } catch (t: Throwable) {
+            powerSaveReceiver = null
+        }
+    }
+
+    /** Unregisters it; no receiver outlives the activity. */
+    private fun unregisterPowerSaveReceiver() {
+        val receiver = powerSaveReceiver ?: return
+        powerSaveReceiver = null
+        try {
+            unregisterReceiver(receiver)
+        } catch (t: Throwable) {
+            // Already gone with the process
+            // or the platform; nothing to do.
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -10721,6 +10824,12 @@ class QuestVrActivity : Activity() {
         // warns severe+ before Horizon
         // OS throttles or shuts down.
         registerThermalListener()
+        // M6 step 927: the power-save read +
+        // receiver, so the flat status
+        // names saver beside the heat
+        // and the in-world line speaks
+        // while saver defers work.
+        registerPowerSaveReceiver()
         renderStatus()
     }
 
@@ -10887,6 +10996,9 @@ class QuestVrActivity : Activity() {
         // Step 926: no thermal listener
         // outlives the activity.
         unregisterThermalListener()
+        // Step 927: no power-save receiver
+        // outlives the activity.
+        unregisterPowerSaveReceiver()
         // The media decoders go with it too (M6
         // step 410): every WebView/MediaPlayer
         // released, so no decoder outlives the
@@ -45496,6 +45608,18 @@ profileBlockText(entry, notesPeer),
                     thermalLevelValue,
                 ) + "\n",
         )
+        // The power-save state beside
+        // thermal (M6 step 927): "did
+        // saver turn itself on at low
+        // battery?" is asked at this
+        // form. Unknown when no read
+        // landed, never a guessed off.
+        lines.append(
+            "Power save: " +
+                powerSaveStatusWord(
+                    powerSaveStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -45615,6 +45739,7 @@ profileBlockText(entry, notesPeer),
                 batteryCharging,
             ) +
             thermalLoopLine(thermalLevelValue) +
+            powerSaveLoopLine(powerSaveStateValue) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }
 

@@ -201,4 +201,5 @@ internal fun thermalStateChecks(seed: File) {
             !model.contains("import android") &&
             !activity.contains("WakeLock")
     }
+    powerSaveStateChecks(seed)
 }

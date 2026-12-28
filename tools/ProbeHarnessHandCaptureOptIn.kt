@@ -154,4 +154,5 @@ internal fun handCaptureOptInChecks(seed: File) {
                     "quest/xr/CapturePermissionRequest.kt",
             ).contains("BODY_TRACKING_PERMISSION")
     }
+    handCaptureIndicatorChecks(seed)
 }

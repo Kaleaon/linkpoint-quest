@@ -691,6 +691,9 @@ class SyncedWorldScene(
     /** The capture indicator's face-dot entity — null while the face dot is not drawn. */
     private var indicatorFaceEntity: Int? = null
 
+    /** The capture indicator's hand-dot entity — null while the hand dot is not drawn (M6 step 913). */
+    private var indicatorHandEntity: Int? = null
+
     /** The touch highlight's edge entities — one per plan edge, empty while nothing is outlined. */
     private val highlightEntities = ArrayList<Int>()
 
@@ -721,10 +724,11 @@ class SyncedWorldScene(
     var captureIndicatorHeadQuatNorm: Double = 0.0
         private set
 
-    /** Capture-indicator dots currently drawn (0, 1, or 2). */
+    /** Capture-indicator dots currently drawn (0 to 3). */
     val captureIndicatorDrawn: Int
         get() = (if (indicatorEyeEntity != null) 1 else 0) +
-            (if (indicatorFaceEntity != null) 1 else 0)
+            (if (indicatorFaceEntity != null) 1 else 0) +
+            (if (indicatorHandEntity != null) 1 else 0)
 
     /**
      * One drawn nameplate (M5 social, docs/M5-SOCIAL.md): the
@@ -2005,9 +2009,9 @@ class SyncedWorldScene(
      * Draws the capture indicator (docs/M5-CAPTURE-INDICATOR.md):
      * one small dot per live capture source, in the plan's
      * head-locked positions, each sharing the proxy's unit cube
-     * with its own appearance (teal eye, amber face). The two
-     * slots are fixed — the eye slot always wears the eye
-     * appearance, the face slot the face appearance — so a dot
+     * with its own appearance (teal eye, amber face, green
+     * hand). The three slots are fixed — each slot always wears
+     * its own appearance — so a dot
      * never needs a material swap; a dot that is not live this
      * frame has its entity removed. This path does no I/O; if it
      * throws, the renderer's eye render fails that eye (counted)
@@ -2018,10 +2022,13 @@ class SyncedWorldScene(
         captureIndicatorHeadQuatNorm = plan?.headQuatNorm ?: 0.0
         val eyeDot = plan?.dots?.firstOrNull { it.kind == CaptureIndicatorKind.EYE }
         val faceDot = plan?.dots?.firstOrNull { it.kind == CaptureIndicatorKind.FACE }
+        val handDot = plan?.dots?.firstOrNull { it.kind == CaptureIndicatorKind.HAND }
         indicatorEyeEntity =
             updateIndicatorDot(indicatorEyeEntity, eyeDot, INDICATOR_EYE_APPEARANCE)
         indicatorFaceEntity =
             updateIndicatorDot(indicatorFaceEntity, faceDot, INDICATOR_FACE_APPEARANCE)
+        indicatorHandEntity =
+            updateIndicatorDot(indicatorHandEntity, handDot, INDICATOR_HAND_APPEARANCE)
     }
 
     /**
@@ -2069,12 +2076,14 @@ class SyncedWorldScene(
         return kept
     }
 
-    /** Removes both indicator dots' entities, if any are drawn. */
+    /** Removes all indicator dots' entities, if any are drawn. */
     private fun clearCaptureIndicator() {
         indicatorEyeEntity =
             updateIndicatorDot(indicatorEyeEntity, null, INDICATOR_EYE_APPEARANCE)
         indicatorFaceEntity =
             updateIndicatorDot(indicatorFaceEntity, null, INDICATOR_FACE_APPEARANCE)
+        indicatorHandEntity =
+            updateIndicatorDot(indicatorHandEntity, null, INDICATOR_HAND_APPEARANCE)
     }
 
     /**

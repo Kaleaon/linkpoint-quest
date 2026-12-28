@@ -10894,7 +10894,7 @@ fun main(args: Array<String>) {
             planCaptureIndicator(standingHead, headIdentity, true, true)!!.describe() ==
             "Eye live · Face live"
     }
-    check("frame loop: mirrors both indicator dots after a frame with gaze + face live") {
+    check("frame loop: mirrors all three indicator dots after a frame with gaze + face + hands live") {
         val bridge = FakeFrameBridge()
         val native = NativeXrFrame(bridge)
         native.createSpaces()
@@ -10915,11 +10915,12 @@ fun main(args: Array<String>) {
         )
         val result = loop.runOnce()
         val plan = loop.lastCaptureIndicator
-        result == FrameLoopResult.RENDERED && plan != null && plan.dots.size == 2 &&
+        result == FrameLoopResult.RENDERED && plan != null && plan.dots.size == 3 &&
             plan.dots[0].kind == CaptureIndicatorKind.EYE &&
-            plan.dots[1].kind == CaptureIndicatorKind.FACE
+            plan.dots[1].kind == CaptureIndicatorKind.FACE &&
+            plan.dots[2].kind == CaptureIndicatorKind.HAND
     }
-    check("frame loop: mirrors only the eye dot when no face sampler is wired") {
+    check("frame loop: mirrors eye + hand dots when no face sampler is wired") {
         val bridge = FakeFrameBridge()
         val native = NativeXrFrame(bridge)
         native.createSpaces()
@@ -10939,10 +10940,11 @@ fun main(args: Array<String>) {
         )
         val result = loop.runOnce()
         val plan = loop.lastCaptureIndicator
-        result == FrameLoopResult.RENDERED && plan != null && plan.dots.size == 1 &&
-            plan.dots[0].kind == CaptureIndicatorKind.EYE
+        result == FrameLoopResult.RENDERED && plan != null && plan.dots.size == 2 &&
+            plan.dots[0].kind == CaptureIndicatorKind.EYE &&
+            plan.dots[1].kind == CaptureIndicatorKind.HAND
     }
-    check("frame loop: mirrors only the face dot when the gaze is invalid — head-gaze is never live") {
+    check("frame loop: mirrors face + hand dots when the gaze is invalid — head-gaze is never live") {
         val bridge = FakeFrameBridge()
         val native = NativeXrFrame(bridge)
         native.createSpaces()
@@ -10963,8 +10965,9 @@ fun main(args: Array<String>) {
         )
         val result = loop.runOnce()
         val plan = loop.lastCaptureIndicator
-        result == FrameLoopResult.RENDERED && plan != null && plan.dots.size == 1 &&
-            plan.dots[0].kind == CaptureIndicatorKind.FACE
+        result == FrameLoopResult.RENDERED && plan != null && plan.dots.size == 2 &&
+            plan.dots[0].kind == CaptureIndicatorKind.FACE &&
+            plan.dots[1].kind == CaptureIndicatorKind.HAND
     }
     check("frame loop: flipping the toggles off mid-run empties the indicator the same frame") {
         val bridge = FakeFrameBridge()
@@ -10988,7 +10991,7 @@ fun main(args: Array<String>) {
         )
         val first = loop.runOnce()
         val onOk = first == FrameLoopResult.RENDERED &&
-            loop.lastCaptureIndicator?.dots?.size == 2
+            loop.lastCaptureIndicator?.dots?.size == 3
         toggles = CaptureToggles.DEFAULT
         val second = loop.runOnce()
         val offOk = second == FrameLoopResult.RENDERED &&
@@ -10996,7 +10999,7 @@ fun main(args: Array<String>) {
         toggles = CaptureToggles.ALL_ON
         val third = loop.runOnce()
         val backOk = third == FrameLoopResult.RENDERED &&
-            loop.lastCaptureIndicator?.dots?.size == 2
+            loop.lastCaptureIndicator?.dots?.size == 3
         onOk && offOk && backOk
     }
     check("frame loop: no capture sampler means an empty indicator plan, never a null") {
@@ -17384,9 +17387,11 @@ fun main(args: Array<String>) {
             capture = sampler, placement = { RigPlacement(rigAvatar, 0f) },
         )
         val result = loop.runOnce()
-        val dot = loop.lastCaptureIndicator?.dots?.singleOrNull()
-        result == FrameLoopResult.RENDERED && dot != null &&
+        val dots = loop.lastCaptureIndicator?.dots
+        val dot = dots?.firstOrNull()
+        result == FrameLoopResult.RENDERED && dots?.size == 2 && dot != null &&
             dot.kind == CaptureIndicatorKind.EYE &&
+            dots[1].kind == CaptureIndicatorKind.HAND &&
             rigPlacementVec(dot.center, 128.9f, 127.7f, 31.38f)
     }
 

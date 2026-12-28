@@ -2,6 +2,7 @@ package app.linkpoint.quest.xr
 
 import app.linkpoint.core.scene.Quat
 import app.linkpoint.core.scene.Vec3
+import app.linkpoint.core.tracking.Provenance
 
 /**
  * M5 persistent in-world capture indicator — the glanceable
@@ -14,7 +15,10 @@ import app.linkpoint.core.scene.Vec3
  * live this frame — eye live means the eye-bones toggle is on
  * AND the solved frame carries a real gaze (a dropped gaze is
  * head-gaze, never live); face live means the face toggle is on
- * AND a face frame stands. No dots means nothing is capturing:
+ * AND a face frame stands; hands live (M6 step 913) means the
+ * hand toggle is on AND a solved hand carries TRACKED fingers
+ * (controller curl is IK_SOLVED, never live). No dots means
+ * nothing is capturing:
  * the indicator never implies a source is live when it is not,
  * and it never shows a source the headset does not have (the
  * toggles already force those off — docs/M5-CAPTURE-TOGGLE.md).
@@ -25,7 +29,9 @@ import app.linkpoint.core.scene.Vec3
  * the lower-right, and their rotation IS the head orientation, so
  * each dot's +Z faces the wearer and the flat square reads
  * unmirrored. The eye dot is the anchor; the face dot sits
- * [CAPTURE_INDICATOR_DOT_GAP_M] to its right. The panel shows
+ * [CAPTURE_INDICATOR_DOT_GAP_M] to its right, the hand dot
+ * another gap right of the face dot — fixed slots, so a dot
+ * never moves when another source drops. The panel shows
  * the capture state while it is up; the activity gates the
  * indicator on login, so the dots only draw in-world after the
  * panel hides.
@@ -37,6 +43,7 @@ import app.linkpoint.core.scene.Vec3
 enum class CaptureIndicatorKind {
     EYE,
     FACE,
+    HAND,
 }
 
 /** One dot: centre + rotation + scale for the shared unit cube, and which source it stands for. */
@@ -54,7 +61,7 @@ data class CaptureIndicatorDot(
             "kind=$kind)"
 }
 
-/** The indicator plan for one frame: the dots to draw, in eye-then-face order. Empty means nothing is live. */
+/** The indicator plan for one frame: the dots to draw, in eye-then-face-then-hand order. Empty means nothing is live. */
 data class CaptureIndicatorPlan(
     val dots: List<CaptureIndicatorDot>,
     /** Norm of the head quaternion as reported, before normalising (M6 step 542). */
@@ -66,7 +73,7 @@ data class CaptureIndicatorPlan(
         "CaptureIndicatorPlan(dots=<redacted:${dots.size}>, " +
             "headQuatNorm=<redacted>)"
 
-    /** "Eye live", "Eye live · Face live", "Face live" — or "Capture off" when no dot is live. */
+    /** "Eye live", "Eye live · Face live · Hands live", … — or "Capture off" when no dot is live. */
     fun describe(): String =
         if (dots.isEmpty()) {
             "Capture off"
@@ -75,6 +82,7 @@ data class CaptureIndicatorPlan(
                 when (dot.kind) {
                     CaptureIndicatorKind.EYE -> "Eye live"
                     CaptureIndicatorKind.FACE -> "Face live"
+                    CaptureIndicatorKind.HAND -> "Hands live"
                 }
             }
         }
@@ -92,7 +100,7 @@ const val CAPTURE_INDICATOR_DOWN_M: Float = 0.22f
 /** One dot's edge in metres (12 mm — a glanceable dot, not a panel). */
 const val CAPTURE_INDICATOR_DOT_SIZE_M: Float = 0.012f
 
-/** The face dot's offset right of the eye dot. */
+/** The face dot's offset right of the eye dot; the hand dot sits twice this right of the eye dot. */
 const val CAPTURE_INDICATOR_DOT_GAP_M: Float = 0.03f
 
 /**
@@ -123,6 +131,7 @@ fun planCaptureIndicator(
     headOrientation: DoubleArray,
     eyeLive: Boolean,
     faceLive: Boolean,
+    handLive: Boolean = false,
 ): CaptureIndicatorPlan? {
     if (headPosition.size != 3 || headOrientation.size != 4) return null
     // M6 step 568: a finite head position
@@ -162,7 +171,7 @@ fun planCaptureIndicator(
         CAPTURE_INDICATOR_DOT_SIZE_M,
         CAPTURE_INDICATOR_DOT_SIZE_M * 0.25f,
     )
-    val dots = ArrayList<CaptureIndicatorDot>(2)
+    val dots = ArrayList<CaptureIndicatorDot>(3)
     if (eyeLive) {
         dots += CaptureIndicatorDot(anchor, headQuat, scale, CaptureIndicatorKind.EYE)
     }
@@ -172,5 +181,27 @@ fun planCaptureIndicator(
             headQuat, scale, CaptureIndicatorKind.FACE,
         )
     }
+    if (handLive) {
+        dots += CaptureIndicatorDot(
+            anchor + right * (CAPTURE_INDICATOR_DOT_GAP_M * 2f),
+            headQuat, scale, CaptureIndicatorKind.HAND,
+        )
+    }
     return CaptureIndicatorPlan(dots, headQuatNorm)
+}
+
+/**
+ * Whether hand capture is actually live this frame (M6 step
+ * 913): the hand toggle is on AND at least one solved hand
+ * carries TRACKED finger bones. Controller-curl hands are
+ * IK_SOLVED and never count — the dot must not claim hand
+ * capture while the avatar's fingers are a template. A null
+ * frame (no sample this frame) is never live.
+ */
+fun handCaptureLive(frame: SolvedFrame?, handToggleOn: Boolean): Boolean {
+    if (!handToggleOn || frame == null) return false
+    val pose = frame.pose
+    return listOfNotNull(pose.leftHand, pose.rightHand).any { hand ->
+        hand.fingers.values.any { it.provenance == Provenance.TRACKED }
+    }
 }

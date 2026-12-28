@@ -446,6 +446,10 @@ val INDICATOR_EYE_APPEARANCE =
 val INDICATOR_FACE_APPEARANCE =
     FaceAppearance(FaceAppearance.NULL_ID, floatArrayOf(1f, 0.65f, 0.2f, 1f), 1f, 1f, 0f)
 
+/** The capture indicator's hand dot (green — distinct from teal eye / amber face, docs/M6-HAND-CAPTURE-INDICATOR.md). */
+val INDICATOR_HAND_APPEARANCE =
+    FaceAppearance(FaceAppearance.NULL_ID, floatArrayOf(0.3f, 0.9f, 0.4f, 1f), 1f, 1f, 0f)
+
 /** A resident's nameplate (white, fullbright — it reads like UI, not like a lit prim, docs/M5-SOCIAL.md). */
 val NAMEPLATE_APPEARANCE =
     FaceAppearance(FaceAppearance.NULL_ID, floatArrayOf(1f, 1f, 1f, 1f), 1f, 1f, 0f, fullbright = true)

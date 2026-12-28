@@ -923,7 +923,10 @@ class FrameLoop(
         // driving the avatar this frame — eye live means the eye
         // toggle is on AND the solved frame carries a real gaze
         // (a dropped gaze is head-gaze, never live); face live
-        // means the face toggle is on AND a face frame stands.
+        // means the face toggle is on AND a face frame stands;
+        // hands live (M6 step 913) means the hand toggle is on
+        // AND a solved hand carries TRACKED fingers (controller
+        // curl never counts).
         // The plan is head-locked from this frame's located head
         // pose (LOCAL — the plan's math is LOCAL-convention, so
         // it is planned from the LOCAL pose and then placed into
@@ -940,13 +943,15 @@ class FrameLoop(
         // dots never flicker on a skipped frame.
         val eyeLive = toggles.eyeBones && solvedThisFrame?.gaze != null
         val faceLive = toggles.face && lastFace != null
-        lastCaptureIndicator = if (!eyeLive && !faceLive) {
+        val handLive = handCaptureLive(solvedThisFrame, toggles.hand)
+        lastCaptureIndicator = if (!eyeLive && !faceLive && !handLive) {
             CaptureIndicatorPlan(emptyList())
         } else {
             planCaptureIndicator(
                 pose.position, pose.orientation,
                 eyeLive = eyeLive,
                 faceLive = faceLive,
+                handLive = handLive,
             )?.let { plan ->
                 if (rigPlacement != null) placeCaptureIndicatorPlan(plan, rigPlacement) else plan
             } ?: lastCaptureIndicator

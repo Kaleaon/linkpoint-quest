@@ -80,7 +80,7 @@ internal fun mirrorLandingChecks(seed: File) {
         ) && loop.contains(
             "val faceLive = toggles.face && lastFace != null",
         ) && loop.contains(
-            "lastCaptureIndicator = if (!eyeLive && !faceLive) {\n" +
+            "lastCaptureIndicator = if (!eyeLive && !faceLive && !handLive) {\n" +
                 "            CaptureIndicatorPlan(emptyList())",
         )
     }

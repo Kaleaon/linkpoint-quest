@@ -123,4 +123,7 @@ standby buckets is part of what this run learns.
 
 ## Landing
 
-Placeholder — filled after push.
+Remote 73b0bf1b9a02d5995f27affe41bb47d6ef5cef0b,
+tree 3c8881f2202f0480c5a306c1439ed03129c4b24a
+verified local=remote, gate OK, 422 standing,
+patch 200, head re-read separately.

@@ -79,12 +79,16 @@ no runtime permission for BODY, default off + prefs,
 effective needs PRESENT, toggle refusal, row layout,
 activity wiring, sampler + native gates, indicator
 slot/describe, body-live provenance rule, frame-loop +
-scene wiring. Whole verify.sh results recorded in the
-session note. UNVERIFIED-ON-DEVICE.
+scene wiring. Whole verify.sh: section 968 all 10 PASS,
+harness + Android compile passed (reached native),
+native 127 expected (NDK gone). UNVERIFIED-ON-DEVICE.
 
 ## Landing
 
-Recorded in the follow-up docs commit.
+Landed Dec 27, 2026 as remote
+f41b16bdcb2e0f1565ca94bec3c8a33e367608b2
+(tree a250f3a633d956dba706434053e6609234616540, verified
+local=remote). Harness total 10193 checks.
 UNVERIFIED-ON-DEVICE.
 
 ## First Quest run

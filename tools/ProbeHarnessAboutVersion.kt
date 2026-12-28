@@ -110,7 +110,7 @@ internal fun aboutVersionChecks(seed: File) {
     check("about version: snapshot carries it") {
         countIn(
             activity, "version = packageVersion,",
-        ) == 1 &&
+        ) == 2 &&
             countIn(
                 pixels, "val version: String = \"\"",
             ) == 1
@@ -162,5 +162,6 @@ internal fun aboutVersionChecks(seed: File) {
             QuestBuildInfo.resolve(null) ==
                 QuestBuildInfo.VERSION_NAME
     }
-    // Section 964 lands here next run.
+    inWorldAboutChecks(seed)
+    // Section 965 lands here next run.
 }

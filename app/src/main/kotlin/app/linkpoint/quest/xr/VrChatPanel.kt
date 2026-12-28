@@ -500,6 +500,18 @@ data class ChatPanelState(
      * three conversation views pass it.
      */
     val wrappedRows: List<ChatLogRow>? = null,
+    /**
+     * The installed package version (M6 step 910,
+     * docs/M6-IN-WORLD-ABOUT.md), drawn in the free
+     * band between the bottom button row and the
+     * status line so build identity stays readable
+     * in-world, not only on the login form (step
+     * 909). Only the chat hub passes it; the IM
+     * thread and group session views sharing this
+     * renderer leave it blank and render as before.
+     * Blank draws nothing.
+     */
+    val version: String = "",
 ) {
     // M6 step 501: the snapshot carries the unsent
     // draft, the filter query the wearer typed and
@@ -524,7 +536,8 @@ data class ChatPanelState(
             "filterQuery=<redacted>, " +
             "matchedCount=$matchedCount, " +
             "totalCount=$totalCount, " +
-            "wrappedRows=<redacted>)"
+            "wrappedRows=<redacted>, " +
+            "version=$version)"
 }
 
 /** The log lines this view shows — the newest [CHAT_PANEL_VISIBLE_LINES], oldest first. */
@@ -1308,6 +1321,25 @@ fun renderChatPanelPixels(
     }
     val doneY = dy + (dh - 7 * valueScale) / 2
     drawTextCentred(pixels, width, height, doneLabel, valueScale, dx + dw / 2, doneY, BUTTON_TEXT)
+
+    // The build version in-world (M6 step 910,
+    // docs/M6-IN-WORLD-ABOUT.md) — the installed
+    // package version the activity snapshotted,
+    // centred in the free band between the bottom
+    // button row (ends 0.8516 of height) and the
+    // status line (0.935), clear of both. Blank
+    // draws nothing, so the IM thread and group
+    // session views sharing this renderer render
+    // as before. Not a button: no rect, no click —
+    // onPanelClick is untouched.
+    if (state.version.isNotBlank()) {
+        drawTextCentred(
+            pixels, width, height,
+            "VERSION " + state.version.trim(),
+            lineScale,
+            width / 2, (0.875f * height).toInt(), LABEL_TEXT,
+        )
+    }
 
     // The status line, centred at the bottom — red when it is an error.
     // It fits whole (step 311): the line embeds grid-supplied

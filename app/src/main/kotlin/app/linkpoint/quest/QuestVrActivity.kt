@@ -14447,6 +14447,12 @@ profileBlockText(entry, peer),
                 filterQuery = chatLogFilterQuery,
                 matchedCount = matchedLines.size,
                 totalCount = chatLog.lines.size,
+                // In-world about (M6 step 910,
+                // docs/M6-IN-WORLD-ABOUT.md): the
+                // chat hub carries the same package
+                // version login sent, so build
+                // identity stays readable post-login.
+                version = packageVersion,
             )
             val cached = lastChatPixels
             if (cached != null && lastChatState == state) return cached

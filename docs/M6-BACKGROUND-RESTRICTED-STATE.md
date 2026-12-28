@@ -115,6 +115,7 @@ learns.
 
 ## Landing
 
-Recorded in the session note / STATE.md after the
-push, per the family pattern (remote sha + tree
-verified local=remote).
+Remote 960c92b17b98c973adecb6b11d54458ad51b5695,
+tree 7bec78651f92dd4f42cd3d4a177ac0a13790d995
+verified local=remote, gate OK, 422 standing,
+patch 200, head re-read separately.

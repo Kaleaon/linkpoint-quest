@@ -31,15 +31,16 @@ const val CAPTURE_PERMISSION_REQUEST_CODE = 911
 /**
  * The Horizon OS runtime permission behind a capture row,
  * or null for rows with none (CALIBRATE / DONE). Hand
- * tracking has no capture row, so it is deliberately not
- * requested here — its prompt needs its own opt-in
- * surface, not a ride-along on the eye/face tap.
+ * tracking joined in M6 step 912, when it gained its own
+ * capture row + toggle (docs/M6-HAND-CAPTURE-OPT-IN.md) —
+ * before that it was deliberately not requested here.
  */
 fun capturePermissionFor(item: CaptureSettingsItem): String? =
     when (item) {
         CaptureSettingsItem.EYE_BONES,
         CaptureSettingsItem.EYE_LOOK_AT -> EYE_TRACKING_PERMISSION
         CaptureSettingsItem.FACE -> FACE_TRACKING_PERMISSION
+        CaptureSettingsItem.HAND -> HAND_TRACKING_PERMISSION
         CaptureSettingsItem.CALIBRATE,
         CaptureSettingsItem.DONE -> null
     }

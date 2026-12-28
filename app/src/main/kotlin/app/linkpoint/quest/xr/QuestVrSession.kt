@@ -135,22 +135,33 @@ class QuestVrSession(
      * docs/M6-CAPTURE-PERMISSION-REQUEST.md): only a
      * PERMISSION_DENIED source moves, to PRESENT — the
      * denied state already proved hardware + extension at
-     * attach, so no re-probe is owed. [face] picks the
-     * face source; otherwise the eye source.
+     * attach, so no re-probe is owed. [item] picks the
+     * source (M6 step 912 added HAND beside eye/face);
+     * CALIBRATE / DONE settle nothing.
      */
-    fun noteCapturePermissionGranted(face: Boolean) {
-        captureCapabilities = if (face) {
-            captureCapabilities.copy(
-                faceTracking = capabilityAfterCapturePermission(
-                    captureCapabilities.faceTracking, granted = true,
-                ),
-            )
-        } else {
-            captureCapabilities.copy(
-                eyeTracking = capabilityAfterCapturePermission(
-                    captureCapabilities.eyeTracking, granted = true,
-                ),
-            )
+    fun noteCapturePermissionGranted(item: CaptureSettingsItem) {
+        captureCapabilities = when (item) {
+            CaptureSettingsItem.EYE_BONES,
+            CaptureSettingsItem.EYE_LOOK_AT ->
+                captureCapabilities.copy(
+                    eyeTracking = capabilityAfterCapturePermission(
+                        captureCapabilities.eyeTracking, granted = true,
+                    ),
+                )
+            CaptureSettingsItem.FACE ->
+                captureCapabilities.copy(
+                    faceTracking = capabilityAfterCapturePermission(
+                        captureCapabilities.faceTracking, granted = true,
+                    ),
+                )
+            CaptureSettingsItem.HAND ->
+                captureCapabilities.copy(
+                    handTracking = capabilityAfterCapturePermission(
+                        captureCapabilities.handTracking, granted = true,
+                    ),
+                )
+            CaptureSettingsItem.CALIBRATE,
+            CaptureSettingsItem.DONE -> captureCapabilities
         }
     }
 

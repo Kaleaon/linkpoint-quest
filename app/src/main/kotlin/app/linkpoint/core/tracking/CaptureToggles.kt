@@ -6,7 +6,8 @@ package app.linkpoint.core.tracking
  *
  * Pure Kotlin, no Android imports: the wearer's opt-in for the three
  * capture-driven outputs — the local eye-bone drive, the gaze→LookAt
- * egress, and the face drive — as three separate toggles. The split
+ * egress, the face drive, and (M6 step 912) hand tracking — as
+ * four separate toggles. The split
  * answers EYE-TRACKING.md open question #2 structurally (bones vs
  * LookAt are separately toggleable; Joe still rules on whether the
  * split stays), and the default answers open question #1 only as a
@@ -22,7 +23,7 @@ package app.linkpoint.core.tracking
  * loop consumes, resolved fresh every frame so a flip (or a
  * permission change) takes effect the same frame.
  *
- * The toggles never carry gaze or face data — only three booleans —
+ * The toggles never carry gaze, face or hand data — only booleans —
  * so they are safe to persist and to print in a status line.
  * Everything here is UNVERIFIED-ON-DEVICE until a real Quest runs it.
  */
@@ -33,6 +34,8 @@ data class CaptureToggles(
     val eyeLookAt: Boolean = false,
     /** The face drive: the face weights become Bento facial bones. */
     val face: Boolean = false,
+    /** Hand tracking: the 26-joint hands drive wrist + finger bones. */
+    val hand: Boolean = false,
 ) {
     companion object {
         /** The proposed default (EYE-TRACKING.md open question #1): all off, Joe to confirm. */
@@ -44,12 +47,13 @@ data class CaptureToggles(
          * the old behaviour through this default — production
          * callers pass the wearer's effective toggles instead.
          */
-        val ALL_ON = CaptureToggles(eyeBones = true, eyeLookAt = true, face = true)
+        val ALL_ON = CaptureToggles(eyeBones = true, eyeLookAt = true, face = true, hand = true)
 
         /** SharedPreferences keys (the activity persists one boolean per key). */
         const val PREFS_EYE_BONES = "capture.eyeBones"
         const val PREFS_EYE_LOOK_AT = "capture.eyeLookAt"
         const val PREFS_FACE = "capture.face"
+        const val PREFS_HAND = "capture.hand"
 
         /**
          * Restores the stored toggles from a key → boolean map
@@ -61,12 +65,14 @@ data class CaptureToggles(
             eyeBones = prefs[PREFS_EYE_BONES] ?: false,
             eyeLookAt = prefs[PREFS_EYE_LOOK_AT] ?: false,
             face = prefs[PREFS_FACE] ?: false,
+            hand = prefs[PREFS_HAND] ?: false,
         )
     }
 
     fun withEyeBones(value: Boolean): CaptureToggles = copy(eyeBones = value)
     fun withEyeLookAt(value: Boolean): CaptureToggles = copy(eyeLookAt = value)
     fun withFace(value: Boolean): CaptureToggles = copy(face = value)
+    fun withHand(value: Boolean): CaptureToggles = copy(hand = value)
 
     /**
      * Whether the gaze is needed by any consumer this frame: the
@@ -85,6 +91,7 @@ data class CaptureToggles(
         PREFS_EYE_BONES to eyeBones,
         PREFS_EYE_LOOK_AT to eyeLookAt,
         PREFS_FACE to face,
+        PREFS_HAND to hand,
     )
 
     /**
@@ -98,6 +105,7 @@ data class CaptureToggles(
         eyeBones = eyeBones && capabilities.eyeTracking == CapabilityState.PRESENT,
         eyeLookAt = eyeLookAt && capabilities.eyeTracking == CapabilityState.PRESENT,
         face = face && capabilities.faceTracking == CapabilityState.PRESENT,
+        hand = hand && capabilities.handTracking == CapabilityState.PRESENT,
     )
 
     /**
@@ -107,5 +115,6 @@ data class CaptureToggles(
     fun describe(): String =
         "Eye ${if (eyeBones) "on" else "off"} · " +
             "LookAt ${if (eyeLookAt) "on" else "off"} · " +
-            "Face ${if (face) "on" else "off"}"
+            "Face ${if (face) "on" else "off"} · " +
+            "Hands ${if (hand) "on" else "off"}"
 }

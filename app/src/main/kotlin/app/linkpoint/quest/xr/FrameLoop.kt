@@ -616,6 +616,7 @@ class FrameLoop(
             val solved = capture.sampleFrame(
                 pose.position, pose.orientation, wait.predictedDisplayTimeNs,
                 captureEye = toggles.capturesEye,
+                captureHands = toggles.hand,
             )
             if (solved != null) {
                 framesSampled++

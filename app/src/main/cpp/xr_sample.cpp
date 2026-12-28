@@ -704,7 +704,7 @@ SampleCallResult destroy_xr_capture() {
     return out;
 }
 
-SampleResult sample_xr_capture(int64_t display_time_ns, bool sample_eye) {
+SampleResult sample_xr_capture(int64_t display_time_ns, bool sample_eye, bool sample_hands) {
     if (!g_sample.created) {
         return sample_error("Capture is not created — create it first");
     }
@@ -791,7 +791,9 @@ SampleResult sample_xr_capture(int64_t display_time_ns, bool sample_eye) {
             }
         }
     }
-    if (g_sample.hand_created) {
+    // M6 step 912: hands toggle off skips the joint locate
+    // entirely — no hand data read from the runtime.
+    if (sample_hands && g_sample.hand_created) {
         for (int i = 0; i < 2; ++i) {
             HandSample* side = i == 0 ? &out.left_hand : &out.right_hand;
             XrHandJointLocationEXT locations[kSampleHandJointCount];
@@ -884,7 +886,7 @@ SampleCallResult destroy_xr_capture() {
     return out;
 }
 
-SampleResult sample_xr_capture(int64_t /* display_time_ns */, bool /* sample_eye */) {
+SampleResult sample_xr_capture(int64_t /* display_time_ns */, bool /* sample_eye */, bool /* sample_hands */) {
     SampleResult out;
     out.kind = SampleKind::kLoaderMissing;
     out.reason =

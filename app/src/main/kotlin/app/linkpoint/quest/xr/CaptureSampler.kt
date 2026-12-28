@@ -358,6 +358,7 @@ class CaptureSampler(
         headOrientation: DoubleArray,
         displayTimeNs: Long,
         captureEye: Boolean = true,
+        captureHands: Boolean = true,
     ): SolvedFrame? {
         try {
             if (headPosition.size != 3 || headOrientation.size != 4 ||
@@ -383,7 +384,7 @@ class CaptureSampler(
                 wrapAngle(headYaw - (previousHeadYaw ?: headYaw)) / dt
             }
 
-            val facts = nativeSample.sample(displayTimeNs, captureEye)
+            val facts = nativeSample.sample(displayTimeNs, captureEye, captureHands)
             if (facts.kind != XrSampleKind.OK) {
                 return failed("sample failed: ${facts.reason}")
             }
@@ -495,7 +496,7 @@ class CaptureSampler(
                     val shoulderProvenance =
                         if (bodyShoulder != null) Provenance.TRACKED
                         else torso.chest.provenance
-                    val wristTarget = wristTarget(facts, side)
+                    val wristTarget = wristTarget(facts, side, captureHands)
                     if (wristTarget != null) {
                         val solved = ArmIkSolver.solve(
                             shoulder = JointPose(shoulderPos, torso.chest.rotation, shoulderProvenance),
@@ -527,8 +528,8 @@ class CaptureSampler(
             // position-valid; otherwise the controller-curl
             // template when the grip is live; otherwise no hand
             // this frame.
-            val leftHand = handPose(facts, HandSide.LEFT)
-            val rightHand = handPose(facts, HandSide.RIGHT)
+            val leftHand = handPose(facts, HandSide.LEFT, captureHands)
+            val rightHand = handPose(facts, HandSide.RIGHT, captureHands)
 
             // Gaze: the gaze ray in head space, clamped + filtered.
             // Null when the gaze is not valid — head-gaze fallback —
@@ -589,9 +590,12 @@ class CaptureSampler(
     )
 
     /** A tracked wrist target for the arm solver, or null when neither source has one. */
-    private fun wristTarget(facts: XrSampleFacts, side: ArmSide): JointPose? {
+    private fun wristTarget(facts: XrSampleFacts, side: ArmSide, captureHands: Boolean): JointPose? {
         val hand = if (side.hand == HandSide.LEFT) facts.leftHand else facts.rightHand
-        if (hand.valid && hand.wristOrientationValid &&
+        // M6 step 912: hands toggle off — the tracked hand
+        // never targets the wrist; the controller grip below
+        // is the fallback, flagged as what it is.
+        if (captureHands && hand.valid && hand.wristOrientationValid &&
             hand.joints.all { it.positionValid }
         ) {
             xrOrientationToAvatarLocal(hand.wristOrientation)?.let { rotation ->
@@ -620,9 +624,9 @@ class CaptureSampler(
     }
 
     /** One hand's solved pose, or null when neither source has a hand this frame. */
-    private fun handPose(facts: XrSampleFacts, side: HandSide): app.linkpoint.core.tracking.HandPose? {
+    private fun handPose(facts: XrSampleFacts, side: HandSide, captureHands: Boolean): app.linkpoint.core.tracking.HandPose? {
         val hand = if (side == HandSide.LEFT) facts.leftHand else facts.rightHand
-        if (hand.valid && hand.wristOrientationValid &&
+        if (captureHands && hand.valid && hand.wristOrientationValid &&
             hand.joints.all { it.positionValid }
         ) {
             val rotation = xrOrientationToAvatarLocal(hand.wristOrientation)

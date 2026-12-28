@@ -154,8 +154,9 @@ internal fun capturePermissionRequestChecks(seed: File) {
                 "\"NOT AVAILABLE ON THIS HEADSET\"",
             )
     }
-    check("capture permission: hand not requested") {
-        !model.contains("HAND_TRACKING_PERMISSION") &&
+    check("capture permission: hand requested, body not") {
+        model.contains("HAND_TRACKING_PERMISSION") &&
             !model.contains("BODY_TRACKING_PERMISSION")
     }
+    handCaptureOptInChecks(seed)
 }

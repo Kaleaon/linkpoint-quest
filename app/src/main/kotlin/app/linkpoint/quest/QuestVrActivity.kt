@@ -2,6 +2,7 @@ package app.linkpoint.quest
 
 import android.app.Activity
 import android.app.ActivityManager
+import android.app.KeyguardManager
 import android.app.usage.UsageStatsManager
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -145,6 +146,10 @@ import app.linkpoint.quest.power.InteractiveState
 import app.linkpoint.quest.power.interactiveLoopLine
 import app.linkpoint.quest.power.interactiveState
 import app.linkpoint.quest.power.interactiveStatusWord
+import app.linkpoint.quest.power.KeyguardState
+import app.linkpoint.quest.power.keyguardLoopLine
+import app.linkpoint.quest.power.keyguardState
+import app.linkpoint.quest.power.keyguardStatusWord
 import app.linkpoint.quest.media.AndroidMediaDecoderSource
 import app.linkpoint.quest.login.validateLoginRequest
 import app.linkpoint.quest.render.EyeCopyPipeline
@@ -10300,6 +10305,110 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The keyguard state (M6 step
+     * 935 — docs/M6-KEYGUARD-
+     * STATE.md): KeyguardManager's
+     * isKeyguardLocked, read once at
+     * create, re-read on every
+     * ACTION_USER_PRESENT /
+     * ACTION_SCREEN_OFF broadcast
+     * and on resume, so every write
+     * is UI-thread. UNKNOWN until a
+     * read lands and forever if the
+     * platform refuses — an unread
+     * state reads unknown and never
+     * alarms, and unknown is not
+     * unlocked. Locked is not screen
+     * off: the display can be on
+     * behind the lock. It surfaces
+     * only; it never gates login,
+     * tears anything down, or asks
+     * to dismiss / show over the
+     * lock.
+     */
+    private var keyguardStateValue: KeyguardState =
+        KeyguardState.UNKNOWN
+    private var keyguardReceiver: BroadcastReceiver? = null
+
+    /** Folds one keyguard read through the pure decision. */
+    private fun applyKeyguardRead() {
+        val read = try {
+            (getSystemService(Context.KEYGUARD_SERVICE)
+                as? KeyguardManager)?.isKeyguardLocked
+        } catch (t: Throwable) {
+            null
+        }
+        val state = keyguardState(read)
+        if (state == keyguardStateValue) return
+        keyguardStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
+     * Takes the initial read and
+     * registers for changes. Each
+     * broadcast re-reads
+     * isKeyguardLocked rather than
+     * trusting the action as the
+     * state. A refused registration
+     * leaves whatever the initial
+     * read gave (or unknown)
+     * standing. No permission is
+     * needed for these broadcasts,
+     * and nothing heavy is created:
+     * one receiver.
+     */
+    private fun registerKeyguardReceiver() {
+        if (keyguardReceiver != null) return
+        applyKeyguardRead()
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(
+                context: Context?,
+                intent: Intent?,
+            ) {
+                if (intent?.action ==
+                    Intent.ACTION_USER_PRESENT ||
+                    intent?.action ==
+                    Intent.ACTION_SCREEN_OFF
+                ) {
+                    applyKeyguardRead()
+                }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_USER_PRESENT)
+            addAction(Intent.ACTION_SCREEN_OFF)
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(
+                    receiver, filter,
+                    RECEIVER_NOT_EXPORTED,
+                )
+            } else {
+                registerReceiver(receiver, filter)
+            }
+            keyguardReceiver = receiver
+        } catch (t: Throwable) {
+            keyguardReceiver = null
+        }
+    }
+
+    /** Unregisters it; no receiver outlives the activity. */
+    private fun unregisterKeyguardReceiver() {
+        val receiver = keyguardReceiver ?: return
+        keyguardReceiver = null
+        try {
+            unregisterReceiver(receiver)
+        } catch (t: Throwable) {
+            // Already gone with the process
+            // or the platform; nothing to do.
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -11465,6 +11574,12 @@ class QuestVrActivity : Activity() {
         // in-world line speaks while
         // the display is off.
         registerInteractiveReceiver()
+        // M6 step 935: the keyguard
+        // read + receiver, so the flat
+        // status names the lock beside
+        // screen and the in-world line
+        // speaks while locked.
+        registerKeyguardReceiver()
         renderStatus()
     }
 
@@ -11536,6 +11651,12 @@ class QuestVrActivity : Activity() {
         // it; returning re-reads it.
         // One read, nothing created.
         applyAppStandbyBucketRead()
+        // M6 step 935: the lock moves
+        // in settings too, and no
+        // broadcast announces that;
+        // returning re-reads it. One
+        // read, nothing created.
+        applyKeyguardRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -11664,6 +11785,9 @@ class QuestVrActivity : Activity() {
         // Step 934: no interactive receiver
         // outlives the activity.
         unregisterInteractiveReceiver()
+        // Step 935: no keyguard receiver
+        // outlives the activity.
+        unregisterKeyguardReceiver()
         // The media decoders go with it too (M6
         // step 410): every WebView/MediaPlayer
         // released, so no decoder outlives the
@@ -46373,6 +46497,18 @@ profileBlockText(entry, notesPeer),
                     interactiveStateValue,
                 ) + "\n",
         )
+        // The keyguard state beside
+        // screen (M6 step 935): "was
+        // the device locked?" is asked
+        // at this form. Unknown when no
+        // read landed, never a guessed
+        // unlocked.
+        lines.append(
+            "Lock: " +
+                keyguardStatusWord(
+                    keyguardStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -46505,6 +46641,9 @@ profileBlockText(entry, notesPeer),
             ) +
             interactiveLoopLine(
                 interactiveStateValue,
+            ) +
+            keyguardLoopLine(
+                keyguardStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

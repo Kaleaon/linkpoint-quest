@@ -172,4 +172,5 @@ internal fun interactiveStateChecks(seed: File) {
                 interactiveState(false),
             ) != ""
     }
+    keyguardStateChecks(seed)
 }

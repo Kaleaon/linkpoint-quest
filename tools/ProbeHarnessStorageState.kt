@@ -169,4 +169,5 @@ internal fun storageStateChecks(seed: File) {
             !activity.contains("StatFs") &&
             !activity.contains("deleteRecursively")
     }
+    deviceIdleStateChecks(seed)
 }

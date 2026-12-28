@@ -118,6 +118,10 @@ import app.linkpoint.quest.storage.StorageState
 import app.linkpoint.quest.storage.storageLoopLine
 import app.linkpoint.quest.storage.storageState
 import app.linkpoint.quest.storage.storageStatusWord
+import app.linkpoint.quest.power.DeviceIdleState
+import app.linkpoint.quest.power.deviceIdleLoopLine
+import app.linkpoint.quest.power.deviceIdleState
+import app.linkpoint.quest.power.deviceIdleStatusWord
 import app.linkpoint.quest.media.AndroidMediaDecoderSource
 import app.linkpoint.quest.login.validateLoginRequest
 import app.linkpoint.quest.render.EyeCopyPipeline
@@ -9774,6 +9778,108 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The device idle state (M6 step
+     * 929 — docs/M6-DEVICE-IDLE-
+     * STATE.md): PowerManager's
+     * isDeviceIdleMode, read once at
+     * create and re-read on every
+     * ACTION_DEVICE_IDLE_MODE_CHANGED
+     * broadcast for the activity's
+     * life, so every write is
+     * UI-thread. UNKNOWN until a read
+     * lands and forever if the
+     * platform refuses — an unread
+     * state reads unknown and never
+     * alarms, and unknown is not off.
+     * Idle is not power-save: saver is
+     * policy, idle is the platform's
+     * sleep decision deferring network
+     * access. It surfaces only; it
+     * never gates login, tears
+     * anything down, asks for a
+     * battery-optimization exemption,
+     * or holds a wake lock.
+     */
+    private var deviceIdleStateValue: DeviceIdleState =
+        DeviceIdleState.UNKNOWN
+    private var deviceIdleReceiver: BroadcastReceiver? = null
+
+    /** Folds one device-idle read through the pure decision. */
+    private fun applyDeviceIdleRead() {
+        val read = try {
+            (getSystemService(Context.POWER_SERVICE)
+                as? PowerManager)?.isDeviceIdleMode
+        } catch (t: Throwable) {
+            null
+        }
+        val state = deviceIdleState(read)
+        if (state == deviceIdleStateValue) return
+        deviceIdleStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
+     * Takes the initial read and
+     * registers for changes. The
+     * broadcast carries no state of
+     * its own, so each one re-reads
+     * isDeviceIdleMode. A refused
+     * registration leaves whatever the
+     * initial read gave (or unknown)
+     * standing. No permission is
+     * needed for this broadcast, and
+     * nothing heavy is created: one
+     * receiver.
+     */
+    private fun registerDeviceIdleReceiver() {
+        if (deviceIdleReceiver != null) return
+        applyDeviceIdleRead()
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(
+                context: Context?,
+                intent: Intent?,
+            ) {
+                if (intent?.action ==
+                    PowerManager
+                        .ACTION_DEVICE_IDLE_MODE_CHANGED
+                ) {
+                    applyDeviceIdleRead()
+                }
+            }
+        }
+        val filter = IntentFilter(
+            PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED,
+        )
+        try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(
+                    receiver, filter,
+                    RECEIVER_NOT_EXPORTED,
+                )
+            } else {
+                registerReceiver(receiver, filter)
+            }
+            deviceIdleReceiver = receiver
+        } catch (t: Throwable) {
+            deviceIdleReceiver = null
+        }
+    }
+
+    /** Unregisters it; no receiver outlives the activity. */
+    private fun unregisterDeviceIdleReceiver() {
+        val receiver = deviceIdleReceiver ?: return
+        deviceIdleReceiver = null
+        try {
+            unregisterReceiver(receiver)
+        } catch (t: Throwable) {
+            // Already gone with the process
+            // or the platform; nothing to do.
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -10895,6 +11001,13 @@ class QuestVrActivity : Activity() {
         // the in-world line speaks when
         // space runs low or critical.
         applyStorageRead()
+        // M6 step 929: the device-idle
+        // read + receiver, so the flat
+        // status names idle beside
+        // storage and the in-world line
+        // speaks while the platform
+        // defers network access.
+        registerDeviceIdleReceiver()
         renderStatus()
     }
 
@@ -11070,6 +11183,9 @@ class QuestVrActivity : Activity() {
         // Step 927: no power-save receiver
         // outlives the activity.
         unregisterPowerSaveReceiver()
+        // Step 929: no device-idle receiver
+        // outlives the activity.
+        unregisterDeviceIdleReceiver()
         // The media decoders go with it too (M6
         // step 410): every WebView/MediaPlayer
         // released, so no decoder outlives the
@@ -45704,6 +45820,18 @@ profileBlockText(entry, notesPeer),
                     storageUsableBytes,
                 ) + "\n",
         )
+        // The device idle state beside
+        // storage (M6 step 929): "did
+        // the headset doze while it
+        // sat?" is asked at this form.
+        // Unknown when no read landed,
+        // never a guessed off.
+        lines.append(
+            "Device idle: " +
+                deviceIdleStatusWord(
+                    deviceIdleStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -45825,6 +45953,7 @@ profileBlockText(entry, notesPeer),
             thermalLoopLine(thermalLevelValue) +
             powerSaveLoopLine(powerSaveStateValue) +
             storageLoopLine(storageStateValue) +
+            deviceIdleLoopLine(deviceIdleStateValue) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }
 

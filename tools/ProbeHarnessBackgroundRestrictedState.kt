@@ -162,8 +162,7 @@ internal fun backgroundRestrictedStateChecks(seed: File) {
             !model.contains("import android") &&
             !activity.contains(
                 "ACTION_APPLICATION_DETAILS_SETTINGS",
-            ) &&
-            !activity.contains("appStandbyBucket")
+            )
     }
     check("background restricted state: restricted is not a data policy") {
         // The bucket is this app's
@@ -176,4 +175,5 @@ internal fun backgroundRestrictedStateChecks(seed: File) {
                 backgroundRestrictedState(true),
             ) != ""
     }
+    appStandbyBucketStateChecks(seed)
 }

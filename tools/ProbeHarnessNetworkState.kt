@@ -133,13 +133,14 @@ internal fun networkStateChecks(seed: File) {
             activity.contains(
                 "Handler(Looper.getMainLooper())",
             ) &&
-            // Steps 925-932's battery,
+            // Steps 925-933's battery,
             // thermal and power-save
             // registers, the storage read,
             // the device-idle,
             // airplane-mode and data-saver
             // registers and the
-            // background-restricted read
+            // background-restricted and
+            // app-standby-bucket reads
             // stand between the network
             // register and the first
             // render.
@@ -147,7 +148,7 @@ internal fun networkStateChecks(seed: File) {
                 "registerNetworkCallback()\n",
             ) &&
             activity.contains(
-                "applyBackgroundRestrictedRead()\n" +
+                "applyAppStandbyBucketRead()\n" +
                     "        renderStatus()",
             ) &&
             activity.contains(

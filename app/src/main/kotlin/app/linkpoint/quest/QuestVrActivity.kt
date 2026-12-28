@@ -2,6 +2,7 @@ package app.linkpoint.quest
 
 import android.app.Activity
 import android.app.ActivityManager
+import android.app.usage.UsageStatsManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -132,7 +133,11 @@ import app.linkpoint.quest.network.DataSaverState
 import app.linkpoint.quest.network.dataSaverLoopLine
 import app.linkpoint.quest.network.dataSaverState
 import app.linkpoint.quest.network.dataSaverStatusWord
+import app.linkpoint.quest.power.AppStandbyBucketState
 import app.linkpoint.quest.power.BackgroundRestrictedState
+import app.linkpoint.quest.power.appStandbyBucketLoopLine
+import app.linkpoint.quest.power.appStandbyBucketState
+import app.linkpoint.quest.power.appStandbyBucketStatusWord
 import app.linkpoint.quest.power.backgroundRestrictedLoopLine
 import app.linkpoint.quest.power.backgroundRestrictedState
 import app.linkpoint.quest.power.backgroundRestrictedStatusWord
@@ -10145,6 +10150,48 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The app standby bucket state
+     * (M6 step 933 — docs/M6-APP-
+     * STANDBY-BUCKET-STATE.md):
+     * UsageStatsManager's graded
+     * verdict behind step 932's
+     * binary, read once at create
+     * and refreshed on resume —
+     * there is no broadcast for the
+     * bucket, it moves in settings
+     * and with use, so every write
+     * is UI-thread. UNKNOWN until a
+     * read lands and forever if the
+     * platform refuses — unknown is
+     * not active. It surfaces only;
+     * it never gates login, tears
+     * anything down, or asks to be
+     * moved up a bucket. Reading
+     * this app's own bucket needs
+     * no permission.
+     */
+    private var appStandbyBucketStateValue: AppStandbyBucketState =
+        AppStandbyBucketState.UNKNOWN
+
+    /** Folds one app standby bucket read through the pure decision. */
+    private fun applyAppStandbyBucketRead() {
+        val read = try {
+            val manager = getSystemService(
+                Context.USAGE_STATS_SERVICE,
+            ) as UsageStatsManager
+            manager.appStandbyBucket
+        } catch (t: Throwable) {
+            null
+        }
+        val state = appStandbyBucketState(read)
+        if (state == appStandbyBucketStateValue) return
+        appStandbyBucketStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -11296,6 +11343,13 @@ class QuestVrActivity : Activity() {
         // this app's background work
         // is restricted.
         applyBackgroundRestrictedRead()
+        // M6 step 933: the app standby
+        // bucket read, so the flat
+        // status names the graded
+        // bucket beside background and
+        // the in-world line speaks at
+        // restricted/never.
+        applyAppStandbyBucketRead()
         renderStatus()
     }
 
@@ -11361,6 +11415,12 @@ class QuestVrActivity : Activity() {
         // returning re-reads it. One
         // read, nothing created.
         applyBackgroundRestrictedRead()
+        // M6 step 933: the bucket moves
+        // in settings and with use,
+        // and no broadcast announces
+        // it; returning re-reads it.
+        // One read, nothing created.
+        applyAppStandbyBucketRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -46171,6 +46231,18 @@ profileBlockText(entry, notesPeer),
                     backgroundRestrictedStateValue,
                 ) + "\n",
         )
+        // The app standby bucket state
+        // beside background (M6 step
+        // 933): the graded bucket is
+        // its own cause. Unknown when
+        // no read landed, never a
+        // guessed active.
+        lines.append(
+            "Standby: " +
+                appStandbyBucketStatusWord(
+                    appStandbyBucketStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -46297,6 +46369,9 @@ profileBlockText(entry, notesPeer),
             dataSaverLoopLine(dataSaverStateValue) +
             backgroundRestrictedLoopLine(
                 backgroundRestrictedStateValue,
+            ) +
+            appStandbyBucketLoopLine(
+                appStandbyBucketStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

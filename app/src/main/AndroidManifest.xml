@@ -13,10 +13,16 @@
          (HttpURLConnection), the UDP region circuit
          (DatagramSocket), caps/asset fetches and parcel media
          streams all fail at first use on-device. Normal
-         install-time permission, no runtime prompt. Deliberately
-         no ACCESS_NETWORK_STATE: nothing here reads
-         ConnectivityManager yet. -->
+         install-time permission, no runtime prompt.
+         ACCESS_NETWORK_STATE (M6 step 923,
+         docs/M6-NETWORK-STATE.md) joined it when the
+         ConnectivityManager consumer landed: the default
+         network's state gates a known-offline login and
+         names a mid-session drop. Also normal install-time,
+         no runtime prompt; it reads state only, never
+         changes it. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <!-- Eye tracking (M1 probe / M3): the feature is optional —
          Quest 2/3/3S have no eye-tracking cameras and must still

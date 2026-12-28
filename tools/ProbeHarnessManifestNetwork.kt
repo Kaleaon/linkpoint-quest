@@ -111,10 +111,13 @@ internal fun manifestNetworkChecks(seed: File) {
                 "app/src/main/kotlin/app/linkpoint/" +
                     "core/net/Http.kt",
             ).contains("HttpURLConnection") &&
-            !manifest.contains(
+            // Step 923: the consumer landed,
+            // so the permission is declared
+            // exactly once.
+            manifest.split(
                 "android:name=\"android.permission." +
                     "ACCESS_NETWORK_STATE\"",
-            )
+            ).size - 1 == 1
     }
     manifestVrChecks(seed)
 }

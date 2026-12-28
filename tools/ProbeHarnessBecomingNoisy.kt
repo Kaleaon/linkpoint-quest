@@ -179,4 +179,5 @@ internal fun becomingNoisyChecks(seed: File) {
                 "BecomingNoisyAction.LATCH_PAUSE",
             )
     }
+    networkStateChecks(seed)
 }

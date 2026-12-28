@@ -55,8 +55,11 @@ internal fun groupArmsChecks(seed: File) {
         activity.contains("M6-GROUP-ARMS")
     }
     check("group arms: every form line pairs its flag") {
-        activity.split("loginStatusView.text =").size - 1 == 9 &&
-            activity.split("formStatusError =").size - 1 == 9
+        // Step 923: the known-offline
+        // login refusal is the tenth
+        // pair, flag set with its line.
+        activity.split("loginStatusView.text =").size - 1 == 10 &&
+            activity.split("formStatusError =").size - 1 == 10
     }
     check("group arms: crossing and kick flags") {
         activity.contains(

@@ -10,6 +10,9 @@ import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -89,6 +92,12 @@ import app.linkpoint.quest.audio.becomingNoisySounding
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
+import app.linkpoint.quest.network.NETWORK_OFFLINE_LOGIN_MESSAGE
+import app.linkpoint.quest.network.NetworkAvailability
+import app.linkpoint.quest.network.networkAvailability
+import app.linkpoint.quest.network.networkLoginAllowed
+import app.linkpoint.quest.network.networkLoopLine
+import app.linkpoint.quest.network.networkStatusWord
 import app.linkpoint.quest.media.AndroidMediaDecoderSource
 import app.linkpoint.quest.login.validateLoginRequest
 import app.linkpoint.quest.render.EyeCopyPipeline
@@ -9372,6 +9381,155 @@ class QuestVrActivity : Activity() {
         audioNoisyLatched = false
         applyAudioFocusToSurfaces()
     }
+
+    /**
+     * The connectivity state (M6 step
+     * 923 — docs/M6-NETWORK-STATE.md):
+     * the default network as
+     * ConnectivityManager reports it,
+     * read once at create and followed
+     * by a default-network callback on
+     * the main looper, so every write
+     * is UI-thread. UNKNOWN until the
+     * first read lands and forever if
+     * the platform refuses the
+     * callback — an unread state never
+     * gates login and never alarms.
+     * Only a known OFFLINE gates the
+     * login attempt; a mid-session
+     * drop surfaces on the status
+     * lines and never tears the
+     * circuit down (a transient roam
+     * can resume; the simulator's
+     * timeout arbitrates a dead one).
+     */
+    private var networkState: NetworkAvailability =
+        NetworkAvailability.UNKNOWN
+    private var networkCallback:
+        ConnectivityManager.NetworkCallback? = null
+
+    private fun connectivityManager():
+        ConnectivityManager =
+        getSystemService(
+            Context.CONNECTIVITY_SERVICE,
+        ) as ConnectivityManager
+
+    /** One platform read, folded through the pure decision. */
+    private fun readNetworkState():
+        NetworkAvailability {
+        val cm = connectivityManager()
+        val network = cm.activeNetwork
+            ?: return networkAvailability(
+                hasDefaultNetwork = false,
+                validated = false,
+            )
+        val caps = cm.getNetworkCapabilities(network)
+        return networkAvailability(
+            hasDefaultNetwork = true,
+            validated = caps?.hasCapability(
+                NetworkCapabilities
+                    .NET_CAPABILITY_VALIDATED,
+            ) == true,
+        )
+    }
+
+    /**
+     * Registers the callback and takes
+     * the first read. A refused
+     * registration (no permission, a
+     * platform without the service)
+     * leaves UNKNOWN standing — the
+     * viewer behaves exactly as it did
+     * before this step rather than
+     * refusing logins on a guess.
+     */
+    private fun registerNetworkCallback() {
+        if (networkCallback != null) return
+        val callback = object :
+            ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(
+                network: Network,
+            ) {
+                // Capabilities may not be
+                // readable yet; the
+                // capabilities callback
+                // refines UNVALIDATED to
+                // ONLINE when validation
+                // lands.
+                applyNetworkState(readNetworkState())
+            }
+
+            override fun onCapabilitiesChanged(
+                network: Network,
+                caps: NetworkCapabilities,
+            ) {
+                applyNetworkState(
+                    networkAvailability(
+                        hasDefaultNetwork = true,
+                        validated = caps.hasCapability(
+                            NetworkCapabilities
+                                .NET_CAPABILITY_VALIDATED,
+                        ),
+                    ),
+                )
+            }
+
+            override fun onLost(network: Network) {
+                // Another network may
+                // already be the default;
+                // re-read instead of
+                // assuming offline.
+                applyNetworkState(readNetworkState())
+            }
+
+            override fun onUnavailable() {
+                applyNetworkState(
+                    NetworkAvailability.OFFLINE,
+                )
+            }
+        }
+        try {
+            connectivityManager()
+                .registerDefaultNetworkCallback(
+                    callback,
+                    Handler(Looper.getMainLooper()),
+                )
+            networkCallback = callback
+            applyNetworkState(readNetworkState())
+        } catch (t: Throwable) {
+            networkCallback = null
+        }
+    }
+
+    /** Unregisters it; no callback outlives the activity. */
+    private fun unregisterNetworkCallback() {
+        val callback = networkCallback ?: return
+        networkCallback = null
+        try {
+            connectivityManager()
+                .unregisterNetworkCallback(callback)
+        } catch (t: Throwable) {
+            // Already gone with the process
+            // or the platform; nothing to do.
+        }
+    }
+
+    /**
+     * A state change re-renders the
+     * flat status (the in-world line
+     * reads the state on its own
+     * cadence). The circuit is never
+     * touched here.
+     */
+    private fun applyNetworkState(
+        next: NetworkAvailability,
+    ) {
+        if (next == networkState) return
+        networkState = next
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
     private val audioFocusListener =
         AudioManager.OnAudioFocusChangeListener { change ->
             val action = audioFocusAction(
@@ -10303,6 +10461,12 @@ class QuestVrActivity : Activity() {
         savedAccounts = loadSavedAccounts()
 
         setContentView(root)
+        // M6 step 923: the connectivity
+        // read + callback, so the flat
+        // status names the network and a
+        // known-offline login refuses at
+        // once instead of hanging.
+        registerNetworkCallback()
         renderStatus()
     }
 
@@ -10460,6 +10624,9 @@ class QuestVrActivity : Activity() {
         // the activity (onPause normally
         // unregistered it already).
         unregisterBecomingNoisy()
+        // Step 923: no network callback
+        // outlives the activity.
+        unregisterNetworkCallback()
         // The media decoders go with it too (M6
         // step 410): every WebView/MediaPlayer
         // released, so no decoder outlives the
@@ -45006,6 +45173,10 @@ profileBlockText(entry, notesPeer),
         } else {
             lines.append("${report.headsetModel} (${report.manufacturer})\n")
         }
+        lines.append(
+            "Network: " +
+                "${networkStatusWord(networkState)}\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -45118,7 +45289,8 @@ profileBlockText(entry, notesPeer),
             dialogLine() +
             questionLine() +
             muteLine() +
-            teleportLine()
+            teleportLine() +
+            networkLoopLine(networkState) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }
 
@@ -46571,6 +46743,27 @@ profileBlockText(entry, notesPeer),
         if (problem != null) {
             loginStatusView.text = problem
             formStatusError = true
+            refreshFormSnapshot()
+            return
+        }
+        // M6 step 923: a known-offline
+        // headset cannot reach any grid,
+        // LAN included — refuse at once
+        // with the reason instead of
+        // hanging to the HTTP timeout.
+        // UNVALIDATED and UNKNOWN still
+        // attempt (LAN OpenSim, read
+        // never landed). The password
+        // and MFA code clear exactly as
+        // after an attempt: they never
+        // linger for a retry the wearer
+        // did not ask to arm.
+        if (!networkLoginAllowed(networkState)) {
+            loginStatusView.text =
+                NETWORK_OFFLINE_LOGIN_MESSAGE
+            formStatusError = true
+            passwordField.setText("")
+            mfaField.setText("")
             refreshFormSnapshot()
             return
         }

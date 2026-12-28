@@ -74,12 +74,16 @@ clock unadvanced + resume re-asks; foreground default
 unchanged (plays + seeks); wearer PLAY override cannot
 sound while paused; lifecycle reapply truth table; activity
 wiring pins (onPause/onResume, foreground into plan and
-feed). Whole verify.sh: harness + Android compile pass,
-native 127 expected (NDK gone).
+feed). Whole verify.sh: section 969 all 10 PASS,
+harness + Android compile passed (reached native),
+native 127 expected (NDK gone). UNVERIFIED-ON-DEVICE.
 
 ## Landing
 
-Recorded in the follow-up docs commit.
+Landed Dec 27, 2026 as remote
+1758687ed0deb52cd5c4a04362f887193a177bce
+(tree b55cd0f01ea5e19e840fa08b17473de7a03a0d58, verified
+local=remote). Harness total 10203 checks.
 UNVERIFIED-ON-DEVICE.
 
 ## First Quest run

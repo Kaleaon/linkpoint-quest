@@ -10576,7 +10576,7 @@ fun main(args: Array<String>) {
         CaptureToggles.DEFAULT == CaptureToggles(false, false, false, false)
     }
     check("toggles: ALL_ON is all on") {
-        CaptureToggles.ALL_ON == CaptureToggles(true, true, true, true)
+        CaptureToggles.ALL_ON == CaptureToggles(true, true, true, true, true)
     }
     check("toggles: effective gates the eye toggles on absent eye capability") {
         val effective = CaptureToggles.ALL_ON.effective(capsFor(CapabilityState.ABSENT, CapabilityState.PRESENT))
@@ -10606,8 +10606,8 @@ fun main(args: Array<String>) {
             CaptureToggles(face = true)
     }
     check("toggles: describe names the three states") {
-        CaptureToggles(true, false, true).describe() == "Eye on · LookAt off · Face on · Hands off" &&
-            CaptureToggles.DEFAULT.describe() == "Eye off · LookAt off · Face off · Hands off"
+        CaptureToggles(true, false, true).describe() == "Eye on · LookAt off · Face on · Hands off · Body off" &&
+            CaptureToggles.DEFAULT.describe() == "Eye off · LookAt off · Face off · Hands off · Body off"
     }
     check("drive: eye toggle off leaves identity eyes, DEFAULT provenance, eyesTracked false") {
         val driven = LocalAvatarDrive.drive(
@@ -10740,7 +10740,7 @@ fun main(args: Array<String>) {
     check("capture itemAt misses the gaps, the title, the hint, and the edges") {
         CaptureSettingsLayout.itemAt(0.5f, 0.05f) == null &&
             CaptureSettingsLayout.itemAt(0.5f, 0.125f) == null &&
-            CaptureSettingsLayout.itemAt(0.5f, 0.405f) == null &&
+            CaptureSettingsLayout.itemAt(0.5f, 0.363f) == null &&
             CaptureSettingsLayout.itemAt(0.5f, 0.96f) == null &&
             CaptureSettingsLayout.itemAt(0.01f, 0.01f) == null &&
             CaptureSettingsLayout.itemAt(-0.1f, 0.5f) == null &&
@@ -10791,10 +10791,10 @@ fun main(args: Array<String>) {
                 faceCapability = CapabilityState.PRESENT,
             ), 1024, 512,
         )
-        // The eye row's box centre (68, 125): the X crosses it when on
-        // (rows compressed in M6 step 912 for the HANDS row).
-        formIs(formPx(on, 1024, 68, 125), 45, 212, 191) &&
-            formIs(formPx(off, 1024, 68, 125), 30, 41, 59)
+        // The eye row's box centre (68, 120): the X crosses it when on
+        // (rows compressed in M6 step 914 for the BODY row).
+        formIs(formPx(on, 1024, 68, 120), 45, 212, 191) &&
+            formIs(formPx(off, 1024, 68, 120), 30, 41, 59)
     }
     check("capture render unavailable row names the reason and draws no box fill") {
         val pixels = renderCaptureSettingsPixels(
@@ -10804,10 +10804,10 @@ fun main(args: Array<String>) {
             ), 1024, 512,
         )
         // "NO HEADSET" at the eye row's right edge, "NO PERMISSION" at the face row's.
-        formCount(pixels, 1024, 856, 118, 120, 14, 203, 213, 225) > 0 &&
-            formCount(pixels, 1024, 820, 228, 156, 14, 248, 113, 113) > 0 &&
+        formCount(pixels, 1024, 856, 113, 120, 14, 203, 213, 225) > 0 &&
+            formCount(pixels, 1024, 820, 201, 156, 14, 248, 113, 113) > 0 &&
             // The eye box interior is the background gradient, not the box fill.
-            !formIs(formPx(pixels, 1024, 68, 125), 30, 41, 59)
+            !formIs(formPx(pixels, 1024, 68, 120), 30, 41, 59)
     }
     check("form fieldAt hits the CAPTURE button and the form draws it teal") {
         LoginFormLayout.fieldAt(0.918f, 0.0547f) == LoginFormField.CAPTURE &&
@@ -56338,7 +56338,7 @@ private class FakeSampleBridge(
     }
 
     var lastSampleHands: Boolean? = null
-    override fun sample(displayTimeNs: Long, sampleEye: Boolean, sampleHands: Boolean): XrSampleFacts {
+    override fun sample(displayTimeNs: Long, sampleEye: Boolean, sampleHands: Boolean, sampleBody: Boolean): XrSampleFacts {
         sampleCalls++
         lastSampleTime = displayTimeNs
         lastSampleEye = sampleEye

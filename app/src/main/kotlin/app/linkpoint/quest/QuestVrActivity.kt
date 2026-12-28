@@ -1698,6 +1698,7 @@ import app.linkpoint.quest.xr.renderLoginFormPixels
 import app.linkpoint.quest.xr.toggleEyeBones
 import app.linkpoint.quest.xr.toggleEyeLookAt
 import app.linkpoint.quest.xr.toggleFace
+import app.linkpoint.quest.xr.toggleBody
 import app.linkpoint.quest.xr.toggleHand
 import app.linkpoint.quest.xr.valueOf
 import app.linkpoint.quest.xr.NativeXrCopy
@@ -8512,6 +8513,7 @@ class QuestVrActivity : Activity() {
                 CaptureToggles.PREFS_EYE_LOOK_AT to prefs.getBoolean(CaptureToggles.PREFS_EYE_LOOK_AT, false),
                 CaptureToggles.PREFS_FACE to prefs.getBoolean(CaptureToggles.PREFS_FACE, false),
                 CaptureToggles.PREFS_HAND to prefs.getBoolean(CaptureToggles.PREFS_HAND, false),
+                CaptureToggles.PREFS_BODY to prefs.getBoolean(CaptureToggles.PREFS_BODY, false),
             ),
         )
     }
@@ -8523,6 +8525,7 @@ class QuestVrActivity : Activity() {
             .putBoolean(CaptureToggles.PREFS_EYE_LOOK_AT, toggles.eyeLookAt)
             .putBoolean(CaptureToggles.PREFS_FACE, toggles.face)
             .putBoolean(CaptureToggles.PREFS_HAND, toggles.hand)
+            .putBoolean(CaptureToggles.PREFS_BODY, toggles.body)
             .apply()
     }
 
@@ -8542,6 +8545,7 @@ class QuestVrActivity : Activity() {
         val capability = when (item) {
             CaptureSettingsItem.FACE -> caps.faceTracking
             CaptureSettingsItem.HAND -> caps.handTracking
+            CaptureSettingsItem.BODY -> caps.bodyTracking
             else -> caps.eyeTracking
         }
         if (shouldRequestCapturePermission(item, capability)) {
@@ -8598,6 +8602,8 @@ class QuestVrActivity : Activity() {
                 toggleFace(captureToggles, CapabilityState.PRESENT)
             CaptureSettingsItem.HAND ->
                 toggleHand(captureToggles, CapabilityState.PRESENT)
+            CaptureSettingsItem.BODY ->
+                toggleBody(captureToggles, CapabilityState.PRESENT)
             CaptureSettingsItem.CALIBRATE,
             CaptureSettingsItem.DONE -> captureToggles
         }
@@ -8608,6 +8614,7 @@ class QuestVrActivity : Activity() {
             CaptureSettingsItem.EYE_LOOK_AT -> "LOOKAT"
             CaptureSettingsItem.FACE -> "FACE"
             CaptureSettingsItem.HAND -> "HANDS"
+            CaptureSettingsItem.BODY -> "BODY"
             CaptureSettingsItem.CALIBRATE,
             CaptureSettingsItem.DONE -> ""
         }
@@ -8616,6 +8623,7 @@ class QuestVrActivity : Activity() {
             CaptureSettingsItem.EYE_LOOK_AT -> after.eyeLookAt
             CaptureSettingsItem.FACE -> after.face
             CaptureSettingsItem.HAND -> after.hand
+            CaptureSettingsItem.BODY -> after.body
             CaptureSettingsItem.CALIBRATE,
             CaptureSettingsItem.DONE -> false
         }
@@ -10068,6 +10076,7 @@ class QuestVrActivity : Activity() {
                 eyeCapability = caps.eyeTracking,
                 faceCapability = caps.faceTracking,
                 handCapability = caps.handTracking,
+                bodyCapability = caps.bodyTracking,
                 calibration = poseCalibration,
                 hover = hover,
                 status = captureStatus,
@@ -23302,6 +23311,7 @@ profileBlockText(entry, retryPeer),
                 CaptureSettingsItem.EYE_LOOK_AT -> toggleEyeLookAt(before, caps.eyeTracking)
                 CaptureSettingsItem.FACE -> toggleFace(before, caps.faceTracking)
                 CaptureSettingsItem.HAND -> toggleHand(before, caps.handTracking)
+                CaptureSettingsItem.BODY -> toggleBody(before, caps.bodyTracking)
                 CaptureSettingsItem.CALIBRATE -> before // unreachable — handled above
                 CaptureSettingsItem.DONE -> before // unreachable — DONE returns above
             }
@@ -23320,6 +23330,7 @@ profileBlockText(entry, retryPeer),
                     CaptureSettingsItem.EYE_LOOK_AT -> "LOOKAT"
                     CaptureSettingsItem.FACE -> "FACE"
                     CaptureSettingsItem.HAND -> "HANDS"
+                    CaptureSettingsItem.BODY -> "BODY"
                     CaptureSettingsItem.CALIBRATE -> "" // unreachable — handled above
                     CaptureSettingsItem.DONE -> ""
                 }
@@ -23328,6 +23339,7 @@ profileBlockText(entry, retryPeer),
                     CaptureSettingsItem.EYE_LOOK_AT -> after.eyeLookAt
                     CaptureSettingsItem.FACE -> after.face
                     CaptureSettingsItem.HAND -> after.hand
+                    CaptureSettingsItem.BODY -> after.body
                     CaptureSettingsItem.CALIBRATE -> false // unreachable — handled above
                     CaptureSettingsItem.DONE -> false
                 }

@@ -694,6 +694,9 @@ class SyncedWorldScene(
     /** The capture indicator's hand-dot entity — null while the hand dot is not drawn (M6 step 913). */
     private var indicatorHandEntity: Int? = null
 
+    /** The capture indicator's body-dot entity — null while the body dot is not drawn (M6 step 914). */
+    private var indicatorBodyEntity: Int? = null
+
     /** The touch highlight's edge entities — one per plan edge, empty while nothing is outlined. */
     private val highlightEntities = ArrayList<Int>()
 
@@ -724,11 +727,12 @@ class SyncedWorldScene(
     var captureIndicatorHeadQuatNorm: Double = 0.0
         private set
 
-    /** Capture-indicator dots currently drawn (0 to 3). */
+    /** Capture-indicator dots currently drawn (0 to 4). */
     val captureIndicatorDrawn: Int
         get() = (if (indicatorEyeEntity != null) 1 else 0) +
             (if (indicatorFaceEntity != null) 1 else 0) +
-            (if (indicatorHandEntity != null) 1 else 0)
+            (if (indicatorHandEntity != null) 1 else 0) +
+            (if (indicatorBodyEntity != null) 1 else 0)
 
     /**
      * One drawn nameplate (M5 social, docs/M5-SOCIAL.md): the
@@ -2023,12 +2027,15 @@ class SyncedWorldScene(
         val eyeDot = plan?.dots?.firstOrNull { it.kind == CaptureIndicatorKind.EYE }
         val faceDot = plan?.dots?.firstOrNull { it.kind == CaptureIndicatorKind.FACE }
         val handDot = plan?.dots?.firstOrNull { it.kind == CaptureIndicatorKind.HAND }
+        val bodyDot = plan?.dots?.firstOrNull { it.kind == CaptureIndicatorKind.BODY }
         indicatorEyeEntity =
             updateIndicatorDot(indicatorEyeEntity, eyeDot, INDICATOR_EYE_APPEARANCE)
         indicatorFaceEntity =
             updateIndicatorDot(indicatorFaceEntity, faceDot, INDICATOR_FACE_APPEARANCE)
         indicatorHandEntity =
             updateIndicatorDot(indicatorHandEntity, handDot, INDICATOR_HAND_APPEARANCE)
+        indicatorBodyEntity =
+            updateIndicatorDot(indicatorBodyEntity, bodyDot, INDICATOR_BODY_APPEARANCE)
     }
 
     /**
@@ -2084,6 +2091,8 @@ class SyncedWorldScene(
             updateIndicatorDot(indicatorFaceEntity, null, INDICATOR_FACE_APPEARANCE)
         indicatorHandEntity =
             updateIndicatorDot(indicatorHandEntity, null, INDICATOR_HAND_APPEARANCE)
+        indicatorBodyEntity =
+            updateIndicatorDot(indicatorBodyEntity, null, INDICATOR_BODY_APPEARANCE)
     }
 
     /**

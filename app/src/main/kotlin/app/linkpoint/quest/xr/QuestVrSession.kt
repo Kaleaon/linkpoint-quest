@@ -160,6 +160,7 @@ class QuestVrSession(
                         captureCapabilities.handTracking, granted = true,
                     ),
                 )
+            CaptureSettingsItem.BODY,
             CaptureSettingsItem.CALIBRATE,
             CaptureSettingsItem.DONE -> captureCapabilities
         }

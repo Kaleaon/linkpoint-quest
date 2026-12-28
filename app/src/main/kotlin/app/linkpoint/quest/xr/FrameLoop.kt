@@ -617,6 +617,7 @@ class FrameLoop(
                 pose.position, pose.orientation, wait.predictedDisplayTimeNs,
                 captureEye = toggles.capturesEye,
                 captureHands = toggles.hand,
+                captureBody = toggles.body,
             )
             if (solved != null) {
                 framesSampled++
@@ -944,7 +945,8 @@ class FrameLoop(
         val eyeLive = toggles.eyeBones && solvedThisFrame?.gaze != null
         val faceLive = toggles.face && lastFace != null
         val handLive = handCaptureLive(solvedThisFrame, toggles.hand)
-        lastCaptureIndicator = if (!eyeLive && !faceLive && !handLive) {
+        val bodyLive = bodyCaptureLive(solvedThisFrame, toggles.body)
+        lastCaptureIndicator = if (!eyeLive && !faceLive && !handLive && !bodyLive) {
             CaptureIndicatorPlan(emptyList())
         } else {
             planCaptureIndicator(
@@ -952,6 +954,7 @@ class FrameLoop(
                 eyeLive = eyeLive,
                 faceLive = faceLive,
                 handLive = handLive,
+                bodyLive = bodyLive,
             )?.let { plan ->
                 if (rigPlacement != null) placeCaptureIndicatorPlan(plan, rigPlacement) else plan
             } ?: lastCaptureIndicator

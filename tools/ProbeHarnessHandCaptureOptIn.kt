@@ -141,7 +141,7 @@ internal fun handCaptureOptInChecks(seed: File) {
         loop.contains("captureHands = toggles.hand") &&
             countIn(sampler, "captureHands && hand.valid") == 2 &&
             sampler.contains(
-                "nativeSample.sample(displayTimeNs, captureEye, captureHands)",
+                "nativeSample.sample(displayTimeNs, captureEye, captureHands, captureBody)",
             )
     }
     check("hand opt-in: native locate skipped") {

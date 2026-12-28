@@ -359,6 +359,7 @@ class CaptureSampler(
         displayTimeNs: Long,
         captureEye: Boolean = true,
         captureHands: Boolean = true,
+        captureBody: Boolean = true,
     ): SolvedFrame? {
         try {
             if (headPosition.size != 3 || headOrientation.size != 4 ||
@@ -384,7 +385,7 @@ class CaptureSampler(
                 wrapAngle(headYaw - (previousHeadYaw ?: headYaw)) / dt
             }
 
-            val facts = nativeSample.sample(displayTimeNs, captureEye, captureHands)
+            val facts = nativeSample.sample(displayTimeNs, captureEye, captureHands, captureBody)
             if (facts.kind != XrSampleKind.OK) {
                 return failed("sample failed: ${facts.reason}")
             }
@@ -453,6 +454,10 @@ class CaptureSampler(
             // under one flag.
             val body = facts.body
             fun bodyJoint(id: JointId): JointPose? {
+                // M6 step 914: body toggle off — tracked body
+                // joints never override the estimator (which
+                // stays ESTIMATED, never faked as tracked).
+                if (!captureBody) return null
                 val sample = body.joints[id] ?: return null
                 if (!body.valid || !sample.valid) return null
                 val rotation = xrOrientationToAvatarLocal(sample.orientation)

@@ -2,6 +2,7 @@ package app.linkpoint.quest.xr
 
 import app.linkpoint.core.scene.Quat
 import app.linkpoint.core.scene.Vec3
+import app.linkpoint.core.tracking.JointId
 import app.linkpoint.core.tracking.Provenance
 
 /**
@@ -44,6 +45,7 @@ enum class CaptureIndicatorKind {
     EYE,
     FACE,
     HAND,
+    BODY,
 }
 
 /** One dot: centre + rotation + scale for the shared unit cube, and which source it stands for. */
@@ -83,6 +85,7 @@ data class CaptureIndicatorPlan(
                     CaptureIndicatorKind.EYE -> "Eye live"
                     CaptureIndicatorKind.FACE -> "Face live"
                     CaptureIndicatorKind.HAND -> "Hands live"
+                    CaptureIndicatorKind.BODY -> "Body live"
                 }
             }
         }
@@ -132,6 +135,7 @@ fun planCaptureIndicator(
     eyeLive: Boolean,
     faceLive: Boolean,
     handLive: Boolean = false,
+    bodyLive: Boolean = false,
 ): CaptureIndicatorPlan? {
     if (headPosition.size != 3 || headOrientation.size != 4) return null
     // M6 step 568: a finite head position
@@ -171,7 +175,7 @@ fun planCaptureIndicator(
         CAPTURE_INDICATOR_DOT_SIZE_M,
         CAPTURE_INDICATOR_DOT_SIZE_M * 0.25f,
     )
-    val dots = ArrayList<CaptureIndicatorDot>(3)
+    val dots = ArrayList<CaptureIndicatorDot>(4)
     if (eyeLive) {
         dots += CaptureIndicatorDot(anchor, headQuat, scale, CaptureIndicatorKind.EYE)
     }
@@ -185,6 +189,12 @@ fun planCaptureIndicator(
         dots += CaptureIndicatorDot(
             anchor + right * (CAPTURE_INDICATOR_DOT_GAP_M * 2f),
             headQuat, scale, CaptureIndicatorKind.HAND,
+        )
+    }
+    if (bodyLive) {
+        dots += CaptureIndicatorDot(
+            anchor + right * (CAPTURE_INDICATOR_DOT_GAP_M * 3f),
+            headQuat, scale, CaptureIndicatorKind.BODY,
         )
     }
     return CaptureIndicatorPlan(dots, headQuatNorm)
@@ -204,4 +214,21 @@ fun handCaptureLive(frame: SolvedFrame?, handToggleOn: Boolean): Boolean {
     return listOfNotNull(pose.leftHand, pose.rightHand).any { hand ->
         hand.fingers.values.any { it.provenance == Provenance.TRACKED }
     }
+}
+
+/**
+ * Whether body capture is actually live this frame (M6 step
+ * 914): the body toggle is on AND a solved torso-chain joint
+ * carries TRACKED provenance — only the FB body joints write
+ * those; the estimator writes ESTIMATED. HEAD is excluded:
+ * the estimator's head is TRACKED from the head pose alone,
+ * so it would claim body capture that never happened. A
+ * null frame is never live.
+ */
+fun bodyCaptureLive(frame: SolvedFrame?, bodyToggleOn: Boolean): Boolean {
+    if (!bodyToggleOn || frame == null) return false
+    return listOf(
+        JointId.PELVIS, JointId.TORSO, JointId.CHEST,
+        JointId.NECK, JointId.COLLAR_LEFT, JointId.COLLAR_RIGHT,
+    ).any { frame.pose.joint(it)?.provenance == Provenance.TRACKED }
 }

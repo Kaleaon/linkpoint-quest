@@ -273,7 +273,7 @@ const val SAMPLE_TOUCH_TAIL_BASE: Int = 371
  */
 interface XrSampleBridge {
     fun create(): XrSampleCreateFacts
-    fun sample(displayTimeNs: Long, sampleEye: Boolean = true, sampleHands: Boolean = true): XrSampleFacts
+    fun sample(displayTimeNs: Long, sampleEye: Boolean = true, sampleHands: Boolean = true, sampleBody: Boolean = true): XrSampleFacts
     fun destroy(): XrFrameCallFacts
 }
 
@@ -293,7 +293,7 @@ object LoaderMissingXrSampleBridge : XrSampleBridge {
         bodyJointSet = null,
     )
 
-    override fun sample(displayTimeNs: Long, sampleEye: Boolean, sampleHands: Boolean): XrSampleFacts = XrSampleFacts(
+    override fun sample(displayTimeNs: Long, sampleEye: Boolean, sampleHands: Boolean, sampleBody: Boolean): XrSampleFacts = XrSampleFacts(
         kind = XrSampleKind.LOADER_MISSING,
         reason = REASON,
         xrResult = null,
@@ -644,7 +644,7 @@ class NativeXrSample(private val bridge: XrSampleBridge) {
         return facts
     }
 
-    fun sample(displayTimeNs: Long, sampleEye: Boolean = true, sampleHands: Boolean = true): XrSampleFacts {
+    fun sample(displayTimeNs: Long, sampleEye: Boolean = true, sampleHands: Boolean = true, sampleBody: Boolean = true): XrSampleFacts {
         if (!created) {
             val facts = XrSampleFacts(
                 kind = XrSampleKind.ERROR,
@@ -661,7 +661,7 @@ class NativeXrSample(private val bridge: XrSampleBridge) {
             lastSample = facts
             return facts
         }
-        val facts = bridge.sample(displayTimeNs, sampleEye, sampleHands)
+        val facts = bridge.sample(displayTimeNs, sampleEye, sampleHands, sampleBody)
         lastSample = facts
         return facts
     }

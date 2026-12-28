@@ -245,7 +245,7 @@ SampleCallResult destroy_xr_capture();
 // at all — while the controllers / hands / body sample exactly as
 // before. The action-set sync still runs (the controllers need
 // it); only the gaze locate is skipped. Never throws.
-SampleResult sample_xr_capture(int64_t display_time_ns, bool sample_eye, bool sample_hands);
+SampleResult sample_xr_capture(int64_t display_time_ns, bool sample_eye, bool sample_hands, bool sample_body);
 
 // Whether a capture is currently created (for the host test and
 // for the JNI layer's own bookkeeping; the Kotlin side does not

@@ -186,10 +186,10 @@ Java_app_linkpoint_quest_xr_JniXrSampleBridge_nativeDestroyRaw(
 
 extern "C" JNIEXPORT jobjectArray JNICALL
 Java_app_linkpoint_quest_xr_JniXrSampleBridge_nativeSampleRaw(
-    JNIEnv* env, jobject /* this */, jlong display_time_ns, jboolean sample_eye, jboolean sample_hands) {
+    JNIEnv* env, jobject /* this */, jlong display_time_ns, jboolean sample_eye, jboolean sample_hands, jboolean sample_body) {
     const lpquest::SampleResult result = lpquest::sample_xr_capture(
         static_cast<int64_t>(display_time_ns), sample_eye == JNI_TRUE,
-        sample_hands == JNI_TRUE);
+        sample_hands == JNI_TRUE, sample_body == JNI_TRUE);
     if (result.kind != lpquest::SampleKind::kOk) {
         const std::vector<std::string> fields = {
             sample_kind_name(result.kind),

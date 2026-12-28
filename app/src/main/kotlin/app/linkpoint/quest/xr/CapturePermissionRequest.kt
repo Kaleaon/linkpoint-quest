@@ -34,6 +34,10 @@ const val CAPTURE_PERMISSION_REQUEST_CODE = 911
  * tracking joined in M6 step 912, when it gained its own
  * capture row + toggle (docs/M6-HAND-CAPTURE-OPT-IN.md) —
  * before that it was deliberately not requested here.
+ * Body tracking (M6 step 914) gained its row + toggle
+ * too, but its permission is install-time, so it is
+ * deliberately not requested here: a denied BODY row
+ * points at Horizon OS settings instead.
  */
 fun capturePermissionFor(item: CaptureSettingsItem): String? =
     when (item) {
@@ -41,6 +45,7 @@ fun capturePermissionFor(item: CaptureSettingsItem): String? =
         CaptureSettingsItem.EYE_LOOK_AT -> EYE_TRACKING_PERMISSION
         CaptureSettingsItem.FACE -> FACE_TRACKING_PERMISSION
         CaptureSettingsItem.HAND -> HAND_TRACKING_PERMISSION
+        CaptureSettingsItem.BODY,
         CaptureSettingsItem.CALIBRATE,
         CaptureSettingsItem.DONE -> null
     }

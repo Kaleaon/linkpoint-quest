@@ -121,7 +121,7 @@ internal fun handCaptureIndicatorChecks(seed: File) {
         loop.contains(
             "val handLive = handCaptureLive(solvedThisFrame, toggles.hand)",
         ) && loop.contains(
-            "if (!eyeLive && !faceLive && !handLive)",
+            "if (!eyeLive && !faceLive && !handLive && !bodyLive)",
         ) && loop.contains("handLive = handLive,")
     }
     check("hand indicator: scene slot and distinct colour") {
@@ -138,4 +138,5 @@ internal fun handCaptureIndicatorChecks(seed: File) {
                 INDICATOR_FACE_APPEARANCE.color,
             )
     }
+    bodyCaptureOptInChecks(seed)
 }

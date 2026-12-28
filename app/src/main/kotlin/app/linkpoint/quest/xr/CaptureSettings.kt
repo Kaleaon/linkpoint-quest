@@ -53,6 +53,7 @@ enum class CaptureSettingsItem {
     EYE_LOOK_AT,
     FACE,
     HAND,
+    BODY,
     CALIBRATE,
     DONE,
 }
@@ -69,13 +70,14 @@ enum class CaptureSettingsItem {
  * the box.
  */
 object CaptureSettingsLayout {
-    // M6 step 912: four toggle rows + calibrate share the
-    // band the three rows + calibrate held — rows compress
-    // (50px at 512, 5px gaps) so DONE/status never move.
-    val eyeBonesRow = PanelRect(0.0469f, 0.1953f, 0.9062f, 0.0977f)
-    val eyeLookAtRow = PanelRect(0.0469f, 0.3027f, 0.9062f, 0.0977f)
-    val faceRow = PanelRect(0.0469f, 0.4102f, 0.9062f, 0.0977f)
-    val handRow = PanelRect(0.0469f, 0.5176f, 0.9062f, 0.0977f)
+    // M6 step 914: five toggle rows + calibrate share the
+    // band — rows compress again (40px at 512, 4px gaps)
+    // so calibrate/DONE/status never move.
+    val eyeBonesRow = PanelRect(0.0469f, 0.1953f, 0.9062f, 0.0781f)
+    val eyeLookAtRow = PanelRect(0.0469f, 0.2813f, 0.9062f, 0.0781f)
+    val faceRow = PanelRect(0.0469f, 0.3672f, 0.9062f, 0.0781f)
+    val handRow = PanelRect(0.0469f, 0.4531f, 0.9062f, 0.0781f)
+    val bodyRow = PanelRect(0.0469f, 0.5391f, 0.9062f, 0.0781f)
     val calibrateRow = PanelRect(0.0469f, 0.6250f, 0.9062f, 0.1074f)
     val doneButton = PanelRect(0.3828f, 0.7773f, 0.2344f, 0.0859f)
 
@@ -89,6 +91,7 @@ object CaptureSettingsLayout {
         CaptureSettingsItem.EYE_LOOK_AT -> "LOOKAT"
         CaptureSettingsItem.FACE -> "FACE"
         CaptureSettingsItem.HAND -> "HANDS"
+        CaptureSettingsItem.BODY -> "BODY"
         CaptureSettingsItem.CALIBRATE -> "CALIBRATE"
         CaptureSettingsItem.DONE -> ""
     }
@@ -99,6 +102,7 @@ object CaptureSettingsLayout {
         CaptureSettingsItem.EYE_LOOK_AT -> "OTHERS SEE WHERE I LOOK"
         CaptureSettingsItem.FACE -> "MY FACE MOVES MY AVATAR"
         CaptureSettingsItem.HAND -> "MY HANDS MOVE MY AVATAR"
+        CaptureSettingsItem.BODY -> "MY BODY MOVES MY AVATAR"
         CaptureSettingsItem.CALIBRATE -> "FACE FORWARD, THEN TAP"
         CaptureSettingsItem.DONE -> ""
     }
@@ -108,6 +112,7 @@ object CaptureSettingsLayout {
         CaptureSettingsItem.EYE_LOOK_AT -> eyeLookAtRow
         CaptureSettingsItem.FACE -> faceRow
         CaptureSettingsItem.HAND -> handRow
+        CaptureSettingsItem.BODY -> bodyRow
         CaptureSettingsItem.CALIBRATE -> calibrateRow
         CaptureSettingsItem.DONE -> doneButton
     }
@@ -140,6 +145,7 @@ data class CaptureSettingsState(
     val eyeCapability: CapabilityState = CapabilityState.ABSENT,
     val faceCapability: CapabilityState = CapabilityState.ABSENT,
     val handCapability: CapabilityState = CapabilityState.ABSENT,
+    val bodyCapability: CapabilityState = CapabilityState.ABSENT,
     val calibration: PoseCalibration = PoseCalibration.NONE,
     val hover: LoginFormHover? = null,
     val status: String = "",
@@ -152,6 +158,7 @@ data class CaptureSettingsState(
             "eyeCapability=$eyeCapability, " +
             "faceCapability=$faceCapability, " +
             "handCapability=$handCapability, " +
+            "bodyCapability=$bodyCapability, " +
             "calibration=<redacted>, " +
             "hover=<redacted:${hover != null}>, " +
             "status=<redacted>, " +
@@ -176,6 +183,9 @@ fun toggleFace(toggles: CaptureToggles, faceCapability: CapabilityState): Captur
 
 fun toggleHand(toggles: CaptureToggles, handCapability: CapabilityState): CaptureToggles =
     if (handCapability == CapabilityState.PRESENT) toggles.withHand(!toggles.hand) else toggles
+
+fun toggleBody(toggles: CaptureToggles, bodyCapability: CapabilityState): CaptureToggles =
+    if (bodyCapability == CapabilityState.PRESENT) toggles.withBody(!toggles.body) else toggles
 
 /** The short reason a row cannot be turned on, or null when it can. */
 fun captureUnavailableReason(capability: CapabilityState): String? = when (capability) {
@@ -225,6 +235,7 @@ fun renderCaptureSettingsPixels(
     drawToggleRow(pixels, width, height, state, CaptureSettingsItem.EYE_LOOK_AT, state.toggles.eyeLookAt, state.eyeCapability, labelScale)
     drawToggleRow(pixels, width, height, state, CaptureSettingsItem.FACE, state.toggles.face, state.faceCapability, labelScale)
     drawToggleRow(pixels, width, height, state, CaptureSettingsItem.HAND, state.toggles.hand, state.handCapability, labelScale)
+    drawToggleRow(pixels, width, height, state, CaptureSettingsItem.BODY, state.toggles.body, state.bodyCapability, labelScale)
 
     // The CALIBRATE row: no box — a tap takes the calibration
     // from the live head pose, so the row shows the label +

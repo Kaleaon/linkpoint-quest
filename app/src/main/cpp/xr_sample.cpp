@@ -704,7 +704,7 @@ SampleCallResult destroy_xr_capture() {
     return out;
 }
 
-SampleResult sample_xr_capture(int64_t display_time_ns, bool sample_eye, bool sample_hands) {
+SampleResult sample_xr_capture(int64_t display_time_ns, bool sample_eye, bool sample_hands, bool sample_body) {
     if (!g_sample.created) {
         return sample_error("Capture is not created — create it first");
     }
@@ -833,7 +833,8 @@ SampleResult sample_xr_capture(int64_t display_time_ns, bool sample_eye, bool sa
             }
         }
     }
-    if (g_sample.body_created) {
+    // M6 step 914: body toggle off skips the locate entirely.
+    if (sample_body && g_sample.body_created) {
         XrBodyJointLocationFB locations[XR_BODY_JOINT_COUNT_FB];
         XrBodyJointLocationsFB located{XR_TYPE_BODY_JOINT_LOCATIONS_FB};
         located.jointCount = XR_BODY_JOINT_COUNT_FB;
@@ -886,7 +887,7 @@ SampleCallResult destroy_xr_capture() {
     return out;
 }
 
-SampleResult sample_xr_capture(int64_t /* display_time_ns */, bool /* sample_eye */, bool /* sample_hands */) {
+SampleResult sample_xr_capture(int64_t /* display_time_ns */, bool /* sample_eye */, bool /* sample_hands */, bool /* sample_body */) {
     SampleResult out;
     out.kind = SampleKind::kLoaderMissing;
     out.reason =

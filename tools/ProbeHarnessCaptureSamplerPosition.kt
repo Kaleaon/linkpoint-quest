@@ -131,6 +131,7 @@ internal fun captureSamplerPositionChecks(
                 displayTimeNs: Long,
                 sampleEye: Boolean,
                 sampleHands: Boolean,
+                sampleBody: Boolean,
             ) = f
             override fun destroy() =
                 XrFrameCallFacts(true, "", null)

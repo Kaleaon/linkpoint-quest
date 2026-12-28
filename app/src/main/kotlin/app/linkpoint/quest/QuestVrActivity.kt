@@ -127,6 +127,10 @@ import app.linkpoint.quest.network.AirplaneModeState
 import app.linkpoint.quest.network.airplaneModeLoopLine
 import app.linkpoint.quest.network.airplaneModeState
 import app.linkpoint.quest.network.airplaneModeStatusWord
+import app.linkpoint.quest.network.DataSaverState
+import app.linkpoint.quest.network.dataSaverLoopLine
+import app.linkpoint.quest.network.dataSaverState
+import app.linkpoint.quest.network.dataSaverStatusWord
 import app.linkpoint.quest.media.AndroidMediaDecoderSource
 import app.linkpoint.quest.login.validateLoginRequest
 import app.linkpoint.quest.render.EyeCopyPipeline
@@ -9993,6 +9997,109 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The data saver state (M6 step
+     * 931 — docs/M6-DATA-SAVER-
+     * STATE.md): ConnectivityManager's
+     * restrict-background status,
+     * read once at create and
+     * re-read on every
+     * ACTION_RESTRICT_BACKGROUND_CHANGED
+     * broadcast for the activity's
+     * life, so every write is
+     * UI-thread. UNKNOWN until a read
+     * lands and forever if the
+     * platform refuses — unknown is
+     * not disabled, and whitelisted
+     * (saver on, this app exempt)
+     * neither warns nor reads off.
+     * It surfaces only; it never
+     * gates login, tears anything
+     * down, or asks for an exemption
+     * — the wearer's data policy is
+     * theirs.
+     */
+    private var dataSaverStateValue: DataSaverState =
+        DataSaverState.UNKNOWN
+    private var dataSaverReceiver: BroadcastReceiver? = null
+
+    /** Folds one data-saver read through the pure decision. */
+    private fun applyDataSaverRead() {
+        val read = try {
+            val manager = getSystemService(
+                Context.CONNECTIVITY_SERVICE,
+            ) as ConnectivityManager
+            manager.restrictBackgroundStatus
+        } catch (t: Throwable) {
+            null
+        }
+        val state = dataSaverState(read)
+        if (state == dataSaverStateValue) return
+        dataSaverStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
+     * Takes the initial read and
+     * registers for changes. The
+     * broadcast carries no status,
+     * so each one re-reads. A
+     * refused registration leaves
+     * whatever the initial read gave
+     * (or unknown) standing. No
+     * permission is needed, and
+     * nothing heavy is created: one
+     * receiver.
+     */
+    private fun registerDataSaverReceiver() {
+        if (dataSaverReceiver != null) return
+        applyDataSaverRead()
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(
+                context: Context?,
+                intent: Intent?,
+            ) {
+                if (intent?.action ==
+                    ConnectivityManager
+                        .ACTION_RESTRICT_BACKGROUND_CHANGED
+                ) {
+                    applyDataSaverRead()
+                }
+            }
+        }
+        val filter = IntentFilter(
+            ConnectivityManager
+                .ACTION_RESTRICT_BACKGROUND_CHANGED,
+        )
+        try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(
+                    receiver, filter,
+                    RECEIVER_NOT_EXPORTED,
+                )
+            } else {
+                registerReceiver(receiver, filter)
+            }
+            dataSaverReceiver = receiver
+        } catch (t: Throwable) {
+            dataSaverReceiver = null
+        }
+    }
+
+    /** Unregisters it; no receiver outlives the activity. */
+    private fun unregisterDataSaverReceiver() {
+        val receiver = dataSaverReceiver ?: return
+        dataSaverReceiver = null
+        try {
+            unregisterReceiver(receiver)
+        } catch (t: Throwable) {
+            // Already gone with the process
+            // or the platform; nothing to do.
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -11128,6 +11235,14 @@ class QuestVrActivity : Activity() {
         // speaks while every radio is
         // deliberately off.
         registerAirplaneModeReceiver()
+        // M6 step 931: the data-saver
+        // read + receiver, so the flat
+        // status names it beside
+        // airplane mode and the
+        // in-world line speaks while
+        // this app's background data
+        // is restricted.
+        registerDataSaverReceiver()
         renderStatus()
     }
 
@@ -11309,6 +11424,9 @@ class QuestVrActivity : Activity() {
         // Step 930: no airplane-mode receiver
         // outlives the activity.
         unregisterAirplaneModeReceiver()
+        // Step 931: no data-saver receiver
+        // outlives the activity.
+        unregisterDataSaverReceiver()
         // The media decoders go with it too (M6
         // step 410): every WebView/MediaPlayer
         // released, so no decoder outlives the
@@ -45968,6 +46086,19 @@ profileBlockText(entry, notesPeer),
                     airplaneModeStateValue,
                 ) + "\n",
         )
+        // The data saver state beside
+        // airplane mode (M6 step 931):
+        // online yet background-
+        // restricted is its own cause.
+        // Unknown when no read landed,
+        // never a guessed off, and
+        // whitelisted is not off.
+        lines.append(
+            "Data saver: " +
+                dataSaverStatusWord(
+                    dataSaverStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -46091,6 +46222,7 @@ profileBlockText(entry, notesPeer),
             storageLoopLine(storageStateValue) +
             deviceIdleLoopLine(deviceIdleStateValue) +
             airplaneModeLoopLine(airplaneModeStateValue) +
+            dataSaverLoopLine(dataSaverStateValue) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }
 

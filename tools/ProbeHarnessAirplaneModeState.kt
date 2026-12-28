@@ -154,4 +154,5 @@ internal fun airplaneModeStateChecks(seed: File) {
             !activity.contains("Settings.Global.putInt") &&
             !activity.contains("WRITE_SETTINGS")
     }
+    dataSaverStateChecks(seed)
 }

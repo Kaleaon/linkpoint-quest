@@ -89,6 +89,7 @@ import app.linkpoint.quest.audio.audioFocusVolume
 import app.linkpoint.quest.audio.audioFocusWanted
 import app.linkpoint.quest.audio.becomingNoisyAction
 import app.linkpoint.quest.audio.becomingNoisySounding
+import app.linkpoint.quest.audio.volumeStreamWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -10319,6 +10320,17 @@ class QuestVrActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // The volume keys target the stream every
+        // sounding surface plays on (M6 step 924,
+        // docs/M6-AUDIO-VOLUME-STREAM.md): parcel
+        // streams + media decoders are USAGE_MEDIA,
+        // SoundPool sounds USAGE_GAME, both route to
+        // STREAM_MUSIC — never the platform-default
+        // ring stream nothing here sounds on. Set
+        // once at create, sounding or silent, so the
+        // level can be set before login too.
+        volumeControlStream = AudioManager.STREAM_MUSIC
 
         // The wearer's stored capture toggles (M5 step 4): the
         // panel's capture view flips them, the frame loop
@@ -45163,6 +45175,28 @@ profileBlockText(entry, notesPeer),
         activity.checkSelfPermission(FACE_TRACKING_PERMISSION) ==
             PackageManager.PERMISSION_GRANTED
 
+    /**
+     * The system music-stream volume word for the
+     * flat status line (M6 step 924,
+     * docs/M6-AUDIO-VOLUME-STREAM.md). Read live;
+     * any platform refusal reads "unknown", never
+     * a guessed percent.
+     */
+    private fun systemVolumeWord(): String =
+        try {
+            val am = audioManager()
+            volumeStreamWord(
+                am.getStreamVolume(
+                    AudioManager.STREAM_MUSIC,
+                ),
+                am.getStreamMaxVolume(
+                    AudioManager.STREAM_MUSIC,
+                ),
+            )
+        } catch (t: Throwable) {
+            "unknown"
+        }
+
     /** The probe result, as plain lines. Unknown values show "—", never invented. */
     private fun renderStatus() {
         val report = session.report
@@ -45176,6 +45210,16 @@ profileBlockText(entry, notesPeer),
         lines.append(
             "Network: " +
                 "${networkStatusWord(networkState)}\n",
+        )
+        // The system volume beside the network word
+        // (M6 step 924): headset volume at zero is
+        // a different knob from the sound settings,
+        // and the login form is where the wearer
+        // asks why nothing sounds. Read live each
+        // render; a refused read says unknown.
+        lines.append(
+            "Volume: " +
+                "${systemVolumeWord()}\n",
         )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {

@@ -204,4 +204,5 @@ internal fun networkStateChecks(seed: File) {
                 "networkLoopLine(networkState) +",
             )
     }
+    volumeStreamChecks(seed)
 }

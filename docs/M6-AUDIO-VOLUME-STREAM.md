@@ -86,5 +86,10 @@ here fights the OS.
 
 ## Landing
 
-Pending verification in this run.
+Landed Dec 28, 2026: remote
+5a031819702a1c6ab6718e8b60c9b6d069610288, tree
+5771e9d37428f84484026f20c70c46c04c6d830c verified
+local=remote. Whole verify.sh, one run: section 978
+all 10 PASS, no FAIL, harness + Android compile passed
+(reached native), native 127 expected (NDK gone).
 UNVERIFIED-ON-DEVICE.

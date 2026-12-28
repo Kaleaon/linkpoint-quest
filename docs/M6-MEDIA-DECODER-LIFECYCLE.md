@@ -102,8 +102,10 @@ expected (NDK gone). UNVERIFIED-ON-DEVICE.
 
 ## Landing
 
-Landed Dec 28, 2026 as remote PENDING
-(tree PENDING, verified local=remote). Harness total
+Landed Dec 28, 2026 as remote
+418d7b85cba0f58cc3db415447d8ca6663be8759
+(tree ea49d08ed3810ce24a2d998cc76fcbbb861f473b, verified
+local=remote). Harness total
 10213 checks. UNVERIFIED-ON-DEVICE.
 
 ## First Quest run

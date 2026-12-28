@@ -128,6 +128,32 @@ class QuestVrSession(
     var captureCapabilities: TrackingCapabilities = TrackingCapabilities.NONE
         private set
 
+    /**
+     * Settles one capture source after the wearer grants
+     * its Horizon OS runtime permission in the prompt the
+     * capture view fired (M6 step 911,
+     * docs/M6-CAPTURE-PERMISSION-REQUEST.md): only a
+     * PERMISSION_DENIED source moves, to PRESENT — the
+     * denied state already proved hardware + extension at
+     * attach, so no re-probe is owed. [face] picks the
+     * face source; otherwise the eye source.
+     */
+    fun noteCapturePermissionGranted(face: Boolean) {
+        captureCapabilities = if (face) {
+            captureCapabilities.copy(
+                faceTracking = capabilityAfterCapturePermission(
+                    captureCapabilities.faceTracking, granted = true,
+                ),
+            )
+        } else {
+            captureCapabilities.copy(
+                eyeTracking = capabilityAfterCapturePermission(
+                    captureCapabilities.eyeTracking, granted = true,
+                ),
+            )
+        }
+    }
+
     /** The headset + eye-tracking report from the last probe, null before probing or when the probe threw. */
     var report: QuestProbeReport? = null
         private set

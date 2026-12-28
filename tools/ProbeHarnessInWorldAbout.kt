@@ -147,4 +147,5 @@ internal fun inWorldAboutChecks(seed: File) {
         ) == 1 &&
             !panel.contains("0.1.0-M6")
     }
+    capturePermissionRequestChecks(seed)
 }

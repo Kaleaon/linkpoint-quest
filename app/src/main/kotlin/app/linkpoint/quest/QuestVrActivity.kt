@@ -46,6 +46,7 @@ import app.linkpoint.core.tracking.CapabilityState
 import app.linkpoint.core.tracking.CaptureToggles
 import app.linkpoint.core.tracking.JointId
 import app.linkpoint.core.tracking.PoseCalibration
+import app.linkpoint.core.tracking.TrackingCapabilities
 import app.linkpoint.core.tracking.yawOf
 import app.linkpoint.core.xr.NoRuntimeXrProbe
 import app.linkpoint.core.xr.XrCameraRig
@@ -324,7 +325,10 @@ import app.linkpoint.quest.xr.parcelMusicStatusLine
 import app.linkpoint.quest.xr.parcelMediaWanted
 import app.linkpoint.quest.xr.parcelVideoMedia
 import app.linkpoint.quest.xr.playableParcelMedia
+import app.linkpoint.quest.xr.CAPTURE_PERMISSION_REQUEST_CODE
 import app.linkpoint.quest.xr.CaptureSettingsItem
+import app.linkpoint.quest.xr.capturePermissionFor
+import app.linkpoint.quest.xr.shouldRequestCapturePermission
 import app.linkpoint.quest.xr.CaptureSettingsLayout
 import app.linkpoint.quest.xr.CaptureSettingsState
 import app.linkpoint.quest.xr.CHAT_LOG_FILTER_MAX_LENGTH
@@ -2091,6 +2095,15 @@ class QuestVrActivity : Activity() {
     /** The capture view's status line (M5 step 4) — loop-thread only, like the view flag above. */
     private var captureStatus: String = ""
     private var captureStatusError: Boolean = false
+
+    /**
+     * The capture row whose tap fired the Horizon OS
+     * permission prompt (M6 step 911,
+     * docs/M6-CAPTURE-PERMISSION-REQUEST.md), remembered
+     * so a grant applies that tap. Null when no prompt is
+     * outstanding; cleared on every result.
+     */
+    private var pendingCapturePermissionItem: CaptureSettingsItem? = null
 
     /**
      * Whether the panel shows the sound-settings view instead
@@ -8508,6 +8521,100 @@ class QuestVrActivity : Activity() {
             .putBoolean(CaptureToggles.PREFS_EYE_LOOK_AT, toggles.eyeLookAt)
             .putBoolean(CaptureToggles.PREFS_FACE, toggles.face)
             .apply()
+    }
+
+    /**
+     * A capture-row tap the capability refused (M6 step
+     * 911, docs/M6-CAPTURE-PERMISSION-REQUEST.md): ABSENT
+     * names the missing hardware; PERMISSION_DENIED fires
+     * the Horizon OS runtime prompt for that source — the
+     * tap is the wearer's opt-in intent, and before this
+     * nothing ever asked, so a fresh install stayed denied
+     * until the wearer found the OS settings by hand.
+     */
+    private fun refuseCaptureToggle(
+        item: CaptureSettingsItem,
+        caps: TrackingCapabilities,
+    ) {
+        val capability = when (item) {
+            CaptureSettingsItem.FACE -> caps.faceTracking
+            else -> caps.eyeTracking
+        }
+        if (shouldRequestCapturePermission(item, capability)) {
+            pendingCapturePermissionItem = item
+            captureStatus = "ALLOW IT IN THE HORIZON OS PROMPT"
+            captureStatusError = false
+            requestPermissions(
+                arrayOf(capturePermissionFor(item)!!),
+                CAPTURE_PERMISSION_REQUEST_CODE,
+            )
+            return
+        }
+        captureStatus = when (capability) {
+            CapabilityState.ABSENT -> "NOT AVAILABLE ON THIS HEADSET"
+            CapabilityState.PERMISSION_DENIED -> "ENABLE IT IN HORIZON OS SETTINGS"
+            CapabilityState.PRESENT -> "NOT CHANGED"
+        }
+        captureStatusError = capability == CapabilityState.PERMISSION_DENIED
+    }
+
+    /**
+     * The Horizon OS answer to the capture prompt (M6 step
+     * 911): a grant settles the capability PRESENT (the
+     * denied state already proved hardware + extension at
+     * attach) and applies the tap that asked; a refusal or
+     * a cancelled prompt (empty grantResults) changes
+     * nothing and points at the OS settings. The pending
+     * row clears either way, so a late or repeated result
+     * can never flip a toggle the wearer did not tap.
+     */
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != CAPTURE_PERMISSION_REQUEST_CODE) return
+        val item = pendingCapturePermissionItem ?: return
+        pendingCapturePermissionItem = null
+        val granted = grantResults.firstOrNull() ==
+            PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+            captureStatus = "ENABLE IT IN HORIZON OS SETTINGS"
+            captureStatusError = true
+            return
+        }
+        session.noteCapturePermissionGranted(
+            face = item == CaptureSettingsItem.FACE,
+        )
+        val after = when (item) {
+            CaptureSettingsItem.EYE_BONES ->
+                toggleEyeBones(captureToggles, CapabilityState.PRESENT)
+            CaptureSettingsItem.EYE_LOOK_AT ->
+                toggleEyeLookAt(captureToggles, CapabilityState.PRESENT)
+            CaptureSettingsItem.FACE ->
+                toggleFace(captureToggles, CapabilityState.PRESENT)
+            CaptureSettingsItem.CALIBRATE,
+            CaptureSettingsItem.DONE -> captureToggles
+        }
+        captureToggles = after
+        saveCaptureToggles(after)
+        val name = when (item) {
+            CaptureSettingsItem.EYE_BONES -> "EYE BONES"
+            CaptureSettingsItem.EYE_LOOK_AT -> "LOOKAT"
+            CaptureSettingsItem.FACE -> "FACE"
+            CaptureSettingsItem.CALIBRATE,
+            CaptureSettingsItem.DONE -> ""
+        }
+        val on = when (item) {
+            CaptureSettingsItem.EYE_BONES -> after.eyeBones
+            CaptureSettingsItem.EYE_LOOK_AT -> after.eyeLookAt
+            CaptureSettingsItem.FACE -> after.face
+            CaptureSettingsItem.CALIBRATE,
+            CaptureSettingsItem.DONE -> false
+        }
+        captureStatus = "$name ${if (on) "ON" else "OFF"}"
+        captureStatusError = false
     }
 
     /** Loads the stored sound settings (SharedPreferences — the flat key names, the flat defaults). */
@@ -23191,19 +23298,12 @@ profileBlockText(entry, retryPeer),
                 CaptureSettingsItem.DONE -> before // unreachable — DONE returns above
             }
             if (after == before) {
-                // Refused: the capability is not PRESENT — say why
-                // on the view's status line, so the wearer is never
-                // left wondering why the row did not move.
-                val capability = when (item) {
-                    CaptureSettingsItem.FACE -> caps.faceTracking
-                    else -> caps.eyeTracking
-                }
-                captureStatus = when (capability) {
-                    CapabilityState.ABSENT -> "NOT AVAILABLE ON THIS HEADSET"
-                    CapabilityState.PERMISSION_DENIED -> "ENABLE IT IN HORIZON OS SETTINGS"
-                    CapabilityState.PRESENT -> "NOT CHANGED"
-                }
-                captureStatusError = capability == CapabilityState.PERMISSION_DENIED
+                // Refused: the capability is not PRESENT. The
+                // helper says why on the status line — and a
+                // permission-denied row fires the OS prompt
+                // (M6 step 911) instead of only pointing at
+                // Horizon OS settings.
+                refuseCaptureToggle(item, caps)
             } else {
                 captureToggles = after
                 saveCaptureToggles(after)

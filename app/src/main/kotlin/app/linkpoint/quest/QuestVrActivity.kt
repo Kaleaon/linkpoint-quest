@@ -78,6 +78,9 @@ import app.linkpoint.quest.audio.audioFocusPausedAfter
 import app.linkpoint.quest.audio.audioFocusStandaloneWanted
 import app.linkpoint.quest.audio.audioFocusVolume
 import app.linkpoint.quest.audio.audioFocusWanted
+import app.linkpoint.quest.memory.MemoryTrimAction
+import app.linkpoint.quest.memory.memoryTrimAction
+import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
 import app.linkpoint.quest.media.AndroidMediaDecoderSource
 import app.linkpoint.quest.login.validateLoginRequest
 import app.linkpoint.quest.render.EyeCopyPipeline
@@ -10225,6 +10228,38 @@ class QuestVrActivity : Activity() {
         // wants nothing and creates
         // nothing.
         refreshAudioFocus()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        // M6 step 921: Horizon OS asking for
+        // memory back — shed the decoded
+        // caches (and, at critical levels,
+        // the sound bytes + idle pool
+        // samples) instead of holding
+        // everything until the platform
+        // kills the process mid-session.
+        applyMemoryTrim(memoryTrimAction(level))
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        // M6 step 921: the legacy callback
+        // carries no level and arrives when
+        // the kill is near — shed all.
+        applyMemoryTrim(memoryTrimLowMemoryAction())
+    }
+
+    private fun applyMemoryTrim(action: MemoryTrimAction) {
+        if (action == MemoryTrimAction.HOLD) return
+        // Decoded textures/meshes/materials;
+        // a cold start has no region and
+        // creates nothing to shed.
+        regionConnect?.trimMemory()
+        if (action == MemoryTrimAction.SHED_ALL) {
+            soundFetcher.trimMemory()
+            soundBackend?.trimMemory()
+        }
     }
 
     override fun onDestroy() {

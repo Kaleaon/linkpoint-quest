@@ -1182,10 +1182,16 @@ harness check. Trunk head: `fe51689d` (Dec 9, 2026) —
 the head the notecard parser carries.
 
 - `core/src/main/kotlin/app/linkpoint/core/audio/SoundFetcher.kt`
-  — blob `b99d6e73f6f66d9c666e70826e690c5b01b0cc68`
+  — blob `13f49cbdad88b28791ee5ea2810ec7e8b92bfd01`
   (the ViewerAsset `?sound_id=` fetch, Ogg Vorbis
   checked by `OggInfo`, size-limited LRU cache; pure
-  Kotlin + coroutines + the trunk `Http`.)
+  Kotlin + coroutines + the trunk `Http`. Step 921
+  adds `trimMemory()` — completed successes shed
+  under OS memory pressure, in-flight and failed
+  entries kept — the same verb the trunk's other
+  fetchers already carry; same divergence class as
+  the step-16 port until a trunk re-sync carries it.
+  Was `b99d6e73f6f66d9c666e70826e690c5b01b0cc68`.)
 - `core/src/main/kotlin/app/linkpoint/core/audio/OggInfo.kt`
   — blob `5fa1abbd6deceeda1d09b656afe308f9ffeddf85`
   (the Vorbis identification header + the length from

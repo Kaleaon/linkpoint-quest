@@ -264,6 +264,26 @@ class AndroidSoundBackend(context: Context, private val sounds: SoundFetcher) : 
         } catch (e: Exception) { Log.w(TAG, "Could not load sound $soundId: ${e.message}"); null }
     }
 
+    /**
+     * Shed every loaded sample no channel is using, under OS memory
+     * pressure (M6 step 921 — docs/M6-MEMORY-TRIM.md). A sample a
+     * standing channel names — sounding, gate-paused or waiting on its
+     * load — is never unloaded under it; the next play of a shed sound
+     * reloads it through [sampleFor] once the fetcher holds it again.
+     */
+    fun trimMemory() {
+        synchronized(lock) {
+            val busy = channels.values.map { it.soundId }.toSet()
+            val it = samples.entries.iterator()
+            while (it.hasNext()) {
+                val (id, sample) = it.next()
+                if (id in busy) continue
+                pool.unload(sample); readySamples.remove(sample); it.remove()
+                File(dir, "$id.ogg").delete()
+            }
+        }
+    }
+
     /** Keep the number of loaded samples bounded: unload the least recently used ones that are not playing. */
     private fun trim() {
         if (samples.size < MAX_SAMPLES) return

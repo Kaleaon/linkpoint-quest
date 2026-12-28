@@ -192,4 +192,5 @@ internal fun audioFocusStandaloneChecks(seed: File) {
             // callbacks create no player.
             activity.contains("!isDestroyed")
     }
+    memoryTrimChecks(seed)
 }

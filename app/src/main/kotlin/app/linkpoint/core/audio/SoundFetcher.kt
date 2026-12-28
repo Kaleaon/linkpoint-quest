@@ -80,5 +80,24 @@ class SoundFetcher(
         }
     }
 
+    /**
+     * Drop downloaded sound bytes under OS memory pressure (M6 step 921 —
+     * docs/M6-MEMORY-TRIM.md). Completed successes only: an in-flight
+     * download keeps its waiter, and a remembered failure keeps its retry
+     * clock, so pressure never turns into a re-download hammer. A shed
+     * sound is simply not ready again; the scene re-requests it.
+     */
+    fun trimMemory() = synchronized(lock) {
+        val it = entries.entries.iterator()
+        while (it.hasNext()) {
+            val e = it.next().value
+            if (!e.result.isCompleted) continue
+            val s = e.result.getCompleted().getOrNull() ?: continue
+            cachedBytes -= s.bytes.size
+            it.remove()
+        }
+        if (cachedBytes < 0) cachedBytes = 0
+    }
+
     fun clear() = synchronized(lock) { entries.clear(); cachedBytes = 0 }
 }

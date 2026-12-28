@@ -2554,6 +2554,22 @@ class RegionConnect(
     }
 
     /**
+     * Shed the fetchers' completed decoded caches under OS memory
+     * pressure (M6 step 921 — docs/M6-MEMORY-TRIM.md): decoded
+     * textures, meshes and materials go, the disk cache keeps the
+     * raw payloads, and anything still on screen re-decodes on
+     * its next request without hitting the network. The fetchers
+     * themselves, the caps and the circuit all stand — this is a
+     * cache shed, never a disconnect. Null fetchers (caps not yet
+     * landed) shed nothing and create nothing.
+     */
+    fun trimMemory() {
+        textureFetcher?.trimMemory()
+        meshFetcher?.trimMemory()
+        materialFetcher?.trimMemory()
+    }
+
+    /**
      * Disconnect: stop the loops, close the circuit, forget the
      * region. Idempotent; safe to call from the watchdog itself.
      * Cancels an in-flight re-enter first, so a disconnect never

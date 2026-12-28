@@ -43069,7 +43069,7 @@ fun main(args: Array<String>) {
     // blob-pinned, but nothing drives it yet.
     check("seam SoundFetcher blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/audio/SoundFetcher.kt").readBytes()
-        gitBlobSha(bytes) == "b99d6e73f6f66d9c666e70826e690c5b01b0cc68"
+        gitBlobSha(bytes) == "13f49cbdad88b28791ee5ea2810ec7e8b92bfd01"
     }
     check("seam OggInfo blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/core/audio/OggInfo.kt").readBytes()
@@ -43089,7 +43089,7 @@ fun main(args: Array<String>) {
     }
     check("sound backend port blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/quest/audio/AndroidSoundBackend.kt").readBytes()
-        gitBlobSha(bytes) == "2779c0581f87bea9deec92f5ae554ed4739d9b76"
+        gitBlobSha(bytes) == "ea5bc00d3c240362427668856c8e327482b540e1"
     }
     check("stream player port blob sha") {
         val bytes = File(seed, "app/src/main/kotlin/app/linkpoint/quest/audio/StreamPlayer.kt").readBytes()

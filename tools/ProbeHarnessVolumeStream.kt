@@ -134,4 +134,5 @@ internal fun volumeStreamChecks(seed: File) {
         // this step adds no second knob.
         !activity.contains("adjustStreamVolume")
     }
+    batteryStateChecks(seed)
 }

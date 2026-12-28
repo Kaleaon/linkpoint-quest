@@ -133,8 +133,14 @@ internal fun networkStateChecks(seed: File) {
             activity.contains(
                 "Handler(Looper.getMainLooper())",
             ) &&
+            // Step 925's battery register
+            // stands between the network
+            // register and the first render.
             activity.contains(
-                "registerNetworkCallback()\n" +
+                "registerNetworkCallback()\n",
+            ) &&
+            activity.contains(
+                "registerBatteryReceiver()\n" +
                     "        renderStatus()",
             ) &&
             activity.contains(

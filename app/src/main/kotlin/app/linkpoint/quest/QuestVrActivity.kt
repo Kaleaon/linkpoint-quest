@@ -13,6 +13,7 @@ import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -99,6 +100,11 @@ import app.linkpoint.quest.network.networkAvailability
 import app.linkpoint.quest.network.networkLoginAllowed
 import app.linkpoint.quest.network.networkLoopLine
 import app.linkpoint.quest.network.networkStatusWord
+import app.linkpoint.quest.power.batteryIsCharging
+import app.linkpoint.quest.power.batteryIsFull
+import app.linkpoint.quest.power.batteryLoopLine
+import app.linkpoint.quest.power.batteryPercent
+import app.linkpoint.quest.power.batteryStatusWord
 import app.linkpoint.quest.media.AndroidMediaDecoderSource
 import app.linkpoint.quest.login.validateLoginRequest
 import app.linkpoint.quest.render.EyeCopyPipeline
@@ -9384,6 +9390,124 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The headset battery (M6 step
+     * 925 — docs/M6-BATTERY-STATE.md):
+     * percent + charging/full as the
+     * sticky ACTION_BATTERY_CHANGED
+     * intent reports them, read once
+     * at create and followed by a
+     * receiver for the activity's
+     * life, so every write is
+     * UI-thread. Null percent until a
+     * read lands and forever if the
+     * platform refuses — an unread
+     * battery reads unknown and never
+     * alarms. It surfaces only; it
+     * never gates login or tears
+     * anything down.
+     */
+    private var batteryPercentValue: Int? = null
+    private var batteryCharging: Boolean = false
+    private var batteryFull: Boolean = false
+    private var batteryReceiver: BroadcastReceiver? = null
+
+    /** Folds one battery intent through the pure decision. */
+    private fun applyBatteryIntent(intent: Intent?) {
+        if (intent == null) return
+        val percent = batteryPercent(
+            intent.getIntExtra(
+                BatteryManager.EXTRA_LEVEL, -1,
+            ),
+            intent.getIntExtra(
+                BatteryManager.EXTRA_SCALE, -1,
+            ),
+        )
+        val status = intent.getIntExtra(
+            BatteryManager.EXTRA_STATUS, -1,
+        )
+        val charging = batteryIsCharging(status)
+        val full = batteryIsFull(status)
+        if (percent == batteryPercentValue &&
+            charging == batteryCharging &&
+            full == batteryFull
+        ) {
+            return
+        }
+        batteryPercentValue = percent
+        batteryCharging = charging
+        batteryFull = full
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
+     * Takes the sticky read and
+     * registers for changes. The
+     * null-receiver call returns the
+     * last battery intent without
+     * registering anything; the real
+     * receiver then follows it. A
+     * refused registration leaves
+     * whatever the sticky read gave
+     * (or unknown) standing — the
+     * viewer behaves as it did before
+     * this step rather than alarming
+     * on a guess. No permission is
+     * needed for this broadcast.
+     */
+    private fun registerBatteryReceiver() {
+        if (batteryReceiver != null) return
+        val filter = IntentFilter(
+            Intent.ACTION_BATTERY_CHANGED,
+        )
+        try {
+            applyBatteryIntent(
+                registerReceiver(null, filter),
+            )
+        } catch (t: Throwable) {
+            // No sticky read; unknown stands.
+        }
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(
+                context: Context?,
+                intent: Intent?,
+            ) {
+                if (intent?.action ==
+                    Intent.ACTION_BATTERY_CHANGED
+                ) {
+                    applyBatteryIntent(intent)
+                }
+            }
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(
+                    receiver, filter,
+                    RECEIVER_NOT_EXPORTED,
+                )
+            } else {
+                registerReceiver(receiver, filter)
+            }
+            batteryReceiver = receiver
+        } catch (t: Throwable) {
+            batteryReceiver = null
+        }
+    }
+
+    /** Unregisters it; no receiver outlives the activity. */
+    private fun unregisterBatteryReceiver() {
+        val receiver = batteryReceiver ?: return
+        batteryReceiver = null
+        try {
+            unregisterReceiver(receiver)
+        } catch (t: Throwable) {
+            // Already gone with the process
+            // or the platform; nothing to do.
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -10479,6 +10603,13 @@ class QuestVrActivity : Activity() {
         // known-offline login refuses at
         // once instead of hanging.
         registerNetworkCallback()
+        // M6 step 925: the battery read +
+        // receiver, so the flat status
+        // names the charge before login
+        // and the in-world line warns
+        // low/critical before the
+        // headset dies mid-session.
+        registerBatteryReceiver()
         renderStatus()
     }
 
@@ -10639,6 +10770,9 @@ class QuestVrActivity : Activity() {
         // Step 923: no network callback
         // outlives the activity.
         unregisterNetworkCallback()
+        // Step 925: no battery receiver
+        // outlives the activity.
+        unregisterBatteryReceiver()
         // The media decoders go with it too (M6
         // step 410): every WebView/MediaPlayer
         // released, so no decoder outlives the
@@ -45221,6 +45355,20 @@ profileBlockText(entry, notesPeer),
             "Volume: " +
                 "${systemVolumeWord()}\n",
         )
+        // The headset charge beside
+        // network + volume (M6 step
+        // 925): "plug in before I go
+        // in?" is asked at this form.
+        // Unknown when no read landed,
+        // never a guessed percent.
+        lines.append(
+            "Battery: " +
+                batteryStatusWord(
+                    batteryPercentValue,
+                    batteryCharging,
+                    batteryFull,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -45335,6 +45483,10 @@ profileBlockText(entry, notesPeer),
             muteLine() +
             teleportLine() +
             networkLoopLine(networkState) +
+            batteryLoopLine(
+                batteryPercentValue,
+                batteryCharging,
+            ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }
 

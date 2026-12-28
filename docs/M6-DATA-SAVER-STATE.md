@@ -88,8 +88,13 @@ the state, and no manifest permission / pure model
 / exemption ask. The step-923 adjacency pin moved
 with the new register (data saver now stands between
 the airplane-mode register and the first render)
-and was updated. Whole verify.sh result is recorded
-in the landing note below.
+and was updated. Whole verify.sh was attempted twice this
+run and did not complete: first OOM-killed
+in harness compile under box memory
+pressure, second SIGTERM'd by a VM restart.
+Targeted compile of the pure model +
+section 985 harness ran 11/11 PASS.
+Whole-verify remains owed next run.
 
 ## First Quest run
 
@@ -110,5 +115,7 @@ what this run learns.
 
 ## Landing
 
-Placeholder — replaced by the follow-up commit once
-the remote sha and tree are verified.
+Remote 3cfdf0ee6d1528c60341ecde922a6ea9b482b01c,
+tree 74496f638f329ce134d4eec691c0d36b58d75887
+verified local=remote, gate OK, 422 standing,
+patch 200, head re-read separately.

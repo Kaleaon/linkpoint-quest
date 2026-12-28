@@ -95,4 +95,15 @@ version 0.1.0-M6, and a grid login should arrive with
 
 ## Landing
 
-Pending.
+Landed Dec 27, 2026 as remote
+21de89f17c3ecd4e1faa6a5a647c4be37696f0cf
+(tree e8a042a5ed467d6383da407a42f7f73e9da8d3c6, verified
+local=remote). Whole verify.sh: run 1 failed in the
+harness compile (QuestBuildInfo had gained Android imports
+while it sits in the pure compile list — split into
+QuestPackageVersion.kt, Android compile list); run 2 was
+OOM-killed in kotlinc under cross-loop memory contention;
+run 3 section 962 all 10 PASS, 10133 PASS, no FAIL,
+harness + Android compile passed (reached native), native
+127 expected (NDK gone). Harness total 10133 checks.
+UNVERIFIED-ON-DEVICE.

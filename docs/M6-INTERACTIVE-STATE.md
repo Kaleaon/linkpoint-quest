@@ -117,4 +117,8 @@ circuit packets or only the display.
 
 ## Landing
 
-Placeholder — filled after push.
+Remote `4e4699f997de6bffee07ef519e3ef6750aabfaba`
+(tree `09cd792f1a65e6337b1e28fefb89b2fa62f10f24`,
+verified local=remote, gate OK, 422 standing on
+ref-create, patch 200, head re-read separately after
+the patch). Local `37742b27`. UNVERIFIED-ON-DEVICE.

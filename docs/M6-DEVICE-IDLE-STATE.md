@@ -108,4 +108,10 @@ the pairing to note if it ever reads on mid-session.
 
 ## Landing
 
-Recorded in the follow-up commit once the push lands.
+Landed Dec 28, 2026: remote
+bebfe53b2a44770020abd22c6fb371bc966f425c, tree
+0f13d2c2456993a9b20a386f7a89289073efba0d verified
+local=remote. Whole verify.sh, one run: section 983
+all 10 PASS, no FAIL, harness + Android compile
+passed (reached native), native 127 expected (NDK
+gone).

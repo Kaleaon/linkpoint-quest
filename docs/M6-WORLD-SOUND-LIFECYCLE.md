@@ -103,11 +103,21 @@ foreground resumes/starts claimed; foreground never
 restarts unclaimed/finished; gate claim transitions;
 finish-timer remaining + per-stream verbs (no autoPause);
 backend gate wired; cold start creates nothing + activity
-pins. Whole verify.sh: see Landing. UNVERIFIED-ON-DEVICE.
+pins. Whole verify.sh, two runs: run 1 section 971
+9/10 PASS, sole failure the finish-timer check's
+no-autoPause pin matching the backend comment's
+mention (pin narrowed to the pool.autoPause verb);
+run 2 section 971 all 10 PASS, harness + Android
+compile passed (reached native), native 127 expected
+(NDK gone). UNVERIFIED-ON-DEVICE.
 
 ## Landing
 
-Pending. UNVERIFIED-ON-DEVICE.
+Landed Dec 28, 2026 as remote
+57123161f4e2ea866c198c0db8457de2f34e1425
+(tree 6c4de02ae52109cd3f869afae27d9131bc1cd7ad,
+verified local=remote). Harness total
+10223 checks. UNVERIFIED-ON-DEVICE.
 
 ## First Quest run
 

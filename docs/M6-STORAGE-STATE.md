@@ -123,4 +123,14 @@ not claimed here.
 
 ## Landing
 
-Recorded in the follow-up commit once the push lands.
+Landed Dec 28, 2026: remote
+61cb798fc02db128cebe7513b1d943956dce22b0, tree
+5d7f867f1b488b49b3700e6e1d48df50ceced7ca verified
+local=remote. Whole verify.sh: an interrupted first
+attempt (runtime restart during harness compile, no
+result), then section 982 10/11 with the sole failure
+this step's own flat-word size fixture (a 12.3 GB
+boundary value a hair under the tenth), fixed in the
+harness. Final run no FAIL (10337 PASS), harness +
+Android compile passed (reached native), native 127
+expected (NDK gone).

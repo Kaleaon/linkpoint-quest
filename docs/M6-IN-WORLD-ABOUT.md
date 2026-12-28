@@ -63,3 +63,14 @@ status line, matching Horizon settings and the version the grid
 was told at login. Open an IM thread and a group session: no
 version line there. Send a chat message: the status line still
 reads clear below the version.
+
+## Landing
+
+Landed Dec 27, 2026 as remote
+b13b051660d7ee5738080a64cae3360abecd58de
+(tree 31f09f90d78be9edd069d9bcc52debae5f9877fc, verified
+local=remote). Whole verify.sh: one run, section 964
+all 10 PASS, 10153 PASS, no FAIL, harness + Android
+compile passed (reached native), native 127 expected
+(NDK gone). Harness total 10153 checks.
+UNVERIFIED-ON-DEVICE.

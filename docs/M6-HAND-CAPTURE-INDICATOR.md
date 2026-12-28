@@ -53,7 +53,19 @@ doc, hand-only plan + describe, all-live order, fixed
 third slot, default-off compatibility, tracked live,
 controller-curl/estimated/absent never live, toggle-off /
 no-frame never live, frame-loop wiring, scene slot +
-distinct colour.
+distinct colour. Whole verify.sh: run 1 section 967 all
+10 PASS, six stale indicator pins (frame-loop dot counts,
+rig placement, mirror-landing string) plus one timing
+flake; run 2 harness + Android compile passed (reached
+native), native 127 expected (NDK gone).
+
+## Landing
+
+Landed Dec 27, 2026 as remote
+fa8a71882128fbe67c79ca5631ff5749481a6ed6
+(tree c2d7c6be174ea5afc29e3b9d1537ebccc40e7844, verified
+local=remote). Harness total 10183 checks.
+UNVERIFIED-ON-DEVICE.
 
 ## First Quest run
 

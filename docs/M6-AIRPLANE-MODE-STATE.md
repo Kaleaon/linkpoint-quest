@@ -111,5 +111,12 @@ toggle on Quest is part of what this run learns.
 
 ## Landing
 
-Placeholder — replaced by the follow-up commit once
-the remote sha and tree are verified.
+Landed Dec 28, 2026: remote
+9b3e551d564307dee2e2f93ad8e2bc2e5eaec34b, tree
+9c84e26f42640bc9b09f454bb5b239dda9f6dfab verified
+local=remote. Whole verify.sh, two runs: run one
+section 984 all 10 PASS with one unrelated connect
+timing flake (texture-fetcher create/clear); run two
+clean — section 984 all 10 PASS, no FAIL, harness +
+Android compile passed (reached native), native 127
+expected (NDK gone).

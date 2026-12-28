@@ -115,3 +115,15 @@ simulator's timeout: line clears, world resumes. Confirm
 Horizon OS delivers the default-network callback to a VR
 activity and that validation state matches its own
 Wi-Fi UI.
+
+## Landing
+
+Whole verify.sh, one run: section 977 all 11 PASS,
+no FAIL, harness + Android compile passed (reached
+native), native 127 expected (NDK gone). Harness
+total 10284 checks.
+
+Landed Dec 28, 2026 as remote
+47cc1ccb7529554f1f405b92931a485a1fd30ad3
+(tree 2eb2681f5f50a89563f8e5744444edd515455f4e,
+verified local=remote). UNVERIFIED-ON-DEVICE.

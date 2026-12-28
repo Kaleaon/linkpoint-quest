@@ -93,8 +93,20 @@ decoder gate at creation/resume; activity push +
 seeding creates nothing; cleared claims release the
 surfaces. The step-917 harness pin on the backend's
 start-allowed string was updated to the combined-gate
-shape. Whole verify.sh: see the session note.
-UNVERIFIED-ON-DEVICE.
+shape. Whole verify.sh, two runs: run 1 section 973
+all 10 PASS, three stale pins (sound-backend blob
+sha, two decoder-lifecycle gate strings — updated);
+run 2 section 973 all 10 PASS, no FAIL, harness +
+Android compile passed (reached native), native 127
+expected (NDK gone). UNVERIFIED-ON-DEVICE.
+
+## Landing
+
+Landed Dec 28, 2026 as remote
+801900f49a1fe268843699287aef5b0ff95f49d4
+(tree 715a8e8353254a9db6fa997ed01a2e57abfdad8d,
+verified local=remote). Harness total
+10243 checks. UNVERIFIED-ON-DEVICE.
 
 ## First Quest run
 

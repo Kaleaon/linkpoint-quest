@@ -60,7 +60,20 @@ non-denied states untouched; activity fires
 `requestPermissions` once with the pinned code; result
 handler clears pending + applies the tap; cancelled
 prompt is a refusal; no startup request; hand/body not
-requested. Whole verify.sh result in the landing note.
+requested. Whole verify.sh: run 1 section 965 nine PASS,
+one pin miscounted (super call); run 2 section 965 all
+10 PASS, Android compile caught the private
+captureCapabilities setter (session method added); run 3
+10163 PASS, no FAIL, harness + Android compile passed
+(reached native), native 127 expected (NDK gone).
+
+## Landing
+
+Landed Dec 27, 2026 as remote
+0c89dcd6e0dc0508259269f59cfe706291106dcc
+(tree 28d969bf237fa98f87d891913dbb65b2c28bff05, verified
+local=remote). Harness total 10163 checks.
+UNVERIFIED-ON-DEVICE.
 
 ## First Quest run
 

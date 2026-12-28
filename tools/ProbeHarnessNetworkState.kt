@@ -133,7 +133,7 @@ internal fun networkStateChecks(seed: File) {
             activity.contains(
                 "Handler(Looper.getMainLooper())",
             ) &&
-            // Steps 925-935's battery,
+            // Steps 925-936's battery,
             // thermal and power-save
             // registers, the storage read,
             // the device-idle,
@@ -141,16 +141,16 @@ internal fun networkStateChecks(seed: File) {
             // registers and the
             // background-restricted and
             // app-standby-bucket reads and
-            // the interactive and keyguard
-            // registers stand between the
-            // network
+            // the interactive, keyguard
+            // and DND registers stand
+            // between the network
             // register and the first
             // render.
             activity.contains(
                 "registerNetworkCallback()\n",
             ) &&
             activity.contains(
-                "registerKeyguardReceiver()\n" +
+                "registerDoNotDisturbReceiver()\n" +
                     "        renderStatus()",
             ) &&
             activity.contains(

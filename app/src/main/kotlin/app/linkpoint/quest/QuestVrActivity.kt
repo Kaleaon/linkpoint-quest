@@ -3,6 +3,7 @@ package app.linkpoint.quest
 import android.app.Activity
 import android.app.ActivityManager
 import android.app.KeyguardManager
+import android.app.NotificationManager
 import android.app.usage.UsageStatsManager
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -150,6 +151,10 @@ import app.linkpoint.quest.power.KeyguardState
 import app.linkpoint.quest.power.keyguardLoopLine
 import app.linkpoint.quest.power.keyguardState
 import app.linkpoint.quest.power.keyguardStatusWord
+import app.linkpoint.quest.power.DoNotDisturbState
+import app.linkpoint.quest.power.doNotDisturbLoopLine
+import app.linkpoint.quest.power.doNotDisturbState
+import app.linkpoint.quest.power.doNotDisturbStatusWord
 import app.linkpoint.quest.media.AndroidMediaDecoderSource
 import app.linkpoint.quest.login.validateLoginRequest
 import app.linkpoint.quest.render.EyeCopyPipeline
@@ -10409,6 +10414,112 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The do-not-disturb state (M6
+     * step 936 — docs/M6-DO-NOT-
+     * DISTURB-STATE.md):
+     * NotificationManager's
+     * currentInterruptionFilter, read
+     * once at create, re-read on
+     * every ACTION_INTERRUPTION_
+     * FILTER_CHANGED broadcast and
+     * on resume, so every write is
+     * UI-thread. UNKNOWN until a
+     * read lands and forever if the
+     * platform refuses — an unread
+     * state reads unknown and never
+     * alarms, and unknown is not
+     * off. Filtering is not volume
+     * and not the lock. It surfaces
+     * only; it never gates login,
+     * tears anything down, or sets
+     * the filter.
+     */
+    private var doNotDisturbStateValue: DoNotDisturbState =
+        DoNotDisturbState.UNKNOWN
+    private var doNotDisturbReceiver: BroadcastReceiver? = null
+
+    /** Folds one DND read through the pure decision. */
+    private fun applyDoNotDisturbRead() {
+        val read = try {
+            (getSystemService(Context.NOTIFICATION_SERVICE)
+                as? NotificationManager)
+                ?.currentInterruptionFilter
+        } catch (t: Throwable) {
+            null
+        }
+        val state = doNotDisturbState(read)
+        if (state == doNotDisturbStateValue) return
+        doNotDisturbStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
+     * Takes the initial read and
+     * registers for changes. Each
+     * broadcast re-reads
+     * currentInterruptionFilter
+     * rather than trusting the
+     * action as the state. A refused
+     * registration leaves whatever
+     * the initial read gave (or
+     * unknown) standing. No
+     * permission is needed to read
+     * the filter or receive this
+     * broadcast, and nothing heavy
+     * is created: one receiver.
+     */
+    private fun registerDoNotDisturbReceiver() {
+        if (doNotDisturbReceiver != null) return
+        applyDoNotDisturbRead()
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(
+                context: Context?,
+                intent: Intent?,
+            ) {
+                if (intent?.action ==
+                    NotificationManager
+                        .ACTION_INTERRUPTION_FILTER_CHANGED
+                ) {
+                    applyDoNotDisturbRead()
+                }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(
+                NotificationManager
+                    .ACTION_INTERRUPTION_FILTER_CHANGED,
+            )
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(
+                    receiver, filter,
+                    RECEIVER_NOT_EXPORTED,
+                )
+            } else {
+                registerReceiver(receiver, filter)
+            }
+            doNotDisturbReceiver = receiver
+        } catch (t: Throwable) {
+            doNotDisturbReceiver = null
+        }
+    }
+
+    /** Unregisters it; no receiver outlives the activity. */
+    private fun unregisterDoNotDisturbReceiver() {
+        val receiver = doNotDisturbReceiver ?: return
+        doNotDisturbReceiver = null
+        try {
+            unregisterReceiver(receiver)
+        } catch (t: Throwable) {
+            // Already gone with the process
+            // or the platform; nothing to do.
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -11580,6 +11691,12 @@ class QuestVrActivity : Activity() {
         // screen and the in-world line
         // speaks while locked.
         registerKeyguardReceiver()
+        // M6 step 936: the DND read +
+        // receiver, so the flat status
+        // names the filter beside lock
+        // and the in-world line speaks
+        // while filtering.
+        registerDoNotDisturbReceiver()
         renderStatus()
     }
 
@@ -11657,6 +11774,11 @@ class QuestVrActivity : Activity() {
         // returning re-reads it. One
         // read, nothing created.
         applyKeyguardRead()
+        // M6 step 936: the filter moves
+        // in settings / on a schedule
+        // too; returning re-reads it.
+        // One read, nothing created.
+        applyDoNotDisturbRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -11788,6 +11910,9 @@ class QuestVrActivity : Activity() {
         // Step 935: no keyguard receiver
         // outlives the activity.
         unregisterKeyguardReceiver()
+        // Step 936: no DND receiver
+        // outlives the activity.
+        unregisterDoNotDisturbReceiver()
         // The media decoders go with it too (M6
         // step 410): every WebView/MediaPlayer
         // released, so no decoder outlives the
@@ -46509,6 +46634,18 @@ profileBlockText(entry, notesPeer),
                     keyguardStateValue,
                 ) + "\n",
         )
+        // The do-not-disturb state
+        // beside lock (M6 step 936):
+        // "was DND silencing alerts?"
+        // is asked at this form.
+        // Unknown when no read landed,
+        // never a guessed off.
+        lines.append(
+            "DND: " +
+                doNotDisturbStatusWord(
+                    doNotDisturbStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -46644,6 +46781,9 @@ profileBlockText(entry, notesPeer),
             ) +
             keyguardLoopLine(
                 keyguardStateValue,
+            ) +
+            doNotDisturbLoopLine(
+                doNotDisturbStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

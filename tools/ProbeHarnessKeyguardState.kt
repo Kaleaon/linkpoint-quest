@@ -175,4 +175,5 @@ internal fun keyguardStateChecks(seed: File) {
                 keyguardState(true),
             ) != ""
     }
+    doNotDisturbStateChecks(seed)
 }

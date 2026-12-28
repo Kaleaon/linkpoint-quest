@@ -199,7 +199,10 @@ internal fun mediaClickDeliveryChecks(seed: File) {
     }
     check("platform drops stale loading paused clicks, urls unlogged") {
         platform.contains("decoder.url != delivery.url") &&
-            platform.contains("!decoder.pageFinished || decoder.paused") &&
+            // Step 916: the guard reads the
+            // effectively-paused word (commanded
+            // or lifecycle gate).
+            platform.contains("mediaDecoderEffectivelyPaused(") &&
             !platform.contains("Log.")
     }
     val activity = File(

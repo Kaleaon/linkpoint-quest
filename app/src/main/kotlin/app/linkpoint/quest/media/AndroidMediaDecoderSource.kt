@@ -177,6 +177,10 @@ import app.linkpoint.quest.session.mediaDecoderSize
 import app.linkpoint.quest.session.mediaDecoderVolume
 import app.linkpoint.quest.session.mediaFrameDue
 import app.linkpoint.quest.session.mediaDecoderSeekFromEndedResumes
+import app.linkpoint.quest.session.MediaDecoderLifecycle
+import app.linkpoint.quest.session.mediaDecoderEffectivelyPaused
+import app.linkpoint.quest.session.mediaDecoderGatePausedAfter
+import app.linkpoint.quest.session.mediaDecoderLifecycle
 import app.linkpoint.quest.session.mediaSeekMs
 import app.linkpoint.quest.session.packArgbMediaFrame
 import app.linkpoint.quest.session.packYuv420MediaFrame
@@ -238,6 +242,12 @@ import app.linkpoint.quest.session.packYuv420MediaFrame
  *   first frame (start, then pause on that
  *   frame) so the face can switch while
  *   playback waits, step 407's rule.
+ * - The lifecycle gate (M6 step 916)
+ *   pauses playing decoders while the
+ *   activity stands backgrounded and
+ *   resumes only what it paused; the
+ *   commanded word is never rewritten
+ *   (docs/M6-MEDIA-DECODER-LIFECYCLE.md).
  * - Every Start takes a fresh generation;
  *   late callbacks from a stopped/replaced
  *   decoder are dropped whole
@@ -1574,6 +1584,18 @@ class AndroidMediaDecoderSource(
         val textureWidth: Int
         val textureHeight: Int
         var paused: Boolean
+
+        /**
+         * Whether the lifecycle gate
+         * (M6 step 916) holds this
+         * decoder paused — shell-owned,
+         * layered over [paused] (the
+         * grid/wearer word) and never
+         * rewriting it, so a foreground
+         * return resumes only what the
+         * gate paused.
+         */
+        var gatePaused: Boolean
         var lastFrameMs: Long?
     }
 
@@ -1588,6 +1610,7 @@ class AndroidMediaDecoderSource(
         val bitmap: Bitmap,
         val pixels: IntArray,
     ) : Standing {
+        override var gatePaused: Boolean = false
         override var lastFrameMs: Long? = null
         var pageFinished: Boolean = false
         var capturePosted: Boolean = false
@@ -1851,6 +1874,7 @@ class AndroidMediaDecoderSource(
         val player: MediaPlayer,
         val reader: ImageReader,
     ) : Standing {
+        override var gatePaused: Boolean = false
         override var lastFrameMs: Long? = null
         var prepared: Boolean = false
         var pendingSeekMs: Int? = null
@@ -2028,11 +2052,118 @@ class AndroidMediaDecoderSource(
     private var nextGeneration = 1
     private var released = false
 
+    /**
+     * Whether the activity stands in the
+     * foreground (M6 step 916 —
+     * docs/M6-MEDIA-DECODER-LIFECYCLE.md).
+     * Starts true; the activity seeds it
+     * at creation (a source first created
+     * while paused stands backgrounded)
+     * and moves it on pause/resume.
+     * Main thread only, like [standing].
+     */
+    private var activityForeground = true
+
     override fun apply(commands: List<MediaDecoderCommand>) {
         if (commands.isEmpty()) return
         handler.post {
             if (released) return@post
             for (command in commands) applyOne(command)
+        }
+    }
+
+    /**
+     * The lifecycle gate (M6 step 916):
+     * backgrounding pauses every playing
+     * decoder (WebView `onPause`,
+     * MediaPlayer `pause` where prepared
+     * — an unprepared player is claimed
+     * and its prepared listener does not
+     * start it), foregrounding resumes
+     * only what the gate claimed. The
+     * pure decision is
+     * [mediaDecoderLifecycle]; the
+     * commanded pause word is never
+     * rewritten, so media the grid or
+     * the wearer paused — or a player
+     * that ended — is never started by
+     * a foreground return.
+     * `WebView.pauseTimers` is
+     * deliberately not used: it is
+     * global to every WebView in the
+     * process, while this gate is
+     * per-decoder like the commanded
+     * pause verb step 410 pinned.
+     * Marshals to the main thread in
+     * order with the commands, so a
+     * Start ordered before the pause
+     * gates after it stands.
+     */
+    override fun setForeground(foreground: Boolean) {
+        handler.post {
+            if (released) return@post
+            this.activityForeground = foreground
+            for (decoder in standing.values.toList()) {
+                val action = mediaDecoderLifecycle(
+                    foreground = foreground,
+                    commandedPaused = decoder.paused,
+                    gatePaused = decoder.gatePaused,
+                    ended = (decoder as? VideoStanding)
+                        ?.ended ?: false,
+                )
+                decoder.gatePaused =
+                    mediaDecoderGatePausedAfter(
+                        action, decoder.gatePaused,
+                    )
+                when (action) {
+                    MediaDecoderLifecycle.PAUSE ->
+                        gatePause(decoder)
+                    MediaDecoderLifecycle.RESUME ->
+                        gateResume(decoder)
+                    MediaDecoderLifecycle.HOLD -> Unit
+                }
+            }
+        }
+    }
+
+    /** Pause one decoder for the gate; claim already set. */
+    private fun gatePause(decoder: Standing) {
+        when (decoder) {
+            is WebStanding -> decoder.webView.onPause()
+            is VideoStanding -> {
+                decoder.pauseAfterFirstFrame = false
+                if (decoder.prepared) {
+                    runCatching { decoder.player.pause() }
+                    // The settled position stands
+                    // while the gate holds it, as
+                    // on a commanded pause.
+                    reportPosition(decoder)
+                }
+            }
+        }
+    }
+
+    /** Start one decoder the gate paused; claim already dropped. */
+    private fun gateResume(decoder: Standing) {
+        when (decoder) {
+            is WebStanding -> {
+                decoder.webView.onResume()
+                postCapture(decoder)
+            }
+            is VideoStanding -> {
+                decoder.pauseAfterFirstFrame = false
+                // Starting leaves the completed
+                // state and any owed
+                // seek-from-ended resume behind
+                // (step 486's rule, resume's
+                // shape).
+                decoder.ended = false
+                decoder.seekFromEnded = false
+                if (decoder.prepared) {
+                    runCatching { decoder.player.start() }
+                        .onFailure { fail(decoder) }
+                }
+            }
         }
     }
 
@@ -2074,7 +2205,11 @@ class AndroidMediaDecoderSource(
             val now = SystemClock.uptimeMillis()
             val action = when (delivery.phase) {
                 MediaTouchPhase.DOWN -> {
-                    if (!decoder.pageFinished || decoder.paused) {
+                    if (!decoder.pageFinished ||
+                        mediaDecoderEffectivelyPaused(
+                            decoder.paused, decoder.gatePaused,
+                        )
+                    ) {
                         return@post
                     }
                     decoder.touchDownMs = now
@@ -2082,7 +2217,11 @@ class AndroidMediaDecoderSource(
                 }
                 MediaTouchPhase.MOVE -> {
                     if (decoder.touchDownMs == null) return@post
-                    if (!decoder.pageFinished || decoder.paused) {
+                    if (!decoder.pageFinished ||
+                        mediaDecoderEffectivelyPaused(
+                            decoder.paused, decoder.gatePaused,
+                        )
+                    ) {
                         return@post
                     }
                     MotionEvent.ACTION_MOVE
@@ -2177,7 +2316,11 @@ class AndroidMediaDecoderSource(
                 as? WebStanding ?: return@post
             if (!current(decoder)) return@post
             if (decoder.url != delivery.url) return@post
-            if (!decoder.pageFinished || decoder.paused) {
+            if (!decoder.pageFinished ||
+                mediaDecoderEffectivelyPaused(
+                    decoder.paused, decoder.gatePaused,
+                )
+            ) {
                 return@post
             }
             val events: Array<KeyEvent> = when (
@@ -5615,6 +5758,13 @@ class AndroidMediaDecoderSource(
                 command.textureWidth * command.textureHeight,
             ),
         )
+        // M6 step 916: ordered while the
+        // activity stands backgrounded, the
+        // gate claims the decoder whole —
+        // it loads paused and the
+        // foreground return (or a commanded
+        // Resume there) is what starts it.
+        decoder.gatePaused = !activityForeground
         standing[command.key] = decoder
         // M6 step 591: no legitimate media
         // page is a local file or content
@@ -11672,7 +11822,12 @@ class AndroidMediaDecoderSource(
         webView.layout(
             0, 0, command.textureWidth, command.textureHeight,
         )
-        if (decoder.paused) webView.onPause()
+        if (mediaDecoderEffectivelyPaused(
+                decoder.paused, decoder.gatePaused,
+            )
+        ) {
+            webView.onPause()
+        }
         webView.loadUrl(command.url)
     }
 
@@ -11949,7 +12104,17 @@ class AndroidMediaDecoderSource(
 
     private fun captureWeb(decoder: WebStanding) {
         if (!current(decoder)) return
-        if (decoder.paused || !decoder.pageFinished) return
+        // M6 step 916: gate-paused captures
+        // nothing — the page stands frozen
+        // behind the gate like a commanded
+        // pause, and the gate's resume
+        // re-posts the capture.
+        if (mediaDecoderEffectivelyPaused(
+                decoder.paused, decoder.gatePaused,
+            ) || !decoder.pageFinished
+        ) {
+            return
+        }
         val now = System.currentTimeMillis()
         if (mediaFrameDue(
                 decoder.lastFrameMs, now, WEB_CAPTURE_INTERVAL_MS,
@@ -11995,6 +12160,11 @@ class AndroidMediaDecoderSource(
             player = player,
             reader = reader,
         )
+        // M6 step 916: ordered while
+        // backgrounded, the gate claims it
+        // (startWeb's rule) — the prepared
+        // listener does not start it.
+        decoder.gatePaused = !activityForeground
         standing[command.key] = decoder
         reader.setOnImageAvailableListener(
             { available -> onVideoImage(decoder, available) },
@@ -12023,10 +12193,21 @@ class AndroidMediaDecoderSource(
             // Start even when start-paused: the
             // first frame pauses it again, so
             // the face switches while playback
-            // waits (step 407's rule).
+            // waits (step 407's rule). Gate-
+            // paused (step 916) it does not
+            // start at all — no frame and no
+            // sound to an empty headset; the
+            // gate's resume starts the
+            // prepared player, and a commanded
+            // pause standing under the gate
+            // keeps its first-frame pause owed
+            // through pauseAfterFirstFrame
+            // until resume() clears it.
             decoder.pauseAfterFirstFrame = decoder.paused
-            runCatching { player.start() }
-                .onFailure { fail(decoder) }
+            if (!decoder.gatePaused) {
+                runCatching { player.start() }
+                    .onFailure { fail(decoder) }
+            }
         }
         player.setOnErrorListener { _, _, _ ->
             fail(decoder)
@@ -12087,11 +12268,24 @@ class AndroidMediaDecoderSource(
                 if (mediaDecoderSeekFromEndedResumes(
                         decoder.seekFromEnded,
                         decoder.paused,
-                    )
+                    ) && activityForeground
                 ) {
                     decoder.seekFromEnded = false
                     runCatching { player.start() }
                         .onFailure { fail(decoder) }
+                } else if (mediaDecoderSeekFromEndedResumes(
+                        decoder.seekFromEnded,
+                        decoder.paused,
+                    )
+                ) {
+                    // M6 step 916: the owed resume
+                    // lands while backgrounded —
+                    // the gate claims the decoder
+                    // and keeps the debt; the
+                    // foreground return starts it
+                    // instead of sounding to an
+                    // empty headset.
+                    decoder.gatePaused = true
                 } else if (decoder.paused) {
                     decoder.seekFromEnded = false
                 }
@@ -12501,6 +12695,21 @@ class AndroidMediaDecoderSource(
 
     private fun resume(decoder: Standing) {
         decoder.paused = false
+        // M6 step 916: a commanded Resume
+        // while backgrounded clears the
+        // commanded word but not the gate —
+        // the platform decoder stays paused
+        // and the foreground return starts
+        // it. In the foreground a standing
+        // gate claim (a commanded Pause
+        // landed under it, so the return
+        // held) is dropped here, where the
+        // start it was holding back runs.
+        if (!activityForeground) {
+            decoder.gatePaused = true
+            return
+        }
+        decoder.gatePaused = false
         when (decoder) {
             is WebStanding -> {
                 decoder.webView.onResume()

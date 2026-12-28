@@ -147,4 +147,5 @@ internal fun lifecycleAudioPauseChecks(seed: File) {
                 "parcelMusicLifecycleReapply(",
             )
     }
+    mediaDecoderLifecycleChecks(seed)
 }

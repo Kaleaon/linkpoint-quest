@@ -9624,6 +9624,12 @@ class QuestVrActivity : Activity() {
                 )
             },
         )
+        // M6 step 916: seed the lifecycle
+        // gate — a source first created
+        // while the activity stands paused
+        // (a decoder ordered then) stands
+        // backgrounded, not playing.
+        created.setForeground(activityForeground)
         mediaDecoderSource = created
         return created
     }
@@ -9860,6 +9866,14 @@ class QuestVrActivity : Activity() {
         ) {
             applyParcelMusic()
         }
+        // M6 step 916: object-media decoders
+        // gate with the parcel streams —
+        // playing WebViews/MediaPlayers pause
+        // behind the lifecycle gate. The
+        // nullable call creates nothing: a
+        // pause before any media gates no
+        // source into being.
+        mediaDecoderSource?.setForeground(false)
         super.onPause()
     }
 
@@ -9880,6 +9894,12 @@ class QuestVrActivity : Activity() {
         ) {
             applyParcelMusic()
         }
+        // M6 step 916: resume only the
+        // decoders the gate paused — media
+        // the grid/wearer paused stays
+        // paused. A cold start has no source
+        // and creates none.
+        mediaDecoderSource?.setForeground(true)
     }
 
     override fun onDestroy() {

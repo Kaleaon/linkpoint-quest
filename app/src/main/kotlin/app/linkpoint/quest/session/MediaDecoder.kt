@@ -261,6 +261,23 @@ interface MediaDecoderSource {
         direction: MediaHistoryDirection,
     ) {}
 
+    /**
+     * The activity moved to [foreground]
+     * (M6 step 916 —
+     * docs/M6-MEDIA-DECODER-LIFECYCLE.md):
+     * backgrounding pauses every playing
+     * decoder behind the lifecycle gate,
+     * foregrounding resumes only what the
+     * gate paused (the pure decision is
+     * `mediaDecoderLifecycle`). Decoders
+     * ordered while backgrounded stand
+     * gate-paused until the return. The
+     * default drops it: a source with no
+     * platform decoder has nothing to
+     * gate and must not pretend it did.
+     */
+    fun setForeground(foreground: Boolean) {}
+
     fun release()
 }
 

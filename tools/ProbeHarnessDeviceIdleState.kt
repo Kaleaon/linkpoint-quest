@@ -148,4 +148,5 @@ internal fun deviceIdleStateChecks(seed: File) {
                 "REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
             )
     }
+    airplaneModeStateChecks(seed)
 }

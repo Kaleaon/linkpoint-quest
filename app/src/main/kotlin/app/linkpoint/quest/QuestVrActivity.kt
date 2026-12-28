@@ -19,6 +19,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.provider.Settings
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
@@ -122,6 +123,10 @@ import app.linkpoint.quest.power.DeviceIdleState
 import app.linkpoint.quest.power.deviceIdleLoopLine
 import app.linkpoint.quest.power.deviceIdleState
 import app.linkpoint.quest.power.deviceIdleStatusWord
+import app.linkpoint.quest.network.AirplaneModeState
+import app.linkpoint.quest.network.airplaneModeLoopLine
+import app.linkpoint.quest.network.airplaneModeState
+import app.linkpoint.quest.network.airplaneModeStatusWord
 import app.linkpoint.quest.media.AndroidMediaDecoderSource
 import app.linkpoint.quest.login.validateLoginRequest
 import app.linkpoint.quest.render.EyeCopyPipeline
@@ -9879,6 +9884,114 @@ class QuestVrActivity : Activity() {
         }
     }
 
+
+    /**
+     * The airplane mode state (M6
+     * step 930 — docs/M6-AIRPLANE-
+     * MODE-STATE.md): Settings.Global's
+     * AIRPLANE_MODE_ON, read once at
+     * create and re-read on every
+     * ACTION_AIRPLANE_MODE_CHANGED
+     * broadcast for the activity's
+     * life, so every write is
+     * UI-thread. UNKNOWN until a read
+     * lands and forever if the
+     * platform refuses — an unread
+     * state reads unknown and never
+     * alarms, and unknown is not off.
+     * Connectivity (step 923) says
+     * offline; this names the one
+     * cause that is every radio
+     * deliberately switched off. It
+     * surfaces only; it never gates
+     * login, tears anything down, or
+     * toggles radios — the switch is
+     * the wearer's.
+     */
+    private var airplaneModeStateValue: AirplaneModeState =
+        AirplaneModeState.UNKNOWN
+    private var airplaneModeReceiver: BroadcastReceiver? = null
+
+    /** Folds one airplane-mode read through the pure decision. */
+    private fun applyAirplaneModeRead() {
+        val read = try {
+            Settings.Global.getInt(
+                contentResolver,
+                Settings.Global.AIRPLANE_MODE_ON,
+                -1,
+            )
+        } catch (t: Throwable) {
+            null
+        }
+        val state = airplaneModeState(read)
+        if (state == airplaneModeStateValue) return
+        airplaneModeStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
+     * Takes the initial read and
+     * registers for changes. The
+     * broadcast carries a boolean
+     * extra ("state"), but the
+     * re-read is authoritative — the
+     * setting is what the radios
+     * obey, and one read path cannot
+     * disagree with itself. A refused
+     * registration leaves whatever the
+     * initial read gave (or unknown)
+     * standing. No permission is
+     * needed for this broadcast, and
+     * nothing heavy is created: one
+     * receiver.
+     */
+    private fun registerAirplaneModeReceiver() {
+        if (airplaneModeReceiver != null) return
+        applyAirplaneModeRead()
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(
+                context: Context?,
+                intent: Intent?,
+            ) {
+                if (intent?.action ==
+                    Intent.ACTION_AIRPLANE_MODE_CHANGED
+                ) {
+                    applyAirplaneModeRead()
+                }
+            }
+        }
+        val filter = IntentFilter(
+            Intent.ACTION_AIRPLANE_MODE_CHANGED,
+        )
+        try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(
+                    receiver, filter,
+                    RECEIVER_NOT_EXPORTED,
+                )
+            } else {
+                registerReceiver(receiver, filter)
+            }
+            airplaneModeReceiver = receiver
+        } catch (t: Throwable) {
+            airplaneModeReceiver = null
+        }
+    }
+
+    /** Unregisters it; no receiver outlives the activity. */
+    private fun unregisterAirplaneModeReceiver() {
+        val receiver = airplaneModeReceiver ?: return
+        airplaneModeReceiver = null
+        try {
+            unregisterReceiver(receiver)
+        } catch (t: Throwable) {
+            // Already gone with the process
+            // or the platform; nothing to do.
+        }
+    }
+
     /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
@@ -11008,6 +11121,13 @@ class QuestVrActivity : Activity() {
         // speaks while the platform
         // defers network access.
         registerDeviceIdleReceiver()
+        // M6 step 930: the airplane-mode
+        // read + receiver, so the flat
+        // status names it beside device
+        // idle and the in-world line
+        // speaks while every radio is
+        // deliberately off.
+        registerAirplaneModeReceiver()
         renderStatus()
     }
 
@@ -11186,6 +11306,9 @@ class QuestVrActivity : Activity() {
         // Step 929: no device-idle receiver
         // outlives the activity.
         unregisterDeviceIdleReceiver()
+        // Step 930: no airplane-mode receiver
+        // outlives the activity.
+        unregisterAirplaneModeReceiver()
         // The media decoders go with it too (M6
         // step 410): every WebView/MediaPlayer
         // released, so no decoder outlives the
@@ -45832,6 +45955,19 @@ profileBlockText(entry, notesPeer),
                     deviceIdleStateValue,
                 ) + "\n",
         )
+        // The airplane mode state beside
+        // device idle (M6 step 930):
+        // "why is there no network?" is
+        // asked at this form, and this
+        // is the radio-off cause.
+        // Unknown when no read landed,
+        // never a guessed off.
+        lines.append(
+            "Airplane mode: " +
+                airplaneModeStatusWord(
+                    airplaneModeStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -45954,6 +46090,7 @@ profileBlockText(entry, notesPeer),
             powerSaveLoopLine(powerSaveStateValue) +
             storageLoopLine(storageStateValue) +
             deviceIdleLoopLine(deviceIdleStateValue) +
+            airplaneModeLoopLine(airplaneModeStateValue) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }
 

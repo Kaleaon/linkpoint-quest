@@ -1,12 +1,16 @@
 package app.linkpoint.quest
 
 import android.app.Activity
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -69,6 +73,8 @@ import app.linkpoint.quest.login.questDeviceId
 import app.linkpoint.quest.login.saveQuestMfaHash
 import app.linkpoint.quest.audio.AndroidSoundBackend
 import app.linkpoint.quest.audio.AudioFocusAction
+import app.linkpoint.quest.audio.BecomingNoisyAction
+import app.linkpoint.quest.audio.audioEffectivePaused
 import app.linkpoint.quest.audio.ParcelMusicPlayer
 import app.linkpoint.quest.audio.audioFocusAction
 import app.linkpoint.quest.audio.audioFocusAnyWanted
@@ -78,6 +84,8 @@ import app.linkpoint.quest.audio.audioFocusPausedAfter
 import app.linkpoint.quest.audio.audioFocusStandaloneWanted
 import app.linkpoint.quest.audio.audioFocusVolume
 import app.linkpoint.quest.audio.audioFocusWanted
+import app.linkpoint.quest.audio.becomingNoisyAction
+import app.linkpoint.quest.audio.becomingNoisySounding
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -8685,6 +8693,14 @@ class QuestVrActivity : Activity() {
      * un-applied.
      */
     private fun applyAudioSettings() {
+        // Step 922: the wearer touching the
+        // sound settings is the audio
+        // action that clears a
+        // becoming-noisy latch — the
+        // speakers may sound again, and
+        // the parcel apply below re-asks
+        // focus and re-plans.
+        clearBecomingNoisyLatch()
         val settings = audioSettings
         val scene = worldSoundScene
         if (scene != null) {
@@ -9151,7 +9167,12 @@ class QuestVrActivity : Activity() {
         // the same way — a backend first
         // created under a duck/focus pause
         // starts ducked/deferred.
-        created.setAudioFocus(audioFocusDucked, audioFocusPaused)
+        created.setAudioFocus(
+            audioFocusDucked,
+            audioEffectivePaused(
+                audioFocusPaused, audioNoisyLatched,
+            ),
+        )
         // M6 step 920: a looping channel
         // starting/stopping re-asks who
         // holds focus — it may be the only
@@ -9240,6 +9261,117 @@ class QuestVrActivity : Activity() {
     // until every surface stops wanting.
     private var audioFocusWantedStanding: Boolean = false
     private var audioFocusRequest: AudioFocusRequest? = null
+
+    /**
+     * The becoming-noisy latch (M6 step
+     * 922 — docs/M6-AUDIO-BECOMING-NOISY.md):
+     * headphones unplugged / Bluetooth
+     * dropped while long-form audio
+     * stood sounding silences every
+     * surface and stands until the
+     * wearer's own audio action (a
+     * sound-settings change, the media
+     * row) or a fresh region/login
+     * clears it — never a replug, never
+     * a focus GAIN. The receiver is
+     * created on the first resume and
+     * registered only while resumed
+     * (backgrounded, steps 915-917
+     * already silence everything), so a
+     * cold start creates nothing.
+     * UI thread only — the broadcast
+     * lands on the main thread.
+     */
+    private var audioNoisyLatched: Boolean = false
+    private var becomingNoisyReceiver: BroadcastReceiver? = null
+    private var becomingNoisyRegistered: Boolean = false
+
+    /** Registers the becoming-noisy receiver for this resumed run. */
+    private fun registerBecomingNoisy() {
+        if (becomingNoisyRegistered) return
+        val receiver = becomingNoisyReceiver
+            ?: object : BroadcastReceiver() {
+                override fun onReceive(
+                    context: Context?,
+                    intent: Intent?,
+                ) {
+                    if (intent?.action ==
+                        AudioManager
+                            .ACTION_AUDIO_BECOMING_NOISY
+                    ) {
+                        applyBecomingNoisy()
+                    }
+                }
+            }.also { becomingNoisyReceiver = it }
+        val filter = IntentFilter(
+            AudioManager.ACTION_AUDIO_BECOMING_NOISY,
+        )
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(
+                receiver, filter, RECEIVER_NOT_EXPORTED,
+            )
+        } else {
+            registerReceiver(receiver, filter)
+        }
+        becomingNoisyRegistered = true
+    }
+
+    /** Unregisters it, symmetric with the resume register. */
+    private fun unregisterBecomingNoisy() {
+        if (!becomingNoisyRegistered) return
+        becomingNoisyRegistered = false
+        becomingNoisyReceiver?.let { unregisterReceiver(it) }
+    }
+
+    /**
+     * The route dropped under sounding
+     * audio (step 922): latch the pause,
+     * abandon the focus request (a
+     * silent viewer keeps no other app
+     * ducked — the update's wanted now
+     * reads the latch), push the
+     * effective pause to the non-parcel
+     * surfaces, and re-plan the parcel
+     * streams silent. Nothing sounding
+     * holds, and a cold start has no
+     * player/session to plan for.
+     */
+    private fun applyBecomingNoisy() {
+        val action = becomingNoisyAction(
+            sounding = becomingNoisySounding(
+                focusWanted = audioFocusWantedStanding,
+                previewActive = soundPreview.isActive,
+            ),
+            latched = audioNoisyLatched,
+        )
+        if (action != BecomingNoisyAction.LATCH_PAUSE) return
+        audioNoisyLatched = true
+        updateAudioFocus()
+        applyAudioFocusToSurfaces()
+        if (parcelMusicLifecycleReapply(
+                parcelMusicPlayer != null,
+                viewerSession != null,
+            )
+        ) {
+            applyParcelMusic()
+        }
+    }
+
+    /**
+     * The wearer (or a fresh region)
+     * says audio may sound again
+     * (step 922): clear the latch and
+     * release the non-parcel surfaces;
+     * the parcel plan and the focus
+     * re-ask ride the caller's own
+     * apply, so clearing never starts
+     * a stream by itself.
+     */
+    private fun clearBecomingNoisyLatch() {
+        if (!audioNoisyLatched) return
+        audioNoisyLatched = false
+        applyAudioFocusToSurfaces()
+    }
     private val audioFocusListener =
         AudioManager.OnAudioFocusChangeListener { change ->
             val action = audioFocusAction(
@@ -9280,11 +9412,18 @@ class QuestVrActivity : Activity() {
      * and no GAIN is owed.
      */
     private fun applyAudioFocusToSurfaces() {
+        // Step 922: the surfaces read the
+        // effective pause — focus or the
+        // becoming-noisy latch, either
+        // silences, both must clear.
+        val paused = audioEffectivePaused(
+            audioFocusPaused, audioNoisyLatched,
+        )
         soundBackend?.setAudioFocus(
-            audioFocusDucked, audioFocusPaused,
+            audioFocusDucked, paused,
         )
         mediaDecoderSource?.setAudioFocus(
-            audioFocusDucked, audioFocusPaused,
+            audioFocusDucked, paused,
         )
     }
 
@@ -9364,7 +9503,12 @@ class QuestVrActivity : Activity() {
         val rc = regionConnect
         val connected =
             rc?.state == RegionConnectState.CONNECTED
-        val wanted = audioFocusAnyWanted(
+        // Step 922: latched silent, nothing
+        // wants focus — the request
+        // abandons and re-asks when the
+        // wearer clears the latch.
+        val wanted = !audioNoisyLatched &&
+            audioFocusAnyWanted(
             parcelWanted = audioFocusWanted(
                 connected = connected,
                 musicOn = audioSettings.musicOn,
@@ -9534,7 +9678,10 @@ class QuestVrActivity : Activity() {
             lastSeekSeconds = parcelMusicLastSeekSeconds,
             lastSeekUrl = parcelMusicLastSeekUrl,
             lastPlaybackState = parcelMusicLastPlaybackState,
-            foreground = activityForeground && !audioFocusPaused,
+            foreground = activityForeground &&
+                !audioEffectivePaused(
+                    audioFocusPaused, audioNoisyLatched,
+                ),
         )
         parcelMusicLastSeekSeconds = result.lastSeekSeconds
         parcelMusicLastSeekUrl = result.lastSeekUrl
@@ -9559,8 +9706,10 @@ class QuestVrActivity : Activity() {
             // 918: a focus pause drops it the same
             // way, a duck scales its volume with
             // the streams'.
-            musicOn = activityForeground && !audioFocusPaused &&
-                audioSettings.musicOn,
+            musicOn = activityForeground &&
+                !audioEffectivePaused(
+                    audioFocusPaused, audioNoisyLatched,
+                ) && audioSettings.musicOn,
             musicVolume = audioFocusVolume(
                 audioSettings.musicVolume, audioFocusDucked,
             ),
@@ -9595,6 +9744,11 @@ class QuestVrActivity : Activity() {
         abandonAudioFocus()
         audioFocusDucked = false
         audioFocusPaused = false
+        // Step 922: the latch dies with the
+        // stopped streams — the next
+        // region/login asks afresh, like
+        // the focus claims.
+        audioNoisyLatched = false
         // Step 920: the next update asks
         // afresh for whoever still sounds
         // (a looping sound the stop did
@@ -9920,7 +10074,12 @@ class QuestVrActivity : Activity() {
         created.setForeground(activityForeground)
         // M6 step 919: seed the focus gate
         // the same way.
-        created.setAudioFocus(audioFocusDucked, audioFocusPaused)
+        created.setAudioFocus(
+            audioFocusDucked,
+            audioEffectivePaused(
+                audioFocusPaused, audioNoisyLatched,
+            ),
+        )
         // M6 step 920: a sounding media
         // prim starting/stopping/ending
         // re-asks who holds focus.
@@ -10148,6 +10307,12 @@ class QuestVrActivity : Activity() {
     }
 
     override fun onPause() {
+        // Step 922: backgrounded, steps
+        // 915-917 already silence every
+        // surface — the becoming-noisy
+        // receiver stands down with the
+        // resume that registered it.
+        unregisterBecomingNoisy()
         // M6 step 915: the headset coming off (or a
         // shell overlay) pauses the activity — parcel
         // music/media must not keep sounding to an
@@ -10191,6 +10356,13 @@ class QuestVrActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        // Step 922: while resumed, a route
+        // drop (headphones unplugged,
+        // Bluetooth gone) latches the
+        // long-form surfaces silent
+        // instead of blasting the
+        // built-in speakers.
+        registerBecomingNoisy()
         // M6 step 915: back in the headset — re-apply
         // the standing parcel plan so music/media the
         // pause silenced sound again (a fresh player
@@ -10284,6 +10456,10 @@ class QuestVrActivity : Activity() {
         // the activity, and abandoning a
         // request never held creates nothing.
         abandonAudioFocus()
+        // Step 922: no receiver outlives
+        // the activity (onPause normally
+        // unregistered it already).
+        unregisterBecomingNoisy()
         // The media decoders go with it too (M6
         // step 410): every WebView/MediaPlayer
         // released, so no decoder outlives the
@@ -23826,6 +24002,10 @@ profileBlockText(entry, retryPeer),
                     userMediaControl,
                     parcelMediaWanted(media, playback, userMediaControl),
                 )
+                // Step 922: the wearer's media
+                // tap clears a becoming-noisy
+                // latch before the plan runs.
+                clearBecomingNoisyLatch()
                 applyParcelMusic()
                 // The row's own words: video reads
                 // LOADING VIDEO... until a frame

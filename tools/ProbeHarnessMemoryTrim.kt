@@ -151,4 +151,5 @@ internal fun memoryTrimChecks(seed: File) {
             backend.contains("if (id in busy) continue") &&
             backend.contains("pool.unload(sample)")
     }
+    becomingNoisyChecks(seed)
 }

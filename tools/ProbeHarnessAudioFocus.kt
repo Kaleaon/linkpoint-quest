@@ -183,13 +183,17 @@ internal fun audioFocusChecks(seed: File) {
             )
     }
     check("audio focus: gate rides plan + feed") {
+        // Step 922: the plan + feed read
+        // the effective pause (focus or
+        // the becoming-noisy latch).
         activity.contains(
-            "foreground = activityForeground && " +
-                "!audioFocusPaused",
+            "foreground = activityForeground &&",
         ) &&
             activity.contains(
-                "musicOn = activityForeground && " +
-                    "!audioFocusPaused &&",
+                "!audioEffectivePaused(",
+            ) &&
+            activity.contains(
+                "musicOn = activityForeground &&",
             ) &&
             activity.contains("audioFocusVolume(")
     }

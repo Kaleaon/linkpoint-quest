@@ -120,10 +120,12 @@ internal fun audioFocusSurfacesChecks(seed: File) {
             activity.contains(
                 "mediaDecoderSource?.setAudioFocus(",
             ) &&
-            // Seeded at creation, both surfaces.
-            activity.contains(
-                "created.setAudioFocus(audioFocusDucked, audioFocusPaused)",
-            )
+            // Seeded at creation, both
+            // surfaces (step 922: with the
+            // effective pause claim).
+            activity.split(
+                "created.setAudioFocus(",
+            ).size - 1 >= 2
     }
     check("focus surfaces: cleared claims release surfaces") {
         // Listener, plan re-apply (delayed

@@ -144,4 +144,5 @@ internal fun vibratorEffectSupportStateChecks(seed: File) {
             .distinct().size ==
             VibratorEffectSupportState.entries.size
     }
+    vibratorPrimitiveSupportStateChecks(seed)
 }

@@ -81,3 +81,10 @@ in-world either way. Confirm what Horizon OS
 reports — unknown forever is the platform's
 answer, named as read and never corrected
 into the answer we expected.
+
+## Landing
+
+Local 45040084 landed remote
+76eebde267e680f8605f058163ad7e2bc1af2901,
+tree 6316fea1 verified, patch 200, head
+re-read. UNVERIFIED-ON-DEVICE.

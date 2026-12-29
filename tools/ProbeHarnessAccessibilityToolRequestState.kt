@@ -137,4 +137,5 @@ internal fun accessibilityToolRequestStateChecks(seed: File) {
             .distinct().size ==
             AccessibilityToolRequestState.entries.size
     }
+    captioningEnabledStateChecks(seed)
 }

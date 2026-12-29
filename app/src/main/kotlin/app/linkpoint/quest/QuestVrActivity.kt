@@ -31,6 +31,7 @@ import android.text.TextWatcher
 import android.view.Gravity
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityManager
+import android.view.accessibility.CaptioningManager
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.CheckBox
@@ -348,6 +349,10 @@ import app.linkpoint.quest.accessibility.AccessibilityToolRequestState
 import app.linkpoint.quest.accessibility.accessibilityToolRequestLoopLine
 import app.linkpoint.quest.accessibility.accessibilityToolRequestState
 import app.linkpoint.quest.accessibility.accessibilityToolRequestStatusWord
+import app.linkpoint.quest.accessibility.CaptioningEnabledState
+import app.linkpoint.quest.accessibility.captioningEnabledLoopLine
+import app.linkpoint.quest.accessibility.captioningEnabledState
+import app.linkpoint.quest.accessibility.captioningEnabledStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -14364,6 +14369,48 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The captioning enabled
+     * state (M6 step 1000):
+     * whether captioning is
+     * enabled for the wearer,
+     * read once at create and
+     * re-read on resume beside
+     * the tool request. The
+     * platform method dates to
+     * API 19, below minSdk 29,
+     * so no guard. A refused
+     * read or missing service
+     * is unknown, never
+     * disabled. Surface only:
+     * flat word, nothing speaks
+     * in-world, nothing gated,
+     * no permission needed, the
+     * caption style, locale and
+     * font scale never read.
+     */
+    private var captioningEnabledStateValue:
+        CaptioningEnabledState =
+        CaptioningEnabledState.UNKNOWN
+
+    /** Folds one captioning read through the pure decision. */
+    private fun applyCaptioningEnabledRead() {
+        val read = try {
+            (getSystemService(
+                Context.CAPTIONING_SERVICE,
+            ) as? CaptioningManager)
+                ?.isEnabled
+        } catch (t: Throwable) {
+            null
+        }
+        val state = captioningEnabledState(read)
+        if (state == captioningEnabledStateValue) return
+        captioningEnabledStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -16006,6 +16053,12 @@ class QuestVrActivity : Activity() {
         // Flat word only. One read,
         // no listener.
         applyAccessibilityToolRequestRead()
+        // M6 step 1000: the
+        // captioning read, beside
+        // the tool request.
+        // Flat word only. One read,
+        // no listener.
+        applyCaptioningEnabledRead()
         renderStatus()
     }
 
@@ -16481,6 +16534,11 @@ class QuestVrActivity : Activity() {
         // while backgrounded;
         // returning re-reads it.
         applyAccessibilityToolRequestRead()
+        // M6 step 1000: captioning
+        // may have changed while
+        // backgrounded; returning
+        // re-reads it.
+        applyCaptioningEnabledRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -51968,6 +52026,12 @@ profileBlockText(entry, notesPeer),
                     accessibilityToolRequestStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Captioning: " +
+                captioningEnabledStatusWord(
+                    captioningEnabledStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -52292,6 +52356,9 @@ profileBlockText(entry, notesPeer),
             ) +
             accessibilityToolRequestLoopLine(
                 accessibilityToolRequestStateValue,
+            ) +
+            captioningEnabledLoopLine(
+                captioningEnabledStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

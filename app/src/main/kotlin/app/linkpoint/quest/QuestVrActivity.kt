@@ -294,6 +294,10 @@ import app.linkpoint.quest.network.NetworkBackgroundDataState
 import app.linkpoint.quest.network.networkBackgroundDataLoopLine
 import app.linkpoint.quest.network.networkBackgroundDataState
 import app.linkpoint.quest.network.networkBackgroundDataStatusWord
+import app.linkpoint.quest.network.NetworkActiveInfoState
+import app.linkpoint.quest.network.networkActiveInfoLoopLine
+import app.linkpoint.quest.network.networkActiveInfoState
+import app.linkpoint.quest.network.networkActiveInfoStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -13749,6 +13753,51 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The network active-info
+     * state (M6 step 987): whether
+     * the platform returns an
+     * active-network info at all,
+     * read once at create and
+     * re-read on resume beside
+     * background data. Presence
+     * only — the NetworkInfo
+     * object is never read. A
+     * platform null is absent; a
+     * refused read or no service
+     * is unknown, never absent.
+     * getActiveNetworkInfo is
+     * deprecated since API 29 but
+     * still answers a one-shot
+     * read. Surface only: flat
+     * word, nothing speaks
+     * in-world, nothing gated.
+     * Reading rides step 923's
+     * ACCESS_NETWORK_STATE.
+     */
+    private var networkActiveInfoStateValue:
+        NetworkActiveInfoState =
+        NetworkActiveInfoState.UNKNOWN
+
+    /** Folds one active-info read through the pure decision. */
+    private fun applyNetworkActiveInfoRead() {
+        val read = try {
+            @Suppress("DEPRECATION")
+            (getSystemService(Context.CONNECTIVITY_SERVICE)
+                as? ConnectivityManager)?.let { cm ->
+                cm.activeNetworkInfo != null
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = networkActiveInfoState(read)
+        if (state == networkActiveInfoStateValue) return
+        networkActiveInfoStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -15313,6 +15362,12 @@ class QuestVrActivity : Activity() {
         // speaks, allowed silent.
         // One read, no receiver.
         applyNetworkBackgroundDataRead()
+        // M6 step 987: the
+        // active-info read, beside
+        // background data. Flat
+        // word only. One read, no
+        // receiver.
+        applyNetworkActiveInfoRead()
         renderStatus()
     }
 
@@ -15715,6 +15770,12 @@ class QuestVrActivity : Activity() {
         // backgrounded; returning
         // re-reads it.
         applyNetworkBackgroundDataRead()
+        // M6 step 987: the
+        // active-network info
+        // changed while
+        // backgrounded; returning
+        // re-reads it.
+        applyNetworkActiveInfoRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -51124,6 +51185,12 @@ profileBlockText(entry, notesPeer),
                     networkBackgroundDataStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Network active info: " +
+                networkActiveInfoStatusWord(
+                    networkActiveInfoStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -51409,6 +51476,9 @@ profileBlockText(entry, notesPeer),
             ) +
             networkBackgroundDataLoopLine(
                 networkBackgroundDataStateValue,
+            ) +
+            networkActiveInfoLoopLine(
+                networkActiveInfoStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

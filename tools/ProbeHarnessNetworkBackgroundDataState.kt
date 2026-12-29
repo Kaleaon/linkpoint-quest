@@ -147,4 +147,5 @@ internal fun networkBackgroundDataStateChecks(seed: File) {
             .distinct().size ==
             NetworkBackgroundDataState.entries.size
     }
+    networkActiveInfoStateChecks(seed)
 }

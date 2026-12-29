@@ -242,6 +242,10 @@ import app.linkpoint.quest.network.NetworkDefaultRouteState
 import app.linkpoint.quest.network.networkDefaultRouteLoopLine
 import app.linkpoint.quest.network.networkDefaultRouteState
 import app.linkpoint.quest.network.networkDefaultRouteStatusWord
+import app.linkpoint.quest.network.NetworkLinkAddressState
+import app.linkpoint.quest.network.networkLinkAddressLoopLine
+import app.linkpoint.quest.network.networkLinkAddressState
+import app.linkpoint.quest.network.networkLinkAddressStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -13087,6 +13091,55 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The network link-address
+     * state (M6 step 973):
+     * whether the active
+     * network's link properties
+     * carry any assigned address,
+     * read once at create and
+     * re-read on resume beside
+     * network default route. Only
+     * the count is read, never an
+     * address itself. UNKNOWN
+     * until the first read lands.
+     * Surface only: missing warns
+     * in-world, assigned is
+     * ordinary and silent,
+     * nothing is gated. Reading
+     * rides step 923's
+     * ACCESS_NETWORK_STATE.
+     */
+    private var networkLinkAddressStateValue:
+        NetworkLinkAddressState =
+        NetworkLinkAddressState.UNKNOWN
+
+    /** Folds one link-address read through the pure decision. */
+    private fun applyNetworkLinkAddressRead() {
+        val read = try {
+            (getSystemService(Context.CONNECTIVITY_SERVICE)
+                as? ConnectivityManager)?.let { cm ->
+                val network = cm.activeNetwork
+                if (network == null) {
+                    null
+                } else {
+                    cm.getLinkProperties(network)
+                        ?.let { props ->
+                            props.linkAddresses.size
+                        }
+                }
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = networkLinkAddressState(read)
+        if (state == networkLinkAddressStateValue) return
+        networkLinkAddressStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -14568,6 +14621,12 @@ class QuestVrActivity : Activity() {
         // silent. One read, no
         // receiver.
         applyNetworkDefaultRouteRead()
+        // M6 step 973: the link
+        // address read, beside network
+        // default route. Assigned is
+        // silent. One read, no
+        // receiver.
+        applyNetworkLinkAddressRead()
         renderStatus()
     }
 
@@ -14903,6 +14962,11 @@ class QuestVrActivity : Activity() {
         // backgrounded; returning
         // re-reads it.
         applyNetworkDefaultRouteRead()
+        // M6 step 973: the link
+        // address changed while
+        // backgrounded; returning
+        // re-reads it.
+        applyNetworkLinkAddressRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -50234,6 +50298,12 @@ profileBlockText(entry, notesPeer),
                     networkDefaultRouteStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Network link address: " +
+                networkLinkAddressStatusWord(
+                    networkLinkAddressStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -50480,6 +50550,9 @@ profileBlockText(entry, notesPeer),
             ) +
             networkDefaultRouteLoopLine(
                 networkDefaultRouteStateValue,
+            ) +
+            networkLinkAddressLoopLine(
+                networkLinkAddressStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

@@ -172,4 +172,5 @@ internal fun networkDefaultRouteStateChecks(seed: File) {
                 NetworkDefaultRouteState.UNKNOWN,
             )
     }
+    networkLinkAddressStateChecks(seed)
 }

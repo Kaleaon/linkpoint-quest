@@ -134,3 +134,11 @@ line gaining its VPN ACTIVE word), and clear to
 OS exposes the transport at all — unknown forever,
 or a word that never moves, is the platform's
 answer.
+
+## Landing
+
+Remote 5a74583374de1c9cf182ea6e68041eb675ff2724,
+tree ae86285c91fe24638ee54302b8270eceb8da86e8
+verified local=remote, gate OK, 422 standing,
+patch 200, head re-read separately after patch.
+Local 9dc07959. UNVERIFIED-ON-DEVICE.

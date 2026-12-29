@@ -79,4 +79,5 @@ is the platform's answer.
 
 ## Landing
 
-Landed remote PENDING (tree PENDING verified local=remote).
+Landed remote 9db22883058af8a3837073b9ddea2d4960f30627
+(tree 52ad5b0a verified local=remote).

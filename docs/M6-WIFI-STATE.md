@@ -129,4 +129,8 @@ ACCESS_WIFI_STATE is part of what this run learns.
 
 ## Landing
 
-Pending.
+Remote c9ce849dcaab3f8ce669be4c9250fffb507cbfa7,
+tree 61b45a1bb822e968d3e0a8d5f0fb05895afa3b64
+verified local=remote, gate OK, 422 standing,
+patch 200, head re-read separately after patch.
+Local ac63c942. UNVERIFIED-ON-DEVICE.

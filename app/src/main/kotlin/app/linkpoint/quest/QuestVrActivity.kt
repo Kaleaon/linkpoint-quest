@@ -310,6 +310,10 @@ import app.linkpoint.quest.network.NetworkInfoState
 import app.linkpoint.quest.network.networkInfoLoopLine
 import app.linkpoint.quest.network.networkInfoState
 import app.linkpoint.quest.network.networkInfoStatusWord
+import app.linkpoint.quest.network.NetworkTypeValidState
+import app.linkpoint.quest.network.networkTypeValidLoopLine
+import app.linkpoint.quest.network.networkTypeValidState
+import app.linkpoint.quest.network.networkTypeValidStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -13939,6 +13943,44 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The network type-valid
+     * state (M6 step 991): whether
+     * the platform still calls
+     * TYPE_WIFI a valid network
+     * type, read once at create
+     * and re-read on resume
+     * beside network info. A
+     * platform false is invalid;
+     * a refused read is unknown,
+     * never invalid. Surface
+     * only: flat word, nothing
+     * speaks in-world, nothing
+     * gated. Reading rides step
+     * 923's ACCESS_NETWORK_STATE.
+     */
+    private var networkTypeValidStateValue:
+        NetworkTypeValidState =
+        NetworkTypeValidState.UNKNOWN
+
+    /** Folds one type-valid read through the pure decision. */
+    private fun applyNetworkTypeValidRead() {
+        val read = try {
+            @Suppress("DEPRECATION")
+            ConnectivityManager.isNetworkTypeValid(
+                ConnectivityManager.TYPE_WIFI,
+            )
+        } catch (t: Throwable) {
+            null
+        }
+        val state = networkTypeValidState(read)
+        if (state == networkTypeValidStateValue) return
+        networkTypeValidStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -15527,6 +15569,12 @@ class QuestVrActivity : Activity() {
         // word only. One read, no
         // receiver.
         applyNetworkInfoRead()
+        // M6 step 991: the
+        // type-valid read, beside
+        // network info. Flat word
+        // only. One read, no
+        // receiver.
+        applyNetworkTypeValidRead()
         renderStatus()
     }
 
@@ -15952,6 +16000,12 @@ class QuestVrActivity : Activity() {
         // backgrounded; returning
         // re-reads its info.
         applyNetworkInfoRead()
+        // M6 step 991: the type
+        // validity may have
+        // changed while
+        // backgrounded; returning
+        // re-reads it.
+        applyNetworkTypeValidRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -51385,6 +51439,12 @@ profileBlockText(entry, notesPeer),
                     networkInfoStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Network type valid: " +
+                networkTypeValidStatusWord(
+                    networkTypeValidStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -51682,6 +51742,9 @@ profileBlockText(entry, notesPeer),
             ) +
             networkInfoLoopLine(
                 networkInfoStateValue,
+            ) +
+            networkTypeValidLoopLine(
+                networkTypeValidStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

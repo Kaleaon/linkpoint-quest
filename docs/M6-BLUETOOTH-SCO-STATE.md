@@ -122,4 +122,8 @@ moves, is the platform's answer.
 
 ## Landing
 
-Pending.
+Remote c9f27d1cf3e2fcffcf79b87d9d73bdd5bef97bc0,
+tree c5aa4c7ed3bfb3fab441165a1621f6932376cb54
+verified local=remote, gate OK, 422 standing,
+patch 200, head re-read separately after patch.
+Local d06dc9ad. UNVERIFIED-ON-DEVICE.

@@ -154,6 +154,10 @@ import app.linkpoint.quest.network.NetworkRestrictedState
 import app.linkpoint.quest.network.networkRestrictedLoopLine
 import app.linkpoint.quest.network.networkRestrictedState
 import app.linkpoint.quest.network.networkRestrictedStatusWord
+import app.linkpoint.quest.network.NetworkTrustedState
+import app.linkpoint.quest.network.networkTrustedLoopLine
+import app.linkpoint.quest.network.networkTrustedState
+import app.linkpoint.quest.network.networkTrustedStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -11640,6 +11644,74 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The network trusted state
+     * (M6 step 951 — docs/M6-
+     * NETWORK-TRUSTED-STATE.md):
+     * the active network's
+     * capabilities asked for
+     * NET_CAPABILITY_TRUSTED,
+     * read once at create and
+     * re-read on resume, so every
+     * write is UI-thread. No
+     * receiver: the family's only
+     * public broadcast is
+     * deprecated and is not a
+     * trusted-network signal, so
+     * trust raised or cleared
+     * while resumed is seen at
+     * the next resume. UNKNOWN
+     * until a read lands, when no
+     * network is active or no
+     * capabilities answer, and
+     * forever if the platform
+     * refuses — an unread state
+     * reads unknown and never
+     * alarms, and unknown is not
+     * trusted. A not-trusted
+     * network is not connectivity,
+     * metered network, VPN, captive
+     * portal, network suspended,
+     * network congested, network
+     * restricted or the Wi-Fi
+     * radio. It surfaces only; it
+     * never gates a fetch or
+     * login, tears anything down,
+     * or changes network settings.
+     * Reading rides the
+     * ACCESS_NETWORK_STATE
+     * permission step 923 already
+     * declared.
+     */
+    private var networkTrustedStateValue: NetworkTrustedState =
+        NetworkTrustedState.UNKNOWN
+
+    /** Folds one network-trusted read through the pure decision. */
+    private fun applyNetworkTrustedRead() {
+        val read = try {
+            (getSystemService(Context.CONNECTIVITY_SERVICE)
+                as? ConnectivityManager)?.let { cm ->
+                val network = cm.activeNetwork
+                if (network == null) {
+                    null
+                } else {
+                    cm.getNetworkCapabilities(network)
+                        ?.hasCapability(
+                            NetworkCapabilities.NET_CAPABILITY_TRUSTED,
+                        )
+                }
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = networkTrustedState(read)
+        if (state == networkTrustedStateValue) return
+        networkTrustedStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -12934,6 +13006,15 @@ class QuestVrActivity : Activity() {
         // the network is restricted.
         // One read, no receiver.
         applyNetworkRestrictedRead()
+        // M6 step 951: the network
+        // trusted read, so the flat
+        // status names a not-trusted
+        // active network beside
+        // network restricted and the
+        // in-world line speaks while
+        // the network is not trusted.
+        // One read, no receiver.
+        applyNetworkTrustedRead()
         renderStatus()
     }
 
@@ -13111,6 +13192,14 @@ class QuestVrActivity : Activity() {
         // it. One read, nothing
         // created.
         applyNetworkRestrictedRead()
+        // M6 step 951: trust raised
+        // or cleared while
+        // backgrounded changes
+        // whether the platform
+        // vouches for grid traffic;
+        // returning re-reads it.
+        // One read, nothing created.
+        applyNetworkTrustedRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -48178,6 +48267,20 @@ profileBlockText(entry, notesPeer),
                     networkRestrictedStateValue,
                 ) + "\n",
         )
+        // The network trusted state
+        // beside network restricted
+        // (M6 step 951): "does the
+        // platform trust the network
+        // itself?" is asked at this
+        // form. Unknown when no read
+        // landed, never a guessed
+        // trusted.
+        lines.append(
+            "Network trusted: " +
+                networkTrustedStatusWord(
+                    networkTrustedStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -48358,6 +48461,9 @@ profileBlockText(entry, notesPeer),
             ) +
             networkRestrictedLoopLine(
                 networkRestrictedStateValue,
+            ) +
+            networkTrustedLoopLine(
+                networkTrustedStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

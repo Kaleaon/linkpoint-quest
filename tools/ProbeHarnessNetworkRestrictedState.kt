@@ -202,4 +202,5 @@ internal fun networkRestrictedStateChecks(seed: File) {
                 NetworkRestrictedState.UNKNOWN,
             )
     }
+    networkTrustedStateChecks(seed)
 }

@@ -128,4 +128,5 @@ internal fun dataSaverConstantsFixChecks(seed: File) {
             .distinct().size ==
             DataSaverState.entries.size
     }
+    networkPreferenceStateChecks(seed)
 }

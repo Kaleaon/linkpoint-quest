@@ -286,6 +286,10 @@ import app.linkpoint.quest.network.NetworkMultipathState
 import app.linkpoint.quest.network.networkMultipathLoopLine
 import app.linkpoint.quest.network.networkMultipathState
 import app.linkpoint.quest.network.networkMultipathStatusWord
+import app.linkpoint.quest.network.NetworkPreferenceState
+import app.linkpoint.quest.network.networkPreferenceLoopLine
+import app.linkpoint.quest.network.networkPreferenceState
+import app.linkpoint.quest.network.networkPreferenceStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -13656,6 +13660,47 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The network preference state
+     * (M6 step 985): the platform's
+     * preferred network type, read
+     * once at create and re-read
+     * on resume beside network
+     * multipath. The type is
+     * classified whole; unknown
+     * values read unknown.
+     * getNetworkPreference is
+     * deprecated since API 21 but
+     * still answers a one-shot
+     * read. Surface only: every
+     * preference is ordinary and
+     * silent, nothing is gated.
+     * Reading rides step 923's
+     * ACCESS_NETWORK_STATE.
+     */
+    private var networkPreferenceStateValue:
+        NetworkPreferenceState =
+        NetworkPreferenceState.UNKNOWN
+
+    /** Folds one preference read through the pure decision. */
+    private fun applyNetworkPreferenceRead() {
+        val read = try {
+            @Suppress("DEPRECATION")
+            (getSystemService(Context.CONNECTIVITY_SERVICE)
+                as? ConnectivityManager)?.let { cm ->
+                cm.networkPreference
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = networkPreferenceState(read)
+        if (state == networkPreferenceStateValue) return
+        networkPreferenceStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -15206,6 +15251,13 @@ class QuestVrActivity : Activity() {
         // silent. One read, no
         // receiver.
         applyNetworkMultipathRead()
+        // M6 step 985: the
+        // preference read, beside
+        // network multipath.
+        // Every preference is
+        // silent. One read, no
+        // receiver.
+        applyNetworkPreferenceRead()
         renderStatus()
     }
 
@@ -15597,6 +15649,11 @@ class QuestVrActivity : Activity() {
         // backgrounded; returning
         // re-reads it.
         applyNetworkMultipathRead()
+        // M6 step 985: the preferred
+        // network type changed while
+        // backgrounded; returning
+        // re-reads it.
+        applyNetworkPreferenceRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -50994,6 +51051,12 @@ profileBlockText(entry, notesPeer),
                     networkMultipathStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Network preference: " +
+                networkPreferenceStatusWord(
+                    networkPreferenceStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -51273,6 +51336,9 @@ profileBlockText(entry, notesPeer),
             ) +
             networkMultipathLoopLine(
                 networkMultipathStateValue,
+            ) +
+            networkPreferenceLoopLine(
+                networkPreferenceStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

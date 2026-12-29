@@ -204,4 +204,5 @@ internal fun networkForegroundStateChecks(seed: File) {
                 NetworkForegroundState.UNKNOWN,
             )
     }
+    networkInternetStateChecks(seed)
 }

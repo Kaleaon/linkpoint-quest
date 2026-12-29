@@ -162,6 +162,10 @@ import app.linkpoint.quest.network.NetworkForegroundState
 import app.linkpoint.quest.network.networkForegroundLoopLine
 import app.linkpoint.quest.network.networkForegroundState
 import app.linkpoint.quest.network.networkForegroundStatusWord
+import app.linkpoint.quest.network.NetworkInternetState
+import app.linkpoint.quest.network.networkInternetLoopLine
+import app.linkpoint.quest.network.networkInternetState
+import app.linkpoint.quest.network.networkInternetStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -11785,6 +11789,75 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The network internet state
+     * (M6 step 953 — docs/M6-
+     * NETWORK-INTERNET-STATE.md):
+     * the active network's
+     * capabilities asked for
+     * NET_CAPABILITY_INTERNET,
+     * read once at create and
+     * re-read on resume, so every
+     * write is UI-thread. No
+     * receiver: the family's only
+     * public broadcast is
+     * deprecated and is not an
+     * internet-network signal, so
+     * internet availability gained
+     * or lost while resumed is seen
+     * at the next resume. UNKNOWN
+     * until a read lands, when no
+     * network is active or no
+     * capabilities answer, and
+     * forever if the platform
+     * refuses — an unread state
+     * reads unknown and never
+     * alarms, and unknown is not
+     * internet access. A no-internet
+     * network is not connectivity,
+     * metered network, VPN, captive
+     * portal, network suspended,
+     * network congested, network
+     * restricted, network trusted, network
+     * internet or the Wi-Fi radio. It
+     * surfaces only; it never gates
+     * a fetch or login, tears
+     * anything down, or changes
+     * network settings. Reading
+     * rides the
+     * ACCESS_NETWORK_STATE
+     * permission step 923 already
+     * declared.
+     */
+    private var networkInternetStateValue: NetworkInternetState =
+        NetworkInternetState.UNKNOWN
+
+    /** Folds one network-internet read through the pure decision. */
+    private fun applyNetworkInternetRead() {
+        val read = try {
+            (getSystemService(Context.CONNECTIVITY_SERVICE)
+                as? ConnectivityManager)?.let { cm ->
+                val network = cm.activeNetwork
+                if (network == null) {
+                    null
+                } else {
+                    cm.getNetworkCapabilities(network)
+                        ?.hasCapability(
+                            NetworkCapabilities.NET_CAPABILITY_INTERNET,
+                        )
+                }
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = networkInternetState(read)
+        if (state == networkInternetStateValue) return
+        networkInternetStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -13098,6 +13171,16 @@ class QuestVrActivity : Activity() {
         // network is not foreground.
         // One read, no receiver.
         applyNetworkForegroundRead()
+        // M6 step 953: the network
+        // internet read, so the flat
+        // status names a
+        // no-internet active
+        // network beside network
+        // trusted and the in-world
+        // line speaks while the
+        // network is no internet.
+        // One read, no receiver.
+        applyNetworkInternetRead()
         renderStatus()
     }
 
@@ -13291,6 +13374,14 @@ class QuestVrActivity : Activity() {
         // use; returning re-reads it.
         // One read, nothing created.
         applyNetworkForegroundRead()
+        // M6 step 953: internet
+        // availability gained or lost
+        // while backgrounded changes
+        // whether the network is
+        // available for internet
+        // use; returning re-reads it.
+        // One read, nothing created.
+        applyNetworkInternetRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -48386,6 +48477,20 @@ profileBlockText(entry, notesPeer),
                     networkForegroundStateValue,
                 ) + "\n",
         )
+        // The network internet state
+        // beside network internet
+        // (M6 step 953): "is the
+        // network offers
+        // internet access?" is asked at
+        // this form. Unknown when no
+        // read landed, never a guessed
+        // internet access.
+        lines.append(
+            "Network internet: " +
+                networkInternetStatusWord(
+                    networkInternetStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -48572,6 +48677,9 @@ profileBlockText(entry, notesPeer),
             ) +
             networkForegroundLoopLine(
                 networkForegroundStateValue,
+            ) +
+            networkInternetLoopLine(
+                networkInternetStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

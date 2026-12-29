@@ -196,5 +196,6 @@ platform's answer.
 
 ## Landing
 
-Local commit only in this run; parent pushes and
-records the remote. UNVERIFIED-ON-DEVICE.
+Local 130f3c6b landed remote ede0d2e0, tree
+c60860f3 verified local=remote, patch 200, head
+re-read separately. UNVERIFIED-ON-DEVICE.

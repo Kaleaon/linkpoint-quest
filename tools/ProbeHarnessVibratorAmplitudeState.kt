@@ -137,4 +137,5 @@ internal fun vibratorAmplitudeStateChecks(seed: File) {
             .distinct().size ==
             VibratorAmplitudeState.entries.size
     }
+    vibratorEffectSupportStateChecks(seed)
 }

@@ -175,4 +175,5 @@ internal fun networkLinkAddressStateChecks(seed: File) {
                 NetworkLinkAddressState.UNKNOWN,
             )
     }
+    networkNat64StateChecks(seed)
 }

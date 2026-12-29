@@ -246,6 +246,10 @@ import app.linkpoint.quest.network.NetworkLinkAddressState
 import app.linkpoint.quest.network.networkLinkAddressLoopLine
 import app.linkpoint.quest.network.networkLinkAddressState
 import app.linkpoint.quest.network.networkLinkAddressStatusWord
+import app.linkpoint.quest.network.NetworkNat64State
+import app.linkpoint.quest.network.networkNat64LoopLine
+import app.linkpoint.quest.network.networkNat64State
+import app.linkpoint.quest.network.networkNat64StatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -13139,6 +13143,56 @@ class QuestVrActivity : Activity() {
         }
     }
 
+
+    /**
+     * The network NAT64 state
+     * (M6 step 974): whether the
+     * active network's link
+     * properties advertise a
+     * NAT64 prefix, read once at
+     * create and re-read on
+     * resume beside network link
+     * address. Only presence is
+     * read, never the prefix
+     * itself. UNKNOWN until the
+     * first read lands. Surface
+     * only: present earns a
+     * positive in-world note,
+     * absent is ordinary and
+     * silent, nothing is gated.
+     * Reading rides step 923's
+     * ACCESS_NETWORK_STATE.
+     */
+    private var networkNat64StateValue:
+        NetworkNat64State =
+        NetworkNat64State.UNKNOWN
+
+    /** Folds one NAT64 read through the pure decision. */
+    private fun applyNetworkNat64Read() {
+        val read = try {
+            (getSystemService(Context.CONNECTIVITY_SERVICE)
+                as? ConnectivityManager)?.let { cm ->
+                val network = cm.activeNetwork
+                if (network == null) {
+                    null
+                } else {
+                    cm.getLinkProperties(network)
+                        ?.let { props ->
+                            props.nat64Prefix != null
+                        }
+                }
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = networkNat64State(read)
+        if (state == networkNat64StateValue) return
+        networkNat64StateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
     /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
@@ -14627,6 +14681,12 @@ class QuestVrActivity : Activity() {
         // silent. One read, no
         // receiver.
         applyNetworkLinkAddressRead()
+        // M6 step 974: the NAT64
+        // read, beside network link
+        // address. Absent is
+        // silent. One read, no
+        // receiver.
+        applyNetworkNat64Read()
         renderStatus()
     }
 
@@ -14967,6 +15027,11 @@ class QuestVrActivity : Activity() {
         // backgrounded; returning
         // re-reads it.
         applyNetworkLinkAddressRead()
+        // M6 step 974: NAT64
+        // changed while
+        // backgrounded; returning
+        // re-reads it.
+        applyNetworkNat64Read()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -50304,6 +50369,12 @@ profileBlockText(entry, notesPeer),
                     networkLinkAddressStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Network nat64: " +
+                networkNat64StatusWord(
+                    networkNat64StateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -50553,6 +50624,9 @@ profileBlockText(entry, notesPeer),
             ) +
             networkLinkAddressLoopLine(
                 networkLinkAddressStateValue,
+            ) +
+            networkNat64LoopLine(
+                networkNat64StateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

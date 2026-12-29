@@ -221,4 +221,5 @@ internal fun networkTemporarilyNotMeteredStateChecks(seed: File) {
                 NetworkTemporarilyNotMeteredState.UNKNOWN,
             )
     }
+    networkWifiP2pStateChecks(seed)
 }

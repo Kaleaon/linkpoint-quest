@@ -178,6 +178,10 @@ import app.linkpoint.quest.network.NetworkTemporarilyNotMeteredState
 import app.linkpoint.quest.network.networkTemporarilyNotMeteredLoopLine
 import app.linkpoint.quest.network.networkTemporarilyNotMeteredState
 import app.linkpoint.quest.network.networkTemporarilyNotMeteredStatusWord
+import app.linkpoint.quest.network.NetworkWifiP2pState
+import app.linkpoint.quest.network.networkWifiP2pLoopLine
+import app.linkpoint.quest.network.networkWifiP2pState
+import app.linkpoint.quest.network.networkWifiP2pStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -12086,6 +12090,77 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The network Wi-Fi P2P state
+     * (M6 step 957 —
+     * docs/M6-NETWORK-WIFI-P2P-STATE.md):
+     * the active network's
+     * capabilities asked for
+     * NET_CAPABILITY_WIFI_P2P,
+     * read once at create and
+     * re-read on resume, so every
+     * write is UI-thread. No
+     * receiver: the family's only
+     * public broadcast is
+     * deprecated and is not a
+     * Wi-Fi-P2P signal, so a peer
+     * link gained or lost while
+     * resumed is seen at the next
+     * resume. UNKNOWN until a read
+     * lands, when no network is
+     * active or no capabilities
+     * answer, and forever if the
+     * platform refuses — an unread
+     * state reads unknown and
+     * never alarms, and unknown
+     * is not Wi-Fi P2P. Absence
+     * of the capability is the
+     * ordinary infrastructure
+     * state and proves nothing
+     * wrong, so it never warns;
+     * only presence speaks
+     * in-world, as a positive
+     * note. It surfaces only; it
+     * never gates a fetch or
+     * login, starts or stops a
+     * P2P group, tears anything
+     * down, or changes network
+     * settings. Reading rides the
+     * ACCESS_NETWORK_STATE
+     * permission step 923 already
+     * declared.
+     */
+    private var networkWifiP2pStateValue:
+        NetworkWifiP2pState =
+        NetworkWifiP2pState.UNKNOWN
+
+    /** Folds one network-Wi-Fi-P2P read through the pure decision. */
+    private fun applyNetworkWifiP2pRead() {
+        val read = try {
+            (getSystemService(Context.CONNECTIVITY_SERVICE)
+                as? ConnectivityManager)?.let { cm ->
+                val network = cm.activeNetwork
+                if (network == null) {
+                    null
+                } else {
+                    cm.getNetworkCapabilities(network)
+                        ?.hasCapability(
+                            NetworkCapabilities
+                                .NET_CAPABILITY_WIFI_P2P,
+                        )
+                }
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = networkWifiP2pState(read)
+        if (state == networkWifiP2pStateValue) return
+        networkWifiP2pStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -13438,6 +13513,17 @@ class QuestVrActivity : Activity() {
         // silent. One read, no
         // receiver.
         applyNetworkTemporarilyNotMeteredRead()
+        // M6 step 957: the network
+        // Wi-Fi P2P read, so the
+        // flat status names a peer
+        // link beside network
+        // temporarily not metered
+        // and the in-world line
+        // notes it while it lasts.
+        // Absence is ordinary and
+        // silent. One read, no
+        // receiver.
+        applyNetworkWifiP2pRead()
         renderStatus()
     }
 
@@ -13665,6 +13751,14 @@ class QuestVrActivity : Activity() {
         // re-reads it.
         // One read, nothing created.
         applyNetworkTemporarilyNotMeteredRead()
+        // M6 step 957: a peer link
+        // gained or lost while
+        // backgrounded changes
+        // whether the platform says
+        // the network is Wi-Fi P2P;
+        // returning re-reads it.
+        // One read, nothing created.
+        applyNetworkWifiP2pRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -48820,6 +48914,22 @@ profileBlockText(entry, notesPeer),
                     networkTemporarilyNotMeteredStateValue,
                 ) + "\n",
         )
+        // The network Wi-Fi P2P
+        // state beside network
+        // temporarily not metered
+        // (M6 step 957): "is this
+        // link a direct peer link?"
+        // is asked at this form.
+        // Unknown when no read
+        // landed, never a guessed
+        // peer link, and absence
+        // never reads as a fault.
+        lines.append(
+            "Network wifi p2p: " +
+                networkWifiP2pStatusWord(
+                    networkWifiP2pStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -49018,6 +49128,9 @@ profileBlockText(entry, notesPeer),
             ) +
             networkTemporarilyNotMeteredLoopLine(
                 networkTemporarilyNotMeteredStateValue,
+            ) +
+            networkWifiP2pLoopLine(
+                networkWifiP2pStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

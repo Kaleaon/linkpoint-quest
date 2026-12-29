@@ -86,3 +86,8 @@ that reports wake support the word should follow
 to `wake supported`, still silent in-world.
 Confirm Horizon OS reports it at all — unknown
 forever is the platform's answer.
+
+## Landing
+
+Landed remote b4662e14ae2cf000dd1c924b651bd7ab1ca1c3e4
+(tree 1c8b2664 verified local=remote).

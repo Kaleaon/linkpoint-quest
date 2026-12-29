@@ -73,4 +73,5 @@ unknown forever is the platform's answer.
 
 ## Landing
 
-Landed remote PENDING (tree PENDING verified local=remote).
+Landed remote 19a8598406ef18f1a8046ac945328ce4aaa5ee38
+(tree f3110fce verified local=remote).

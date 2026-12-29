@@ -83,3 +83,8 @@ If the platform binds the process to a network the
 word should follow to `bound`, still silent in-world.
 Confirm Horizon OS reports it at all — unknown
 forever is the platform's answer.
+
+## Landing
+
+Landed remote 824dda53a31ad9fa1a3138328e2821643921037e
+(tree d5841691 verified local=remote).

@@ -140,4 +140,5 @@ internal fun networkTypeValidStateChecks(seed: File) {
             .distinct().size ==
             NetworkTypeValidState.entries.size
     }
+    accessibilityEnabledStateChecks(seed)
 }

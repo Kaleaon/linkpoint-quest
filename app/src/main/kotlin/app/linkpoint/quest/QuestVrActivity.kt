@@ -30,6 +30,7 @@ import android.text.InputType
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityManager
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.CheckBox
@@ -314,6 +315,10 @@ import app.linkpoint.quest.network.NetworkTypeValidState
 import app.linkpoint.quest.network.networkTypeValidLoopLine
 import app.linkpoint.quest.network.networkTypeValidState
 import app.linkpoint.quest.network.networkTypeValidStatusWord
+import app.linkpoint.quest.accessibility.AccessibilityEnabledState
+import app.linkpoint.quest.accessibility.accessibilityEnabledLoopLine
+import app.linkpoint.quest.accessibility.accessibilityEnabledState
+import app.linkpoint.quest.accessibility.accessibilityEnabledStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -13981,6 +13986,44 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The accessibility enabled
+     * state (M6 step 992): whether
+     * the platform reports
+     * accessibility enabled, read
+     * once at create and re-read
+     * on resume beside network
+     * type valid. A platform false
+     * is disabled; a refused read
+     * or missing service is
+     * unknown, never disabled.
+     * Surface only: flat word,
+     * nothing speaks in-world,
+     * nothing gated, no permission
+     * needed, which services run
+     * never read.
+     */
+    private var accessibilityEnabledStateValue:
+        AccessibilityEnabledState =
+        AccessibilityEnabledState.UNKNOWN
+
+    /** Folds one accessibility read through the pure decision. */
+    private fun applyAccessibilityEnabledRead() {
+        val read = try {
+            (getSystemService(
+                Context.ACCESSIBILITY_SERVICE,
+            ) as? AccessibilityManager)?.isEnabled
+        } catch (t: Throwable) {
+            null
+        }
+        val state = accessibilityEnabledState(read)
+        if (state == accessibilityEnabledStateValue) return
+        accessibilityEnabledStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -15575,6 +15618,12 @@ class QuestVrActivity : Activity() {
         // only. One read, no
         // receiver.
         applyNetworkTypeValidRead()
+        // M6 step 992: the
+        // accessibility read, beside
+        // network type valid. Flat
+        // word only. One read, no
+        // listener.
+        applyAccessibilityEnabledRead()
         renderStatus()
     }
 
@@ -16006,6 +16055,12 @@ class QuestVrActivity : Activity() {
         // backgrounded; returning
         // re-reads it.
         applyNetworkTypeValidRead()
+        // M6 step 992: accessibility
+        // enablement may have
+        // changed while
+        // backgrounded; returning
+        // re-reads it.
+        applyAccessibilityEnabledRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -51445,6 +51500,12 @@ profileBlockText(entry, notesPeer),
                     networkTypeValidStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Accessibility: " +
+                accessibilityEnabledStatusWord(
+                    accessibilityEnabledStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -51745,6 +51806,9 @@ profileBlockText(entry, notesPeer),
             ) +
             networkTypeValidLoopLine(
                 networkTypeValidStateValue,
+            ) +
+            accessibilityEnabledLoopLine(
+                accessibilityEnabledStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

@@ -243,4 +243,5 @@ internal fun audioModeStateChecks(seed: File) {
                 AudioModeState.UNKNOWN,
             )
     }
+    bluetoothScoStateChecks(seed)
 }

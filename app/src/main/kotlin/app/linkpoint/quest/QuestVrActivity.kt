@@ -114,6 +114,10 @@ import app.linkpoint.quest.audio.AudioModeState
 import app.linkpoint.quest.audio.audioModeLoopLine
 import app.linkpoint.quest.audio.audioModeState
 import app.linkpoint.quest.audio.audioModeStatusWord
+import app.linkpoint.quest.audio.BluetoothScoState
+import app.linkpoint.quest.audio.bluetoothScoLoopLine
+import app.linkpoint.quest.audio.bluetoothScoState
+import app.linkpoint.quest.audio.bluetoothScoStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -10897,6 +10901,111 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The Bluetooth SCO audio state
+     * (M6 step 941 — docs/M6-
+     * BLUETOOTH-SCO-STATE.md):
+     * AudioManager's
+     * isBluetoothScoOn, read once at
+     * create, re-read on every
+     * ACTION_SCO_AUDIO_STATE_UPDATED
+     * broadcast and on resume, so
+     * every write is UI-thread.
+     * UNKNOWN until a read lands
+     * and forever if the platform
+     * refuses — an unread state
+     * reads unknown and never
+     * alarms, and unknown is not
+     * off. The SCO route is not
+     * audio mode, microphone mute
+     * or volume. It surfaces only;
+     * it never gates audio, tears
+     * anything down, or starts or
+     * stops SCO.
+     */
+    private var bluetoothScoStateValue: BluetoothScoState =
+        BluetoothScoState.UNKNOWN
+    private var bluetoothScoReceiver: BroadcastReceiver? = null
+
+    /** Folds one Bluetooth SCO read through the pure decision. */
+    private fun applyBluetoothScoRead() {
+        val read = try {
+            (getSystemService(Context.AUDIO_SERVICE)
+                as? AudioManager)
+                ?.isBluetoothScoOn
+        } catch (t: Throwable) {
+            null
+        }
+        val state = bluetoothScoState(read)
+        if (state == bluetoothScoStateValue) return
+        bluetoothScoStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
+     * Takes the initial read and
+     * registers for changes. Each
+     * broadcast re-reads
+     * isBluetoothScoOn rather than
+     * trusting the intent's state
+     * extra. A refused registration
+     * leaves whatever the initial
+     * read gave (or unknown)
+     * standing. The read needs no
+     * permission; nothing heavy is
+     * created: one receiver.
+     */
+    private fun registerBluetoothScoReceiver() {
+        if (bluetoothScoReceiver != null) return
+        applyBluetoothScoRead()
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(
+                context: Context?,
+                intent: Intent?,
+            ) {
+                if (intent?.action ==
+                    AudioManager
+                        .ACTION_SCO_AUDIO_STATE_UPDATED
+                ) {
+                    applyBluetoothScoRead()
+                }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(
+                AudioManager
+                    .ACTION_SCO_AUDIO_STATE_UPDATED,
+            )
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(
+                    receiver, filter,
+                    RECEIVER_NOT_EXPORTED,
+                )
+            } else {
+                registerReceiver(receiver, filter)
+            }
+            bluetoothScoReceiver = receiver
+        } catch (t: Throwable) {
+            bluetoothScoReceiver = null
+        }
+    }
+
+    /** Unregisters it; no receiver outlives the activity. */
+    private fun unregisterBluetoothScoReceiver() {
+        val receiver = bluetoothScoReceiver ?: return
+        bluetoothScoReceiver = null
+        try {
+            unregisterReceiver(receiver)
+        } catch (t: Throwable) {
+            // Already gone with the process
+            // or the platform; nothing to do.
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -12102,6 +12211,13 @@ class QuestVrActivity : Activity() {
         // broadcast exists; resume
         // re-reads it.
         applyAudioModeRead()
+        // M6 step 941: the Bluetooth
+        // SCO read + receiver, so the
+        // flat status names the route
+        // beside Audio mode and the
+        // in-world line speaks while
+        // SCO holds the voice route.
+        registerBluetoothScoReceiver()
         renderStatus()
     }
 
@@ -12205,6 +12321,12 @@ class QuestVrActivity : Activity() {
         // re-reads the mode. One
         // read, nothing created.
         applyAudioModeRead()
+        // M6 step 941: an SCO route
+        // taken while backgrounded
+        // degrades voice; returning
+        // re-reads it. One read,
+        // nothing created.
+        applyBluetoothScoRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -12350,6 +12472,10 @@ class QuestVrActivity : Activity() {
         // receiver outlives the
         // activity.
         unregisterMicrophoneMuteReceiver()
+        // Step 941: no Bluetooth SCO
+        // receiver outlives the
+        // activity.
+        unregisterBluetoothScoReceiver()
         // The media decoders go with it too (M6
         // step 410): every WebView/MediaPlayer
         // released, so no decoder outlives the
@@ -47132,6 +47258,19 @@ profileBlockText(entry, notesPeer),
                     audioModeStateValue,
                 ) + "\n",
         )
+        // The Bluetooth SCO state
+        // beside Audio mode (M6 step
+        // 941): "why does voice sound
+        // like a call?" is asked at
+        // this form. Unknown when no
+        // read landed, never a guessed
+        // off.
+        lines.append(
+            "Bluetooth SCO: " +
+                bluetoothScoStatusWord(
+                    bluetoothScoStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -47282,6 +47421,9 @@ profileBlockText(entry, notesPeer),
             ) +
             audioModeLoopLine(
                 audioModeStateValue,
+            ) +
+            bluetoothScoLoopLine(
+                bluetoothScoStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

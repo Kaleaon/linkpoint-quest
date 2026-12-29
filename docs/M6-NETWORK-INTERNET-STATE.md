@@ -133,9 +133,9 @@ may read fine,
 and each state on its own word. The step-923
 adjacency pin moved with the new read (the
 network-internet read now stands between the
-network-internet read and the first render) and was
+network-foreground read and the first render) and was
 updated, and section 1007 is chained at the end of
-section 1005. Targeted compile of the pure model +
+section 1006. Targeted compile of the pure model +
 section 1007 ran 12/12
 PASS. Whole verify.sh remains owed from step 931
 (box memory pressure) — do not claim it.
@@ -148,17 +148,17 @@ network-internet word — the expected word on a plain
 home network. If Horizon OS ever marks the active
 network no internet, return to Linkpoint: the
 word should follow (`no internet`, with the
-in-world loop line gaining its NETWORK NOT
-HAS_INTERNET word), and clear to `internet` once the
-network is offers internet access again.
+in-world loop line gaining its NETWORK NO
+INTERNET word), and clear to `has internet` once the
+network offers internet access again.
 Confirm Horizon OS exposes the
 capability at all — unknown forever, or a word that
 never moves, is the platform's answer.
 
 ## Landing
 
-Remote f5e81d5ceeb9de9b55ce79a6edd5c85608a4d1c1,
-tree b20cf2b66fb663626441203420eb858a68c36310
+Remote 92408b6876c08bb0abbf25c6f446be102a3203b2,
+tree 8ce58f6dea6bccff7a2d8d56a7e7230aa61dc29a
 verified local=remote, gate OK, 422 standing,
 patch 200, head re-read separately after patch.
-Local 2b4d4e3a. UNVERIFIED-ON-DEVICE.
+Local dca11a3d. UNVERIFIED-ON-DEVICE.

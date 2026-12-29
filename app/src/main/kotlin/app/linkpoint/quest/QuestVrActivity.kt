@@ -166,6 +166,10 @@ import app.linkpoint.quest.network.NetworkInternetState
 import app.linkpoint.quest.network.networkInternetLoopLine
 import app.linkpoint.quest.network.networkInternetState
 import app.linkpoint.quest.network.networkInternetStatusWord
+import app.linkpoint.quest.network.NetworkNotVpnState
+import app.linkpoint.quest.network.networkNotVpnLoopLine
+import app.linkpoint.quest.network.networkNotVpnState
+import app.linkpoint.quest.network.networkNotVpnStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -11858,6 +11862,78 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The network not-VPN state
+     * (M6 step 954 — docs/M6-
+     * NETWORK-NOT-VPN-STATE.md):
+     * the active network's
+     * capabilities asked for
+     * NET_CAPABILITY_NOT_VPN,
+     * read once at create and
+     * re-read on resume, so every
+     * write is UI-thread. No
+     * receiver: the family's only
+     * public broadcast is
+     * deprecated and is not a
+     * not-VPN signal, so a VPN
+     * gained or lost while resumed
+     * is seen at the next resume.
+     * UNKNOWN until a read lands,
+     * when no network is active or
+     * no capabilities answer, and
+     * forever if the platform
+     * refuses — an unread state
+     * reads unknown and never
+     * alarms, and unknown is not
+     * not-VPN. A VPN network on
+     * this capability signal is not
+     * connectivity, metered
+     * network, the VPN transport
+     * (946), captive portal,
+     * network suspended, network
+     * congested, network
+     * restricted, network trusted,
+     * network foreground, network
+     * internet or the Wi-Fi radio.
+     * It surfaces only; it never
+     * gates a fetch or login,
+     * tears anything down, starts,
+     * stops or reconfigures a VPN,
+     * or changes network settings.
+     * Reading rides the
+     * ACCESS_NETWORK_STATE
+     * permission step 923 already
+     * declared.
+     */
+    private var networkNotVpnStateValue: NetworkNotVpnState =
+        NetworkNotVpnState.UNKNOWN
+
+    /** Folds one network-not-VPN read through the pure decision. */
+    private fun applyNetworkNotVpnRead() {
+        val read = try {
+            (getSystemService(Context.CONNECTIVITY_SERVICE)
+                as? ConnectivityManager)?.let { cm ->
+                val network = cm.activeNetwork
+                if (network == null) {
+                    null
+                } else {
+                    cm.getNetworkCapabilities(network)
+                        ?.hasCapability(
+                            NetworkCapabilities.NET_CAPABILITY_NOT_VPN,
+                        )
+                }
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = networkNotVpnState(read)
+        if (state == networkNotVpnStateValue) return
+        networkNotVpnStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -13181,6 +13257,15 @@ class QuestVrActivity : Activity() {
         // network is no internet.
         // One read, no receiver.
         applyNetworkInternetRead()
+        // M6 step 954: the network
+        // not-VPN read, so the flat
+        // status names a VPN active
+        // network beside network
+        // internet and the in-world
+        // line speaks while the
+        // network is a VPN.
+        // One read, no receiver.
+        applyNetworkNotVpnRead()
         renderStatus()
     }
 
@@ -13382,6 +13467,14 @@ class QuestVrActivity : Activity() {
         // use; returning re-reads it.
         // One read, nothing created.
         applyNetworkInternetRead()
+        // M6 step 954: a VPN gained
+        // or lost while backgrounded
+        // changes whether the
+        // platform affirms the
+        // network is not a VPN;
+        // returning re-reads it.
+        // One read, nothing created.
+        applyNetworkNotVpnRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -48491,6 +48584,20 @@ profileBlockText(entry, notesPeer),
                     networkInternetStateValue,
                 ) + "\n",
         )
+        // The network not-VPN state
+        // beside network internet
+        // (M6 step 954): "does the
+        // platform affirm this
+        // network is not a VPN?" is
+        // asked at this form. Unknown
+        // when no read landed, never
+        // a guessed not-VPN.
+        lines.append(
+            "Network not VPN: " +
+                networkNotVpnStatusWord(
+                    networkNotVpnStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -48680,6 +48787,9 @@ profileBlockText(entry, notesPeer),
             ) +
             networkInternetLoopLine(
                 networkInternetStateValue,
+            ) +
+            networkNotVpnLoopLine(
+                networkNotVpnStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

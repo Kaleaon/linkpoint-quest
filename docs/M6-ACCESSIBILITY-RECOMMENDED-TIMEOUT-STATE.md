@@ -84,3 +84,9 @@ answer) beside the accessibility button word,
 silent in-world either way. Confirm Horizon OS
 reports it at all — unknown forever is the
 platform's answer.
+
+## Landing
+
+Landed remote 00f0c6b6fb9bc4b0669854c6a95ec819a0c01a9e
+(tree fc257d8f verified local=remote; ref patched
+Dec 29 after the GitHub rate limit cleared).

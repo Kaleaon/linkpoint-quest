@@ -81,3 +81,8 @@ platform's answer) beside the recommended timeout
 word, silent in-world either way. Confirm Horizon
 OS reports it at all — unknown forever is the
 platform's answer.
+
+## Landing
+
+Landed remote 789afd73ad903d996b0dd8bd3d8be75d7af840d6
+(tree 89364749 verified local=remote).

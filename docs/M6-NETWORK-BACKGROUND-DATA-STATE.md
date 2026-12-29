@@ -78,3 +78,8 @@ background data disallowed the in-world line
 should carry `BACKGROUND DATA OFF`. Confirm
 Horizon OS reports it at all — unknown forever is
 the platform's answer.
+
+## Landing
+
+Landed remote d4321fe4622334c3f3a0de6b22f4123d98e92e26
+(tree ee9e9095 verified local=remote).

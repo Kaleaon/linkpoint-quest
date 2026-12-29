@@ -106,6 +106,10 @@ import app.linkpoint.quest.network.WifiState
 import app.linkpoint.quest.network.wifiLoopLine
 import app.linkpoint.quest.network.wifiState
 import app.linkpoint.quest.network.wifiStatusWord
+import app.linkpoint.quest.audio.MicrophoneMuteState
+import app.linkpoint.quest.audio.microphoneMuteLoopLine
+import app.linkpoint.quest.audio.microphoneMuteState
+import app.linkpoint.quest.audio.microphoneMuteStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -10741,6 +10745,110 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The microphone mute state (M6
+     * step 939 — docs/M6-MICROPHONE-
+     * MUTE-STATE.md): AudioManager's
+     * isMicrophoneMute, read once at
+     * create, re-read on every
+     * ACTION_MICROPHONE_MUTE_CHANGED
+     * broadcast and on resume, so
+     * every write is UI-thread.
+     * UNKNOWN until a read lands
+     * and forever if the platform
+     * refuses — an unread state
+     * reads unknown and never
+     * alarms, and unknown is not
+     * unmuted. The mute is not
+     * volume, ringer mode or
+     * do-not-disturb. It surfaces
+     * only; it never gates voice,
+     * tears anything down, or
+     * toggles the mute.
+     */
+    private var microphoneMuteStateValue: MicrophoneMuteState =
+        MicrophoneMuteState.UNKNOWN
+    private var microphoneMuteReceiver: BroadcastReceiver? = null
+
+    /** Folds one microphone-mute read through the pure decision. */
+    private fun applyMicrophoneMuteRead() {
+        val read = try {
+            (getSystemService(Context.AUDIO_SERVICE)
+                as? AudioManager)
+                ?.isMicrophoneMute
+        } catch (t: Throwable) {
+            null
+        }
+        val state = microphoneMuteState(read)
+        if (state == microphoneMuteStateValue) return
+        microphoneMuteStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
+     * Takes the initial read and
+     * registers for changes. Each
+     * broadcast re-reads
+     * isMicrophoneMute rather than
+     * trusting the action as the
+     * state. A refused registration
+     * leaves whatever the initial
+     * read gave (or unknown)
+     * standing. The read needs no
+     * permission; nothing heavy is
+     * created: one receiver.
+     */
+    private fun registerMicrophoneMuteReceiver() {
+        if (microphoneMuteReceiver != null) return
+        applyMicrophoneMuteRead()
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(
+                context: Context?,
+                intent: Intent?,
+            ) {
+                if (intent?.action ==
+                    AudioManager
+                        .ACTION_MICROPHONE_MUTE_CHANGED
+                ) {
+                    applyMicrophoneMuteRead()
+                }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(
+                AudioManager
+                    .ACTION_MICROPHONE_MUTE_CHANGED,
+            )
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(
+                    receiver, filter,
+                    RECEIVER_NOT_EXPORTED,
+                )
+            } else {
+                registerReceiver(receiver, filter)
+            }
+            microphoneMuteReceiver = receiver
+        } catch (t: Throwable) {
+            microphoneMuteReceiver = null
+        }
+    }
+
+    /** Unregisters it; no receiver outlives the activity. */
+    private fun unregisterMicrophoneMuteReceiver() {
+        val receiver = microphoneMuteReceiver ?: return
+        microphoneMuteReceiver = null
+        try {
+            unregisterReceiver(receiver)
+        } catch (t: Throwable) {
+            // Already gone with the process
+            // or the platform; nothing to do.
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -11930,6 +12038,13 @@ class QuestVrActivity : Activity() {
         // Ringer and the in-world line
         // speaks while not enabled.
         registerWifiReceiver()
+        // M6 step 939: the microphone
+        // mute read + receiver, so the
+        // flat status names the mute
+        // beside Wi-Fi and the
+        // in-world line speaks while
+        // muted.
+        registerMicrophoneMuteReceiver()
         renderStatus()
     }
 
@@ -12022,6 +12137,11 @@ class QuestVrActivity : Activity() {
         // re-reads it. One read,
         // nothing created.
         applyWifiRead()
+        // M6 step 939: the mute moves
+        // in settings too; returning
+        // re-reads it. One read,
+        // nothing created.
+        applyMicrophoneMuteRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -12163,6 +12283,10 @@ class QuestVrActivity : Activity() {
         // Step 938: no Wi-Fi receiver
         // outlives the activity.
         unregisterWifiReceiver()
+        // Step 939: no microphone-mute
+        // receiver outlives the
+        // activity.
+        unregisterMicrophoneMuteReceiver()
         // The media decoders go with it too (M6
         // step 410): every WebView/MediaPlayer
         // released, so no decoder outlives the
@@ -46920,6 +47044,18 @@ profileBlockText(entry, notesPeer),
                     wifiStateValue,
                 ) + "\n",
         )
+        // The microphone mute state
+        // beside Wi-Fi (M6 step 939):
+        // "was my mic even live?" is
+        // asked at this form. Unknown
+        // when no read landed, never
+        // a guessed unmuted.
+        lines.append(
+            "Microphone: " +
+                microphoneMuteStatusWord(
+                    microphoneMuteStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -47064,6 +47200,9 @@ profileBlockText(entry, notesPeer),
             ) +
             wifiLoopLine(
                 wifiStateValue,
+            ) +
+            microphoneMuteLoopLine(
+                microphoneMuteStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

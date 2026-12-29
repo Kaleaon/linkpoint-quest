@@ -231,4 +231,5 @@ internal fun wifiStateChecks(seed: File) {
                 WifiState.DISABLING,
             )
     }
+    microphoneMuteStateChecks(seed)
 }

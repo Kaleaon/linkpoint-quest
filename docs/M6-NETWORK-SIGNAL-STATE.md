@@ -84,4 +84,4 @@ at all — unknown forever is the platform's answer.
 
 ## Landing
 
-Pending.
+Landed remote 96339ed9c8717965b683f4b74a796f16c91d48bc (local b98ea58a), tree 2dabf96d verified local=remote, gate OK, patch 200. UNVERIFIED-ON-DEVICE.

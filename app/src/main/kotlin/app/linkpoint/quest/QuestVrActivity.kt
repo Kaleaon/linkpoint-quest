@@ -361,6 +361,10 @@ import app.linkpoint.quest.accessibility.SystemAudioCaptioningUiState
 import app.linkpoint.quest.accessibility.systemAudioCaptioningUiLoopLine
 import app.linkpoint.quest.accessibility.systemAudioCaptioningUiState
 import app.linkpoint.quest.accessibility.systemAudioCaptioningUiStatusWord
+import app.linkpoint.quest.accessibility.CallCaptioningState
+import app.linkpoint.quest.accessibility.callCaptioningLoopLine
+import app.linkpoint.quest.accessibility.callCaptioningState
+import app.linkpoint.quest.accessibility.callCaptioningStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -14513,6 +14517,52 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The call captioning state
+     * (M6 step 1003): whether call
+     * captioning is enabled for the
+     * wearer, read once at create
+     * and re-read on resume beside
+     * the system audio captioning
+     * UI word. The platform method
+     * dates to API 33, above
+     * minSdk 29, so the read is
+     * guarded. A refused read,
+     * missing service, or below
+     * API 33 is unknown, never
+     * disabled. Surface only: flat
+     * word, nothing speaks
+     * in-world, nothing gated, no
+     * permission needed, the caption
+     * style, locale and font scale
+     * never read.
+     */
+    private var callCaptioningStateValue:
+        CallCaptioningState =
+        CallCaptioningState.UNKNOWN
+
+    /** Folds one call captioning read through the pure decision. */
+    private fun applyCallCaptioningRead() {
+        val read = try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                (getSystemService(
+                    Context.CAPTIONING_SERVICE,
+                ) as? CaptioningManager)
+                    ?.isCallCaptioningEnabled
+            } else {
+                null
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = callCaptioningState(read)
+        if (state == callCaptioningStateValue) return
+        callCaptioningStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -16173,6 +16223,12 @@ class QuestVrActivity : Activity() {
         // captioning. Flat word only.
         // One read, no listener.
         applySystemAudioCaptioningUiRead()
+        // M6 step 1003: the call
+        // captioning read, beside the
+        // system audio captioning UI.
+        // Flat word only. One read,
+        // no listener.
+        applyCallCaptioningRead()
         renderStatus()
     }
 
@@ -16663,6 +16719,11 @@ class QuestVrActivity : Activity() {
         // changed while backgrounded;
         // returning re-reads it.
         applySystemAudioCaptioningUiRead()
+        // M6 step 1003: call captioning
+        // may have changed while
+        // backgrounded; returning
+        // re-reads it.
+        applyCallCaptioningRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -52168,6 +52229,12 @@ profileBlockText(entry, notesPeer),
                     systemAudioCaptioningUiStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Call captioning: " +
+                callCaptioningStatusWord(
+                    callCaptioningStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -52501,6 +52568,9 @@ profileBlockText(entry, notesPeer),
             ) +
             systemAudioCaptioningUiLoopLine(
                 systemAudioCaptioningUiStateValue,
+            ) +
+            callCaptioningLoopLine(
+                callCaptioningStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

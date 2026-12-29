@@ -138,4 +138,5 @@ internal fun systemAudioCaptioningUiStateChecks(seed: File) {
             .distinct().size ==
             SystemAudioCaptioningUiState.entries.size
     }
+    callCaptioningStateChecks(seed)
 }

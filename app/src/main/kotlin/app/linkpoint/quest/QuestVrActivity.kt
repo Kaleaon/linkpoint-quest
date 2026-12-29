@@ -282,6 +282,10 @@ import app.linkpoint.quest.network.NetworkDefaultProxyState
 import app.linkpoint.quest.network.networkDefaultProxyLoopLine
 import app.linkpoint.quest.network.networkDefaultProxyState
 import app.linkpoint.quest.network.networkDefaultProxyStatusWord
+import app.linkpoint.quest.network.NetworkMultipathState
+import app.linkpoint.quest.network.networkMultipathLoopLine
+import app.linkpoint.quest.network.networkMultipathState
+import app.linkpoint.quest.network.networkMultipathStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -13608,6 +13612,50 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The network multipath state
+     * (M6 step 983): the active
+     * network's multipath
+     * preference, read once at
+     * create and re-read on
+     * resume beside network
+     * default proxy. The bitmask
+     * is classified whole;
+     * no active network reads
+     * unknown, never none.
+     * getMultipathPreference
+     * arrived in API 26, below
+     * minSdk 29, no guard.
+     * Surface only: every
+     * preference is ordinary and
+     * silent, nothing is gated.
+     * Reading rides step 923's
+     * ACCESS_NETWORK_STATE.
+     */
+    private var networkMultipathStateValue:
+        NetworkMultipathState =
+        NetworkMultipathState.UNKNOWN
+
+    /** Folds one multipath read through the pure decision. */
+    private fun applyNetworkMultipathRead() {
+        val read = try {
+            (getSystemService(Context.CONNECTIVITY_SERVICE)
+                as? ConnectivityManager)?.let { cm ->
+                cm.activeNetwork?.let { network ->
+                    cm.getMultipathPreference(network)
+                }
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = networkMultipathState(read)
+        if (state == networkMultipathStateValue) return
+        networkMultipathStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -15151,6 +15199,13 @@ class QuestVrActivity : Activity() {
         // are silent. One read, no
         // receiver.
         applyNetworkDefaultProxyRead()
+        // M6 step 983: the
+        // multipath read, beside
+        // network default proxy.
+        // Every preference is
+        // silent. One read, no
+        // receiver.
+        applyNetworkMultipathRead()
         renderStatus()
     }
 
@@ -15536,6 +15591,12 @@ class QuestVrActivity : Activity() {
         // while backgrounded;
         // returning re-reads it.
         applyNetworkDefaultProxyRead()
+        // M6 step 983: the active
+        // network or its multipath
+        // preference changed while
+        // backgrounded; returning
+        // re-reads it.
+        applyNetworkMultipathRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -50927,6 +50988,12 @@ profileBlockText(entry, notesPeer),
                     networkDefaultProxyStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Network multipath: " +
+                networkMultipathStatusWord(
+                    networkMultipathStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -51203,6 +51270,9 @@ profileBlockText(entry, notesPeer),
             ) +
             networkDefaultProxyLoopLine(
                 networkDefaultProxyStateValue,
+            ) +
+            networkMultipathLoopLine(
+                networkMultipathStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

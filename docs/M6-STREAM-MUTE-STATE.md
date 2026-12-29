@@ -127,3 +127,11 @@ STREAM MUTED word), and clear to `unmuted` after
 unmuting. Confirm Horizon OS exposes the read at
 all — unknown forever, or a word that never moves,
 is the platform's answer.
+
+## Landing
+
+Remote bd6043cce08a9b933a4b157139068097953b3a68,
+tree 775154023da2cb23864ea7009127cd72e6bcb523
+verified local=remote, gate OK, 422 standing,
+patch 200, head re-read separately after patch.
+Local 7b33c54f. UNVERIFIED-ON-DEVICE.

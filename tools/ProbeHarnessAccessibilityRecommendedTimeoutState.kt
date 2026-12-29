@@ -151,4 +151,5 @@ internal fun accessibilityRecommendedTimeoutStateChecks(seed: File) {
             .distinct().size ==
             AccessibilityRecommendedTimeoutState.entries.size
     }
+    accessibilityAudioDescriptionRequestedStateChecks(seed)
 }

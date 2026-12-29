@@ -332,6 +332,10 @@ import app.linkpoint.quest.accessibility.AccessibilityRecommendedTimeoutState
 import app.linkpoint.quest.accessibility.accessibilityRecommendedTimeoutLoopLine
 import app.linkpoint.quest.accessibility.accessibilityRecommendedTimeoutState
 import app.linkpoint.quest.accessibility.accessibilityRecommendedTimeoutStatusWord
+import app.linkpoint.quest.accessibility.AccessibilityAudioDescriptionRequestedState
+import app.linkpoint.quest.accessibility.accessibilityAudioDescriptionRequestedLoopLine
+import app.linkpoint.quest.accessibility.accessibilityAudioDescriptionRequestedState
+import app.linkpoint.quest.accessibility.accessibilityAudioDescriptionRequestedStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -14157,6 +14161,53 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The accessibility audio
+     * description requested state
+     * (M6 step 996): whether the
+     * user has requested audio
+     * description, read once at
+     * create and re-read on resume
+     * beside the recommended
+     * timeout. The platform method
+     * dates to API 33, above
+     * minSdk 29, so below that the
+     * read is null. A refused
+     * read, missing service or
+     * older platform is unknown,
+     * never not requested. Surface
+     * only: flat word, nothing
+     * speaks in-world, nothing
+     * gated, no permission needed,
+     * which services run never
+     * read.
+     */
+    private var accessibilityAudioDescriptionRequestedStateValue:
+        AccessibilityAudioDescriptionRequestedState =
+        AccessibilityAudioDescriptionRequestedState.UNKNOWN
+
+    /** Folds one audio-description read through the pure decision. */
+    private fun applyAccessibilityAudioDescriptionRequestedRead() {
+        val read = try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                (getSystemService(
+                    Context.ACCESSIBILITY_SERVICE,
+                ) as? AccessibilityManager)
+                    ?.isAudioDescriptionRequested()
+            } else {
+                null
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = accessibilityAudioDescriptionRequestedState(read)
+        if (state == accessibilityAudioDescriptionRequestedStateValue) return
+        accessibilityAudioDescriptionRequestedStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -15775,6 +15826,12 @@ class QuestVrActivity : Activity() {
         // word only. One read, no
         // listener.
         applyAccessibilityRecommendedTimeoutRead()
+        // M6 step 996: the audio
+        // description read, beside
+        // the recommended timeout.
+        // Flat word only. One read,
+        // no listener.
+        applyAccessibilityAudioDescriptionRequestedRead()
         renderStatus()
     }
 
@@ -16228,6 +16285,12 @@ class QuestVrActivity : Activity() {
         // while backgrounded;
         // returning re-reads it.
         applyAccessibilityRecommendedTimeoutRead()
+        // M6 step 996: audio
+        // description may have
+        // changed while
+        // backgrounded; returning
+        // re-reads it.
+        applyAccessibilityAudioDescriptionRequestedRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -51691,6 +51754,12 @@ profileBlockText(entry, notesPeer),
                     accessibilityRecommendedTimeoutStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Audio description: " +
+                accessibilityAudioDescriptionRequestedStatusWord(
+                    accessibilityAudioDescriptionRequestedStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -52003,6 +52072,9 @@ profileBlockText(entry, notesPeer),
             ) +
             accessibilityRecommendedTimeoutLoopLine(
                 accessibilityRecommendedTimeoutStateValue,
+            ) +
+            accessibilityAudioDescriptionRequestedLoopLine(
+                accessibilityAudioDescriptionRequestedStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

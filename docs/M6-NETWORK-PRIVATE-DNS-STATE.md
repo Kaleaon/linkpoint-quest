@@ -78,4 +78,5 @@ all — unknown forever is the platform's answer.
 
 ## Landing
 
-Pending.
+Landed remote c4d13da8fe4deef812f16f9edd40a7a402242e34
+(tree 7a9a3da5 verified local=remote).

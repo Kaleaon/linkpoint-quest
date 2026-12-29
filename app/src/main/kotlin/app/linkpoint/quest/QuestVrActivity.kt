@@ -234,6 +234,10 @@ import app.linkpoint.quest.network.NetworkPrivateDnsState
 import app.linkpoint.quest.network.networkPrivateDnsLoopLine
 import app.linkpoint.quest.network.networkPrivateDnsState
 import app.linkpoint.quest.network.networkPrivateDnsStatusWord
+import app.linkpoint.quest.network.NetworkHttpProxyState
+import app.linkpoint.quest.network.networkHttpProxyLoopLine
+import app.linkpoint.quest.network.networkHttpProxyState
+import app.linkpoint.quest.network.networkHttpProxyStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -12981,6 +12985,53 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The network HTTP-proxy
+     * state (M6 step 971):
+     * whether the active
+     * network's link properties
+     * carry an HTTP proxy, read
+     * once at create and re-read
+     * on resume beside network
+     * private dns. Only presence
+     * is read, never host or
+     * port. UNKNOWN until the
+     * first read lands. Surface
+     * only: present warns
+     * in-world, absent is
+     * ordinary and silent,
+     * nothing is gated. Reading
+     * rides step 923's
+     * ACCESS_NETWORK_STATE.
+     */
+    private var networkHttpProxyStateValue:
+        NetworkHttpProxyState =
+        NetworkHttpProxyState.UNKNOWN
+
+    /** Folds one HTTP-proxy read through the pure decision. */
+    private fun applyNetworkHttpProxyRead() {
+        val read = try {
+            (getSystemService(Context.CONNECTIVITY_SERVICE)
+                as? ConnectivityManager)?.let { cm ->
+                val network = cm.activeNetwork
+                if (network == null) {
+                    null
+                } else {
+                    cm.getLinkProperties(network)
+                        ?.let { it.httpProxy != null }
+                }
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = networkHttpProxyState(read)
+        if (state == networkHttpProxyStateValue) return
+        networkHttpProxyStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -14450,6 +14501,12 @@ class QuestVrActivity : Activity() {
         // dns. Inactive is silent.
         // One read, no receiver.
         applyNetworkPrivateDnsRead()
+        // M6 step 971: the HTTP
+        // proxy read, beside network
+        // private dns. Absent is
+        // silent. One read, no
+        // receiver.
+        applyNetworkHttpProxyRead()
         renderStatus()
     }
 
@@ -14775,6 +14832,11 @@ class QuestVrActivity : Activity() {
         // backgrounded; returning
         // re-reads it.
         applyNetworkPrivateDnsRead()
+        // M6 step 971: the HTTP
+        // proxy changed while
+        // backgrounded; returning
+        // re-reads it.
+        applyNetworkHttpProxyRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -50094,6 +50156,12 @@ profileBlockText(entry, notesPeer),
                     networkPrivateDnsStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Network http proxy: " +
+                networkHttpProxyStatusWord(
+                    networkHttpProxyStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -50334,6 +50402,9 @@ profileBlockText(entry, notesPeer),
             ) +
             networkPrivateDnsLoopLine(
                 networkPrivateDnsStateValue,
+            ) +
+            networkHttpProxyLoopLine(
+                networkHttpProxyStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

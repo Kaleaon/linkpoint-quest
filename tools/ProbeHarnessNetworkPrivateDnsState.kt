@@ -168,4 +168,5 @@ internal fun networkPrivateDnsStateChecks(seed: File) {
                 NetworkPrivateDnsState.UNKNOWN,
             )
     }
+    networkHttpProxyStateChecks(seed)
 }

@@ -77,3 +77,8 @@ platform's answer) beside the touch exploration
 word, silent in-world either way. Confirm Horizon
 OS reports it at all — unknown forever is the
 platform's answer.
+
+## Landing
+
+Landed remote bf55412600ff30701bc39e5e5d88e5495bae9a73
+(tree 874711ac verified local=remote).

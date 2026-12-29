@@ -171,4 +171,5 @@ internal fun networkInterfaceNameStateChecks(seed: File) {
                 NetworkInterfaceNameState.UNKNOWN,
             )
     }
+    networkDomainsStateChecks(seed)
 }

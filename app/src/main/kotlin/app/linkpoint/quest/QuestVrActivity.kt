@@ -258,6 +258,10 @@ import app.linkpoint.quest.network.NetworkInterfaceNameState
 import app.linkpoint.quest.network.networkInterfaceNameLoopLine
 import app.linkpoint.quest.network.networkInterfaceNameState
 import app.linkpoint.quest.network.networkInterfaceNameStatusWord
+import app.linkpoint.quest.network.NetworkDomainsState
+import app.linkpoint.quest.network.networkDomainsLoopLine
+import app.linkpoint.quest.network.networkDomainsState
+import app.linkpoint.quest.network.networkDomainsStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -13304,6 +13308,57 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The network domains state
+     * (M6 step 977): whether the
+     * active network's link
+     * properties carry DNS search
+     * domains, read once at
+     * create and re-read on
+     * resume beside network
+     * interface name. Only
+     * presence is read, never the
+     * domains string itself.
+     * UNKNOWN until the first
+     * read lands. Surface only:
+     * both present (ordinary
+     * DHCP-provided search
+     * domains) and absent
+     * (ordinary none) are silent
+     * in-world, nothing is gated.
+     * Reading rides step 923's
+     * ACCESS_NETWORK_STATE.
+     */
+    private var networkDomainsStateValue:
+        NetworkDomainsState =
+        NetworkDomainsState.UNKNOWN
+
+    /** Folds one domains read through the pure decision. */
+    private fun applyNetworkDomainsRead() {
+        val read = try {
+            (getSystemService(Context.CONNECTIVITY_SERVICE)
+                as? ConnectivityManager)?.let { cm ->
+                val network = cm.activeNetwork
+                if (network == null) {
+                    null
+                } else {
+                    cm.getLinkProperties(network)
+                        ?.let { props ->
+                            props.domains != null
+                        }
+                }
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = networkDomainsState(read)
+        if (state == networkDomainsStateValue) return
+        networkDomainsStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -14810,6 +14865,12 @@ class QuestVrActivity : Activity() {
         // silent. One read, no
         // receiver.
         applyNetworkInterfaceNameRead()
+        // M6 step 977: the domains
+        // read, beside network
+        // interface name. Both
+        // states are silent. One
+        // read, no receiver.
+        applyNetworkDomainsRead()
         renderStatus()
     }
 
@@ -15165,6 +15226,11 @@ class QuestVrActivity : Activity() {
         // backgrounded; returning
         // re-reads it.
         applyNetworkInterfaceNameRead()
+        // M6 step 977: domains
+        // changed while
+        // backgrounded; returning
+        // re-reads it.
+        applyNetworkDomainsRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -50520,6 +50586,12 @@ profileBlockText(entry, notesPeer),
                     networkInterfaceNameStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Network domains: " +
+                networkDomainsStatusWord(
+                    networkDomainsStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -50778,6 +50850,9 @@ profileBlockText(entry, notesPeer),
             ) +
             networkInterfaceNameLoopLine(
                 networkInterfaceNameStateValue,
+            ) +
+            networkDomainsLoopLine(
+                networkDomainsStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

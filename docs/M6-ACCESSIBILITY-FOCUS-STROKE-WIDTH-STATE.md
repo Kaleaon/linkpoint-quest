@@ -83,3 +83,8 @@ At the login form the flat status reads
 answer) beside the audio description word, silent
 in-world either way. Confirm Horizon OS reports it
 at all — unknown forever is the platform's answer.
+
+## Landing
+
+Landed remote 9765a77b3e69196769719a3a6ae182a2a544b36a
+(tree 7cac1fd3 verified local=remote).

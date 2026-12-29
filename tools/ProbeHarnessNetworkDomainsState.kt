@@ -172,4 +172,5 @@ internal fun networkDomainsStateChecks(seed: File) {
                 NetworkDomainsState.UNKNOWN,
             )
     }
+    networkWakeOnLanStateChecks(seed)
 }

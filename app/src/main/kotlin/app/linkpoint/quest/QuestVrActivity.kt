@@ -262,6 +262,10 @@ import app.linkpoint.quest.network.NetworkDomainsState
 import app.linkpoint.quest.network.networkDomainsLoopLine
 import app.linkpoint.quest.network.networkDomainsState
 import app.linkpoint.quest.network.networkDomainsStatusWord
+import app.linkpoint.quest.network.NetworkWakeOnLanState
+import app.linkpoint.quest.network.networkWakeOnLanLoopLine
+import app.linkpoint.quest.network.networkWakeOnLanState
+import app.linkpoint.quest.network.networkWakeOnLanStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -13359,6 +13363,62 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The network wake-on-LAN
+     * state (M6 step 978):
+     * whether the active
+     * network's link properties
+     * support wake-on-LAN, read
+     * once at create and re-read
+     * on resume beside network
+     * domains. Only the boolean
+     * is read. The method
+     * arrived in API 30 and
+     * minSdk is 29, so a pre-30
+     * runtime reads UNKNOWN,
+     * never unsupported. Surface
+     * only: both supported
+     * (ordinary capable link)
+     * and unsupported (ordinary
+     * none) are silent in-world,
+     * nothing is gated. Reading
+     * rides step 923's
+     * ACCESS_NETWORK_STATE.
+     */
+    private var networkWakeOnLanStateValue:
+        NetworkWakeOnLanState =
+        NetworkWakeOnLanState.UNKNOWN
+
+    /** Folds one wake-on-LAN read through the pure decision. */
+    private fun applyNetworkWakeOnLanRead() {
+        val read = try {
+            (getSystemService(Context.CONNECTIVITY_SERVICE)
+                as? ConnectivityManager)?.let { cm ->
+                val network = cm.activeNetwork
+                if (network == null) {
+                    null
+                } else {
+                    cm.getLinkProperties(network)
+                        ?.let { props ->
+                            if (Build.VERSION.SDK_INT >= 30) {
+                                props.isWakeOnLanSupported
+                            } else {
+                                null
+                            }
+                        }
+                }
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = networkWakeOnLanState(read)
+        if (state == networkWakeOnLanStateValue) return
+        networkWakeOnLanStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -14871,6 +14931,12 @@ class QuestVrActivity : Activity() {
         // states are silent. One
         // read, no receiver.
         applyNetworkDomainsRead()
+        // M6 step 978: the
+        // wake-on-LAN read, beside
+        // network domains. Both
+        // states are silent. One
+        // read, no receiver.
+        applyNetworkWakeOnLanRead()
         renderStatus()
     }
 
@@ -15231,6 +15297,11 @@ class QuestVrActivity : Activity() {
         // backgrounded; returning
         // re-reads it.
         applyNetworkDomainsRead()
+        // M6 step 978: wake-on-LAN
+        // support changed while
+        // backgrounded; returning
+        // re-reads it.
+        applyNetworkWakeOnLanRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -50592,6 +50663,12 @@ profileBlockText(entry, notesPeer),
                     networkDomainsStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Network wake on lan: " +
+                networkWakeOnLanStatusWord(
+                    networkWakeOnLanStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -50853,6 +50930,9 @@ profileBlockText(entry, notesPeer),
             ) +
             networkDomainsLoopLine(
                 networkDomainsStateValue,
+            ) +
+            networkWakeOnLanLoopLine(
+                networkWakeOnLanStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

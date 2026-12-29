@@ -323,6 +323,10 @@ import app.linkpoint.quest.accessibility.AccessibilityTouchExplorationState
 import app.linkpoint.quest.accessibility.accessibilityTouchExplorationLoopLine
 import app.linkpoint.quest.accessibility.accessibilityTouchExplorationState
 import app.linkpoint.quest.accessibility.accessibilityTouchExplorationStatusWord
+import app.linkpoint.quest.accessibility.AccessibilityButtonSupportedState
+import app.linkpoint.quest.accessibility.accessibilityButtonSupportedLoopLine
+import app.linkpoint.quest.accessibility.accessibilityButtonSupportedState
+import app.linkpoint.quest.accessibility.accessibilityButtonSupportedStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -14066,6 +14070,43 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The accessibility button
+     * supported state (M6 step
+     * 994): whether the platform
+     * reports an accessibility
+     * button supported, read once
+     * at create and re-read on
+     * resume beside touch
+     * exploration. A platform
+     * false is unsupported; a
+     * refused read is unknown,
+     * never unsupported. Surface
+     * only: flat word, nothing
+     * speaks in-world, nothing
+     * gated, no permission needed,
+     * which services run never
+     * read.
+     */
+    private var accessibilityButtonSupportedStateValue:
+        AccessibilityButtonSupportedState =
+        AccessibilityButtonSupportedState.UNKNOWN
+
+    /** Folds one button-supported read through the pure decision. */
+    private fun applyAccessibilityButtonSupportedRead() {
+        val read = try {
+            AccessibilityManager.isAccessibilityButtonSupported()
+        } catch (t: Throwable) {
+            null
+        }
+        val state = accessibilityButtonSupportedState(read)
+        if (state == accessibilityButtonSupportedStateValue) return
+        accessibilityButtonSupportedStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -15672,6 +15713,12 @@ class QuestVrActivity : Activity() {
         // word only. One read, no
         // listener.
         applyAccessibilityTouchExplorationRead()
+        // M6 step 994: the button
+        // supported read, beside
+        // touch exploration. Flat
+        // word only. One read, no
+        // listener.
+        applyAccessibilityButtonSupportedRead()
         renderStatus()
     }
 
@@ -16115,6 +16162,11 @@ class QuestVrActivity : Activity() {
         // backgrounded; returning
         // re-reads it.
         applyAccessibilityTouchExplorationRead()
+        // M6 step 994: button
+        // support may have changed
+        // while backgrounded;
+        // returning re-reads it.
+        applyAccessibilityButtonSupportedRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -51566,6 +51618,12 @@ profileBlockText(entry, notesPeer),
                     accessibilityTouchExplorationStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Accessibility button: " +
+                accessibilityButtonSupportedStatusWord(
+                    accessibilityButtonSupportedStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -51872,6 +51930,9 @@ profileBlockText(entry, notesPeer),
             ) +
             accessibilityTouchExplorationLoopLine(
                 accessibilityTouchExplorationStateValue,
+            ) +
+            accessibilityButtonSupportedLoopLine(
+                accessibilityButtonSupportedStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

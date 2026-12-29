@@ -90,3 +90,10 @@ OS reports vr-headset — unknown forever, or
 normal on a headset, is the platform's
 answer, named as read and never corrected
 into the answer we expected.
+
+## Landing
+
+Local 37924d12 landed remote
+b9fbda5a5d8402e296f653ffe3a2e7588804786d,
+tree a7fccd84 verified, patch 200, head
+re-read. UNVERIFIED-ON-DEVICE.

@@ -238,6 +238,10 @@ import app.linkpoint.quest.network.NetworkHttpProxyState
 import app.linkpoint.quest.network.networkHttpProxyLoopLine
 import app.linkpoint.quest.network.networkHttpProxyState
 import app.linkpoint.quest.network.networkHttpProxyStatusWord
+import app.linkpoint.quest.network.NetworkDefaultRouteState
+import app.linkpoint.quest.network.networkDefaultRouteLoopLine
+import app.linkpoint.quest.network.networkDefaultRouteState
+import app.linkpoint.quest.network.networkDefaultRouteStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -13032,6 +13036,57 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The network default-route
+     * state (M6 step 972):
+     * whether the active
+     * network's link properties
+     * carry a default route, read
+     * once at create and re-read
+     * on resume beside network
+     * http proxy. Only presence
+     * is read, never destination
+     * or gateway. UNKNOWN until
+     * the first read lands.
+     * Surface only: absent warns
+     * in-world, present is
+     * ordinary and silent,
+     * nothing is gated. Reading
+     * rides step 923's
+     * ACCESS_NETWORK_STATE.
+     */
+    private var networkDefaultRouteStateValue:
+        NetworkDefaultRouteState =
+        NetworkDefaultRouteState.UNKNOWN
+
+    /** Folds one default-route read through the pure decision. */
+    private fun applyNetworkDefaultRouteRead() {
+        val read = try {
+            (getSystemService(Context.CONNECTIVITY_SERVICE)
+                as? ConnectivityManager)?.let { cm ->
+                val network = cm.activeNetwork
+                if (network == null) {
+                    null
+                } else {
+                    cm.getLinkProperties(network)
+                        ?.let { props ->
+                            props.routes.any {
+                                it.isDefaultRoute
+                            }
+                        }
+                }
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = networkDefaultRouteState(read)
+        if (state == networkDefaultRouteStateValue) return
+        networkDefaultRouteStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -14507,6 +14562,12 @@ class QuestVrActivity : Activity() {
         // silent. One read, no
         // receiver.
         applyNetworkHttpProxyRead()
+        // M6 step 972: the default
+        // route read, beside network
+        // http proxy. Present is
+        // silent. One read, no
+        // receiver.
+        applyNetworkDefaultRouteRead()
         renderStatus()
     }
 
@@ -14837,6 +14898,11 @@ class QuestVrActivity : Activity() {
         // backgrounded; returning
         // re-reads it.
         applyNetworkHttpProxyRead()
+        // M6 step 972: the default
+        // route changed while
+        // backgrounded; returning
+        // re-reads it.
+        applyNetworkDefaultRouteRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -50162,6 +50228,12 @@ profileBlockText(entry, notesPeer),
                     networkHttpProxyStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Network default route: " +
+                networkDefaultRouteStatusWord(
+                    networkDefaultRouteStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -50405,6 +50477,9 @@ profileBlockText(entry, notesPeer),
             ) +
             networkHttpProxyLoopLine(
                 networkHttpProxyStateValue,
+            ) +
+            networkDefaultRouteLoopLine(
+                networkDefaultRouteStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

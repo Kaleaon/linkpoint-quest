@@ -171,4 +171,5 @@ internal fun networkHttpProxyStateChecks(seed: File) {
                 NetworkHttpProxyState.UNKNOWN,
             )
     }
+    networkDefaultRouteStateChecks(seed)
 }

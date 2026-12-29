@@ -80,3 +80,8 @@ silent in-world. On a network with a configured
 default proxy the word should follow to `present`,
 still silent. Confirm Horizon OS reports it at all —
 unknown forever is the platform's answer.
+
+## Landing
+
+Landed remote e669826713bb69e1c2179990b977d75c64788775
+(tree cea9243b verified local=remote).

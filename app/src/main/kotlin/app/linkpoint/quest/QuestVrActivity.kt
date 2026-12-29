@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.ActivityManager
 import android.app.KeyguardManager
 import android.app.NotificationManager
+import android.app.UiModeManager
 import android.app.usage.UsageStatsManager
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -388,6 +389,10 @@ import app.linkpoint.quest.haptics.VibratorPrimitiveSupportState
 import app.linkpoint.quest.haptics.vibratorPrimitiveSupportLoopLine
 import app.linkpoint.quest.haptics.vibratorPrimitiveSupportState
 import app.linkpoint.quest.haptics.vibratorPrimitiveSupportStatusWord
+import app.linkpoint.quest.uimode.UiModeTypeState
+import app.linkpoint.quest.uimode.uiModeTypeLoopLine
+import app.linkpoint.quest.uimode.uiModeTypeState
+import app.linkpoint.quest.uimode.uiModeTypeStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -14805,6 +14810,47 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The UI mode type state
+     * (M6 step 1009): which UI
+     * mode the platform says this
+     * shell runs in, read once at
+     * create and re-read on resume
+     * beside the vibrator
+     * primitives word. The method
+     * dates to API 8 and the
+     * VR-headset code to API 26,
+     * below minSdk 29, so no
+     * guard. Undefined, an
+     * unrecognised code, a refused
+     * read or a missing service is
+     * unknown, never normal.
+     * Surface only: flat word,
+     * nothing speaks in-world,
+     * nothing gated, no permission
+     * needed, mode never changed.
+     */
+    private var uiModeTypeStateValue:
+        UiModeTypeState =
+        UiModeTypeState.UNKNOWN
+
+    /** Folds one UI mode type read through the pure decision. */
+    private fun applyUiModeTypeRead() {
+        val read = try {
+            getSystemService(
+                UiModeManager::class.java,
+            )?.currentModeType
+        } catch (t: Throwable) {
+            null
+        }
+        val state = uiModeTypeState(read)
+        if (state == uiModeTypeStateValue) return
+        uiModeTypeStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -16501,6 +16547,12 @@ class QuestVrActivity : Activity() {
         // Flat word only. One read,
         // no listener.
         applyVibratorPrimitiveSupportRead()
+        // M6 step 1009: the UI mode
+        // type read, beside the
+        // vibrator primitives.
+        // Flat word only. One read,
+        // no listener.
+        applyUiModeTypeRead()
         renderStatus()
     }
 
@@ -17021,6 +17073,11 @@ class QuestVrActivity : Activity() {
         // changed while backgrounded;
         // returning re-reads it.
         applyVibratorPrimitiveSupportRead()
+        // M6 step 1009: UI mode type
+        // may have changed while
+        // backgrounded; returning
+        // re-reads it.
+        applyUiModeTypeRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -52562,6 +52619,12 @@ profileBlockText(entry, notesPeer),
                     vibratorPrimitiveSupportStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "UI mode: " +
+                uiModeTypeStatusWord(
+                    uiModeTypeStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -52913,6 +52976,9 @@ profileBlockText(entry, notesPeer),
             ) +
             vibratorPrimitiveSupportLoopLine(
                 vibratorPrimitiveSupportStateValue,
+            ) +
+            uiModeTypeLoopLine(
+                uiModeTypeStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

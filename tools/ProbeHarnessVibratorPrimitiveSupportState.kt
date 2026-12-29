@@ -142,4 +142,5 @@ internal fun vibratorPrimitiveSupportStateChecks(seed: File) {
             .distinct().size ==
             VibratorPrimitiveSupportState.entries.size
     }
+    uiModeTypeStateChecks(seed)
 }

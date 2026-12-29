@@ -128,3 +128,11 @@ gaining its METERED NETWORK word), and clear to
 Horizon OS exposes the read at all — unknown
 forever, or a word that never moves, is the
 platform's answer.
+
+## Landing
+
+Remote 9b9bad95f3e4098ec60d5d3f20667e7bc732945d,
+tree 65496ae35251da360d4753968a56faa67b867d7e
+verified local=remote, gate OK, 422 standing,
+patch 200, head re-read separately after patch.
+Local 41f4f339. UNVERIFIED-ON-DEVICE.

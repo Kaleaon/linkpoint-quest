@@ -181,4 +181,5 @@ internal fun networkDownstreamStateChecks(seed: File) {
                 NetworkDownstreamState.UNKNOWN,
             )
     }
+    networkUpstreamStateChecks(seed)
 }

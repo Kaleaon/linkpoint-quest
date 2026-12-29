@@ -198,4 +198,5 @@ internal fun networkSuspendedStateChecks(seed: File) {
                 NetworkSuspendedState.UNKNOWN,
             )
     }
+    networkCongestedStateChecks(seed)
 }

@@ -146,6 +146,10 @@ import app.linkpoint.quest.network.NetworkSuspendedState
 import app.linkpoint.quest.network.networkSuspendedLoopLine
 import app.linkpoint.quest.network.networkSuspendedState
 import app.linkpoint.quest.network.networkSuspendedStatusWord
+import app.linkpoint.quest.network.NetworkCongestedState
+import app.linkpoint.quest.network.networkCongestedLoopLine
+import app.linkpoint.quest.network.networkCongestedState
+import app.linkpoint.quest.network.networkCongestedStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -11493,6 +11497,75 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The network congested state
+     * (M6 step 949 — docs/M6-
+     * NETWORK-CONGESTED-STATE.md):
+     * the active network's
+     * capabilities asked for
+     * NET_CAPABILITY_NOT_CONGESTED
+     * (the capability names the
+     * good case; the pure model
+     * inverts it), read once at
+     * create and re-read on resume,
+     * so every write is UI-thread.
+     * No receiver: the family's only
+     * public broadcast is
+     * deprecated and is not a
+     * congested-network signal, so
+     * a congestion raised or
+     * cleared while resumed is seen
+     * at the next resume. UNKNOWN
+     * until a read lands, when no
+     * network is active or no
+     * capabilities answer, and
+     * forever if the platform
+     * refuses — an unread state
+     * reads unknown and never
+     * alarms, and unknown is not
+     * not-congested. A congested
+     * network is not connectivity,
+     * metered network, VPN, captive
+     * portal, network suspended or
+     * the Wi-Fi radio. It
+     * surfaces only; it never gates
+     * a fetch or login, tears
+     * anything down, or changes
+     * network settings. Reading
+     * rides the
+     * ACCESS_NETWORK_STATE
+     * permission step 923 already
+     * declared.
+     */
+    private var networkCongestedStateValue: NetworkCongestedState =
+        NetworkCongestedState.UNKNOWN
+
+    /** Folds one network-congested read through the pure decision. */
+    private fun applyNetworkCongestedRead() {
+        val read = try {
+            (getSystemService(Context.CONNECTIVITY_SERVICE)
+                as? ConnectivityManager)?.let { cm ->
+                val network = cm.activeNetwork
+                if (network == null) {
+                    null
+                } else {
+                    cm.getNetworkCapabilities(network)
+                        ?.hasCapability(
+                            NetworkCapabilities.NET_CAPABILITY_NOT_CONGESTED,
+                        )
+                }
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = networkCongestedState(read)
+        if (state == networkCongestedStateValue) return
+        networkCongestedStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -12769,6 +12842,15 @@ class QuestVrActivity : Activity() {
         // the network is suspended.
         // One read, no receiver.
         applyNetworkSuspendedRead()
+        // M6 step 949: the network
+        // congested read, so the flat
+        // status names a congested
+        // active network beside
+        // network suspended and the
+        // in-world line speaks while
+        // the network is congested.
+        // One read, no receiver.
+        applyNetworkCongestedRead()
         renderStatus()
     }
 
@@ -12930,6 +13012,14 @@ class QuestVrActivity : Activity() {
         // it. One read, nothing
         // created.
         applyNetworkSuspendedRead()
+        // M6 step 949: a congestion
+        // raised or cleared while
+        // backgrounded changes
+        // whether grid traffic
+        // flows; returning re-reads
+        // it. One read, nothing
+        // created.
+        applyNetworkCongestedRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -47971,6 +48061,19 @@ profileBlockText(entry, notesPeer),
                     networkSuspendedStateValue,
                 ) + "\n",
         )
+        // The network congested state
+        // beside network suspended (M6
+        // step 949): "is the network
+        // itself congested?" is asked at
+        // this form. Unknown when no
+        // read landed, never a guessed
+        // not-congested.
+        lines.append(
+            "Network congested: " +
+                networkCongestedStatusWord(
+                    networkCongestedStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -48145,6 +48248,9 @@ profileBlockText(entry, notesPeer),
             ) +
             networkSuspendedLoopLine(
                 networkSuspendedStateValue,
+            ) +
+            networkCongestedLoopLine(
+                networkCongestedStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

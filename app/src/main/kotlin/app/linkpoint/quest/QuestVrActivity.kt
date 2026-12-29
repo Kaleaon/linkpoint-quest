@@ -298,6 +298,10 @@ import app.linkpoint.quest.network.NetworkActiveInfoState
 import app.linkpoint.quest.network.networkActiveInfoLoopLine
 import app.linkpoint.quest.network.networkActiveInfoState
 import app.linkpoint.quest.network.networkActiveInfoStatusWord
+import app.linkpoint.quest.network.NetworkAllInfoState
+import app.linkpoint.quest.network.networkAllInfoLoopLine
+import app.linkpoint.quest.network.networkAllInfoState
+import app.linkpoint.quest.network.networkAllInfoStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -13798,6 +13802,50 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The network all-info
+     * state (M6 step 988): how
+     * many entries the legacy
+     * all-networks info list
+     * holds, read once at create
+     * and re-read on resume
+     * beside active info. Count
+     * only — no NetworkInfo entry
+     * is ever read. A null array,
+     * refused read or no service
+     * is unknown, never none.
+     * getAllNetworkInfo is
+     * deprecated since API 23 but
+     * still answers a one-shot
+     * read. Surface only: flat
+     * word, nothing speaks
+     * in-world, nothing gated.
+     * Reading rides step 923's
+     * ACCESS_NETWORK_STATE.
+     */
+    private var networkAllInfoStateValue:
+        NetworkAllInfoState =
+        NetworkAllInfoState.UNKNOWN
+
+    /** Folds one all-info read through the pure decision. */
+    private fun applyNetworkAllInfoRead() {
+        val read = try {
+            @Suppress("DEPRECATION")
+            (getSystemService(Context.CONNECTIVITY_SERVICE)
+                as? ConnectivityManager)?.let { cm ->
+                cm.allNetworkInfo?.size
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = networkAllInfoState(read)
+        if (state == networkAllInfoStateValue) return
+        networkAllInfoStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -15368,6 +15416,12 @@ class QuestVrActivity : Activity() {
         // word only. One read, no
         // receiver.
         applyNetworkActiveInfoRead()
+        // M6 step 988: the
+        // all-info read, beside
+        // active info. Flat
+        // word only. One read, no
+        // receiver.
+        applyNetworkAllInfoRead()
         renderStatus()
     }
 
@@ -15776,6 +15830,12 @@ class QuestVrActivity : Activity() {
         // backgrounded; returning
         // re-reads it.
         applyNetworkActiveInfoRead()
+        // M6 step 988: the
+        // all-networks info list
+        // changed while
+        // backgrounded; returning
+        // re-reads it.
+        applyNetworkAllInfoRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -51191,6 +51251,12 @@ profileBlockText(entry, notesPeer),
                     networkActiveInfoStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Network all info: " +
+                networkAllInfoStatusWord(
+                    networkAllInfoStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -51479,6 +51545,9 @@ profileBlockText(entry, notesPeer),
             ) +
             networkActiveInfoLoopLine(
                 networkActiveInfoStateValue,
+            ) +
+            networkAllInfoLoopLine(
+                networkAllInfoStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

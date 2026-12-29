@@ -141,4 +141,5 @@ internal fun networkActiveInfoStateChecks(seed: File) {
             .distinct().size ==
             NetworkActiveInfoState.entries.size
     }
+    networkAllInfoStateChecks(seed)
 }

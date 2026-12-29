@@ -139,4 +139,5 @@ internal fun accessibilityFocusStrokeWidthStateChecks(seed: File) {
             .distinct().size ==
             AccessibilityFocusStrokeWidthState.entries.size
     }
+    accessibilityFocusColorStateChecks(seed)
 }

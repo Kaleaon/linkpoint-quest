@@ -158,3 +158,11 @@ tree b20cf2b66fb663626441203420eb858a68c36310
 verified local=remote, gate OK, 422 standing,
 patch 200, head re-read separately after patch.
 Local 2b4d4e3a. UNVERIFIED-ON-DEVICE.
+
+## Landing
+
+Remote f20382f82f3da3a929e6ace002de79c8a13dea86,
+tree ce1cbb484b8cd63fb7226ca188508b67f08a7e4b
+verified local=remote, gate OK, 422 standing,
+patch 200, head re-read separately after patch.
+Local 10554752. UNVERIFIED-ON-DEVICE.

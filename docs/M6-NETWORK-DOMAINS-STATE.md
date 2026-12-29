@@ -84,3 +84,8 @@ On a network that hands out DHCP search domains the
 word should follow to `domains present`, still silent
 in-world. Confirm Horizon OS reports it at all —
 unknown forever is the platform's answer.
+
+## Landing
+
+Landed remote 0bd91fe710150907365a3f315bf89bba8e08ed76
+(tree 03e87a01 verified local=remote).

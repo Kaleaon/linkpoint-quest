@@ -344,6 +344,10 @@ import app.linkpoint.quest.accessibility.AccessibilityFocusColorState
 import app.linkpoint.quest.accessibility.accessibilityFocusColorLoopLine
 import app.linkpoint.quest.accessibility.accessibilityFocusColorState
 import app.linkpoint.quest.accessibility.accessibilityFocusColorStatusWord
+import app.linkpoint.quest.accessibility.AccessibilityToolRequestState
+import app.linkpoint.quest.accessibility.accessibilityToolRequestLoopLine
+import app.linkpoint.quest.accessibility.accessibilityToolRequestState
+import app.linkpoint.quest.accessibility.accessibilityToolRequestStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -14313,6 +14317,53 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The accessibility tool
+     * request state (M6 step 999):
+     * whether the current request
+     * originates from an
+     * accessibility tool, read
+     * once at create and re-read
+     * on resume beside the focus
+     * color. The platform method
+     * dates to API 34, above
+     * minSdk 29, so below that
+     * the read is null. A refused
+     * read, missing service or
+     * older platform is unknown,
+     * never not-from-tool.
+     * Surface only: flat word,
+     * nothing speaks in-world,
+     * nothing gated, no
+     * permission needed, which
+     * services run never read.
+     */
+    private var accessibilityToolRequestStateValue:
+        AccessibilityToolRequestState =
+        AccessibilityToolRequestState.UNKNOWN
+
+    /** Folds one tool-request read through the pure decision. */
+    private fun applyAccessibilityToolRequestRead() {
+        val read = try {
+            if (Build.VERSION.SDK_INT >= 34) {
+                (getSystemService(
+                    Context.ACCESSIBILITY_SERVICE,
+                ) as? AccessibilityManager)
+                    ?.isRequestFromAccessibilityTool()
+            } else {
+                null
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = accessibilityToolRequestState(read)
+        if (state == accessibilityToolRequestStateValue) return
+        accessibilityToolRequestStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -15949,6 +16000,12 @@ class QuestVrActivity : Activity() {
         // Flat word only. One read,
         // no listener.
         applyAccessibilityFocusColorRead()
+        // M6 step 999: the tool
+        // request read, beside the
+        // focus color.
+        // Flat word only. One read,
+        // no listener.
+        applyAccessibilityToolRequestRead()
         renderStatus()
     }
 
@@ -16419,6 +16476,11 @@ class QuestVrActivity : Activity() {
         // while backgrounded;
         // returning re-reads it.
         applyAccessibilityFocusColorRead()
+        // M6 step 999: the tool
+        // request may have changed
+        // while backgrounded;
+        // returning re-reads it.
+        applyAccessibilityToolRequestRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -51900,6 +51962,12 @@ profileBlockText(entry, notesPeer),
                     accessibilityFocusColorStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Accessibility tool request: " +
+                accessibilityToolRequestStatusWord(
+                    accessibilityToolRequestStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -52221,6 +52289,9 @@ profileBlockText(entry, notesPeer),
             ) +
             accessibilityFocusColorLoopLine(
                 accessibilityFocusColorStateValue,
+            ) +
+            accessibilityToolRequestLoopLine(
+                accessibilityToolRequestStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

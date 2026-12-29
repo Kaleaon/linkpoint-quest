@@ -138,4 +138,5 @@ internal fun accessibilityFocusColorStateChecks(seed: File) {
             .distinct().size ==
             AccessibilityFocusColorState.entries.size
     }
+    accessibilityToolRequestStateChecks(seed)
 }

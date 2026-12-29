@@ -43,9 +43,12 @@ on destroy. Cold start creates nothing heavy: one
 receiver.
 
 The pure model classifies the platform's three
-answers: 1 DISABLED, 2 ENABLED (this app is
-restricted), 3 WHITELISTED (saver on, this app
-exempt by the wearer). Anything else, or null for a
+answers: 1 DISABLED, 2 WHITELISTED (saver on,
+this app exempt by the wearer), 3 ENABLED (this
+app is restricted) — corrected step 984
+(docs/M6-DATA-SAVER-CONSTANTS-FIX.md); step 931
+had 2/3 swapped against the platform
+constants. Anything else, or null for a
 refused read, is UNKNOWN — never guessed at, never
 alarmed on, and not DISABLED. Whitelisted must not
 warn (nothing is restricted for us) and must not

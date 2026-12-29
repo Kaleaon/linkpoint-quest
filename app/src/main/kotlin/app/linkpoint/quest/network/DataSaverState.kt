@@ -87,8 +87,11 @@ enum class DataSaverState {
  * the restrict-background status.
  * The raw values are
  * ConnectivityManager's constants
- * (1 disabled, 2 enabled,
- * 3 whitelisted), passed as ints
+ * (1 disabled, 2 whitelisted,
+ * 3 enabled — javap -constants,
+ * android-34; step 931 had
+ * 2/3 swapped, corrected step
+ * 984), passed as ints
  * so this half stays pure;
  * anything else, or null for a
  * refused read, is UNKNOWN.
@@ -97,8 +100,8 @@ fun dataSaverState(
     rawStatus: Int?,
 ): DataSaverState = when (rawStatus) {
     1 -> DataSaverState.DISABLED
-    2 -> DataSaverState.ENABLED
-    3 -> DataSaverState.WHITELISTED
+    2 -> DataSaverState.WHITELISTED
+    3 -> DataSaverState.ENABLED
     else -> DataSaverState.UNKNOWN
 }
 

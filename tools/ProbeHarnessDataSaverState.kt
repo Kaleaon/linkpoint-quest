@@ -62,9 +62,9 @@ internal fun dataSaverStateChecks(seed: File) {
         dataSaverState(1) ==
             DataSaverState.DISABLED &&
             dataSaverState(2) ==
-            DataSaverState.ENABLED &&
+            DataSaverState.WHITELISTED &&
             dataSaverState(3) ==
-            DataSaverState.WHITELISTED
+            DataSaverState.ENABLED
     }
     check("data saver state: unread is unknown, not disabled") {
         dataSaverState(null) ==
@@ -156,9 +156,9 @@ internal fun dataSaverStateChecks(seed: File) {
         // Saver on with this app
         // exempt is its own answer:
         // no warning, but not off.
-        dataSaverState(3) !=
+        dataSaverState(2) !=
             DataSaverState.DISABLED &&
-            dataSaverStatusWord(dataSaverState(3)) !=
+            dataSaverStatusWord(dataSaverState(2)) !=
             "off"
     }
     backgroundRestrictedStateChecks(seed)

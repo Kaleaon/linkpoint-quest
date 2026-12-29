@@ -156,4 +156,5 @@ internal fun networkMultipathStateChecks(seed: File) {
             .distinct().size ==
             NetworkMultipathState.entries.size
     }
+    dataSaverConstantsFixChecks(seed)
 }

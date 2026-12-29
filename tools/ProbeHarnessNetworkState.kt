@@ -133,7 +133,7 @@ internal fun networkStateChecks(seed: File) {
             activity.contains(
                 "Handler(Looper.getMainLooper())",
             ) &&
-            // Steps 925-942's battery,
+            // Steps 925-943's battery,
             // thermal and power-save
             // registers, the storage read,
             // the device-idle,
@@ -146,8 +146,9 @@ internal fun networkStateChecks(seed: File) {
             // microphone-mute
             // registers, the audio-mode
             // read, the Bluetooth SCO
-            // register and the
-            // speakerphone register
+            // register, the
+            // speakerphone register and
+            // the Bluetooth A2DP read
             // stand between the network
             // register and the first
             // render.
@@ -155,7 +156,7 @@ internal fun networkStateChecks(seed: File) {
                 "registerNetworkCallback()\n",
             ) &&
             activity.contains(
-                "registerSpeakerphoneReceiver()\n" +
+                "applyBluetoothA2dpRead()\n" +
                     "        renderStatus()",
             ) &&
             activity.contains(

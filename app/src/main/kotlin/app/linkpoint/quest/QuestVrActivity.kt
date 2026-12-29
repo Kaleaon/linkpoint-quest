@@ -122,6 +122,10 @@ import app.linkpoint.quest.audio.SpeakerphoneState
 import app.linkpoint.quest.audio.speakerphoneLoopLine
 import app.linkpoint.quest.audio.speakerphoneState
 import app.linkpoint.quest.audio.speakerphoneStatusWord
+import app.linkpoint.quest.audio.BluetoothA2dpState
+import app.linkpoint.quest.audio.bluetoothA2dpLoopLine
+import app.linkpoint.quest.audio.bluetoothA2dpState
+import app.linkpoint.quest.audio.bluetoothA2dpStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -11116,6 +11120,53 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The Bluetooth A2DP audio state
+     * (M6 step 943 — docs/M6-
+     * BLUETOOTH-A2DP-STATE.md):
+     * AudioManager's
+     * isBluetoothA2dpOn, read once
+     * at create and re-read on
+     * resume, so every write is
+     * UI-thread. No receiver: the
+     * profile broadcast family sits
+     * behind the runtime
+     * Bluetooth-connect permission,
+     * disproportionate to name a
+     * route, so a route taken while
+     * resumed is seen at the next
+     * resume. UNKNOWN until a read
+     * lands and forever if the
+     * platform refuses — an unread
+     * state reads unknown and never
+     * alarms, and unknown is not
+     * off. A2DP is not the SCO
+     * route, speakerphone, audio
+     * mode or volume. It surfaces
+     * only; it never gates audio,
+     * tears anything down, or sets
+     * the A2DP route.
+     */
+    private var bluetoothA2dpStateValue: BluetoothA2dpState =
+        BluetoothA2dpState.UNKNOWN
+
+    /** Folds one Bluetooth A2DP read through the pure decision. */
+    private fun applyBluetoothA2dpRead() {
+        val read = try {
+            (getSystemService(Context.AUDIO_SERVICE)
+                as? AudioManager)
+                ?.isBluetoothA2dpOn
+        } catch (t: Throwable) {
+            null
+        }
+        val state = bluetoothA2dpState(read)
+        if (state == bluetoothA2dpStateValue) return
+        bluetoothA2dpStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -12336,6 +12387,14 @@ class QuestVrActivity : Activity() {
         // the in-world line speaks
         // while speakerphone holds.
         registerSpeakerphoneReceiver()
+        // M6 step 943: the Bluetooth
+        // A2DP read, so the flat
+        // status names the media
+        // route beside Speakerphone
+        // and the in-world line
+        // speaks while A2DP holds.
+        // One read, no receiver.
+        applyBluetoothA2dpRead()
         renderStatus()
     }
 
@@ -12451,6 +12510,13 @@ class QuestVrActivity : Activity() {
         // returning re-reads it.
         // One read, nothing created.
         applySpeakerphoneRead()
+        // M6 step 943: an A2DP route
+        // taken while backgrounded
+        // moves media audio to paired
+        // headphones; returning
+        // re-reads it. One read,
+        // nothing created.
+        applyBluetoothA2dpRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -47412,6 +47478,20 @@ profileBlockText(entry, notesPeer),
                     speakerphoneStateValue,
                 ) + "\n",
         )
+        // The Bluetooth A2DP state
+        // beside Speakerphone (M6
+        // step 943): "why is world
+        // sound in my headphones, not
+        // the headset?" is asked at
+        // this form. Unknown when no
+        // read landed, never a
+        // guessed off.
+        lines.append(
+            "Bluetooth A2DP: " +
+                bluetoothA2dpStatusWord(
+                    bluetoothA2dpStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -47568,6 +47648,9 @@ profileBlockText(entry, notesPeer),
             ) +
             speakerphoneLoopLine(
                 speakerphoneStateValue,
+            ) +
+            bluetoothA2dpLoopLine(
+                bluetoothA2dpStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

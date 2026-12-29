@@ -186,4 +186,5 @@ internal fun speakerphoneStateChecks(seed: File) {
                 SpeakerphoneState.UNKNOWN,
             )
     }
+    bluetoothA2dpStateChecks(seed)
 }

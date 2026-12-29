@@ -141,4 +141,5 @@ internal fun accessibilityAudioDescriptionRequestedStateChecks(seed: File) {
             .distinct().size ==
             AccessibilityAudioDescriptionRequestedState.entries.size
     }
+    accessibilityFocusStrokeWidthStateChecks(seed)
 }

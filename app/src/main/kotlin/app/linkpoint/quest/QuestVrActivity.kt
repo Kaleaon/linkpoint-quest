@@ -336,6 +336,10 @@ import app.linkpoint.quest.accessibility.AccessibilityAudioDescriptionRequestedS
 import app.linkpoint.quest.accessibility.accessibilityAudioDescriptionRequestedLoopLine
 import app.linkpoint.quest.accessibility.accessibilityAudioDescriptionRequestedState
 import app.linkpoint.quest.accessibility.accessibilityAudioDescriptionRequestedStatusWord
+import app.linkpoint.quest.accessibility.AccessibilityFocusStrokeWidthState
+import app.linkpoint.quest.accessibility.accessibilityFocusStrokeWidthLoopLine
+import app.linkpoint.quest.accessibility.accessibilityFocusStrokeWidthState
+import app.linkpoint.quest.accessibility.accessibilityFocusStrokeWidthStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -14208,6 +14212,55 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The accessibility focus
+     * stroke width state
+     * (M6 step 997): the width of
+     * the stroke the platform
+     * draws around the
+     * accessibility focus, read
+     * once at create and re-read
+     * on resume beside the audio
+     * description. The platform
+     * method dates to API 31,
+     * above minSdk 29, so below
+     * that the read is null. A
+     * refused read, missing
+     * service, older platform or
+     * non-positive width is
+     * unknown, never zero.
+     * Surface only: flat word,
+     * nothing speaks in-world,
+     * nothing gated, no
+     * permission needed, which
+     * services run never read.
+     */
+    private var accessibilityFocusStrokeWidthStateValue:
+        AccessibilityFocusStrokeWidthState =
+        AccessibilityFocusStrokeWidthState.UNKNOWN
+
+    /** Folds one focus-stroke read through the pure decision. */
+    private fun applyAccessibilityFocusStrokeWidthRead() {
+        val read = try {
+            if (Build.VERSION.SDK_INT >= 31) {
+                (getSystemService(
+                    Context.ACCESSIBILITY_SERVICE,
+                ) as? AccessibilityManager)
+                    ?.getAccessibilityFocusStrokeWidth()
+            } else {
+                null
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = accessibilityFocusStrokeWidthState(read)
+        if (state == accessibilityFocusStrokeWidthStateValue) return
+        accessibilityFocusStrokeWidthStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -15832,6 +15885,12 @@ class QuestVrActivity : Activity() {
         // Flat word only. One read,
         // no listener.
         applyAccessibilityAudioDescriptionRequestedRead()
+        // M6 step 997: the focus
+        // stroke width read, beside
+        // the audio description.
+        // Flat word only. One read,
+        // no listener.
+        applyAccessibilityFocusStrokeWidthRead()
         renderStatus()
     }
 
@@ -16291,6 +16350,12 @@ class QuestVrActivity : Activity() {
         // backgrounded; returning
         // re-reads it.
         applyAccessibilityAudioDescriptionRequestedRead()
+        // M6 step 997: the focus
+        // stroke width may have
+        // changed while
+        // backgrounded; returning
+        // re-reads it.
+        applyAccessibilityFocusStrokeWidthRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -51760,6 +51825,12 @@ profileBlockText(entry, notesPeer),
                     accessibilityAudioDescriptionRequestedStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Focus stroke: " +
+                accessibilityFocusStrokeWidthStatusWord(
+                    accessibilityFocusStrokeWidthStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -52075,6 +52146,9 @@ profileBlockText(entry, notesPeer),
             ) +
             accessibilityAudioDescriptionRequestedLoopLine(
                 accessibilityAudioDescriptionRequestedStateValue,
+            ) +
+            accessibilityFocusStrokeWidthLoopLine(
+                accessibilityFocusStrokeWidthStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

@@ -375,6 +375,10 @@ import app.linkpoint.quest.haptics.VibratorPresenceState
 import app.linkpoint.quest.haptics.vibratorPresenceLoopLine
 import app.linkpoint.quest.haptics.vibratorPresenceState
 import app.linkpoint.quest.haptics.vibratorPresenceStatusWord
+import app.linkpoint.quest.haptics.VibratorAmplitudeState
+import app.linkpoint.quest.haptics.vibratorAmplitudeLoopLine
+import app.linkpoint.quest.haptics.vibratorAmplitudeState
+import app.linkpoint.quest.haptics.vibratorAmplitudeStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -14654,6 +14658,45 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The vibrator amplitude-control
+     * state (M6 step 1006): whether
+     * the vibrator supports amplitude
+     * control, read once at create
+     * and re-read on resume beside
+     * the vibrator presence word.
+     * The platform method dates to
+     * API 26, below minSdk 29, so
+     * the read needs no guard. A
+     * refused read or missing
+     * service is unknown, never
+     * unsupported. Surface only:
+     * flat word, nothing speaks
+     * in-world, nothing gated, no
+     * permission needed, nothing
+     * ever vibrated.
+     */
+    private var vibratorAmplitudeStateValue:
+        VibratorAmplitudeState =
+        VibratorAmplitudeState.UNKNOWN
+
+    /** Folds one amplitude read through the pure decision. */
+    private fun applyVibratorAmplitudeRead() {
+        val read = try {
+            getSystemService(
+                Vibrator::class.java,
+            )?.hasAmplitudeControl()
+        } catch (t: Throwable) {
+            null
+        }
+        val state = vibratorAmplitudeState(read)
+        if (state == vibratorAmplitudeStateValue) return
+        vibratorAmplitudeStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -16332,6 +16375,12 @@ class QuestVrActivity : Activity() {
         // Flat word only. One read,
         // no listener.
         applyVibratorPresenceRead()
+        // M6 step 1006: the vibrator
+        // amplitude read, beside the
+        // vibrator presence.
+        // Flat word only. One read,
+        // no listener.
+        applyVibratorAmplitudeRead()
         renderStatus()
     }
 
@@ -16837,6 +16886,11 @@ class QuestVrActivity : Activity() {
         // while backgrounded;
         // returning re-reads it.
         applyVibratorPresenceRead()
+        // M6 step 1006: vibrator
+        // amplitude may have changed
+        // while backgrounded;
+        // returning re-reads it.
+        applyVibratorAmplitudeRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -52360,6 +52414,12 @@ profileBlockText(entry, notesPeer),
                     vibratorPresenceStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Vibrator amplitude: " +
+                vibratorAmplitudeStatusWord(
+                    vibratorAmplitudeStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -52702,6 +52762,9 @@ profileBlockText(entry, notesPeer),
             ) +
             vibratorPresenceLoopLine(
                 vibratorPresenceStateValue,
+            ) +
+            vibratorAmplitudeLoopLine(
+                vibratorAmplitudeStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

@@ -84,3 +84,10 @@ Local 8a29aa01 landed remote
 2d305dc7a3698ba5aa2d386be4353cd58ab813dd,
 tree 922a606c verified, patch 200, head
 re-read. UNVERIFIED-ON-DEVICE.
+
+## Landing
+
+Local f700e0b5 landed remote
+42c6abdf16781e2aca652d001e828bc974bc6944,
+tree 6b94ba89 verified, patch 200, head
+re-read. UNVERIFIED-ON-DEVICE.

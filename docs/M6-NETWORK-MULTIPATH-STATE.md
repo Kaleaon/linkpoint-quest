@@ -85,3 +85,8 @@ multipath use the word should follow to the
 matching combination, still silent. Confirm Horizon
 OS reports it at all — unknown forever is the
 platform's answer.
+
+## Landing
+
+Landed remote 90f5218cbcad71eba6961cdb967b4186dc5651f6
+(tree 0e21917a verified local=remote).

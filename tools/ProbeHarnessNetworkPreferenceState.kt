@@ -165,4 +165,5 @@ internal fun networkPreferenceStateChecks(seed: File) {
             .distinct().size ==
             NetworkPreferenceState.entries.size
     }
+    networkBackgroundDataStateChecks(seed)
 }

@@ -290,6 +290,10 @@ import app.linkpoint.quest.network.NetworkPreferenceState
 import app.linkpoint.quest.network.networkPreferenceLoopLine
 import app.linkpoint.quest.network.networkPreferenceState
 import app.linkpoint.quest.network.networkPreferenceStatusWord
+import app.linkpoint.quest.network.NetworkBackgroundDataState
+import app.linkpoint.quest.network.networkBackgroundDataLoopLine
+import app.linkpoint.quest.network.networkBackgroundDataState
+import app.linkpoint.quest.network.networkBackgroundDataStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -13701,6 +13705,50 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The network background-data
+     * state (M6 step 986): the
+     * platform's legacy
+     * background-data setting,
+     * read once at create and
+     * re-read on resume beside
+     * network preference. The
+     * boolean is classified
+     * whole; a refused read is
+     * unknown, never disallowed.
+     * getBackgroundDataSetting is
+     * deprecated since API 15 but
+     * still answers a one-shot
+     * read. Surface only:
+     * disallowed speaks in-world,
+     * allowed is silent, nothing
+     * is gated. Reading rides
+     * step 923's
+     * ACCESS_NETWORK_STATE.
+     */
+    private var networkBackgroundDataStateValue:
+        NetworkBackgroundDataState =
+        NetworkBackgroundDataState.UNKNOWN
+
+    /** Folds one background-data read through the pure decision. */
+    private fun applyNetworkBackgroundDataRead() {
+        val read = try {
+            @Suppress("DEPRECATION")
+            (getSystemService(Context.CONNECTIVITY_SERVICE)
+                as? ConnectivityManager)?.let { cm ->
+                cm.backgroundDataSetting
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = networkBackgroundDataState(read)
+        if (state == networkBackgroundDataStateValue) return
+        networkBackgroundDataStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -15258,6 +15306,13 @@ class QuestVrActivity : Activity() {
         // silent. One read, no
         // receiver.
         applyNetworkPreferenceRead()
+        // M6 step 986: the
+        // background-data read,
+        // beside network
+        // preference. Disallowed
+        // speaks, allowed silent.
+        // One read, no receiver.
+        applyNetworkBackgroundDataRead()
         renderStatus()
     }
 
@@ -15654,6 +15709,12 @@ class QuestVrActivity : Activity() {
         // backgrounded; returning
         // re-reads it.
         applyNetworkPreferenceRead()
+        // M6 step 986: the
+        // background-data setting
+        // changed while
+        // backgrounded; returning
+        // re-reads it.
+        applyNetworkBackgroundDataRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -51057,6 +51118,12 @@ profileBlockText(entry, notesPeer),
                     networkPreferenceStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Network background data: " +
+                networkBackgroundDataStatusWord(
+                    networkBackgroundDataStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -51339,6 +51406,9 @@ profileBlockText(entry, notesPeer),
             ) +
             networkPreferenceLoopLine(
                 networkPreferenceStateValue,
+            ) +
+            networkBackgroundDataLoopLine(
+                networkBackgroundDataStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

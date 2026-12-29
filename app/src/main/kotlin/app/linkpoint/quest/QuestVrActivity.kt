@@ -278,6 +278,10 @@ import app.linkpoint.quest.network.NetworkAllNetworksState
 import app.linkpoint.quest.network.networkAllNetworksLoopLine
 import app.linkpoint.quest.network.networkAllNetworksState
 import app.linkpoint.quest.network.networkAllNetworksStatusWord
+import app.linkpoint.quest.network.NetworkDefaultProxyState
+import app.linkpoint.quest.network.networkDefaultProxyLoopLine
+import app.linkpoint.quest.network.networkDefaultProxyState
+import app.linkpoint.quest.network.networkDefaultProxyStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -13563,6 +13567,47 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The network default-proxy
+     * state (M6 step 982):
+     * whether a default proxy is
+     * configured, read once at
+     * create and re-read on
+     * resume beside network all.
+     * Only presence is read,
+     * never the ProxyInfo object,
+     * host, port, or exclusions.
+     * getDefaultProxy arrived in
+     * API 23, below minSdk 29,
+     * no guard. Surface only:
+     * both states are ordinary
+     * and silent, nothing is
+     * gated. Reading rides step
+     * 923's
+     * ACCESS_NETWORK_STATE.
+     */
+    private var networkDefaultProxyStateValue:
+        NetworkDefaultProxyState =
+        NetworkDefaultProxyState.UNKNOWN
+
+    /** Folds one default-proxy read through the pure decision. */
+    private fun applyNetworkDefaultProxyRead() {
+        val read = try {
+            (getSystemService(Context.CONNECTIVITY_SERVICE)
+                as? ConnectivityManager)?.let { cm ->
+                cm.defaultProxy != null
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = networkDefaultProxyState(read)
+        if (state == networkDefaultProxyStateValue) return
+        networkDefaultProxyStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -15100,6 +15145,12 @@ class QuestVrActivity : Activity() {
         // silent. One read, no
         // receiver.
         applyNetworkAllNetworksRead()
+        // M6 step 982: the
+        // default-proxy read, beside
+        // network all. Both states
+        // are silent. One read, no
+        // receiver.
+        applyNetworkDefaultProxyRead()
         renderStatus()
     }
 
@@ -15480,6 +15531,11 @@ class QuestVrActivity : Activity() {
         // backgrounded; returning
         // re-reads it.
         applyNetworkAllNetworksRead()
+        // M6 step 982: a proxy was
+        // configured or cleared
+        // while backgrounded;
+        // returning re-reads it.
+        applyNetworkDefaultProxyRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -50865,6 +50921,12 @@ profileBlockText(entry, notesPeer),
                     networkAllNetworksStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Network default proxy: " +
+                networkDefaultProxyStatusWord(
+                    networkDefaultProxyStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -51138,6 +51200,9 @@ profileBlockText(entry, notesPeer),
             ) +
             networkAllNetworksLoopLine(
                 networkAllNetworksStateValue,
+            ) +
+            networkDefaultProxyLoopLine(
+                networkDefaultProxyStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

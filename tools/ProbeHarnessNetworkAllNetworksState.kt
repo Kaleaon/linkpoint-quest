@@ -174,4 +174,5 @@ internal fun networkAllNetworksStateChecks(seed: File) {
                 NetworkAllNetworksState.UNKNOWN,
             )
     }
+    networkDefaultProxyStateChecks(seed)
 }

@@ -230,6 +230,10 @@ import app.linkpoint.quest.network.NetworkDnsState
 import app.linkpoint.quest.network.networkDnsLoopLine
 import app.linkpoint.quest.network.networkDnsState
 import app.linkpoint.quest.network.networkDnsStatusWord
+import app.linkpoint.quest.network.NetworkPrivateDnsState
+import app.linkpoint.quest.network.networkPrivateDnsLoopLine
+import app.linkpoint.quest.network.networkPrivateDnsState
+import app.linkpoint.quest.network.networkPrivateDnsStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -12928,6 +12932,54 @@ class QuestVrActivity : Activity() {
         }
     }
 
+
+    /**
+     * The network private-DNS
+     * state (M6 step 970):
+     * whether private DNS is
+     * active on the active
+     * network's link properties,
+     * read once at create and
+     * re-read on resume beside
+     * network dns. Only the
+     * boolean is read, never the
+     * server name. UNKNOWN until
+     * the first read lands.
+     * Surface only: active notes
+     * in-world, inactive is
+     * ordinary and silent,
+     * nothing is gated. Reading
+     * rides step 923's
+     * ACCESS_NETWORK_STATE.
+     */
+    private var networkPrivateDnsStateValue:
+        NetworkPrivateDnsState =
+        NetworkPrivateDnsState.UNKNOWN
+
+    /** Folds one private-DNS read through the pure decision. */
+    private fun applyNetworkPrivateDnsRead() {
+        val read = try {
+            (getSystemService(Context.CONNECTIVITY_SERVICE)
+                as? ConnectivityManager)?.let { cm ->
+                val network = cm.activeNetwork
+                if (network == null) {
+                    null
+                } else {
+                    cm.getLinkProperties(network)
+                        ?.isPrivateDnsActive
+                }
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = networkPrivateDnsState(read)
+        if (state == networkPrivateDnsStateValue) return
+        networkPrivateDnsStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
     /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
@@ -14393,6 +14445,11 @@ class QuestVrActivity : Activity() {
         // mtu. Ordinary is silent.
         // One read, no receiver.
         applyNetworkDnsRead()
+        // M6 step 970: the private
+        // DNS read, beside network
+        // dns. Inactive is silent.
+        // One read, no receiver.
+        applyNetworkPrivateDnsRead()
         renderStatus()
     }
 
@@ -14713,6 +14770,11 @@ class QuestVrActivity : Activity() {
         // backgrounded; returning
         // re-reads them.
         applyNetworkDnsRead()
+        // M6 step 970: private DNS
+        // changed while
+        // backgrounded; returning
+        // re-reads it.
+        applyNetworkPrivateDnsRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -50026,6 +50088,12 @@ profileBlockText(entry, notesPeer),
                     networkDnsStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Network private dns: " +
+                networkPrivateDnsStatusWord(
+                    networkPrivateDnsStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -50263,6 +50331,9 @@ profileBlockText(entry, notesPeer),
             ) +
             networkDnsLoopLine(
                 networkDnsStateValue,
+            ) +
+            networkPrivateDnsLoopLine(
+                networkPrivateDnsStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

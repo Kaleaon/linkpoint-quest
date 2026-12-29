@@ -171,4 +171,5 @@ internal fun networkDnsStateChecks(seed: File) {
                 NetworkDnsState.UNKNOWN,
             )
     }
+    networkPrivateDnsStateChecks(seed)
 }

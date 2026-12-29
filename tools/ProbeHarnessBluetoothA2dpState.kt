@@ -186,4 +186,5 @@ internal fun bluetoothA2dpStateChecks(seed: File) {
                 BluetoothA2dpState.UNKNOWN,
             )
     }
+    streamMuteStateChecks(seed)
 }

@@ -126,6 +126,10 @@ import app.linkpoint.quest.audio.BluetoothA2dpState
 import app.linkpoint.quest.audio.bluetoothA2dpLoopLine
 import app.linkpoint.quest.audio.bluetoothA2dpState
 import app.linkpoint.quest.audio.bluetoothA2dpStatusWord
+import app.linkpoint.quest.audio.StreamMuteState
+import app.linkpoint.quest.audio.streamMuteLoopLine
+import app.linkpoint.quest.audio.streamMuteState
+import app.linkpoint.quest.audio.streamMuteStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -11167,6 +11171,56 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The stream mute state
+     * (M6 step 944 — docs/M6-
+     * STREAM-MUTE-STATE.md):
+     * AudioManager's
+     * isStreamMute(STREAM_MUSIC) —
+     * the one stream every sound
+     * this shell makes lands on
+     * (step 924) — read once
+     * at create and re-read on
+     * resume, so every write is
+     * UI-thread. No receiver:
+     * AudioManager publishes no
+     * public stream-mute
+     * broadcast, so a mute taken
+     * while resumed is seen at
+     * the next resume. UNKNOWN
+     * until a read lands and
+     * forever if the platform
+     * refuses — an unread state
+     * reads unknown and never
+     * alarms, and unknown is not
+     * unmuted. Stream mute is not
+     * volume, microphone mute,
+     * ringer/DND, audio mode or
+     * any route. It surfaces
+     * only; it never gates audio,
+     * tears anything down, or
+     * sets/clears the mute.
+     */
+    private var streamMuteStateValue: StreamMuteState =
+        StreamMuteState.UNKNOWN
+
+    /** Folds one stream mute read through the pure decision. */
+    private fun applyStreamMuteRead() {
+        val read = try {
+            (getSystemService(Context.AUDIO_SERVICE)
+                as? AudioManager)
+                ?.isStreamMute(AudioManager.STREAM_MUSIC)
+        } catch (t: Throwable) {
+            null
+        }
+        val state = streamMuteState(read)
+        if (state == streamMuteStateValue) return
+        streamMuteStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -12395,6 +12449,16 @@ class QuestVrActivity : Activity() {
         // speaks while A2DP holds.
         // One read, no receiver.
         applyBluetoothA2dpRead()
+        // M6 step 944: the stream
+        // mute read, so the flat
+        // status names the music
+        // stream's mute beside
+        // Bluetooth A2DP and the
+        // in-world line speaks
+        // while the stream is
+        // muted. One read, no
+        // receiver.
+        applyStreamMuteRead()
         renderStatus()
     }
 
@@ -12517,6 +12581,14 @@ class QuestVrActivity : Activity() {
         // re-reads it. One read,
         // nothing created.
         applyBluetoothA2dpRead()
+        // M6 step 944: a stream
+        // mute taken while
+        // backgrounded silences
+        // world sound on every
+        // route; returning
+        // re-reads it. One read,
+        // nothing created.
+        applyStreamMuteRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -47492,6 +47564,20 @@ profileBlockText(entry, notesPeer),
                     bluetoothA2dpStateValue,
                 ) + "\n",
         )
+        // The stream mute state
+        // beside Bluetooth A2DP (M6
+        // step 944): "why is there
+        // no world sound at all?"
+        // is asked at this form.
+        // Unknown when no read
+        // landed, never a guessed
+        // unmuted.
+        lines.append(
+            "Stream mute: " +
+                streamMuteStatusWord(
+                    streamMuteStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -47651,6 +47737,9 @@ profileBlockText(entry, notesPeer),
             ) +
             bluetoothA2dpLoopLine(
                 bluetoothA2dpStateValue,
+            ) +
+            streamMuteLoopLine(
+                streamMuteStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

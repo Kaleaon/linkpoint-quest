@@ -203,4 +203,5 @@ internal fun networkPrioritizeLatencyStateChecks(seed: File) {
                 NetworkPrioritizeLatencyState.UNKNOWN,
             )
     }
+    networkPrioritizeBandwidthStateChecks(seed)
 }

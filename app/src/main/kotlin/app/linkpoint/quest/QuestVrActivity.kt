@@ -186,6 +186,10 @@ import app.linkpoint.quest.network.NetworkPrioritizeLatencyState
 import app.linkpoint.quest.network.networkPrioritizeLatencyLoopLine
 import app.linkpoint.quest.network.networkPrioritizeLatencyState
 import app.linkpoint.quest.network.networkPrioritizeLatencyStatusWord
+import app.linkpoint.quest.network.NetworkPrioritizeBandwidthState
+import app.linkpoint.quest.network.networkPrioritizeBandwidthLoopLine
+import app.linkpoint.quest.network.networkPrioritizeBandwidthState
+import app.linkpoint.quest.network.networkPrioritizeBandwidthStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -12237,6 +12241,78 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The network prioritize-bandwidth
+     * state (M6 step 959 —
+     * docs/M6-NETWORK-PRIORITIZE-BANDWIDTH-STATE.md):
+     * the active network's
+     * capabilities asked for
+     * NET_CAPABILITY_PRIORITIZE_BANDWIDTH,
+     * read once at create and
+     * re-read on resume, so every
+     * write is UI-thread. No
+     * receiver: the family's only
+     * public broadcast is
+     * deprecated and is not a
+     * prioritize-bandwidth signal,
+     * so the capability gained or
+     * lost while resumed is seen
+     * at the next resume. UNKNOWN
+     * until a read lands, when no
+     * network is active or no
+     * capabilities answer, and
+     * forever if the platform
+     * refuses — an unread state
+     * reads unknown and never
+     * alarms, and unknown is not
+     * prioritize-bandwidth. Absence
+     * of the capability is the
+     * ordinary state and proves
+     * nothing wrong, so it never
+     * warns; only presence speaks
+     * in-world, as a positive
+     * note. It surfaces only; it
+     * never gates a fetch or
+     * login, asks the platform to
+     * prioritize anything, tears
+     * anything down, or changes
+     * network settings. Reading
+     * rides the
+     * ACCESS_NETWORK_STATE
+     * permission step 923 already
+     * declared.
+     */
+    private var networkPrioritizeBandwidthStateValue:
+        NetworkPrioritizeBandwidthState =
+        NetworkPrioritizeBandwidthState.UNKNOWN
+
+    /** Folds one network-prioritize-bandwidth read through the pure decision. */
+    private fun applyNetworkPrioritizeBandwidthRead() {
+        val read = try {
+            (getSystemService(Context.CONNECTIVITY_SERVICE)
+                as? ConnectivityManager)?.let { cm ->
+                val network = cm.activeNetwork
+                if (network == null) {
+                    null
+                } else {
+                    cm.getNetworkCapabilities(network)
+                        ?.hasCapability(
+                            NetworkCapabilities
+                                .NET_CAPABILITY_PRIORITIZE_BANDWIDTH,
+                        )
+                }
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = networkPrioritizeBandwidthState(read)
+        if (state == networkPrioritizeBandwidthStateValue) return
+        networkPrioritizeBandwidthStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -13611,6 +13687,17 @@ class QuestVrActivity : Activity() {
         // silent. One read, no
         // receiver.
         applyNetworkPrioritizeLatencyRead()
+        // M6 step 959: the network
+        // prioritize-bandwidth read,
+        // so the flat status names
+        // a bandwidth-first link
+        // beside network prioritize
+        // latency and the in-world
+        // line notes it while it
+        // lasts. Absence is ordinary
+        // and silent. One read, no
+        // receiver.
+        applyNetworkPrioritizeBandwidthRead()
         renderStatus()
     }
 
@@ -13856,6 +13943,16 @@ class QuestVrActivity : Activity() {
         // re-reads it.
         // One read, nothing created.
         applyNetworkPrioritizeLatencyRead()
+        // M6 step 959: a
+        // bandwidth-first capability
+        // gained or lost while
+        // backgrounded changes
+        // whether the platform says
+        // the network prioritizes
+        // bandwidth; returning
+        // re-reads it.
+        // One read, nothing created.
+        applyNetworkPrioritizeBandwidthRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -49044,6 +49141,23 @@ profileBlockText(entry, notesPeer),
                     networkPrioritizeLatencyStateValue,
                 ) + "\n",
         )
+        // The network prioritize
+        // bandwidth state beside
+        // network prioritize latency
+        // (M6 step 959): "does this
+        // link put bandwidth first?"
+        // is asked at this form.
+        // Unknown when no read
+        // landed, never a guessed
+        // bandwidth-first link, and
+        // absence never reads as a
+        // fault.
+        lines.append(
+            "Network prioritize bandwidth: " +
+                networkPrioritizeBandwidthStatusWord(
+                    networkPrioritizeBandwidthStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -49248,6 +49362,9 @@ profileBlockText(entry, notesPeer),
             ) +
             networkPrioritizeLatencyLoopLine(
                 networkPrioritizeLatencyStateValue,
+            ) +
+            networkPrioritizeBandwidthLoopLine(
+                networkPrioritizeBandwidthStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

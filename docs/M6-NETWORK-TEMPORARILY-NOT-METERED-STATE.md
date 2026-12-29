@@ -175,7 +175,8 @@ word that never moves, is the platform's answer.
 
 ## Landing
 
-Remote 92f9031bc5f96398dcdbfec0361a4f5c7d6b7613,
-tree 3ec05d51 verified local=remote, gate OK, 422 standing,
+Remote e9da49aaa85d9d582e10d19a06f2e38a4bfe6361,
+tree d6eaa292973743883b6abe56a49a4654e5f86ce3
+verified local=remote, gate OK, 422 standing,
 patch 200, head re-read separately after patch.
-Local 2fe7759b. UNVERIFIED-ON-DEVICE.
+Local 609067be. UNVERIFIED-ON-DEVICE.

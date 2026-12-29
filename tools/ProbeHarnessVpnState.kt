@@ -190,4 +190,5 @@ internal fun vpnStateChecks(seed: File) {
                 VpnState.UNKNOWN,
             )
     }
+    captivePortalStateChecks(seed)
 }

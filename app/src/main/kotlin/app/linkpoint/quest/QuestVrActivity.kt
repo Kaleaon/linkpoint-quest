@@ -138,6 +138,10 @@ import app.linkpoint.quest.network.VpnState
 import app.linkpoint.quest.network.vpnLoopLine
 import app.linkpoint.quest.network.vpnState
 import app.linkpoint.quest.network.vpnStatusWord
+import app.linkpoint.quest.network.CaptivePortalState
+import app.linkpoint.quest.network.captivePortalLoopLine
+import app.linkpoint.quest.network.captivePortalState
+import app.linkpoint.quest.network.captivePortalStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -11351,6 +11355,72 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The captive-portal state
+     * (M6 step 947 — docs/M6-
+     * CAPTIVE-PORTAL-STATE.md):
+     * the active network's
+     * capabilities asked for
+     * NET_CAPABILITY_CAPTIVE_PORTAL,
+     * read once at create and
+     * re-read on resume, so every
+     * write is UI-thread. No
+     * receiver: the family's only
+     * public broadcast is
+     * deprecated and is not a
+     * captive-portal signal, so a
+     * portal joined or cleared
+     * while resumed is seen at the
+     * next resume. UNKNOWN until a
+     * read lands, when no network
+     * is active or no capabilities
+     * answer, and forever if the
+     * platform refuses — an unread
+     * state reads unknown and
+     * never alarms, and unknown is
+     * not absent. A captive portal
+     * is not connectivity, metered
+     * network, VPN or the Wi-Fi
+     * radio. It surfaces only; it
+     * never gates a fetch or
+     * login, tears anything down,
+     * or opens the portal or its
+     * sign-in page or changes
+     * network settings. Reading
+     * rides the
+     * ACCESS_NETWORK_STATE
+     * permission step 923 already
+     * declared.
+     */
+    private var captivePortalStateValue: CaptivePortalState =
+        CaptivePortalState.UNKNOWN
+
+    /** Folds one captive-portal read through the pure decision. */
+    private fun applyCaptivePortalRead() {
+        val read = try {
+            (getSystemService(Context.CONNECTIVITY_SERVICE)
+                as? ConnectivityManager)?.let { cm ->
+                val network = cm.activeNetwork
+                if (network == null) {
+                    null
+                } else {
+                    cm.getNetworkCapabilities(network)
+                        ?.hasCapability(
+                            NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL,
+                        )
+                }
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = captivePortalState(read)
+        if (state == captivePortalStateValue) return
+        captivePortalStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -12608,6 +12678,16 @@ class QuestVrActivity : Activity() {
         // while a VPN is active.
         // One read, no receiver.
         applyVpnRead()
+        // M6 step 947: the
+        // captive-portal read, so
+        // the flat status names a
+        // sign-in page intercepting
+        // the active network beside
+        // VPN and the in-world line
+        // speaks while a portal is
+        // present. One read, no
+        // receiver.
+        applyCaptivePortalRead()
         renderStatus()
     }
 
@@ -12753,6 +12833,14 @@ class QuestVrActivity : Activity() {
         // One read, nothing
         // created.
         applyVpnRead()
+        // M6 step 947: a portal
+        // joined or cleared while
+        // backgrounded changes
+        // whether login traffic
+        // gets through; returning
+        // re-reads it. One read,
+        // nothing created.
+        applyCaptivePortalRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -47768,6 +47856,19 @@ profileBlockText(entry, notesPeer),
                     vpnStateValue,
                 ) + "\n",
         )
+        // The captive-portal state
+        // beside VPN (M6 step 947):
+        // "is a sign-in page eating
+        // my login?" is asked at
+        // this form. Unknown when
+        // no read landed, never a
+        // guessed absent.
+        lines.append(
+            "Captive portal: " +
+                captivePortalStatusWord(
+                    captivePortalStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -47936,6 +48037,9 @@ profileBlockText(entry, notesPeer),
             ) +
             vpnLoopLine(
                 vpnStateValue,
+            ) +
+            captivePortalLoopLine(
+                captivePortalStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

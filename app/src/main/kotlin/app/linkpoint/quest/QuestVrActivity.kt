@@ -327,6 +327,11 @@ import app.linkpoint.quest.accessibility.AccessibilityButtonSupportedState
 import app.linkpoint.quest.accessibility.accessibilityButtonSupportedLoopLine
 import app.linkpoint.quest.accessibility.accessibilityButtonSupportedState
 import app.linkpoint.quest.accessibility.accessibilityButtonSupportedStatusWord
+import app.linkpoint.quest.accessibility.ACCESSIBILITY_RECOMMENDED_TIMEOUT_ORIGINAL_MILLIS
+import app.linkpoint.quest.accessibility.AccessibilityRecommendedTimeoutState
+import app.linkpoint.quest.accessibility.accessibilityRecommendedTimeoutLoopLine
+import app.linkpoint.quest.accessibility.accessibilityRecommendedTimeoutState
+import app.linkpoint.quest.accessibility.accessibilityRecommendedTimeoutStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -14107,6 +14112,51 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The accessibility recommended
+     * timeout state (M6 step
+     * 995): whether the platform
+     * extends the shell's nominal
+     * controls timeout, read once
+     * at create and re-read on
+     * resume beside the
+     * accessibility button. An
+     * answer equal to the nominal
+     * original is unchanged; a
+     * refused read, missing
+     * service or implausible
+     * answer is unknown, never
+     * unchanged. Surface only:
+     * flat word, nothing speaks
+     * in-world, nothing gated, no
+     * permission needed, which
+     * services run never read.
+     */
+    private var accessibilityRecommendedTimeoutStateValue:
+        AccessibilityRecommendedTimeoutState =
+        AccessibilityRecommendedTimeoutState.UNKNOWN
+
+    /** Folds one recommended-timeout read through the pure decision. */
+    private fun applyAccessibilityRecommendedTimeoutRead() {
+        val read = try {
+            (getSystemService(
+                Context.ACCESSIBILITY_SERVICE,
+            ) as? AccessibilityManager)
+                ?.getRecommendedTimeoutMillis(
+                    ACCESSIBILITY_RECOMMENDED_TIMEOUT_ORIGINAL_MILLIS,
+                    AccessibilityManager.FLAG_CONTENT_CONTROLS,
+                )
+        } catch (t: Throwable) {
+            null
+        }
+        val state = accessibilityRecommendedTimeoutState(read)
+        if (state == accessibilityRecommendedTimeoutStateValue) return
+        accessibilityRecommendedTimeoutStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -15719,6 +15769,12 @@ class QuestVrActivity : Activity() {
         // word only. One read, no
         // listener.
         applyAccessibilityButtonSupportedRead()
+        // M6 step 995: the recommended
+        // timeout read, beside the
+        // accessibility button. Flat
+        // word only. One read, no
+        // listener.
+        applyAccessibilityRecommendedTimeoutRead()
         renderStatus()
     }
 
@@ -16167,6 +16223,11 @@ class QuestVrActivity : Activity() {
         // while backgrounded;
         // returning re-reads it.
         applyAccessibilityButtonSupportedRead()
+        // M6 step 995: the recommended
+        // timeout may have changed
+        // while backgrounded;
+        // returning re-reads it.
+        applyAccessibilityRecommendedTimeoutRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -51624,6 +51685,12 @@ profileBlockText(entry, notesPeer),
                     accessibilityButtonSupportedStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Recommended timeout: " +
+                accessibilityRecommendedTimeoutStatusWord(
+                    accessibilityRecommendedTimeoutStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -51933,6 +52000,9 @@ profileBlockText(entry, notesPeer),
             ) +
             accessibilityButtonSupportedLoopLine(
                 accessibilityButtonSupportedStateValue,
+            ) +
+            accessibilityRecommendedTimeoutLoopLine(
+                accessibilityRecommendedTimeoutStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

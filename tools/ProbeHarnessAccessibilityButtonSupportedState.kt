@@ -140,4 +140,5 @@ internal fun accessibilityButtonSupportedStateChecks(seed: File) {
             .distinct().size ==
             AccessibilityButtonSupportedState.entries.size
     }
+    accessibilityRecommendedTimeoutStateChecks(seed)
 }

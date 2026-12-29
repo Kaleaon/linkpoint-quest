@@ -266,6 +266,10 @@ import app.linkpoint.quest.network.NetworkWakeOnLanState
 import app.linkpoint.quest.network.networkWakeOnLanLoopLine
 import app.linkpoint.quest.network.networkWakeOnLanState
 import app.linkpoint.quest.network.networkWakeOnLanStatusWord
+import app.linkpoint.quest.network.NetworkDefaultActiveState
+import app.linkpoint.quest.network.networkDefaultActiveLoopLine
+import app.linkpoint.quest.network.networkDefaultActiveState
+import app.linkpoint.quest.network.networkDefaultActiveStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -13419,6 +13423,49 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The network default-active
+     * state (M6 step 979):
+     * whether the default
+     * network is active, read
+     * once at create and re-read
+     * on resume beside network
+     * wake on lan. Only the
+     * boolean is read. The
+     * method arrived in API 21,
+     * below minSdk 29, so no
+     * guard is needed. Surface
+     * only: both active
+     * (ordinary working link)
+     * and inactive (ordinary
+     * platform power management)
+     * are silent in-world,
+     * nothing is gated. Reading
+     * rides step 923's
+     * ACCESS_NETWORK_STATE.
+     */
+    private var networkDefaultActiveStateValue:
+        NetworkDefaultActiveState =
+        NetworkDefaultActiveState.UNKNOWN
+
+    /** Folds one default-active read through the pure decision. */
+    private fun applyNetworkDefaultActiveRead() {
+        val read = try {
+            (getSystemService(Context.CONNECTIVITY_SERVICE)
+                as? ConnectivityManager)?.let { cm ->
+                cm.isDefaultNetworkActive
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = networkDefaultActiveState(read)
+        if (state == networkDefaultActiveStateValue) return
+        networkDefaultActiveStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -14937,6 +14984,12 @@ class QuestVrActivity : Activity() {
         // states are silent. One
         // read, no receiver.
         applyNetworkWakeOnLanRead()
+        // M6 step 979: the
+        // default-active read, beside
+        // network wake on lan. Both
+        // states are silent. One
+        // read, no receiver.
+        applyNetworkDefaultActiveRead()
         renderStatus()
     }
 
@@ -15302,6 +15355,11 @@ class QuestVrActivity : Activity() {
         // backgrounded; returning
         // re-reads it.
         applyNetworkWakeOnLanRead()
+        // M6 step 979: default
+        // activity changed while
+        // backgrounded; returning
+        // re-reads it.
+        applyNetworkDefaultActiveRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -50669,6 +50727,12 @@ profileBlockText(entry, notesPeer),
                     networkWakeOnLanStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Network default active: " +
+                networkDefaultActiveStatusWord(
+                    networkDefaultActiveStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -50933,6 +50997,9 @@ profileBlockText(entry, notesPeer),
             ) +
             networkWakeOnLanLoopLine(
                 networkWakeOnLanStateValue,
+            ) +
+            networkDefaultActiveLoopLine(
+                networkDefaultActiveStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

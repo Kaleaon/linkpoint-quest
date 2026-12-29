@@ -171,4 +171,5 @@ internal fun networkWakeOnLanStateChecks(seed: File) {
                 NetworkWakeOnLanState.UNKNOWN,
             )
     }
+    networkDefaultActiveStateChecks(seed)
 }

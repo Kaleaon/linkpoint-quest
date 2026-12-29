@@ -210,6 +210,10 @@ import app.linkpoint.quest.network.NetworkWifiAwareState
 import app.linkpoint.quest.network.networkWifiAwareLoopLine
 import app.linkpoint.quest.network.networkWifiAwareState
 import app.linkpoint.quest.network.networkWifiAwareStatusWord
+import app.linkpoint.quest.network.NetworkDownstreamState
+import app.linkpoint.quest.network.networkDownstreamLoopLine
+import app.linkpoint.quest.network.networkDownstreamState
+import app.linkpoint.quest.network.networkDownstreamStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -12671,6 +12675,59 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The network downstream-
+     * bandwidth state (M6 step 965 —
+     * docs/M6-NETWORK-DOWNSTREAM-STATE.md):
+     * the active network's
+     * capabilities asked for its
+     * estimated first-hop downstream
+     * bandwidth, read once at create
+     * and re-read on resume. No
+     * receiver: the family's only
+     * broadcast is deprecated and is
+     * not a bandwidth signal.
+     * UNKNOWN until a read lands; a
+     * non-positive estimate is
+     * unknown, never low, and never
+     * alarms. An adequate estimate
+     * is ordinary and silent; only
+     * a plainly low one warns
+     * in-world (streaming likely
+     * crawls). Surfaces only; never
+     * gates, reroutes or changes
+     * network settings. Reading
+     * rides step 923's
+     * ACCESS_NETWORK_STATE.
+     */
+    private var networkDownstreamStateValue:
+        NetworkDownstreamState =
+        NetworkDownstreamState.UNKNOWN
+
+    /** Folds one network-downstream read through the pure decision. */
+    private fun applyNetworkDownstreamRead() {
+        val read = try {
+            (getSystemService(Context.CONNECTIVITY_SERVICE)
+                as? ConnectivityManager)?.let { cm ->
+                val network = cm.activeNetwork
+                if (network == null) {
+                    null
+                } else {
+                    cm.getNetworkCapabilities(network)
+                        ?.linkDownstreamBandwidthKbps
+                }
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = networkDownstreamState(read)
+        if (state == networkDownstreamStateValue) return
+        networkDownstreamStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -14103,6 +14160,13 @@ class QuestVrActivity : Activity() {
         // silent. One read, no
         // receiver.
         applyNetworkWifiAwareRead()
+        // M6 step 965: the network
+        // downstream-bandwidth read,
+        // beside network Wi-Fi Aware.
+        // Adequate is ordinary and
+        // silent. One read, no
+        // receiver.
+        applyNetworkDownstreamRead()
         renderStatus()
     }
 
@@ -14398,6 +14462,11 @@ class QuestVrActivity : Activity() {
         // while backgrounded;
         // returning re-reads it.
         applyNetworkWifiAwareRead()
+        // M6 step 965: a downstream
+        // estimate changed while
+        // backgrounded; returning
+        // re-reads it.
+        applyNetworkDownstreamRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -49675,6 +49744,15 @@ profileBlockText(entry, notesPeer),
                     networkWifiAwareStateValue,
                 ) + "\n",
         )
+        // The network downstream
+        // state beside network
+        // Wi-Fi Aware (M6 step 965).
+        lines.append(
+            "Network downstream: " +
+                networkDownstreamStatusWord(
+                    networkDownstreamStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -49897,6 +49975,9 @@ profileBlockText(entry, notesPeer),
             ) +
             networkWifiAwareLoopLine(
                 networkWifiAwareStateValue,
+            ) +
+            networkDownstreamLoopLine(
+                networkDownstreamStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

@@ -179,4 +179,5 @@ internal fun networkWifiAwareStateChecks(seed: File) {
                 NetworkWifiAwareState.UNKNOWN,
             )
     }
+    networkDownstreamStateChecks(seed)
 }

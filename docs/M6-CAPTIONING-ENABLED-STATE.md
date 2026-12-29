@@ -71,3 +71,10 @@ At the login form the flat status reads
 beside the tool request word, silent in-world
 either way. Confirm Horizon OS reports it at all
 — unknown forever is the platform's answer.
+
+## Landing
+
+Local 54eb80d4 landed remote
+720088dcf42cd3d1286e7dad95cdeed971b0c759,
+tree 68a348d6 verified, patch 200, head
+re-read. UNVERIFIED-ON-DEVICE.

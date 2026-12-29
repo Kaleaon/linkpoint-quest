@@ -194,6 +194,10 @@ import app.linkpoint.quest.network.NetworkLocalNetworkState
 import app.linkpoint.quest.network.networkLocalNetworkLoopLine
 import app.linkpoint.quest.network.networkLocalNetworkState
 import app.linkpoint.quest.network.networkLocalNetworkStatusWord
+import app.linkpoint.quest.network.NetworkEthernetState
+import app.linkpoint.quest.network.networkEthernetLoopLine
+import app.linkpoint.quest.network.networkEthernetState
+import app.linkpoint.quest.network.networkEthernetStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -12392,6 +12396,82 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The network ethernet-transport
+     * state (M6 step 961 —
+     * docs/M6-NETWORK-ETHERNET-STATE.md):
+     * the active network's
+     * capabilities asked for
+     * TRANSPORT_ETHERNET,
+     * read once at create and
+     * re-read on resume, so every
+     * write is UI-thread. No
+     * receiver: the family's only
+     * public broadcast is
+     * deprecated and is not an
+     * ethernet signal,
+     * so the transport gained or
+     * lost while resumed is seen
+     * at the next resume. UNKNOWN
+     * until a read lands, when no
+     * network is active or no
+     * capabilities answer, and
+     * forever if the platform
+     * refuses — an unread state
+     * reads unknown and never
+     * alarms, and unknown is not
+     * ethernet. Absence
+     * of the transport is the
+     * ordinary Wi-Fi state and
+     * proves nothing
+     * wrong, so it never
+     * warns; only presence speaks
+     * in-world, as a positive
+     * note (a docked or wired
+     * Quest rides the best-latency
+     * link for a grid session).
+     * It surfaces only; it
+     * never gates a fetch or
+     * login, asks the platform to
+     * reroute anything, tears
+     * anything down, or changes
+     * network settings. Reading
+     * rides the
+     * ACCESS_NETWORK_STATE
+     * permission step 923 already
+     * declared.
+     */
+    private var networkEthernetStateValue:
+        NetworkEthernetState =
+        NetworkEthernetState.UNKNOWN
+
+    /** Folds one network-ethernet read through the pure decision. */
+    private fun applyNetworkEthernetRead() {
+        val read = try {
+            (getSystemService(Context.CONNECTIVITY_SERVICE)
+                as? ConnectivityManager)?.let { cm ->
+                val network = cm.activeNetwork
+                if (network == null) {
+                    null
+                } else {
+                    cm.getNetworkCapabilities(network)
+                        ?.hasTransport(
+                            NetworkCapabilities
+                                .TRANSPORT_ETHERNET,
+                        )
+                }
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = networkEthernetState(read)
+        if (state == networkEthernetStateValue) return
+        networkEthernetStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -13788,6 +13868,17 @@ class QuestVrActivity : Activity() {
         // and silent. One read, no
         // receiver.
         applyNetworkLocalNetworkRead()
+        // M6 step 961: the network
+        // ethernet-transport read,
+        // so the flat status names
+        // an ethernet-riding link
+        // beside network local
+        // network and the in-world
+        // line notes it while it
+        // lasts. Absence is ordinary
+        // and silent. One read, no
+        // receiver.
+        applyNetworkEthernetRead()
         renderStatus()
     }
 
@@ -14053,6 +14144,16 @@ class QuestVrActivity : Activity() {
         // re-reads it.
         // One read, nothing created.
         applyNetworkLocalNetworkRead()
+        // M6 step 961: an
+        // ethernet transport
+        // gained or lost while
+        // backgrounded changes
+        // whether the platform says
+        // the network rides
+        // ethernet; returning
+        // re-reads it.
+        // One read, nothing created.
+        applyNetworkEthernetRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -49276,6 +49377,24 @@ profileBlockText(entry, notesPeer),
                     networkLocalNetworkStateValue,
                 ) + "\n",
         )
+        // The network ethernet
+        // state beside
+        // network local network
+        // (M6 step 961): "does this
+        // link ride ethernet?"
+        // is asked at this form,
+        // e.g. for a docked Quest.
+        // Unknown when no read
+        // landed, never a guessed
+        // ethernet link, and
+        // absence never reads as a
+        // fault.
+        lines.append(
+            "Network ethernet: " +
+                networkEthernetStatusWord(
+                    networkEthernetStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -49486,6 +49605,9 @@ profileBlockText(entry, notesPeer),
             ) +
             networkLocalNetworkLoopLine(
                 networkLocalNetworkStateValue,
+            ) +
+            networkEthernetLoopLine(
+                networkEthernetStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

@@ -137,4 +137,5 @@ internal fun networkWatchlistStateChecks(seed: File) {
             .distinct().size ==
             NetworkWatchlistState.entries.size
     }
+    networkInfoStateChecks(seed)
 }

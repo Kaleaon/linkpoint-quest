@@ -306,6 +306,10 @@ import app.linkpoint.quest.network.NetworkWatchlistState
 import app.linkpoint.quest.network.networkWatchlistLoopLine
 import app.linkpoint.quest.network.networkWatchlistState
 import app.linkpoint.quest.network.networkWatchlistStatusWord
+import app.linkpoint.quest.network.NetworkInfoState
+import app.linkpoint.quest.network.networkInfoLoopLine
+import app.linkpoint.quest.network.networkInfoState
+import app.linkpoint.quest.network.networkInfoStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -13890,6 +13894,51 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The per-network info
+     * state (M6 step 990): whether
+     * the platform carries a
+     * NetworkInfo for the active
+     * network, read once at
+     * create and re-read on
+     * resume beside watchlist.
+     * Presence only — the info
+     * object is never read. A
+     * platform null is absent; no
+     * active network, a refused
+     * read or no service is
+     * unknown, never absent.
+     * Surface only: flat word,
+     * nothing speaks in-world,
+     * nothing gated. Reading
+     * rides step 923's
+     * ACCESS_NETWORK_STATE.
+     */
+    private var networkInfoStateValue:
+        NetworkInfoState =
+        NetworkInfoState.UNKNOWN
+
+    /** Folds one info read through the pure decision. */
+    private fun applyNetworkInfoRead() {
+        val read = try {
+            @Suppress("DEPRECATION")
+            (getSystemService(Context.CONNECTIVITY_SERVICE)
+                as? ConnectivityManager)?.let { cm ->
+                cm.activeNetwork?.let { network ->
+                    cm.getNetworkInfo(network) != null
+                }
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = networkInfoState(read)
+        if (state == networkInfoStateValue) return
+        networkInfoStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -15472,6 +15521,12 @@ class QuestVrActivity : Activity() {
         // word only. One read, no
         // receiver.
         applyNetworkWatchlistRead()
+        // M6 step 990: the
+        // per-network info read,
+        // beside watchlist. Flat
+        // word only. One read, no
+        // receiver.
+        applyNetworkInfoRead()
         renderStatus()
     }
 
@@ -15892,6 +15947,11 @@ class QuestVrActivity : Activity() {
         // backgrounded; returning
         // re-reads it.
         applyNetworkWatchlistRead()
+        // M6 step 990: the active
+        // network changed while
+        // backgrounded; returning
+        // re-reads its info.
+        applyNetworkInfoRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -51319,6 +51379,12 @@ profileBlockText(entry, notesPeer),
                     networkWatchlistStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Network info: " +
+                networkInfoStatusWord(
+                    networkInfoStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -51613,6 +51679,9 @@ profileBlockText(entry, notesPeer),
             ) +
             networkWatchlistLoopLine(
                 networkWatchlistStateValue,
+            ) +
+            networkInfoLoopLine(
+                networkInfoStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

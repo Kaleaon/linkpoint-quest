@@ -86,3 +86,8 @@ in-world. On a headset preferring another type
 the word should follow to that type, still
 silent. Confirm Horizon OS reports it at all —
 unknown forever is the platform's answer.
+
+## Landing
+
+Landed remote aa52edb5992c48a3b88d17e2e98f1e0cbf9f7ec0
+(tree 08ca39fd verified local=remote).

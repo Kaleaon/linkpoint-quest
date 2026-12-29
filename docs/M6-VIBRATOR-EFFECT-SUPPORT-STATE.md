@@ -82,3 +82,10 @@ silent in-world either way. Confirm Horizon OS
 reports it at all — unknown forever is the
 platform's answer, and controller haptics are a
 separate surface this word does not claim.
+
+## Landing
+
+Local e0177786 landed remote
+faca8f32e12bb45bb4a15632c43b97ca6555f8af,
+tree 36868ab3 verified, patch 200, head
+re-read. UNVERIFIED-ON-DEVICE.

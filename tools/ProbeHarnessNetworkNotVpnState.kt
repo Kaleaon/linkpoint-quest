@@ -207,4 +207,5 @@ internal fun networkNotVpnStateChecks(seed: File) {
                 NetworkNotVpnState.UNKNOWN,
             )
     }
+    networkNotMeteredStateChecks(seed)
 }

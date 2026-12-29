@@ -393,6 +393,10 @@ import app.linkpoint.quest.uimode.UiModeTypeState
 import app.linkpoint.quest.uimode.uiModeTypeLoopLine
 import app.linkpoint.quest.uimode.uiModeTypeState
 import app.linkpoint.quest.uimode.uiModeTypeStatusWord
+import app.linkpoint.quest.uimode.UiModeNightState
+import app.linkpoint.quest.uimode.uiModeNightLoopLine
+import app.linkpoint.quest.uimode.uiModeNightState
+import app.linkpoint.quest.uimode.uiModeNightStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -14851,6 +14855,49 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The UI mode night state
+     * (M6 step 1010): which night
+     * mode the platform says this
+     * shell runs under, read once
+     * at create and re-read on
+     * resume beside the UI mode
+     * type word. The method dates
+     * to API 8, below minSdk 29,
+     * so no guard; the custom
+     * code (API 30) is classified
+     * as a plain int and its
+     * start/end times are never
+     * read. An unrecognised code,
+     * a refused read or a missing
+     * service is unknown, never
+     * auto. Surface only: flat
+     * word, nothing speaks
+     * in-world, nothing gated, no
+     * permission needed, night
+     * mode never set.
+     */
+    private var uiModeNightStateValue:
+        UiModeNightState =
+        UiModeNightState.UNKNOWN
+
+    /** Folds one UI mode night read through the pure decision. */
+    private fun applyUiModeNightRead() {
+        val read = try {
+            getSystemService(
+                UiModeManager::class.java,
+            )?.nightMode
+        } catch (t: Throwable) {
+            null
+        }
+        val state = uiModeNightState(read)
+        if (state == uiModeNightStateValue) return
+        uiModeNightStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -16553,6 +16600,11 @@ class QuestVrActivity : Activity() {
         // Flat word only. One read,
         // no listener.
         applyUiModeTypeRead()
+        // M6 step 1010: the UI mode
+        // night read, beside the UI
+        // mode type. Flat word only.
+        // One read, no listener.
+        applyUiModeNightRead()
         renderStatus()
     }
 
@@ -17078,6 +17130,11 @@ class QuestVrActivity : Activity() {
         // backgrounded; returning
         // re-reads it.
         applyUiModeTypeRead()
+        // M6 step 1010: UI mode night
+        // may have changed while
+        // backgrounded; returning
+        // re-reads it.
+        applyUiModeNightRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -52625,6 +52682,12 @@ profileBlockText(entry, notesPeer),
                     uiModeTypeStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Night mode: " +
+                uiModeNightStatusWord(
+                    uiModeNightStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -52979,6 +53042,9 @@ profileBlockText(entry, notesPeer),
             ) +
             uiModeTypeLoopLine(
                 uiModeTypeStateValue,
+            ) +
+            uiModeNightLoopLine(
+                uiModeNightStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

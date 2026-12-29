@@ -200,4 +200,5 @@ internal fun networkCongestedStateChecks(seed: File) {
                 NetworkCongestedState.UNKNOWN,
             )
     }
+    networkRestrictedStateChecks(seed)
 }

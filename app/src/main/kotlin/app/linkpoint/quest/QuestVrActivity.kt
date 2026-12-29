@@ -150,6 +150,10 @@ import app.linkpoint.quest.network.NetworkCongestedState
 import app.linkpoint.quest.network.networkCongestedLoopLine
 import app.linkpoint.quest.network.networkCongestedState
 import app.linkpoint.quest.network.networkCongestedStatusWord
+import app.linkpoint.quest.network.NetworkRestrictedState
+import app.linkpoint.quest.network.networkRestrictedLoopLine
+import app.linkpoint.quest.network.networkRestrictedState
+import app.linkpoint.quest.network.networkRestrictedStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -11566,6 +11570,76 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The network restricted state
+     * (M6 step 950 — docs/M6-
+     * NETWORK-RESTRICTED-STATE.md):
+     * the active network's
+     * capabilities asked for
+     * NET_CAPABILITY_NOT_RESTRICTED
+     * (the capability names the
+     * good case; the pure model
+     * inverts it), read once at
+     * create and re-read on resume,
+     * so every write is UI-thread.
+     * No receiver: the family's only
+     * public broadcast is
+     * deprecated and is not a
+     * restricted-network signal, so
+     * a restriction raised or
+     * cleared while resumed is seen
+     * at the next resume. UNKNOWN
+     * until a read lands, when no
+     * network is active or no
+     * capabilities answer, and
+     * forever if the platform
+     * refuses — an unread state
+     * reads unknown and never
+     * alarms, and unknown is not
+     * not-restricted. A restricted
+     * network is not connectivity,
+     * metered network, VPN, captive
+     * portal, network suspended,
+     * network congested or the
+     * Wi-Fi radio. It
+     * surfaces only; it never gates
+     * a fetch or login, tears
+     * anything down, or changes
+     * network settings. Reading
+     * rides the
+     * ACCESS_NETWORK_STATE
+     * permission step 923 already
+     * declared.
+     */
+    private var networkRestrictedStateValue: NetworkRestrictedState =
+        NetworkRestrictedState.UNKNOWN
+
+    /** Folds one network-restricted read through the pure decision. */
+    private fun applyNetworkRestrictedRead() {
+        val read = try {
+            (getSystemService(Context.CONNECTIVITY_SERVICE)
+                as? ConnectivityManager)?.let { cm ->
+                val network = cm.activeNetwork
+                if (network == null) {
+                    null
+                } else {
+                    cm.getNetworkCapabilities(network)
+                        ?.hasCapability(
+                            NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED,
+                        )
+                }
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = networkRestrictedState(read)
+        if (state == networkRestrictedStateValue) return
+        networkRestrictedStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -12851,6 +12925,15 @@ class QuestVrActivity : Activity() {
         // the network is congested.
         // One read, no receiver.
         applyNetworkCongestedRead()
+        // M6 step 950: the network
+        // restricted read, so the flat
+        // status names a restricted
+        // active network beside
+        // network congested and the
+        // in-world line speaks while
+        // the network is restricted.
+        // One read, no receiver.
+        applyNetworkRestrictedRead()
         renderStatus()
     }
 
@@ -13020,6 +13103,14 @@ class QuestVrActivity : Activity() {
         // it. One read, nothing
         // created.
         applyNetworkCongestedRead()
+        // M6 step 950: a restriction
+        // raised or cleared while
+        // backgrounded changes
+        // whether grid traffic
+        // flows; returning re-reads
+        // it. One read, nothing
+        // created.
+        applyNetworkRestrictedRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -48074,6 +48165,19 @@ profileBlockText(entry, notesPeer),
                     networkCongestedStateValue,
                 ) + "\n",
         )
+        // The network restricted state
+        // beside network congested (M6
+        // step 950): "is the network
+        // itself restricted?" is asked at
+        // this form. Unknown when no
+        // read landed, never a guessed
+        // not-restricted.
+        lines.append(
+            "Network restricted: " +
+                networkRestrictedStatusWord(
+                    networkRestrictedStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -48251,6 +48355,9 @@ profileBlockText(entry, notesPeer),
             ) +
             networkCongestedLoopLine(
                 networkCongestedStateValue,
+            ) +
+            networkRestrictedLoopLine(
+                networkRestrictedStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

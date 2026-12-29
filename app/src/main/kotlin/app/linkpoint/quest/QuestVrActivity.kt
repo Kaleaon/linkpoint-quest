@@ -182,6 +182,10 @@ import app.linkpoint.quest.network.NetworkWifiP2pState
 import app.linkpoint.quest.network.networkWifiP2pLoopLine
 import app.linkpoint.quest.network.networkWifiP2pState
 import app.linkpoint.quest.network.networkWifiP2pStatusWord
+import app.linkpoint.quest.network.NetworkPrioritizeLatencyState
+import app.linkpoint.quest.network.networkPrioritizeLatencyLoopLine
+import app.linkpoint.quest.network.networkPrioritizeLatencyState
+import app.linkpoint.quest.network.networkPrioritizeLatencyStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -12161,6 +12165,78 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The network prioritize-latency
+     * state (M6 step 958 —
+     * docs/M6-NETWORK-PRIORITIZE-LATENCY-STATE.md):
+     * the active network's
+     * capabilities asked for
+     * NET_CAPABILITY_PRIORITIZE_LATENCY,
+     * read once at create and
+     * re-read on resume, so every
+     * write is UI-thread. No
+     * receiver: the family's only
+     * public broadcast is
+     * deprecated and is not a
+     * prioritize-latency signal,
+     * so the capability gained or
+     * lost while resumed is seen
+     * at the next resume. UNKNOWN
+     * until a read lands, when no
+     * network is active or no
+     * capabilities answer, and
+     * forever if the platform
+     * refuses — an unread state
+     * reads unknown and never
+     * alarms, and unknown is not
+     * prioritize-latency. Absence
+     * of the capability is the
+     * ordinary state and proves
+     * nothing wrong, so it never
+     * warns; only presence speaks
+     * in-world, as a positive
+     * note. It surfaces only; it
+     * never gates a fetch or
+     * login, asks the platform to
+     * prioritize anything, tears
+     * anything down, or changes
+     * network settings. Reading
+     * rides the
+     * ACCESS_NETWORK_STATE
+     * permission step 923 already
+     * declared.
+     */
+    private var networkPrioritizeLatencyStateValue:
+        NetworkPrioritizeLatencyState =
+        NetworkPrioritizeLatencyState.UNKNOWN
+
+    /** Folds one network-prioritize-latency read through the pure decision. */
+    private fun applyNetworkPrioritizeLatencyRead() {
+        val read = try {
+            (getSystemService(Context.CONNECTIVITY_SERVICE)
+                as? ConnectivityManager)?.let { cm ->
+                val network = cm.activeNetwork
+                if (network == null) {
+                    null
+                } else {
+                    cm.getNetworkCapabilities(network)
+                        ?.hasCapability(
+                            NetworkCapabilities
+                                .NET_CAPABILITY_PRIORITIZE_LATENCY,
+                        )
+                }
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = networkPrioritizeLatencyState(read)
+        if (state == networkPrioritizeLatencyStateValue) return
+        networkPrioritizeLatencyStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -13524,6 +13600,17 @@ class QuestVrActivity : Activity() {
         // silent. One read, no
         // receiver.
         applyNetworkWifiP2pRead()
+        // M6 step 958: the network
+        // prioritize-latency read,
+        // so the flat status names
+        // a latency-first link
+        // beside network wifi p2p
+        // and the in-world line
+        // notes it while it lasts.
+        // Absence is ordinary and
+        // silent. One read, no
+        // receiver.
+        applyNetworkPrioritizeLatencyRead()
         renderStatus()
     }
 
@@ -13759,6 +13846,16 @@ class QuestVrActivity : Activity() {
         // returning re-reads it.
         // One read, nothing created.
         applyNetworkWifiP2pRead()
+        // M6 step 958: a
+        // latency-first capability
+        // gained or lost while
+        // backgrounded changes
+        // whether the platform says
+        // the network prioritizes
+        // latency; returning
+        // re-reads it.
+        // One read, nothing created.
+        applyNetworkPrioritizeLatencyRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -48930,6 +49027,23 @@ profileBlockText(entry, notesPeer),
                     networkWifiP2pStateValue,
                 ) + "\n",
         )
+        // The network prioritize
+        // latency state beside
+        // network wifi p2p
+        // (M6 step 958): "does this
+        // link put latency first?"
+        // is asked at this form.
+        // Unknown when no read
+        // landed, never a guessed
+        // latency-first link, and
+        // absence never reads as a
+        // fault.
+        lines.append(
+            "Network prioritize latency: " +
+                networkPrioritizeLatencyStatusWord(
+                    networkPrioritizeLatencyStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -49131,6 +49245,9 @@ profileBlockText(entry, notesPeer),
             ) +
             networkWifiP2pLoopLine(
                 networkWifiP2pStateValue,
+            ) +
+            networkPrioritizeLatencyLoopLine(
+                networkPrioritizeLatencyStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

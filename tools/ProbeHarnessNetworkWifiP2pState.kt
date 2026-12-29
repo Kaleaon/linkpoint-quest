@@ -207,4 +207,5 @@ internal fun networkWifiP2pStateChecks(seed: File) {
                 NetworkWifiP2pState.UNKNOWN,
             )
     }
+    networkPrioritizeLatencyStateChecks(seed)
 }

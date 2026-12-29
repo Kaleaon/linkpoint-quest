@@ -73,3 +73,10 @@ platform's answer) beside the focus color word,
 silent in-world either way. Confirm Horizon OS
 reports it at all — unknown forever is the
 platform's answer.
+
+## Landing
+
+Local a30ce05d landed remote
+daa086645276c326629476b2ca37ef15f9823b6c,
+tree b484099b verified, patch 200, head
+re-read. UNVERIFIED-ON-DEVICE.

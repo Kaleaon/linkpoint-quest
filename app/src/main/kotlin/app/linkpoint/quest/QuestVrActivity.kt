@@ -226,6 +226,10 @@ import app.linkpoint.quest.network.NetworkMtuState
 import app.linkpoint.quest.network.networkMtuLoopLine
 import app.linkpoint.quest.network.networkMtuState
 import app.linkpoint.quest.network.networkMtuStatusWord
+import app.linkpoint.quest.network.NetworkDnsState
+import app.linkpoint.quest.network.networkDnsLoopLine
+import app.linkpoint.quest.network.networkDnsState
+import app.linkpoint.quest.network.networkDnsStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -12881,6 +12885,50 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The network DNS state (M6
+     * step 969): whether the active
+     * network's link properties
+     * carry any DNS server, read
+     * once at create and re-read
+     * on resume beside network
+     * mtu. Only the count is read,
+     * never an address. UNKNOWN
+     * until the first read lands.
+     * Surface only: an empty list
+     * warns in-world, ordinary is
+     * silent, nothing is gated.
+     * Reading rides step 923's
+     * ACCESS_NETWORK_STATE.
+     */
+    private var networkDnsStateValue:
+        NetworkDnsState =
+        NetworkDnsState.UNKNOWN
+
+    /** Folds one network-DNS read through the pure decision. */
+    private fun applyNetworkDnsRead() {
+        val read = try {
+            (getSystemService(Context.CONNECTIVITY_SERVICE)
+                as? ConnectivityManager)?.let { cm ->
+                val network = cm.activeNetwork
+                if (network == null) {
+                    null
+                } else {
+                    cm.getLinkProperties(network)
+                        ?.dnsServers?.size
+                }
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = networkDnsState(read)
+        if (state == networkDnsStateValue) return
+        networkDnsStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -14340,6 +14388,11 @@ class QuestVrActivity : Activity() {
         // silent. One read, no
         // receiver.
         applyNetworkMtuRead()
+        // M6 step 969: the network
+        // DNS read, beside network
+        // mtu. Ordinary is silent.
+        // One read, no receiver.
+        applyNetworkDnsRead()
         renderStatus()
     }
 
@@ -14655,6 +14708,11 @@ class QuestVrActivity : Activity() {
         // backgrounded; returning
         // re-reads it.
         applyNetworkMtuRead()
+        // M6 step 969: DNS servers
+        // changed while
+        // backgrounded; returning
+        // re-reads them.
+        applyNetworkDnsRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -49962,6 +50020,12 @@ profileBlockText(entry, notesPeer),
                     networkMtuStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Network dns: " +
+                networkDnsStatusWord(
+                    networkDnsStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -50196,6 +50260,9 @@ profileBlockText(entry, notesPeer),
             ) +
             networkMtuLoopLine(
                 networkMtuStateValue,
+            ) +
+            networkDnsLoopLine(
+                networkDnsStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

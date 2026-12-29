@@ -175,4 +175,5 @@ internal fun networkMtuStateChecks(seed: File) {
                 NetworkMtuState.UNKNOWN,
             )
     }
+    networkDnsStateChecks(seed)
 }

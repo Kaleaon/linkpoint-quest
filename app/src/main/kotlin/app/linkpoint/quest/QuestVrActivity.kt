@@ -218,6 +218,10 @@ import app.linkpoint.quest.network.NetworkUpstreamState
 import app.linkpoint.quest.network.networkUpstreamLoopLine
 import app.linkpoint.quest.network.networkUpstreamState
 import app.linkpoint.quest.network.networkUpstreamStatusWord
+import app.linkpoint.quest.network.NetworkSignalState
+import app.linkpoint.quest.network.networkSignalLoopLine
+import app.linkpoint.quest.network.networkSignalState
+import app.linkpoint.quest.network.networkSignalStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -12785,6 +12789,50 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The network signal-strength
+     * state (M6 step 967): the
+     * active network's radio
+     * strength as the platform
+     * reports it, read once at
+     * create and re-read on resume
+     * beside network upstream.
+     * UNKNOWN until the first read
+     * lands. Surface only: a weak
+     * reading warns in-world, an
+     * adequate one is silent, and
+     * nothing is gated, rerouted or
+     * changed. Reading rides step
+     * 923's ACCESS_NETWORK_STATE.
+     */
+    private var networkSignalStateValue:
+        NetworkSignalState =
+        NetworkSignalState.UNKNOWN
+
+    /** Folds one network-signal read through the pure decision. */
+    private fun applyNetworkSignalRead() {
+        val read = try {
+            (getSystemService(Context.CONNECTIVITY_SERVICE)
+                as? ConnectivityManager)?.let { cm ->
+                val network = cm.activeNetwork
+                if (network == null) {
+                    null
+                } else {
+                    cm.getNetworkCapabilities(network)
+                        ?.signalStrength
+                }
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = networkSignalState(read)
+        if (state == networkSignalStateValue) return
+        networkSignalStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -14231,6 +14279,13 @@ class QuestVrActivity : Activity() {
         // silent. One read, no
         // receiver.
         applyNetworkUpstreamRead()
+        // M6 step 967: the network
+        // signal-strength read,
+        // beside network upstream.
+        // Adequate is ordinary and
+        // silent. One read, no
+        // receiver.
+        applyNetworkSignalRead()
         renderStatus()
     }
 
@@ -14536,6 +14591,11 @@ class QuestVrActivity : Activity() {
         // backgrounded; returning
         // re-reads it.
         applyNetworkUpstreamRead()
+        // M6 step 967: a signal
+        // reading changed while
+        // backgrounded; returning
+        // re-reads it.
+        applyNetworkSignalRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -49831,6 +49891,12 @@ profileBlockText(entry, notesPeer),
                     networkUpstreamStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Network signal: " +
+                networkSignalStatusWord(
+                    networkSignalStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -50059,6 +50125,9 @@ profileBlockText(entry, notesPeer),
             ) +
             networkUpstreamLoopLine(
                 networkUpstreamStateValue,
+            ) +
+            networkSignalLoopLine(
+                networkSignalStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

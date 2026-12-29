@@ -141,3 +141,11 @@ clear to `trusted` once the platform vouches for the
 link again. Confirm Horizon OS exposes the
 capability at all — unknown forever, or a word that
 never moves, is the platform's answer.
+
+## Landing
+
+Remote f5e81d5ceeb9de9b55ce79a6edd5c85608a4d1c1,
+tree b20cf2b66fb663626441203420eb858a68c36310
+verified local=remote, gate OK, 422 standing,
+patch 200, head re-read separately after patch.
+Local 2b4d4e3a. UNVERIFIED-ON-DEVICE.

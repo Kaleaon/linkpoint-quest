@@ -81,3 +81,8 @@ answer) beside the network type-valid word,
 silent in-world either way. Confirm Horizon OS
 reports it at all — unknown forever is the
 platform's answer.
+
+## Landing
+
+Landed remote 162d0a66293b97fb22da1e06c74e20607d7de58f
+(tree ea7c00d9 verified local=remote).

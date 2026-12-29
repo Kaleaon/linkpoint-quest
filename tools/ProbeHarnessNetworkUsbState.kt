@@ -213,4 +213,5 @@ internal fun networkUsbStateChecks(seed: File) {
                 NetworkUsbState.UNKNOWN,
             )
     }
+    networkBluetoothStateChecks(seed)
 }

@@ -202,6 +202,10 @@ import app.linkpoint.quest.network.NetworkUsbState
 import app.linkpoint.quest.network.networkUsbLoopLine
 import app.linkpoint.quest.network.networkUsbState
 import app.linkpoint.quest.network.networkUsbStatusWord
+import app.linkpoint.quest.network.NetworkBluetoothState
+import app.linkpoint.quest.network.networkBluetoothLoopLine
+import app.linkpoint.quest.network.networkBluetoothState
+import app.linkpoint.quest.network.networkBluetoothStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -12552,6 +12556,61 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The network Bluetooth-
+     * transport state (M6 step 963 —
+     * docs/M6-NETWORK-BLUETOOTH-STATE.md):
+     * the active network's
+     * capabilities asked for
+     * TRANSPORT_BLUETOOTH, read once
+     * at create and re-read on
+     * resume. No receiver: the
+     * family's only broadcast is
+     * deprecated and is not a
+     * Bluetooth signal. UNKNOWN
+     * until a read lands; unknown
+     * is not Bluetooth and never
+     * alarms. Absence is the
+     * ordinary Wi-Fi state and
+     * never warns; presence warns
+     * in-world (a Bluetooth tether
+     * is a narrow link). Surfaces
+     * only; never gates, reroutes
+     * or changes network settings.
+     * Reading rides step 923's
+     * ACCESS_NETWORK_STATE.
+     */
+    private var networkBluetoothStateValue:
+        NetworkBluetoothState =
+        NetworkBluetoothState.UNKNOWN
+
+    /** Folds one network-Bluetooth read through the pure decision. */
+    private fun applyNetworkBluetoothRead() {
+        val read = try {
+            (getSystemService(Context.CONNECTIVITY_SERVICE)
+                as? ConnectivityManager)?.let { cm ->
+                val network = cm.activeNetwork
+                if (network == null) {
+                    null
+                } else {
+                    cm.getNetworkCapabilities(network)
+                        ?.hasTransport(
+                            NetworkCapabilities
+                                .TRANSPORT_BLUETOOTH,
+                        )
+                }
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = networkBluetoothState(read)
+        if (state == networkBluetoothStateValue) return
+        networkBluetoothStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -13970,6 +14029,13 @@ class QuestVrActivity : Activity() {
         // and silent. One read, no
         // receiver.
         applyNetworkUsbRead()
+        // M6 step 963: the network
+        // Bluetooth-transport read,
+        // beside network USB.
+        // Absence is ordinary and
+        // silent. One read, no
+        // receiver.
+        applyNetworkBluetoothRead()
         renderStatus()
     }
 
@@ -14255,6 +14321,11 @@ class QuestVrActivity : Activity() {
         // re-reads it.
         // One read, nothing created.
         applyNetworkUsbRead()
+        // M6 step 963: a Bluetooth
+        // transport gained or lost
+        // while backgrounded;
+        // returning re-reads it.
+        applyNetworkBluetoothRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -49514,6 +49585,15 @@ profileBlockText(entry, notesPeer),
                     networkUsbStateValue,
                 ) + "\n",
         )
+        // The network Bluetooth
+        // state beside network USB
+        // (M6 step 963).
+        lines.append(
+            "Network bluetooth: " +
+                networkBluetoothStatusWord(
+                    networkBluetoothStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -49730,6 +49810,9 @@ profileBlockText(entry, notesPeer),
             ) +
             networkUsbLoopLine(
                 networkUsbStateValue,
+            ) +
+            networkBluetoothLoopLine(
+                networkBluetoothStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

@@ -212,4 +212,5 @@ internal fun networkEthernetStateChecks(seed: File) {
                 NetworkEthernetState.UNKNOWN,
             )
     }
+    networkUsbStateChecks(seed)
 }

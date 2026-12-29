@@ -198,6 +198,10 @@ import app.linkpoint.quest.network.NetworkEthernetState
 import app.linkpoint.quest.network.networkEthernetLoopLine
 import app.linkpoint.quest.network.networkEthernetState
 import app.linkpoint.quest.network.networkEthernetStatusWord
+import app.linkpoint.quest.network.NetworkUsbState
+import app.linkpoint.quest.network.networkUsbLoopLine
+import app.linkpoint.quest.network.networkUsbState
+import app.linkpoint.quest.network.networkUsbStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -12472,6 +12476,82 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The network USB-transport
+     * state (M6 step 962 —
+     * docs/M6-NETWORK-USB-STATE.md):
+     * the active network's
+     * capabilities asked for
+     * TRANSPORT_USB,
+     * read once at create and
+     * re-read on resume, so every
+     * write is UI-thread. No
+     * receiver: the family's only
+     * public broadcast is
+     * deprecated and is not a
+     * USB signal,
+     * so the transport gained or
+     * lost while resumed is seen
+     * at the next resume. UNKNOWN
+     * until a read lands, when no
+     * network is active or no
+     * capabilities answer, and
+     * forever if the platform
+     * refuses — an unread state
+     * reads unknown and never
+     * alarms, and unknown is not
+     * USB. Absence
+     * of the transport is the
+     * ordinary Wi-Fi state and
+     * proves nothing
+     * wrong, so it never
+     * warns; only presence speaks
+     * in-world, as a positive
+     * note (a USB-tethered or
+     * USB-gadget Quest rides an
+     * unusual link worth naming).
+     * It surfaces only; it
+     * never gates a fetch or
+     * login, asks the platform to
+     * reroute anything, tears
+     * anything down, or changes
+     * network settings. Reading
+     * rides the
+     * ACCESS_NETWORK_STATE
+     * permission step 923 already
+     * declared.
+     */
+    private var networkUsbStateValue:
+        NetworkUsbState =
+        NetworkUsbState.UNKNOWN
+
+    /** Folds one network-USB read through the pure decision. */
+    private fun applyNetworkUsbRead() {
+        val read = try {
+            (getSystemService(Context.CONNECTIVITY_SERVICE)
+                as? ConnectivityManager)?.let { cm ->
+                val network = cm.activeNetwork
+                if (network == null) {
+                    null
+                } else {
+                    cm.getNetworkCapabilities(network)
+                        ?.hasTransport(
+                            NetworkCapabilities
+                                .TRANSPORT_USB,
+                        )
+                }
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = networkUsbState(read)
+        if (state == networkUsbStateValue) return
+        networkUsbStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -13879,6 +13959,17 @@ class QuestVrActivity : Activity() {
         // and silent. One read, no
         // receiver.
         applyNetworkEthernetRead()
+        // M6 step 962: the network
+        // USB-transport read,
+        // so the flat status names
+        // a USB-riding link
+        // beside network ethernet
+        // and the in-world
+        // line notes it while it
+        // lasts. Absence is ordinary
+        // and silent. One read, no
+        // receiver.
+        applyNetworkUsbRead()
         renderStatus()
     }
 
@@ -14154,6 +14245,16 @@ class QuestVrActivity : Activity() {
         // re-reads it.
         // One read, nothing created.
         applyNetworkEthernetRead()
+        // M6 step 962: a
+        // USB transport
+        // gained or lost while
+        // backgrounded changes
+        // whether the platform says
+        // the network rides
+        // USB; returning
+        // re-reads it.
+        // One read, nothing created.
+        applyNetworkUsbRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -49395,6 +49496,24 @@ profileBlockText(entry, notesPeer),
                     networkEthernetStateValue,
                 ) + "\n",
         )
+        // The network USB
+        // state beside
+        // network ethernet
+        // (M6 step 962): "does this
+        // link ride USB?"
+        // is asked at this form,
+        // e.g. for a tethered Quest.
+        // Unknown when no read
+        // landed, never a guessed
+        // USB link, and
+        // absence never reads as a
+        // fault.
+        lines.append(
+            "Network usb: " +
+                networkUsbStatusWord(
+                    networkUsbStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -49608,6 +49727,9 @@ profileBlockText(entry, notesPeer),
             ) +
             networkEthernetLoopLine(
                 networkEthernetStateValue,
+            ) +
+            networkUsbLoopLine(
+                networkUsbStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

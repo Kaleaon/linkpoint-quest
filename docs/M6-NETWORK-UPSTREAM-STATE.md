@@ -104,4 +104,4 @@ or a word that never moves, is the platform's answer.
 
 ## Landing
 
-Pending.
+Landed remote daf66a519dc8e69fb2e6d4d8073bac7d084e7769 (local fd999994), tree 281ce193 verified local=remote, gate OK, patch 200. UNVERIFIED-ON-DEVICE.

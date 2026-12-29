@@ -85,3 +85,8 @@ answer) beside the active-info word, silent
 in-world either way. Confirm Horizon OS reports
 it at all — unknown forever is the platform's
 answer.
+
+## Landing
+
+Landed remote fd92a7c699efb8f2700613500a13b5205a0d7487
+(tree 215e3914 verified local=remote).

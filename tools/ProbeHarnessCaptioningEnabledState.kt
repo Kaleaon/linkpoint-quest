@@ -138,4 +138,5 @@ internal fun captioningEnabledStateChecks(seed: File) {
             .distinct().size ==
             CaptioningEnabledState.entries.size
     }
+    systemAudioCaptioningStateChecks(seed)
 }

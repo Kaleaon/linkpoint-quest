@@ -105,4 +105,6 @@ word that never moves, is the platform's answer.
 
 ## Landing
 
-Pending.
+Landed remote d388ce39b5dd58f2ebfb306bbb5f9def73809d19
+(tree 2d6d2605, verified local=remote), patch 200,
+head re-read. UNVERIFIED-ON-DEVICE.

@@ -270,6 +270,10 @@ import app.linkpoint.quest.network.NetworkDefaultActiveState
 import app.linkpoint.quest.network.networkDefaultActiveLoopLine
 import app.linkpoint.quest.network.networkDefaultActiveState
 import app.linkpoint.quest.network.networkDefaultActiveStatusWord
+import app.linkpoint.quest.network.NetworkBoundNetworkState
+import app.linkpoint.quest.network.networkBoundNetworkLoopLine
+import app.linkpoint.quest.network.networkBoundNetworkState
+import app.linkpoint.quest.network.networkBoundNetworkStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -13466,6 +13470,51 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The network bound-network
+     * state (M6 step 980):
+     * whether a network is
+     * bound to this process,
+     * read once at create and
+     * re-read on resume beside
+     * network default active.
+     * Only presence is read,
+     * never the Network object
+     * or its handle. The method
+     * arrived in API 23, below
+     * minSdk 29, so no guard is
+     * needed. Surface only:
+     * both bound (ordinary when
+     * the process is bound) and
+     * unbound (the ordinary
+     * default) are silent
+     * in-world, nothing is
+     * gated. Reading rides step
+     * 923's
+     * ACCESS_NETWORK_STATE.
+     */
+    private var networkBoundNetworkStateValue:
+        NetworkBoundNetworkState =
+        NetworkBoundNetworkState.UNKNOWN
+
+    /** Folds one bound-network read through the pure decision. */
+    private fun applyNetworkBoundNetworkRead() {
+        val read = try {
+            (getSystemService(Context.CONNECTIVITY_SERVICE)
+                as? ConnectivityManager)?.let { cm ->
+                cm.boundNetworkForProcess != null
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = networkBoundNetworkState(read)
+        if (state == networkBoundNetworkStateValue) return
+        networkBoundNetworkStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -14990,6 +15039,12 @@ class QuestVrActivity : Activity() {
         // states are silent. One
         // read, no receiver.
         applyNetworkDefaultActiveRead()
+        // M6 step 980: the
+        // bound-network read, beside
+        // network default active.
+        // Both states are silent.
+        // One read, no receiver.
+        applyNetworkBoundNetworkRead()
         renderStatus()
     }
 
@@ -15360,6 +15415,11 @@ class QuestVrActivity : Activity() {
         // backgrounded; returning
         // re-reads it.
         applyNetworkDefaultActiveRead()
+        // M6 step 980: binding
+        // changed while
+        // backgrounded; returning
+        // re-reads it.
+        applyNetworkBoundNetworkRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -50733,6 +50793,12 @@ profileBlockText(entry, notesPeer),
                     networkDefaultActiveStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Network bound: " +
+                networkBoundNetworkStatusWord(
+                    networkBoundNetworkStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -51000,6 +51066,9 @@ profileBlockText(entry, notesPeer),
             ) +
             networkDefaultActiveLoopLine(
                 networkDefaultActiveStateValue,
+            ) +
+            networkBoundNetworkLoopLine(
+                networkBoundNetworkStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

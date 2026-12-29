@@ -168,4 +168,5 @@ internal fun networkDefaultActiveStateChecks(seed: File) {
                 NetworkDefaultActiveState.UNKNOWN,
             )
     }
+    networkBoundNetworkStateChecks(seed)
 }

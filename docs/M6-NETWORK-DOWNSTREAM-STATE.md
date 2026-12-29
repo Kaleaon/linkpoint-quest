@@ -111,4 +111,6 @@ platform's answer.
 
 ## Landing
 
-Pending.
+Landed remote 8c04d9b2d1c7c2ddf7a3aed2f20f52d60f8b33b1
+(tree d975310a, verified local=remote), patch 200,
+head re-read. UNVERIFIED-ON-DEVICE.

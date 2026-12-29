@@ -365,6 +365,11 @@ import app.linkpoint.quest.accessibility.CallCaptioningState
 import app.linkpoint.quest.accessibility.callCaptioningLoopLine
 import app.linkpoint.quest.accessibility.callCaptioningState
 import app.linkpoint.quest.accessibility.callCaptioningStatusWord
+import android.location.LocationManager
+import app.linkpoint.quest.location.LocationServicesState
+import app.linkpoint.quest.location.locationServicesLoopLine
+import app.linkpoint.quest.location.locationServicesState
+import app.linkpoint.quest.location.locationServicesStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -14562,6 +14567,48 @@ class QuestVrActivity : Activity() {
         }
     }
 
+
+    /**
+     * The location services state
+     * (M6 step 1004): whether
+     * location services are enabled
+     * for the wearer, read once at
+     * create and re-read on resume
+     * beside the call captioning
+     * word. The platform method
+     * dates to API 28, below
+     * minSdk 29, so the read needs
+     * no guard. A refused read or
+     * missing service is unknown,
+     * never disabled. Surface only:
+     * flat word, nothing speaks
+     * in-world, nothing gated, no
+     * permission needed, no
+     * location, provider or fix
+     * ever read.
+     */
+    private var locationServicesStateValue:
+        LocationServicesState =
+        LocationServicesState.UNKNOWN
+
+    /** Folds one location services read through the pure decision. */
+    private fun applyLocationServicesRead() {
+        val read = try {
+            (getSystemService(
+                Context.LOCATION_SERVICE,
+            ) as? LocationManager)
+                ?.isLocationEnabled
+        } catch (t: Throwable) {
+            null
+        }
+        val state = locationServicesState(read)
+        if (state == locationServicesStateValue) return
+        locationServicesStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
     /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
@@ -16229,6 +16276,12 @@ class QuestVrActivity : Activity() {
         // Flat word only. One read,
         // no listener.
         applyCallCaptioningRead()
+        // M6 step 1004: the location
+        // services read, beside the
+        // call captioning.
+        // Flat word only. One read,
+        // no listener.
+        applyLocationServicesRead()
         renderStatus()
     }
 
@@ -16724,6 +16777,11 @@ class QuestVrActivity : Activity() {
         // backgrounded; returning
         // re-reads it.
         applyCallCaptioningRead()
+        // M6 step 1004: location
+        // services may have changed
+        // while backgrounded;
+        // returning re-reads it.
+        applyLocationServicesRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -52235,6 +52293,12 @@ profileBlockText(entry, notesPeer),
                     callCaptioningStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Location services: " +
+                locationServicesStatusWord(
+                    locationServicesStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -52571,6 +52635,9 @@ profileBlockText(entry, notesPeer),
             ) +
             callCaptioningLoopLine(
                 callCaptioningStateValue,
+            ) +
+            locationServicesLoopLine(
+                locationServicesStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

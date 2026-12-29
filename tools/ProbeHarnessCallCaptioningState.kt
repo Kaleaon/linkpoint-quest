@@ -138,4 +138,5 @@ internal fun callCaptioningStateChecks(seed: File) {
             .distinct().size ==
             CallCaptioningState.entries.size
     }
+    locationServicesStateChecks(seed)
 }

@@ -137,4 +137,5 @@ internal fun accessibilityEnabledStateChecks(seed: File) {
             .distinct().size ==
             AccessibilityEnabledState.entries.size
     }
+    accessibilityTouchExplorationStateChecks(seed)
 }

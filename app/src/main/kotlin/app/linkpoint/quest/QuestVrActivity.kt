@@ -319,6 +319,10 @@ import app.linkpoint.quest.accessibility.AccessibilityEnabledState
 import app.linkpoint.quest.accessibility.accessibilityEnabledLoopLine
 import app.linkpoint.quest.accessibility.accessibilityEnabledState
 import app.linkpoint.quest.accessibility.accessibilityEnabledStatusWord
+import app.linkpoint.quest.accessibility.AccessibilityTouchExplorationState
+import app.linkpoint.quest.accessibility.accessibilityTouchExplorationLoopLine
+import app.linkpoint.quest.accessibility.accessibilityTouchExplorationState
+import app.linkpoint.quest.accessibility.accessibilityTouchExplorationStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -14024,6 +14028,44 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The accessibility touch
+     * exploration state (M6 step
+     * 993): whether the platform
+     * reports touch exploration
+     * enabled, read once at create
+     * and re-read on resume beside
+     * accessibility enabled. A
+     * platform false is disabled;
+     * a refused read or missing
+     * service is unknown, never
+     * disabled. Surface only: flat
+     * word, nothing speaks
+     * in-world, nothing gated, no
+     * permission needed, which
+     * services run never read.
+     */
+    private var accessibilityTouchExplorationStateValue:
+        AccessibilityTouchExplorationState =
+        AccessibilityTouchExplorationState.UNKNOWN
+
+    /** Folds one touch exploration read through the pure decision. */
+    private fun applyAccessibilityTouchExplorationRead() {
+        val read = try {
+            (getSystemService(
+                Context.ACCESSIBILITY_SERVICE,
+            ) as? AccessibilityManager)?.isTouchExplorationEnabled
+        } catch (t: Throwable) {
+            null
+        }
+        val state = accessibilityTouchExplorationState(read)
+        if (state == accessibilityTouchExplorationStateValue) return
+        accessibilityTouchExplorationStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -15624,6 +15666,12 @@ class QuestVrActivity : Activity() {
         // word only. One read, no
         // listener.
         applyAccessibilityEnabledRead()
+        // M6 step 993: the touch
+        // exploration read, beside
+        // accessibility enabled. Flat
+        // word only. One read, no
+        // listener.
+        applyAccessibilityTouchExplorationRead()
         renderStatus()
     }
 
@@ -16061,6 +16109,12 @@ class QuestVrActivity : Activity() {
         // backgrounded; returning
         // re-reads it.
         applyAccessibilityEnabledRead()
+        // M6 step 993: touch
+        // exploration may have
+        // changed while
+        // backgrounded; returning
+        // re-reads it.
+        applyAccessibilityTouchExplorationRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -51506,6 +51560,12 @@ profileBlockText(entry, notesPeer),
                     accessibilityEnabledStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Touch exploration: " +
+                accessibilityTouchExplorationStatusWord(
+                    accessibilityTouchExplorationStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -51809,6 +51869,9 @@ profileBlockText(entry, notesPeer),
             ) +
             accessibilityEnabledLoopLine(
                 accessibilityEnabledStateValue,
+            ) +
+            accessibilityTouchExplorationLoopLine(
+                accessibilityTouchExplorationStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

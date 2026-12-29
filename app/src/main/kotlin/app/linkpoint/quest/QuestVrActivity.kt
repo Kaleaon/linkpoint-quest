@@ -134,6 +134,10 @@ import app.linkpoint.quest.network.MeteredNetworkState
 import app.linkpoint.quest.network.meteredNetworkLoopLine
 import app.linkpoint.quest.network.meteredNetworkState
 import app.linkpoint.quest.network.meteredNetworkStatusWord
+import app.linkpoint.quest.network.VpnState
+import app.linkpoint.quest.network.vpnLoopLine
+import app.linkpoint.quest.network.vpnState
+import app.linkpoint.quest.network.vpnStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -11283,6 +11287,70 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The VPN state
+     * (M6 step 946 — docs/M6-
+     * VPN-STATE.md):
+     * the active network's
+     * capabilities asked for
+     * TRANSPORT_VPN, read once at
+     * create and re-read on
+     * resume, so every write is
+     * UI-thread. No receiver: the
+     * family's only public
+     * broadcast is deprecated and
+     * is not a VPN signal, so a
+     * tunnel raised while resumed
+     * is seen at the next resume.
+     * UNKNOWN until a read lands,
+     * when no network is active
+     * or no capabilities answer,
+     * and forever if the platform
+     * refuses — an unread state
+     * reads unknown and never
+     * alarms, and unknown is not
+     * inactive. A VPN is not
+     * connectivity, metered
+     * network or the Wi-Fi radio.
+     * It surfaces only; it never
+     * gates a fetch or login,
+     * tears anything down, or
+     * starts, stops or
+     * reconfigures a VPN. Reading
+     * rides the
+     * ACCESS_NETWORK_STATE
+     * permission step 923 already
+     * declared.
+     */
+    private var vpnStateValue: VpnState =
+        VpnState.UNKNOWN
+
+    /** Folds one VPN read through the pure decision. */
+    private fun applyVpnRead() {
+        val read = try {
+            (getSystemService(Context.CONNECTIVITY_SERVICE)
+                as? ConnectivityManager)?.let { cm ->
+                val network = cm.activeNetwork
+                if (network == null) {
+                    null
+                } else {
+                    cm.getNetworkCapabilities(network)
+                        ?.hasTransport(
+                            NetworkCapabilities.TRANSPORT_VPN,
+                        )
+                }
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = vpnState(read)
+        if (state == vpnStateValue) return
+        vpnStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -12531,6 +12599,15 @@ class QuestVrActivity : Activity() {
         // metered. One read, no
         // receiver.
         applyMeteredNetworkRead()
+        // M6 step 946: the VPN
+        // read, so the flat
+        // status names the active
+        // network's tunnel beside
+        // metered network and the
+        // in-world line speaks
+        // while a VPN is active.
+        // One read, no receiver.
+        applyVpnRead()
         renderStatus()
     }
 
@@ -12668,6 +12745,14 @@ class QuestVrActivity : Activity() {
         // re-reads it. One read,
         // nothing created.
         applyMeteredNetworkRead()
+        // M6 step 946: a tunnel
+        // raised while
+        // backgrounded reroutes
+        // the grid connection;
+        // returning re-reads it.
+        // One read, nothing
+        // created.
+        applyVpnRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -47670,6 +47755,19 @@ profileBlockText(entry, notesPeer),
                     meteredNetworkStateValue,
                 ) + "\n",
         )
+        // The VPN state beside
+        // metered network (M6
+        // step 946): "is my traffic
+        // in a tunnel?" is asked
+        // at this form. Unknown when
+        // no read landed, never a
+        // guessed inactive.
+        lines.append(
+            "VPN: " +
+                vpnStatusWord(
+                    vpnStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -47835,6 +47933,9 @@ profileBlockText(entry, notesPeer),
             ) +
             meteredNetworkLoopLine(
                 meteredNetworkStateValue,
+            ) +
+            vpnLoopLine(
+                vpnStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

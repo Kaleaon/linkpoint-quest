@@ -191,4 +191,5 @@ internal fun meteredNetworkStateChecks(seed: File) {
                 MeteredNetworkState.UNKNOWN,
             )
     }
+    vpnStateChecks(seed)
 }

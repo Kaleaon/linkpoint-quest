@@ -78,3 +78,8 @@ answer) beside the accessibility enabled word,
 silent in-world either way. Confirm Horizon OS
 reports it at all — unknown forever is the
 platform's answer.
+
+## Landing
+
+Landed remote 761deb260d56716ab07403c43a314ed6fdc1ad26
+(tree 8323d718 verified local=remote).

@@ -171,4 +171,8 @@ word that never moves, is the platform's answer.
 
 ## Landing
 
-Pending landing. UNVERIFIED-ON-DEVICE.
+Remote b55d8a84d691bf7407c6afda1d2509030dfcae2b,
+tree 481e9309082a4f56514770f92ead8d9d857d9396
+verified local=remote, gate OK, 422 standing,
+patch 200, head re-read separately after patch.
+Local e2a7e85b. UNVERIFIED-ON-DEVICE.

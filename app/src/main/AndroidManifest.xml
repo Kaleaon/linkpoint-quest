@@ -23,6 +23,18 @@
          changes it. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- ACCESS_WIFI_STATE (M6 step 938,
+         docs/M6-WIFI-STATE.md): reading
+         WifiManager.wifiState — whether
+         the Wi-Fi radio itself is on, the
+         Quest's grid path — needs it.
+         Normal install-time, no runtime
+         prompt; it reads the radio state
+         only, never changes it (no
+         CHANGE_WIFI_STATE) and never
+         reads SSID/scan/connection info
+         (no location permission). -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
 
     <!-- Eye tracking (M1 probe / M3): the feature is optional —
          Quest 2/3/3S have no eye-tracking cameras and must still

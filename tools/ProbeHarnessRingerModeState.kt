@@ -201,4 +201,5 @@ internal fun ringerModeStateChecks(seed: File) {
                 RingerModeState.VIBRATE,
             )
     }
+    wifiStateChecks(seed)
 }

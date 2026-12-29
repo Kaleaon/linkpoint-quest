@@ -17,6 +17,7 @@ import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.wifi.WifiManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
@@ -101,6 +102,10 @@ import app.linkpoint.quest.audio.RingerModeState
 import app.linkpoint.quest.audio.ringerModeLoopLine
 import app.linkpoint.quest.audio.ringerModeState
 import app.linkpoint.quest.audio.ringerModeStatusWord
+import app.linkpoint.quest.network.WifiState
+import app.linkpoint.quest.network.wifiLoopLine
+import app.linkpoint.quest.network.wifiState
+import app.linkpoint.quest.network.wifiStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -10628,6 +10633,114 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The Wi-Fi radio state (M6
+     * step 938 — docs/M6-WIFI-
+     * STATE.md): WifiManager's
+     * wifiState, read once at
+     * create, re-read on every
+     * WIFI_STATE_CHANGED_ACTION
+     * broadcast and on resume, so
+     * every write is UI-thread.
+     * UNKNOWN until a read lands
+     * and forever if the platform
+     * refuses — an unread state
+     * reads unknown and never
+     * alarms, and unknown is not
+     * enabled. The radio is not
+     * connectivity, airplane mode
+     * or data saver. It surfaces
+     * only; it never gates login,
+     * tears anything down, or
+     * toggles the radio, and it
+     * reads no SSID, scan result
+     * or connection info.
+     */
+    private var wifiStateValue: WifiState =
+        WifiState.UNKNOWN
+    private var wifiReceiver: BroadcastReceiver? = null
+
+    /** Folds one Wi-Fi read through the pure decision. */
+    private fun applyWifiRead() {
+        val read = try {
+            (applicationContext
+                .getSystemService(Context.WIFI_SERVICE)
+                as? WifiManager)
+                ?.wifiState
+        } catch (t: Throwable) {
+            null
+        }
+        val state = wifiState(read)
+        if (state == wifiStateValue) return
+        wifiStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
+     * Takes the initial read and
+     * registers for changes. Each
+     * broadcast re-reads wifiState
+     * rather than trusting the
+     * action as the state. A refused
+     * registration leaves whatever
+     * the initial read gave (or
+     * unknown) standing. The read
+     * rides ACCESS_WIFI_STATE
+     * (normal, install-time, in the
+     * manifest); nothing heavy is
+     * created: one receiver.
+     */
+    private fun registerWifiReceiver() {
+        if (wifiReceiver != null) return
+        applyWifiRead()
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(
+                context: Context?,
+                intent: Intent?,
+            ) {
+                if (intent?.action ==
+                    WifiManager
+                        .WIFI_STATE_CHANGED_ACTION
+                ) {
+                    applyWifiRead()
+                }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(
+                WifiManager
+                    .WIFI_STATE_CHANGED_ACTION,
+            )
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(
+                    receiver, filter,
+                    RECEIVER_NOT_EXPORTED,
+                )
+            } else {
+                registerReceiver(receiver, filter)
+            }
+            wifiReceiver = receiver
+        } catch (t: Throwable) {
+            wifiReceiver = null
+        }
+    }
+
+    /** Unregisters it; no receiver outlives the activity. */
+    private fun unregisterWifiReceiver() {
+        val receiver = wifiReceiver ?: return
+        wifiReceiver = null
+        try {
+            unregisterReceiver(receiver)
+        } catch (t: Throwable) {
+            // Already gone with the process
+            // or the platform; nothing to do.
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -11811,6 +11924,12 @@ class QuestVrActivity : Activity() {
         // DND and the in-world line
         // speaks while silent/vibrate.
         registerRingerModeReceiver()
+        // M6 step 938: the Wi-Fi radio
+        // read + receiver, so the flat
+        // status names the radio beside
+        // Ringer and the in-world line
+        // speaks while not enabled.
+        registerWifiReceiver()
         renderStatus()
     }
 
@@ -11898,6 +12017,11 @@ class QuestVrActivity : Activity() {
         // re-reads it. One read,
         // nothing created.
         applyRingerModeRead()
+        // M6 step 938: the radio moves
+        // in settings too; returning
+        // re-reads it. One read,
+        // nothing created.
+        applyWifiRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -12036,6 +12160,9 @@ class QuestVrActivity : Activity() {
         // receiver outlives the
         // activity.
         unregisterRingerModeReceiver()
+        // Step 938: no Wi-Fi receiver
+        // outlives the activity.
+        unregisterWifiReceiver()
         // The media decoders go with it too (M6
         // step 410): every WebView/MediaPlayer
         // released, so no decoder outlives the
@@ -46781,6 +46908,18 @@ profileBlockText(entry, notesPeer),
                     ringerModeStateValue,
                 ) + "\n",
         )
+        // The Wi-Fi radio state beside
+        // Ringer (M6 step 938): "was
+        // Wi-Fi even on?" is asked at
+        // this form. Unknown when no
+        // read landed, never a guessed
+        // enabled.
+        lines.append(
+            "Wi-Fi: " +
+                wifiStatusWord(
+                    wifiStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -46922,6 +47061,9 @@ profileBlockText(entry, notesPeer),
             ) +
             ringerModeLoopLine(
                 ringerModeStateValue,
+            ) +
+            wifiLoopLine(
+                wifiStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

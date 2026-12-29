@@ -133,7 +133,7 @@ internal fun networkStateChecks(seed: File) {
             activity.contains(
                 "Handler(Looper.getMainLooper())",
             ) &&
-            // Steps 925-951's battery,
+            // Steps 925-952's battery,
             // thermal and power-save
             // registers, the storage read,
             // the device-idle,
@@ -155,8 +155,9 @@ internal fun networkStateChecks(seed: File) {
             // captive-portal read, the
             // network-suspended read,
             // the network-congested read,
-            // the network-restricted read
-            // and the network-trusted
+            // the network-restricted read,
+            // the network-trusted read
+            // and the network-foreground
             // read stand between the
             // network
             // register and the first
@@ -165,7 +166,7 @@ internal fun networkStateChecks(seed: File) {
                 "registerNetworkCallback()\n",
             ) &&
             activity.contains(
-                "applyNetworkTrustedRead()\n" +
+                "applyNetworkForegroundRead()\n" +
                     "        renderStatus()",
             ) &&
             activity.contains(

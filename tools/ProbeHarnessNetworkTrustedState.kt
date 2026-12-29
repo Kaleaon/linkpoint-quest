@@ -200,4 +200,5 @@ internal fun networkTrustedStateChecks(seed: File) {
                 NetworkTrustedState.UNKNOWN,
             )
     }
+    networkForegroundStateChecks(seed)
 }

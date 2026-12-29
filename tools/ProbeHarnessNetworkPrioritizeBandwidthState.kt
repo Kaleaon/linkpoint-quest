@@ -206,4 +206,5 @@ internal fun networkPrioritizeBandwidthStateChecks(seed: File) {
                 NetworkPrioritizeBandwidthState.UNKNOWN,
             )
     }
+    networkLocalNetworkStateChecks(seed)
 }

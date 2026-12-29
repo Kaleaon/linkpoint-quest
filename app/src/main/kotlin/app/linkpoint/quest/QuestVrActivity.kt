@@ -190,6 +190,10 @@ import app.linkpoint.quest.network.NetworkPrioritizeBandwidthState
 import app.linkpoint.quest.network.networkPrioritizeBandwidthLoopLine
 import app.linkpoint.quest.network.networkPrioritizeBandwidthState
 import app.linkpoint.quest.network.networkPrioritizeBandwidthStatusWord
+import app.linkpoint.quest.network.NetworkLocalNetworkState
+import app.linkpoint.quest.network.networkLocalNetworkLoopLine
+import app.linkpoint.quest.network.networkLocalNetworkState
+import app.linkpoint.quest.network.networkLocalNetworkStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -12313,6 +12317,81 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The network local-network
+     * state (M6 step 960 —
+     * docs/M6-NETWORK-LOCAL-NETWORK-STATE.md):
+     * the active network's
+     * capabilities asked for
+     * NET_CAPABILITY_LOCAL_NETWORK,
+     * read once at create and
+     * re-read on resume, so every
+     * write is UI-thread. No
+     * receiver: the family's only
+     * public broadcast is
+     * deprecated and is not a
+     * local-network signal,
+     * so the capability gained or
+     * lost while resumed is seen
+     * at the next resume. UNKNOWN
+     * until a read lands, when no
+     * network is active or no
+     * capabilities answer, and
+     * forever if the platform
+     * refuses — an unread state
+     * reads unknown and never
+     * alarms, and unknown is not
+     * local-network. Absence
+     * of the capability is the
+     * ordinary internet-capable
+     * state and proves nothing
+     * wrong, so it never
+     * warns; only presence speaks
+     * in-world, as a positive
+     * note (relevant to a LAN
+     * OpenSim / local grid host).
+     * It surfaces only; it
+     * never gates a fetch or
+     * login, asks the platform to
+     * reroute anything, tears
+     * anything down, or changes
+     * network settings. Reading
+     * rides the
+     * ACCESS_NETWORK_STATE
+     * permission step 923 already
+     * declared.
+     */
+    private var networkLocalNetworkStateValue:
+        NetworkLocalNetworkState =
+        NetworkLocalNetworkState.UNKNOWN
+
+    /** Folds one network-local-network read through the pure decision. */
+    private fun applyNetworkLocalNetworkRead() {
+        val read = try {
+            (getSystemService(Context.CONNECTIVITY_SERVICE)
+                as? ConnectivityManager)?.let { cm ->
+                val network = cm.activeNetwork
+                if (network == null) {
+                    null
+                } else {
+                    cm.getNetworkCapabilities(network)
+                        ?.hasCapability(
+                            NetworkCapabilities
+                                .NET_CAPABILITY_LOCAL_NETWORK,
+                        )
+                }
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = networkLocalNetworkState(read)
+        if (state == networkLocalNetworkStateValue) return
+        networkLocalNetworkStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -13698,6 +13777,17 @@ class QuestVrActivity : Activity() {
         // and silent. One read, no
         // receiver.
         applyNetworkPrioritizeBandwidthRead()
+        // M6 step 960: the network
+        // local-network read,
+        // so the flat status names
+        // a local-network-only link
+        // beside network prioritize
+        // bandwidth and the in-world
+        // line notes it while it
+        // lasts. Absence is ordinary
+        // and silent. One read, no
+        // receiver.
+        applyNetworkLocalNetworkRead()
         renderStatus()
     }
 
@@ -13953,6 +14043,16 @@ class QuestVrActivity : Activity() {
         // re-reads it.
         // One read, nothing created.
         applyNetworkPrioritizeBandwidthRead()
+        // M6 step 960: a
+        // local-network-only capability
+        // gained or lost while
+        // backgrounded changes
+        // whether the platform says
+        // the network is
+        // local-network-only; returning
+        // re-reads it.
+        // One read, nothing created.
+        applyNetworkLocalNetworkRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -49158,6 +49258,24 @@ profileBlockText(entry, notesPeer),
                     networkPrioritizeBandwidthStateValue,
                 ) + "\n",
         )
+        // The network local
+        // network state beside
+        // network prioritize bandwidth
+        // (M6 step 960): "is this
+        // link local-network-only?"
+        // is asked at this form,
+        // e.g. for a LAN OpenSim.
+        // Unknown when no read
+        // landed, never a guessed
+        // local-network-only link, and
+        // absence never reads as a
+        // fault.
+        lines.append(
+            "Network local network: " +
+                networkLocalNetworkStatusWord(
+                    networkLocalNetworkStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -49365,6 +49483,9 @@ profileBlockText(entry, notesPeer),
             ) +
             networkPrioritizeBandwidthLoopLine(
                 networkPrioritizeBandwidthStateValue,
+            ) +
+            networkLocalNetworkLoopLine(
+                networkLocalNetworkStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

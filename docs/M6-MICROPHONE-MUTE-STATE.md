@@ -115,4 +115,8 @@ never moves, is the platform's answer.
 
 ## Landing
 
-Pending.
+Remote a68a3866dc577186ac82db02ec275dbd58b30c57,
+tree 6b70f53c0cda2b31540fdcbbeeed3a3d308a3b68
+verified local=remote, gate OK, 422 standing,
+patch 200, head re-read separately after patch.
+Local 0a9cf2bc. UNVERIFIED-ON-DEVICE.

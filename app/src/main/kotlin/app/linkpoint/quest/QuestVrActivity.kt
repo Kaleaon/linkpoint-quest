@@ -370,6 +370,11 @@ import app.linkpoint.quest.location.LocationServicesState
 import app.linkpoint.quest.location.locationServicesLoopLine
 import app.linkpoint.quest.location.locationServicesState
 import app.linkpoint.quest.location.locationServicesStatusWord
+import android.os.Vibrator
+import app.linkpoint.quest.haptics.VibratorPresenceState
+import app.linkpoint.quest.haptics.vibratorPresenceLoopLine
+import app.linkpoint.quest.haptics.vibratorPresenceState
+import app.linkpoint.quest.haptics.vibratorPresenceStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -14609,6 +14614,45 @@ class QuestVrActivity : Activity() {
         }
     }
 
+
+    /**
+     * The vibrator presence state
+     * (M6 step 1005): whether the
+     * device has a vibrator, read
+     * once at create and re-read on
+     * resume beside the location
+     * services word. The platform
+     * method dates to API 11, below
+     * minSdk 29, so the read needs
+     * no guard. A refused read or
+     * missing service is unknown,
+     * never absent. Surface only:
+     * flat word, nothing speaks
+     * in-world, nothing gated, no
+     * permission needed, nothing
+     * ever vibrated.
+     */
+    private var vibratorPresenceStateValue:
+        VibratorPresenceState =
+        VibratorPresenceState.UNKNOWN
+
+    /** Folds one vibrator presence read through the pure decision. */
+    private fun applyVibratorPresenceRead() {
+        val read = try {
+            getSystemService(
+                Vibrator::class.java,
+            )?.hasVibrator()
+        } catch (t: Throwable) {
+            null
+        }
+        val state = vibratorPresenceState(read)
+        if (state == vibratorPresenceStateValue) return
+        vibratorPresenceStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
     /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
@@ -16282,6 +16326,12 @@ class QuestVrActivity : Activity() {
         // Flat word only. One read,
         // no listener.
         applyLocationServicesRead()
+        // M6 step 1005: the vibrator
+        // presence read, beside the
+        // location services.
+        // Flat word only. One read,
+        // no listener.
+        applyVibratorPresenceRead()
         renderStatus()
     }
 
@@ -16782,6 +16832,11 @@ class QuestVrActivity : Activity() {
         // while backgrounded;
         // returning re-reads it.
         applyLocationServicesRead()
+        // M6 step 1005: vibrator
+        // presence may have changed
+        // while backgrounded;
+        // returning re-reads it.
+        applyVibratorPresenceRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -52299,6 +52354,12 @@ profileBlockText(entry, notesPeer),
                     locationServicesStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Vibrator: " +
+                vibratorPresenceStatusWord(
+                    vibratorPresenceStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -52638,6 +52699,9 @@ profileBlockText(entry, notesPeer),
             ) +
             locationServicesLoopLine(
                 locationServicesStateValue,
+            ) +
+            vibratorPresenceLoopLine(
+                vibratorPresenceStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

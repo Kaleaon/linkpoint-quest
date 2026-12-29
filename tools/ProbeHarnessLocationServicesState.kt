@@ -139,4 +139,5 @@ internal fun locationServicesStateChecks(seed: File) {
             .distinct().size ==
             LocationServicesState.entries.size
     }
+    vibratorPresenceStateChecks(seed)
 }

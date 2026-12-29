@@ -120,3 +120,11 @@ line gaining its BLUETOOTH A2DP word), and clear to
 `off` after disconnecting. Confirm Horizon OS
 exposes the read at all — unknown forever, or a word
 that never moves, is the platform's answer.
+
+## Landing
+
+Remote 23d06861943dca955ac7951605d3111690286c3c,
+tree 51c55aa2c20d1b63b27032ccfcc498d48429735f
+verified local=remote, gate OK, 422 standing,
+patch 200, head re-read separately after patch.
+Local afc785d3. UNVERIFIED-ON-DEVICE.

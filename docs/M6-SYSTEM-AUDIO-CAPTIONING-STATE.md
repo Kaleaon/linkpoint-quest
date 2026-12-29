@@ -73,3 +73,10 @@ platform's answer) beside the captioning word,
 silent in-world either way. Confirm Horizon OS
 reports it at all — unknown forever is the
 platform's answer.
+
+## Landing
+
+Local 4020c23b landed remote
+83b58a0e0b93ed89a59c2818fe9e319d446dab82,
+tree 07e9ef5e verified, patch 200, head
+re-read. UNVERIFIED-ON-DEVICE.

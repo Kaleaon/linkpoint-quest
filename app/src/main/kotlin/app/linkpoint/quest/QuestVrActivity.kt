@@ -206,6 +206,10 @@ import app.linkpoint.quest.network.NetworkBluetoothState
 import app.linkpoint.quest.network.networkBluetoothLoopLine
 import app.linkpoint.quest.network.networkBluetoothState
 import app.linkpoint.quest.network.networkBluetoothStatusWord
+import app.linkpoint.quest.network.NetworkWifiAwareState
+import app.linkpoint.quest.network.networkWifiAwareLoopLine
+import app.linkpoint.quest.network.networkWifiAwareState
+import app.linkpoint.quest.network.networkWifiAwareStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -12611,6 +12615,62 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The network Wi-Fi Aware-
+     * transport state (M6 step 964 —
+     * docs/M6-NETWORK-WIFI-AWARE-STATE.md):
+     * the active network's
+     * capabilities asked for
+     * TRANSPORT_WIFI_AWARE, read
+     * once at create and re-read on
+     * resume. No receiver: the
+     * family's only broadcast is
+     * deprecated and is not a
+     * Wi-Fi Aware signal. UNKNOWN
+     * until a read lands; unknown
+     * is not Wi-Fi Aware and never
+     * alarms. Absence is the
+     * ordinary Wi-Fi state and
+     * never warns; presence warns
+     * in-world (a peer link as the
+     * active network ordinarily
+     * has no grid route). Surfaces
+     * only; never gates, reroutes
+     * or changes network settings.
+     * Reading rides step 923's
+     * ACCESS_NETWORK_STATE.
+     */
+    private var networkWifiAwareStateValue:
+        NetworkWifiAwareState =
+        NetworkWifiAwareState.UNKNOWN
+
+    /** Folds one network-Wi-Fi-Aware read through the pure decision. */
+    private fun applyNetworkWifiAwareRead() {
+        val read = try {
+            (getSystemService(Context.CONNECTIVITY_SERVICE)
+                as? ConnectivityManager)?.let { cm ->
+                val network = cm.activeNetwork
+                if (network == null) {
+                    null
+                } else {
+                    cm.getNetworkCapabilities(network)
+                        ?.hasTransport(
+                            NetworkCapabilities
+                                .TRANSPORT_WIFI_AWARE,
+                        )
+                }
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = networkWifiAwareState(read)
+        if (state == networkWifiAwareStateValue) return
+        networkWifiAwareStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -14036,6 +14096,13 @@ class QuestVrActivity : Activity() {
         // silent. One read, no
         // receiver.
         applyNetworkBluetoothRead()
+        // M6 step 964: the network
+        // Wi-Fi Aware-transport read,
+        // beside network Bluetooth.
+        // Absence is ordinary and
+        // silent. One read, no
+        // receiver.
+        applyNetworkWifiAwareRead()
         renderStatus()
     }
 
@@ -14326,6 +14393,11 @@ class QuestVrActivity : Activity() {
         // while backgrounded;
         // returning re-reads it.
         applyNetworkBluetoothRead()
+        // M6 step 964: a Wi-Fi Aware
+        // transport gained or lost
+        // while backgrounded;
+        // returning re-reads it.
+        applyNetworkWifiAwareRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -49594,6 +49666,15 @@ profileBlockText(entry, notesPeer),
                     networkBluetoothStateValue,
                 ) + "\n",
         )
+        // The network Wi-Fi Aware
+        // state beside network
+        // Bluetooth (M6 step 964).
+        lines.append(
+            "Network wifi aware: " +
+                networkWifiAwareStatusWord(
+                    networkWifiAwareStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -49813,6 +49894,9 @@ profileBlockText(entry, notesPeer),
             ) +
             networkBluetoothLoopLine(
                 networkBluetoothStateValue,
+            ) +
+            networkWifiAwareLoopLine(
+                networkWifiAwareStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

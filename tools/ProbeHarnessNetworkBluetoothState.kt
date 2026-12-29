@@ -177,4 +177,5 @@ internal fun networkBluetoothStateChecks(seed: File) {
                 NetworkBluetoothState.UNKNOWN,
             )
     }
+    networkWifiAwareStateChecks(seed)
 }

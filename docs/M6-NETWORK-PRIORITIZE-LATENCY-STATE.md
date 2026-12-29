@@ -181,4 +181,8 @@ platform's answer.
 
 ## Landing
 
-Pending landing. UNVERIFIED-ON-DEVICE.
+Remote 641c4c8b4abb2fc1b3ab73ec979f866def115827,
+tree 78a1008988757e4b88b1fbf513540dc1398072b9
+verified local=remote, gate OK, 422 standing,
+patch 200, head re-read separately after patch.
+Local 1d2a558f. UNVERIFIED-ON-DEVICE.

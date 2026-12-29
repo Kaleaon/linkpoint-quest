@@ -82,3 +82,8 @@ and no other link the word should follow to
 `no network` and the in-world line should warn
 `NETWORK NONE`. Confirm Horizon OS reports it at
 all — unknown forever is the platform's answer.
+
+## Landing
+
+Landed remote 249a3ba7b1e9769bba326f50c1164b45e152febd
+(tree 519dfc4e verified local=remote).

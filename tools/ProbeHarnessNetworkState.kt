@@ -133,7 +133,7 @@ internal fun networkStateChecks(seed: File) {
             activity.contains(
                 "Handler(Looper.getMainLooper())",
             ) &&
-            // Steps 925-939's battery,
+            // Steps 925-940's battery,
             // thermal and power-save
             // registers, the storage read,
             // the device-idle,
@@ -144,15 +144,16 @@ internal fun networkStateChecks(seed: File) {
             // the interactive, keyguard,
             // DND, ringer-mode, Wi-Fi and
             // microphone-mute
-            // registers stand between
-            // the network
+            // registers and the
+            // audio-mode read stand
+            // between the network
             // register and the first
             // render.
             activity.contains(
                 "registerNetworkCallback()\n",
             ) &&
             activity.contains(
-                "registerMicrophoneMuteReceiver()\n" +
+                "applyAudioModeRead()\n" +
                     "        renderStatus()",
             ) &&
             activity.contains(

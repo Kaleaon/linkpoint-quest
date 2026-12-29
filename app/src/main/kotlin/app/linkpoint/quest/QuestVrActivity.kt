@@ -110,6 +110,10 @@ import app.linkpoint.quest.audio.MicrophoneMuteState
 import app.linkpoint.quest.audio.microphoneMuteLoopLine
 import app.linkpoint.quest.audio.microphoneMuteState
 import app.linkpoint.quest.audio.microphoneMuteStatusWord
+import app.linkpoint.quest.audio.AudioModeState
+import app.linkpoint.quest.audio.audioModeLoopLine
+import app.linkpoint.quest.audio.audioModeState
+import app.linkpoint.quest.audio.audioModeStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -10849,6 +10853,50 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The audio mode state (M6
+     * step 940 — docs/M6-AUDIO-
+     * MODE-STATE.md): AudioManager's
+     * mode, read once at create and
+     * re-read on resume, so every
+     * write is UI-thread. There is
+     * no mode-changed broadcast to
+     * listen for, so a mode taken
+     * while backgrounded is caught
+     * on the way back in. UNKNOWN
+     * until a read lands and
+     * forever if the platform
+     * refuses — an unread state
+     * reads unknown and never
+     * alarms, and unknown is not
+     * normal. The mode is not
+     * volume, ringer mode,
+     * do-not-disturb or microphone
+     * mute. It surfaces only; it
+     * never gates audio, tears
+     * anything down, or sets the
+     * mode.
+     */
+    private var audioModeStateValue: AudioModeState =
+        AudioModeState.UNKNOWN
+
+    /** Folds one audio-mode read through the pure decision. */
+    private fun applyAudioModeRead() {
+        val read = try {
+            (getSystemService(Context.AUDIO_SERVICE)
+                as? AudioManager)
+                ?.mode
+        } catch (t: Throwable) {
+            null
+        }
+        val state = audioModeState(read)
+        if (state == audioModeStateValue) return
+        audioModeStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -12045,6 +12093,15 @@ class QuestVrActivity : Activity() {
         // in-world line speaks while
         // muted.
         registerMicrophoneMuteReceiver()
+        // M6 step 940: the audio mode
+        // read, so the flat status
+        // names the mode beside
+        // Microphone and the in-world
+        // line speaks while a call
+        // holds the audio path. No
+        // broadcast exists; resume
+        // re-reads it.
+        applyAudioModeRead()
         renderStatus()
     }
 
@@ -12142,6 +12199,12 @@ class QuestVrActivity : Activity() {
         // re-reads it. One read,
         // nothing created.
         applyMicrophoneMuteRead()
+        // M6 step 940: a call taken
+        // while backgrounded holds
+        // the audio path; returning
+        // re-reads the mode. One
+        // read, nothing created.
+        applyAudioModeRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -47056,6 +47119,19 @@ profileBlockText(entry, notesPeer),
                     microphoneMuteStateValue,
                 ) + "\n",
         )
+        // The audio mode state
+        // beside Microphone (M6 step
+        // 940): "who holds the audio
+        // path?" is asked at this
+        // form. Unknown when no read
+        // landed, never a guessed
+        // normal.
+        lines.append(
+            "Audio mode: " +
+                audioModeStatusWord(
+                    audioModeStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -47203,6 +47279,9 @@ profileBlockText(entry, notesPeer),
             ) +
             microphoneMuteLoopLine(
                 microphoneMuteStateValue,
+            ) +
+            audioModeLoopLine(
+                audioModeStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

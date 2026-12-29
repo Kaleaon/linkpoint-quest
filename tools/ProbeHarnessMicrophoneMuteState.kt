@@ -186,4 +186,5 @@ internal fun microphoneMuteStateChecks(seed: File) {
                 MicrophoneMuteState.UNKNOWN,
             )
     }
+    audioModeStateChecks(seed)
 }

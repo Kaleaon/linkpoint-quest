@@ -191,4 +191,5 @@ internal fun streamMuteStateChecks(seed: File) {
                 StreamMuteState.UNKNOWN,
             )
     }
+    meteredNetworkStateChecks(seed)
 }

@@ -130,6 +130,10 @@ import app.linkpoint.quest.audio.StreamMuteState
 import app.linkpoint.quest.audio.streamMuteLoopLine
 import app.linkpoint.quest.audio.streamMuteState
 import app.linkpoint.quest.audio.streamMuteStatusWord
+import app.linkpoint.quest.network.MeteredNetworkState
+import app.linkpoint.quest.network.meteredNetworkLoopLine
+import app.linkpoint.quest.network.meteredNetworkState
+import app.linkpoint.quest.network.meteredNetworkStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -11221,6 +11225,64 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The metered network state
+     * (M6 step 945 — docs/M6-
+     * METERED-NETWORK-STATE.md):
+     * ConnectivityManager's
+     * isActiveNetworkMetered,
+     * read once at create and
+     * re-read on resume, so every
+     * write is UI-thread. No
+     * receiver: the family's only
+     * public broadcast is
+     * deprecated and is not a
+     * metered signal, so a network
+     * swap while resumed is seen
+     * at the next resume. UNKNOWN
+     * until a read lands, when no
+     * network is active to
+     * classify, and forever if the
+     * platform refuses — an unread
+     * state reads unknown and
+     * never alarms, and unknown is
+     * not unmetered. Metered is
+     * not connectivity, data saver
+     * or the Wi-Fi radio. It
+     * surfaces only; it never
+     * gates a fetch or login,
+     * tears anything down, or
+     * changes network settings.
+     * Reading rides the
+     * ACCESS_NETWORK_STATE
+     * permission step 923 already
+     * declared.
+     */
+    private var meteredNetworkStateValue: MeteredNetworkState =
+        MeteredNetworkState.UNKNOWN
+
+    /** Folds one metered network read through the pure decision. */
+    private fun applyMeteredNetworkRead() {
+        val read = try {
+            (getSystemService(Context.CONNECTIVITY_SERVICE)
+                as? ConnectivityManager)?.let { cm ->
+                if (cm.activeNetwork == null) {
+                    null
+                } else {
+                    cm.isActiveNetworkMetered
+                }
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = meteredNetworkState(read)
+        if (state == meteredNetworkStateValue) return
+        meteredNetworkStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -12459,6 +12521,16 @@ class QuestVrActivity : Activity() {
         // muted. One read, no
         // receiver.
         applyStreamMuteRead()
+        // M6 step 945: the metered
+        // network read, so the flat
+        // status names the active
+        // network's metering beside
+        // stream mute and the
+        // in-world line speaks
+        // while the network is
+        // metered. One read, no
+        // receiver.
+        applyMeteredNetworkRead()
         renderStatus()
     }
 
@@ -12589,6 +12661,13 @@ class QuestVrActivity : Activity() {
         // re-reads it. One read,
         // nothing created.
         applyStreamMuteRead()
+        // M6 step 945: a network
+        // swap while backgrounded
+        // can put fetches on a
+        // metered link; returning
+        // re-reads it. One read,
+        // nothing created.
+        applyMeteredNetworkRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -47578,6 +47657,19 @@ profileBlockText(entry, notesPeer),
                     streamMuteStateValue,
                 ) + "\n",
         )
+        // The metered network state
+        // beside stream mute (M6
+        // step 945): "is this hotspot
+        // costing me data?" is asked
+        // at this form. Unknown when
+        // no read landed, never a
+        // guessed unmetered.
+        lines.append(
+            "Metered network: " +
+                meteredNetworkStatusWord(
+                    meteredNetworkStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -47740,6 +47832,9 @@ profileBlockText(entry, notesPeer),
             ) +
             streamMuteLoopLine(
                 streamMuteStateValue,
+            ) +
+            meteredNetworkLoopLine(
+                meteredNetworkStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

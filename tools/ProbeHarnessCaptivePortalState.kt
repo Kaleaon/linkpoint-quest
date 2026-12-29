@@ -197,4 +197,5 @@ internal fun captivePortalStateChecks(seed: File) {
                 CaptivePortalState.UNKNOWN,
             )
     }
+    networkSuspendedStateChecks(seed)
 }

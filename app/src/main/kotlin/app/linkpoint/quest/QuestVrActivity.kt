@@ -142,6 +142,10 @@ import app.linkpoint.quest.network.CaptivePortalState
 import app.linkpoint.quest.network.captivePortalLoopLine
 import app.linkpoint.quest.network.captivePortalState
 import app.linkpoint.quest.network.captivePortalStatusWord
+import app.linkpoint.quest.network.NetworkSuspendedState
+import app.linkpoint.quest.network.networkSuspendedLoopLine
+import app.linkpoint.quest.network.networkSuspendedState
+import app.linkpoint.quest.network.networkSuspendedStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -11421,6 +11425,74 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The network suspended state
+     * (M6 step 948 — docs/M6-
+     * NETWORK-SUSPENDED-STATE.md):
+     * the active network's
+     * capabilities asked for
+     * NET_CAPABILITY_NOT_SUSPENDED
+     * (the capability names the
+     * good case; the pure model
+     * inverts it), read once at
+     * create and re-read on resume,
+     * so every write is UI-thread.
+     * No receiver: the family's only
+     * public broadcast is
+     * deprecated and is not a
+     * suspended-network signal, so
+     * a suspension raised or
+     * cleared while resumed is seen
+     * at the next resume. UNKNOWN
+     * until a read lands, when no
+     * network is active or no
+     * capabilities answer, and
+     * forever if the platform
+     * refuses — an unread state
+     * reads unknown and never
+     * alarms, and unknown is not
+     * not-suspended. A suspended
+     * network is not connectivity,
+     * metered network, VPN, captive
+     * portal or the Wi-Fi radio. It
+     * surfaces only; it never gates
+     * a fetch or login, tears
+     * anything down, or changes
+     * network settings. Reading
+     * rides the
+     * ACCESS_NETWORK_STATE
+     * permission step 923 already
+     * declared.
+     */
+    private var networkSuspendedStateValue: NetworkSuspendedState =
+        NetworkSuspendedState.UNKNOWN
+
+    /** Folds one network-suspended read through the pure decision. */
+    private fun applyNetworkSuspendedRead() {
+        val read = try {
+            (getSystemService(Context.CONNECTIVITY_SERVICE)
+                as? ConnectivityManager)?.let { cm ->
+                val network = cm.activeNetwork
+                if (network == null) {
+                    null
+                } else {
+                    cm.getNetworkCapabilities(network)
+                        ?.hasCapability(
+                            NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED,
+                        )
+                }
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = networkSuspendedState(read)
+        if (state == networkSuspendedStateValue) return
+        networkSuspendedStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -12688,6 +12760,15 @@ class QuestVrActivity : Activity() {
         // present. One read, no
         // receiver.
         applyCaptivePortalRead()
+        // M6 step 948: the network
+        // suspended read, so the flat
+        // status names a suspended
+        // active network beside
+        // captive portal and the
+        // in-world line speaks while
+        // the network is suspended.
+        // One read, no receiver.
+        applyNetworkSuspendedRead()
         renderStatus()
     }
 
@@ -12841,6 +12922,14 @@ class QuestVrActivity : Activity() {
         // re-reads it. One read,
         // nothing created.
         applyCaptivePortalRead()
+        // M6 step 948: a suspension
+        // raised or cleared while
+        // backgrounded changes
+        // whether grid traffic
+        // flows; returning re-reads
+        // it. One read, nothing
+        // created.
+        applyNetworkSuspendedRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -47869,6 +47958,19 @@ profileBlockText(entry, notesPeer),
                     captivePortalStateValue,
                 ) + "\n",
         )
+        // The network suspended state
+        // beside captive portal (M6
+        // step 948): "is the network
+        // itself stalled?" is asked at
+        // this form. Unknown when no
+        // read landed, never a guessed
+        // not-suspended.
+        lines.append(
+            "Network suspended: " +
+                networkSuspendedStatusWord(
+                    networkSuspendedStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -48040,6 +48142,9 @@ profileBlockText(entry, notesPeer),
             ) +
             captivePortalLoopLine(
                 captivePortalStateValue,
+            ) +
+            networkSuspendedLoopLine(
+                networkSuspendedStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

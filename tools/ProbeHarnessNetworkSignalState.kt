@@ -177,4 +177,5 @@ internal fun networkSignalStateChecks(seed: File) {
                 NetworkSignalState.UNKNOWN,
             )
     }
+    networkMtuStateChecks(seed)
 }

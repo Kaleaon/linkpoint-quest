@@ -222,6 +222,10 @@ import app.linkpoint.quest.network.NetworkSignalState
 import app.linkpoint.quest.network.networkSignalLoopLine
 import app.linkpoint.quest.network.networkSignalState
 import app.linkpoint.quest.network.networkSignalStatusWord
+import app.linkpoint.quest.network.NetworkMtuState
+import app.linkpoint.quest.network.networkMtuLoopLine
+import app.linkpoint.quest.network.networkMtuState
+import app.linkpoint.quest.network.networkMtuStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -12833,6 +12837,50 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The network MTU state (M6
+     * step 968): the active
+     * network's link MTU as the
+     * platform reports it, read
+     * once at create and re-read
+     * on resume beside network
+     * signal. UNKNOWN until the
+     * first read lands. Surface
+     * only: a low MTU warns
+     * in-world, an ordinary one is
+     * silent, and nothing is
+     * gated, resized or changed.
+     * Reading rides step 923's
+     * ACCESS_NETWORK_STATE.
+     */
+    private var networkMtuStateValue:
+        NetworkMtuState =
+        NetworkMtuState.UNKNOWN
+
+    /** Folds one network-MTU read through the pure decision. */
+    private fun applyNetworkMtuRead() {
+        val read = try {
+            (getSystemService(Context.CONNECTIVITY_SERVICE)
+                as? ConnectivityManager)?.let { cm ->
+                val network = cm.activeNetwork
+                if (network == null) {
+                    null
+                } else {
+                    cm.getLinkProperties(network)
+                        ?.mtu
+                }
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = networkMtuState(read)
+        if (state == networkMtuStateValue) return
+        networkMtuStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -14286,6 +14334,12 @@ class QuestVrActivity : Activity() {
         // silent. One read, no
         // receiver.
         applyNetworkSignalRead()
+        // M6 step 968: the network
+        // MTU read, beside network
+        // signal. Ordinary is
+        // silent. One read, no
+        // receiver.
+        applyNetworkMtuRead()
         renderStatus()
     }
 
@@ -14596,6 +14650,11 @@ class QuestVrActivity : Activity() {
         // backgrounded; returning
         // re-reads it.
         applyNetworkSignalRead()
+        // M6 step 968: an MTU
+        // changed while
+        // backgrounded; returning
+        // re-reads it.
+        applyNetworkMtuRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -49897,6 +49956,12 @@ profileBlockText(entry, notesPeer),
                     networkSignalStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Network mtu: " +
+                networkMtuStatusWord(
+                    networkMtuStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -50128,6 +50193,9 @@ profileBlockText(entry, notesPeer),
             ) +
             networkSignalLoopLine(
                 networkSignalStateValue,
+            ) +
+            networkMtuLoopLine(
+                networkMtuStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

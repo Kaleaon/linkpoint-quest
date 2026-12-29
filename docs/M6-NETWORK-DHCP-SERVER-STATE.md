@@ -79,3 +79,8 @@ addressed or IPv6-only network the word should follow
 to `no dhcp server`, still silent in-world. Confirm
 Horizon OS reports it at all — unknown forever is the
 platform's answer.
+
+## Landing
+
+Landed remote c986d2a4f5ee000f9b4a3509ca2553da7d011e21
+(tree f6824233 verified local=remote).

@@ -75,3 +75,10 @@ At the login form the flat status reads
 answer) beside the focus stroke word, silent
 in-world either way. Confirm Horizon OS reports it
 at all — unknown forever is the platform's answer.
+
+## Landing
+
+Local 1d51209d landed remote
+d5d79298f4892c51ddb2a15500e1ae5559da8e37,
+tree 5bd6ab8d verified, patch 200, head
+re-read. UNVERIFIED-ON-DEVICE.

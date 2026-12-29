@@ -174,6 +174,10 @@ import app.linkpoint.quest.network.NetworkNotMeteredState
 import app.linkpoint.quest.network.networkNotMeteredLoopLine
 import app.linkpoint.quest.network.networkNotMeteredState
 import app.linkpoint.quest.network.networkNotMeteredStatusWord
+import app.linkpoint.quest.network.NetworkTemporarilyNotMeteredState
+import app.linkpoint.quest.network.networkTemporarilyNotMeteredLoopLine
+import app.linkpoint.quest.network.networkTemporarilyNotMeteredState
+import app.linkpoint.quest.network.networkTemporarilyNotMeteredStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -12009,6 +12013,79 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The network temporarily-not-
+     * metered state (M6 step 956 —
+     * docs/M6-NETWORK-TEMPORARILY-
+     * NOT-METERED-STATE.md): the
+     * active network's capabilities
+     * asked for NET_CAPABILITY_
+     * TEMPORARILY_NOT_METERED, read
+     * once at create and re-read on
+     * resume, so every write is
+     * UI-thread. No receiver: the
+     * family's only public
+     * broadcast is deprecated and
+     * is not a temporarily-not-
+     * metered signal, so a grace
+     * window gained or lost while
+     * resumed is seen at the next
+     * resume. UNKNOWN until a read
+     * lands, when no network is
+     * active or no capabilities
+     * answer, and forever if the
+     * platform refuses — an unread
+     * state reads unknown and never
+     * alarms, and unknown is not
+     * temporarily not metered.
+     * Absence of the capability is
+     * the ordinary state and does
+     * not prove the network is
+     * metered — that verdict is
+     * network not-metered's (955)
+     * — so it never warns; only
+     * presence speaks in-world, as
+     * a positive note. It surfaces
+     * only; it never gates a fetch
+     * or login, spends a grace
+     * window, tears anything down,
+     * or changes network settings.
+     * Reading rides the
+     * ACCESS_NETWORK_STATE
+     * permission step 923 already
+     * declared.
+     */
+    private var networkTemporarilyNotMeteredStateValue:
+        NetworkTemporarilyNotMeteredState =
+        NetworkTemporarilyNotMeteredState.UNKNOWN
+
+    /** Folds one network-temporarily-not-metered read through the pure decision. */
+    private fun applyNetworkTemporarilyNotMeteredRead() {
+        val read = try {
+            (getSystemService(Context.CONNECTIVITY_SERVICE)
+                as? ConnectivityManager)?.let { cm ->
+                val network = cm.activeNetwork
+                if (network == null) {
+                    null
+                } else {
+                    cm.getNetworkCapabilities(network)
+                        ?.hasCapability(
+                            NetworkCapabilities
+                                .NET_CAPABILITY_TEMPORARILY_NOT_METERED,
+                        )
+                }
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = networkTemporarilyNotMeteredState(read)
+        if (state == networkTemporarilyNotMeteredStateValue) return
+        networkTemporarilyNotMeteredStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -13350,6 +13427,17 @@ class QuestVrActivity : Activity() {
         // the network is metered.
         // One read, no receiver.
         applyNetworkNotMeteredRead()
+        // M6 step 956: the network
+        // temporarily-not-metered
+        // read, so the flat status
+        // names a grace window
+        // beside network not metered
+        // and the in-world line
+        // notes it while it lasts.
+        // Absence is ordinary and
+        // silent. One read, no
+        // receiver.
+        applyNetworkTemporarilyNotMeteredRead()
         renderStatus()
     }
 
@@ -13568,6 +13656,15 @@ class QuestVrActivity : Activity() {
         // re-reads it.
         // One read, nothing created.
         applyNetworkNotMeteredRead()
+        // M6 step 956: a grace
+        // window gained or lost
+        // while backgrounded changes
+        // whether the platform says
+        // the network is temporarily
+        // not metered; returning
+        // re-reads it.
+        // One read, nothing created.
+        applyNetworkTemporarilyNotMeteredRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -48706,6 +48803,23 @@ profileBlockText(entry, notesPeer),
                     networkNotMeteredStateValue,
                 ) + "\n",
         )
+        // The network temporarily-
+        // not-metered state beside
+        // network not metered (M6
+        // step 956): "is this
+        // network in a not-metered
+        // grace window?" is asked
+        // at this form. Unknown when
+        // no read landed, never a
+        // guessed grace window, and
+        // absence never reads as
+        // metered.
+        lines.append(
+            "Network temporarily not metered: " +
+                networkTemporarilyNotMeteredStatusWord(
+                    networkTemporarilyNotMeteredStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -48901,6 +49015,9 @@ profileBlockText(entry, notesPeer),
             ) +
             networkNotMeteredLoopLine(
                 networkNotMeteredStateValue,
+            ) +
+            networkTemporarilyNotMeteredLoopLine(
+                networkTemporarilyNotMeteredStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

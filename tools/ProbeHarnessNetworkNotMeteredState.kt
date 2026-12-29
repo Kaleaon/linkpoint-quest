@@ -215,4 +215,5 @@ internal fun networkNotMeteredStateChecks(seed: File) {
                 NetworkNotMeteredState.UNKNOWN,
             )
     }
+    networkTemporarilyNotMeteredStateChecks(seed)
 }

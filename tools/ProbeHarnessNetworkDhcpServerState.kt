@@ -171,4 +171,5 @@ internal fun networkDhcpServerStateChecks(seed: File) {
                 NetworkDhcpServerState.UNKNOWN,
             )
     }
+    networkInterfaceNameStateChecks(seed)
 }

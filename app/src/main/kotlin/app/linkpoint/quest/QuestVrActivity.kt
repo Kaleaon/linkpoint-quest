@@ -254,6 +254,10 @@ import app.linkpoint.quest.network.NetworkDhcpServerState
 import app.linkpoint.quest.network.networkDhcpServerLoopLine
 import app.linkpoint.quest.network.networkDhcpServerState
 import app.linkpoint.quest.network.networkDhcpServerStatusWord
+import app.linkpoint.quest.network.NetworkInterfaceNameState
+import app.linkpoint.quest.network.networkInterfaceNameLoopLine
+import app.linkpoint.quest.network.networkInterfaceNameState
+import app.linkpoint.quest.network.networkInterfaceNameStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -13249,6 +13253,57 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The network interface name
+     * state (M6 step 976):
+     * whether the active
+     * network's link properties
+     * name an interface, read
+     * once at create and re-read
+     * on resume beside network
+     * dhcp server. Only presence
+     * is read, never the
+     * interface name itself.
+     * UNKNOWN until the first
+     * read lands. Surface only:
+     * both present (ordinary
+     * device interface) and
+     * absent (ordinary virtual
+     * link) are silent in-world,
+     * nothing is gated. Reading
+     * rides step 923's
+     * ACCESS_NETWORK_STATE.
+     */
+    private var networkInterfaceNameStateValue:
+        NetworkInterfaceNameState =
+        NetworkInterfaceNameState.UNKNOWN
+
+    /** Folds one interface name read through the pure decision. */
+    private fun applyNetworkInterfaceNameRead() {
+        val read = try {
+            (getSystemService(Context.CONNECTIVITY_SERVICE)
+                as? ConnectivityManager)?.let { cm ->
+                val network = cm.activeNetwork
+                if (network == null) {
+                    null
+                } else {
+                    cm.getLinkProperties(network)
+                        ?.let { props ->
+                            props.interfaceName != null
+                        }
+                }
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = networkInterfaceNameState(read)
+        if (state == networkInterfaceNameStateValue) return
+        networkInterfaceNameStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -14748,6 +14803,13 @@ class QuestVrActivity : Activity() {
         // states are silent. One
         // read, no receiver.
         applyNetworkDhcpServerRead()
+        // M6 step 976: the
+        // interface name read,
+        // beside network dhcp
+        // server. Both states are
+        // silent. One read, no
+        // receiver.
+        applyNetworkInterfaceNameRead()
         renderStatus()
     }
 
@@ -15098,6 +15160,11 @@ class QuestVrActivity : Activity() {
         // backgrounded; returning
         // re-reads it.
         applyNetworkDhcpServerRead()
+        // M6 step 976: interface
+        // name changed while
+        // backgrounded; returning
+        // re-reads it.
+        applyNetworkInterfaceNameRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -50447,6 +50514,12 @@ profileBlockText(entry, notesPeer),
                     networkDhcpServerStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Network interface: " +
+                networkInterfaceNameStatusWord(
+                    networkInterfaceNameStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -50702,6 +50775,9 @@ profileBlockText(entry, notesPeer),
             ) +
             networkDhcpServerLoopLine(
                 networkDhcpServerStateValue,
+            ) +
+            networkInterfaceNameLoopLine(
+                networkInterfaceNameStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

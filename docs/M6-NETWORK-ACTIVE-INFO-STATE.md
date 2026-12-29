@@ -83,3 +83,8 @@ answer) beside the background-data word, silent
 in-world either way. Confirm Horizon OS reports
 it at all — unknown forever is the platform's
 answer.
+
+## Landing
+
+Landed remote 2fdc25ad92fb4708e19092377578a5626bce098e
+(tree ccd37db5 verified local=remote).

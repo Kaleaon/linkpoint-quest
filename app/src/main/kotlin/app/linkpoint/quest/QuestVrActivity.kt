@@ -250,6 +250,10 @@ import app.linkpoint.quest.network.NetworkNat64State
 import app.linkpoint.quest.network.networkNat64LoopLine
 import app.linkpoint.quest.network.networkNat64State
 import app.linkpoint.quest.network.networkNat64StatusWord
+import app.linkpoint.quest.network.NetworkDhcpServerState
+import app.linkpoint.quest.network.networkDhcpServerLoopLine
+import app.linkpoint.quest.network.networkDhcpServerState
+import app.linkpoint.quest.network.networkDhcpServerStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -13194,6 +13198,57 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The network DHCP server
+     * state (M6 step 975):
+     * whether the active
+     * network's link properties
+     * name a DHCP server, read
+     * once at create and re-read
+     * on resume beside network
+     * nat64. Only presence is
+     * read, never the server
+     * address itself. UNKNOWN
+     * until the first read
+     * lands. Surface only: both
+     * present (ordinary DHCP)
+     * and absent (ordinary
+     * static addressing) are
+     * silent in-world, nothing
+     * is gated. Reading rides
+     * step 923's
+     * ACCESS_NETWORK_STATE.
+     */
+    private var networkDhcpServerStateValue:
+        NetworkDhcpServerState =
+        NetworkDhcpServerState.UNKNOWN
+
+    /** Folds one DHCP server read through the pure decision. */
+    private fun applyNetworkDhcpServerRead() {
+        val read = try {
+            (getSystemService(Context.CONNECTIVITY_SERVICE)
+                as? ConnectivityManager)?.let { cm ->
+                val network = cm.activeNetwork
+                if (network == null) {
+                    null
+                } else {
+                    cm.getLinkProperties(network)
+                        ?.let { props ->
+                            props.dhcpServerAddress != null
+                        }
+                }
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = networkDhcpServerState(read)
+        if (state == networkDhcpServerStateValue) return
+        networkDhcpServerStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -14687,6 +14742,12 @@ class QuestVrActivity : Activity() {
         // silent. One read, no
         // receiver.
         applyNetworkNat64Read()
+        // M6 step 975: the DHCP
+        // server read, beside
+        // network nat64. Both
+        // states are silent. One
+        // read, no receiver.
+        applyNetworkDhcpServerRead()
         renderStatus()
     }
 
@@ -15032,6 +15093,11 @@ class QuestVrActivity : Activity() {
         // backgrounded; returning
         // re-reads it.
         applyNetworkNat64Read()
+        // M6 step 975: DHCP server
+        // changed while
+        // backgrounded; returning
+        // re-reads it.
+        applyNetworkDhcpServerRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -50375,6 +50441,12 @@ profileBlockText(entry, notesPeer),
                     networkNat64StateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Network dhcp server: " +
+                networkDhcpServerStatusWord(
+                    networkDhcpServerStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -50627,6 +50699,9 @@ profileBlockText(entry, notesPeer),
             ) +
             networkNat64LoopLine(
                 networkNat64StateValue,
+            ) +
+            networkDhcpServerLoopLine(
+                networkDhcpServerStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

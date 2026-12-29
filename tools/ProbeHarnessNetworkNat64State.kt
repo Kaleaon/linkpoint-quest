@@ -171,4 +171,5 @@ internal fun networkNat64StateChecks(seed: File) {
                 NetworkNat64State.UNKNOWN,
             )
     }
+    networkDhcpServerStateChecks(seed)
 }

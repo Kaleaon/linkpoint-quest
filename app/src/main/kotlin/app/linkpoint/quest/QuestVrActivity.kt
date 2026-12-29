@@ -118,6 +118,10 @@ import app.linkpoint.quest.audio.BluetoothScoState
 import app.linkpoint.quest.audio.bluetoothScoLoopLine
 import app.linkpoint.quest.audio.bluetoothScoState
 import app.linkpoint.quest.audio.bluetoothScoStatusWord
+import app.linkpoint.quest.audio.SpeakerphoneState
+import app.linkpoint.quest.audio.speakerphoneLoopLine
+import app.linkpoint.quest.audio.speakerphoneState
+import app.linkpoint.quest.audio.speakerphoneStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -11005,6 +11009,112 @@ class QuestVrActivity : Activity() {
         }
     }
 
+
+    /**
+     * The speakerphone audio state
+     * (M6 step 942 — docs/M6-
+     * SPEAKERPHONE-STATE.md):
+     * AudioManager's
+     * isSpeakerphoneOn, read once
+     * at create, re-read on every
+     * ACTION_SPEAKERPHONE_STATE_CHANGED
+     * broadcast and on resume, so
+     * every write is UI-thread.
+     * UNKNOWN until a read lands
+     * and forever if the platform
+     * refuses — an unread state
+     * reads unknown and never
+     * alarms, and unknown is not
+     * off. Speakerphone is not the
+     * SCO route, audio mode,
+     * microphone mute or volume.
+     * It surfaces only; it never
+     * gates audio, tears anything
+     * down, or sets speakerphone.
+     */
+    private var speakerphoneStateValue: SpeakerphoneState =
+        SpeakerphoneState.UNKNOWN
+    private var speakerphoneReceiver: BroadcastReceiver? = null
+
+    /** Folds one speakerphone read through the pure decision. */
+    private fun applySpeakerphoneRead() {
+        val read = try {
+            (getSystemService(Context.AUDIO_SERVICE)
+                as? AudioManager)
+                ?.isSpeakerphoneOn
+        } catch (t: Throwable) {
+            null
+        }
+        val state = speakerphoneState(read)
+        if (state == speakerphoneStateValue) return
+        speakerphoneStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
+     * Takes the initial read and
+     * registers for changes. Each
+     * broadcast re-reads
+     * isSpeakerphoneOn rather than
+     * trusting any intent extra.
+     * A refused registration leaves
+     * whatever the initial read
+     * gave (or unknown) standing.
+     * The read needs no
+     * permission; nothing heavy is
+     * created: one receiver.
+     */
+    private fun registerSpeakerphoneReceiver() {
+        if (speakerphoneReceiver != null) return
+        applySpeakerphoneRead()
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(
+                context: Context?,
+                intent: Intent?,
+            ) {
+                if (intent?.action ==
+                    AudioManager
+                        .ACTION_SPEAKERPHONE_STATE_CHANGED
+                ) {
+                    applySpeakerphoneRead()
+                }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(
+                AudioManager
+                    .ACTION_SPEAKERPHONE_STATE_CHANGED,
+            )
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(
+                    receiver, filter,
+                    RECEIVER_NOT_EXPORTED,
+                )
+            } else {
+                registerReceiver(receiver, filter)
+            }
+            speakerphoneReceiver = receiver
+        } catch (t: Throwable) {
+            speakerphoneReceiver = null
+        }
+    }
+
+    /** Unregisters it; no receiver outlives the activity. */
+    private fun unregisterSpeakerphoneReceiver() {
+        val receiver = speakerphoneReceiver ?: return
+        speakerphoneReceiver = null
+        try {
+            unregisterReceiver(receiver)
+        } catch (t: Throwable) {
+            // Already gone with the process
+            // or the platform; nothing to do.
+        }
+    }
+
     /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
@@ -12218,6 +12328,14 @@ class QuestVrActivity : Activity() {
         // in-world line speaks while
         // SCO holds the voice route.
         registerBluetoothScoReceiver()
+        // M6 step 942: the
+        // speakerphone read +
+        // receiver, so the flat
+        // status names the route
+        // beside Bluetooth SCO and
+        // the in-world line speaks
+        // while speakerphone holds.
+        registerSpeakerphoneReceiver()
         renderStatus()
     }
 
@@ -12327,6 +12445,12 @@ class QuestVrActivity : Activity() {
         // re-reads it. One read,
         // nothing created.
         applyBluetoothScoRead()
+        // M6 step 942: speakerphone
+        // taken while backgrounded
+        // puts voice in the room;
+        // returning re-reads it.
+        // One read, nothing created.
+        applySpeakerphoneRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -12476,6 +12600,10 @@ class QuestVrActivity : Activity() {
         // receiver outlives the
         // activity.
         unregisterBluetoothScoReceiver()
+        // Step 942: no speakerphone
+        // receiver outlives the
+        // activity.
+        unregisterSpeakerphoneReceiver()
         // The media decoders go with it too (M6
         // step 410): every WebView/MediaPlayer
         // released, so no decoder outlives the
@@ -47271,6 +47399,19 @@ profileBlockText(entry, notesPeer),
                     bluetoothScoStateValue,
                 ) + "\n",
         )
+        // The speakerphone state
+        // beside Bluetooth SCO (M6
+        // step 942): "why can the
+        // room hear voice?" is asked
+        // at this form. Unknown when
+        // no read landed, never a
+        // guessed off.
+        lines.append(
+            "Speakerphone: " +
+                speakerphoneStatusWord(
+                    speakerphoneStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -47424,6 +47565,9 @@ profileBlockText(entry, notesPeer),
             ) +
             bluetoothScoLoopLine(
                 bluetoothScoStateValue,
+            ) +
+            speakerphoneLoopLine(
+                speakerphoneStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

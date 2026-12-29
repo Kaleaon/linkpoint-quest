@@ -133,7 +133,7 @@ internal fun networkStateChecks(seed: File) {
             activity.contains(
                 "Handler(Looper.getMainLooper())",
             ) &&
-            // Steps 925-941's battery,
+            // Steps 925-942's battery,
             // thermal and power-save
             // registers, the storage read,
             // the device-idle,
@@ -145,16 +145,17 @@ internal fun networkStateChecks(seed: File) {
             // DND, ringer-mode, Wi-Fi and
             // microphone-mute
             // registers, the audio-mode
-            // read and the Bluetooth SCO
-            // register stand between
-            // the network
+            // read, the Bluetooth SCO
+            // register and the
+            // speakerphone register
+            // stand between the network
             // register and the first
             // render.
             activity.contains(
                 "registerNetworkCallback()\n",
             ) &&
             activity.contains(
-                "registerBluetoothScoReceiver()\n" +
+                "registerSpeakerphoneReceiver()\n" +
                     "        renderStatus()",
             ) &&
             activity.contains(

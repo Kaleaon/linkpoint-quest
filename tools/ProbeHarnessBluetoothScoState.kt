@@ -188,4 +188,5 @@ internal fun bluetoothScoStateChecks(seed: File) {
                 BluetoothScoState.UNKNOWN,
             )
     }
+    speakerphoneStateChecks(seed)
 }

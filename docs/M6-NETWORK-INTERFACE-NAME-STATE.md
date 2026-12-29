@@ -82,3 +82,8 @@ or other virtual link the word should follow to
 `no interface`, still silent in-world. Confirm Horizon
 OS reports it at all — unknown forever is the
 platform's answer.
+
+## Landing
+
+Landed remote db1dca26d382517f79d1a19e258969251ddcf9b6
+(tree 0500383d verified local=remote).

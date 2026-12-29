@@ -167,7 +167,8 @@ never moves, is the platform's answer.
 
 ## Landing
 
-Remote c606c349135efd274ded0a71f1faffcdc78a39cd,
-tree 9645bd8b verified local=remote, gate OK, 422 standing,
+Remote 01133656eed45a70cfe8ef0097a106a58b2eb948,
+tree 84f7e35cfe3ebe5211c625f1820cbc18e701d761
+verified local=remote, gate OK, 422 standing,
 patch 200, head re-read separately after patch.
-Local a1bd22f7. UNVERIFIED-ON-DEVICE.
+Local dd19cf44. UNVERIFIED-ON-DEVICE.

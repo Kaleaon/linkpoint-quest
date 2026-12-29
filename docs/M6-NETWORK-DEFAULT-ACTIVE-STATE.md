@@ -83,3 +83,8 @@ platform reports the default network inactive the
 word should follow to `default inactive`, still
 silent in-world. Confirm Horizon OS reports it at
 all — unknown forever is the platform's answer.
+
+## Landing
+
+Landed remote 8428fe920d85cd7a2217d39aee213b3090d8b81e
+(tree 6e15567e verified local=remote).

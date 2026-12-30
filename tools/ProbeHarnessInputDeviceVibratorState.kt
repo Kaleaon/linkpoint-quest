@@ -136,4 +136,5 @@ internal fun inputDeviceVibratorStateChecks(seed: File) {
             .distinct().size ==
             InputDeviceVibratorState.entries.size
     }
+    inputDeviceSensorManagerStateChecks(seed)
 }

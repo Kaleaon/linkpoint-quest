@@ -447,6 +447,10 @@ import app.linkpoint.quest.haptics.InputDeviceVibratorState
 import app.linkpoint.quest.haptics.inputDeviceVibratorLoopLine
 import app.linkpoint.quest.haptics.inputDeviceVibratorState
 import app.linkpoint.quest.haptics.inputDeviceVibratorStatusWord
+import app.linkpoint.quest.sensors.InputDeviceSensorManagerState
+import app.linkpoint.quest.sensors.inputDeviceSensorManagerLoopLine
+import app.linkpoint.quest.sensors.inputDeviceSensorManagerState
+import app.linkpoint.quest.sensors.inputDeviceSensorManagerStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -15592,6 +15596,66 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The input device sensor
+     * manager state (M6 step
+     * 1023): whether the first
+     * enumerated input device
+     * hands back a sensor
+     * manager — no device is
+     * ever invented — read once
+     * at create and re-read on
+     * resume beside the
+     * vibrator word. The getter
+     * dates to API 31, above
+     * minSdk 29, so the read
+     * is guarded. A refused
+     * read, null device, null
+     * manager, empty
+     * enumeration, or below-
+     * API-31 device is unknown,
+     * never absent; the
+     * manager, device, id, and
+     * count are never stored
+     * or shown. Surface only:
+     * flat word, nothing speaks
+     * in-world, nothing gated,
+     * no permission needed, no
+     * sensor ever registered.
+     */
+    private var inputDeviceSensorManagerStateValue:
+        InputDeviceSensorManagerState =
+        InputDeviceSensorManagerState.UNKNOWN
+
+    /** Folds one input-device-sensor-manager read through the pure decision. */
+    private fun applyInputDeviceSensorManagerRead() {
+        val read = try {
+            if (Build.VERSION.SDK_INT >= 31) {
+                val ids = InputDevice.getDeviceIds()
+                if (ids.isNotEmpty()) {
+                    val device =
+                        InputDevice.getDevice(ids[0])
+                    device?.sensorManager != null
+                } else {
+                    null
+                }
+            } else {
+                null
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state =
+            inputDeviceSensorManagerState(read)
+        if (state ==
+            inputDeviceSensorManagerStateValue
+        ) return
+        inputDeviceSensorManagerStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -17370,6 +17434,13 @@ class QuestVrActivity : Activity() {
         // Flat word only. One
         // read, no listener.
         applyInputDeviceVibratorRead()
+        // M6 step 1023: the input
+        // device sensor manager
+        // read, beside the
+        // vibrator. Flat word
+        // only. One read, no
+        // listener.
+        applyInputDeviceSensorManagerRead()
         renderStatus()
     }
 
@@ -17964,6 +18035,12 @@ class QuestVrActivity : Activity() {
         // backgrounded; returning
         // re-reads it.
         applyInputDeviceVibratorRead()
+        // M6 step 1023: the input
+        // device sensor manager
+        // may have changed while
+        // backgrounded; returning
+        // re-reads it.
+        applyInputDeviceSensorManagerRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -53589,6 +53666,12 @@ profileBlockText(entry, notesPeer),
                     inputDeviceVibratorStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Input device sensor manager: " +
+                inputDeviceSensorManagerStatusWord(
+                    inputDeviceSensorManagerStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -53982,6 +54065,9 @@ profileBlockText(entry, notesPeer),
             ) +
             inputDeviceVibratorLoopLine(
                 inputDeviceVibratorStateValue,
+            ) +
+            inputDeviceSensorManagerLoopLine(
+                inputDeviceSensorManagerStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

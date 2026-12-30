@@ -483,6 +483,10 @@ import app.linkpoint.quest.input.InputDeviceMotionRangesState
 import app.linkpoint.quest.input.inputDeviceMotionRangesLoopLine
 import app.linkpoint.quest.input.inputDeviceMotionRangesState
 import app.linkpoint.quest.input.inputDeviceMotionRangesStatusWord
+import app.linkpoint.quest.input.InputDeviceControllerNumberState
+import app.linkpoint.quest.input.inputDeviceControllerNumberLoopLine
+import app.linkpoint.quest.input.inputDeviceControllerNumberState
+import app.linkpoint.quest.input.inputDeviceControllerNumberStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -16156,6 +16160,52 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The input device controller number state (M6 step 1032):
+     * whether the first enumerated input device hands back its
+     * controller number — no device is ever invented — read once at
+     * create and re-read on resume beside the motion ranges word.
+     * The getter dates to API 19, below minSdk 29, so no guard is
+     * needed. Zero is a legitimate reported value here (the
+     * platform assigns 0 to a device that is not a gamepad or
+     * joystick, a unique positive number to each that is), unlike
+     * a zero vendor or product id, so reported means a recognised
+     * non-negative number, zero included. A refused read, null
+     * device, negative number, or empty enumeration is unknown,
+     * never absent; the number itself, the device, and the id are
+     * never stored or shown — only whether a recognised number
+     * came back. Surface only: flat word, nothing speaks in-world,
+     * nothing gated, no permission needed.
+     */
+    private var inputDeviceControllerNumberStateValue:
+        InputDeviceControllerNumberState =
+        InputDeviceControllerNumberState.UNKNOWN
+
+    /** Folds one input-device-controller-number read through the pure decision. */
+    private fun applyInputDeviceControllerNumberRead() {
+        val read = try {
+            val ids = InputDevice.getDeviceIds()
+            if (ids.isNotEmpty()) {
+                val device =
+                    InputDevice.getDevice(ids[0])
+                device?.controllerNumber?.let { it >= 0 }
+            } else {
+                null
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state =
+            inputDeviceControllerNumberState(read)
+        if (state ==
+            inputDeviceControllerNumberStateValue
+        ) return
+        inputDeviceControllerNumberStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -17990,6 +18040,12 @@ class QuestVrActivity : Activity() {
         // type. Flat word only.
         // One read, no listener.
         applyInputDeviceMotionRangesRead()
+        // M6 step 1032: the input
+        // device controller number
+        // read, beside the motion
+        // ranges. Flat word only.
+        // One read, no listener.
+        applyInputDeviceControllerNumberRead()
         renderStatus()
     }
 
@@ -18638,6 +18694,12 @@ class QuestVrActivity : Activity() {
         // backgrounded; returning
         // re-reads it.
         applyInputDeviceMotionRangesRead()
+        // M6 step 1032: the input
+        // device controller number may
+        // have changed while
+        // backgrounded; returning
+        // re-reads it.
+        applyInputDeviceControllerNumberRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -54317,6 +54379,12 @@ profileBlockText(entry, notesPeer),
                     inputDeviceMotionRangesStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Input device controller number: " +
+                inputDeviceControllerNumberStatusWord(
+                    inputDeviceControllerNumberStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -54737,6 +54805,9 @@ profileBlockText(entry, notesPeer),
             ) +
             inputDeviceMotionRangesLoopLine(
                 inputDeviceMotionRangesStateValue,
+            ) +
+            inputDeviceControllerNumberLoopLine(
+                inputDeviceControllerNumberStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

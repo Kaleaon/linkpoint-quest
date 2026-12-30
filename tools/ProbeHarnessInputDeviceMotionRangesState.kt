@@ -124,4 +124,5 @@ internal fun inputDeviceMotionRangesStateChecks(seed: File) {
             .distinct().size ==
             InputDeviceMotionRangesState.entries.size
     }
+    inputDeviceControllerNumberStateChecks(seed)
 }

@@ -487,6 +487,10 @@ import app.linkpoint.quest.input.InputDeviceControllerNumberState
 import app.linkpoint.quest.input.inputDeviceControllerNumberLoopLine
 import app.linkpoint.quest.input.inputDeviceControllerNumberState
 import app.linkpoint.quest.input.inputDeviceControllerNumberStatusWord
+import app.linkpoint.quest.input.InputDeviceMicrophoneState
+import app.linkpoint.quest.input.inputDeviceMicrophoneLoopLine
+import app.linkpoint.quest.input.inputDeviceMicrophoneState
+import app.linkpoint.quest.input.inputDeviceMicrophoneStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -16206,6 +16210,51 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The input device microphone state (M6 step 1033):
+     * whether the first enumerated input device answers
+     * hasMicrophone — no device is ever invented — read once at
+     * create and re-read on resume beside the controller number
+     * word. The getter dates to API 23, below minSdk 29, so no
+     * guard is needed. The platform answer is boolean: both true
+     * (has a microphone) and false (does not) are legitimate
+     * reported answers, because reported means the call answered
+     * at all. A refused read, null device, or empty enumeration
+     * is unknown, never absent; the microphone presence value
+     * itself, the device, and the id are never stored or shown —
+     * only whether the call answered. Surface only: flat word,
+     * nothing speaks in-world, nothing gated, no permission
+     * needed.
+     */
+    private var inputDeviceMicrophoneStateValue:
+        InputDeviceMicrophoneState =
+        InputDeviceMicrophoneState.UNKNOWN
+
+    /** Folds one input-device-microphone read through the pure decision. */
+    private fun applyInputDeviceMicrophoneRead() {
+        val read = try {
+            val ids = InputDevice.getDeviceIds()
+            if (ids.isNotEmpty()) {
+                val device =
+                    InputDevice.getDevice(ids[0])
+                device?.hasMicrophone()?.let { true }
+            } else {
+                null
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state =
+            inputDeviceMicrophoneState(read)
+        if (state ==
+            inputDeviceMicrophoneStateValue
+        ) return
+        inputDeviceMicrophoneStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -18046,6 +18095,12 @@ class QuestVrActivity : Activity() {
         // ranges. Flat word only.
         // One read, no listener.
         applyInputDeviceControllerNumberRead()
+        // M6 step 1033: the input
+        // device microphone read,
+        // beside the controller
+        // number. Flat word only.
+        // One read, no listener.
+        applyInputDeviceMicrophoneRead()
         renderStatus()
     }
 
@@ -18700,6 +18755,12 @@ class QuestVrActivity : Activity() {
         // backgrounded; returning
         // re-reads it.
         applyInputDeviceControllerNumberRead()
+        // M6 step 1033: the input
+        // device microphone may
+        // have changed while
+        // backgrounded; returning
+        // re-reads it.
+        applyInputDeviceMicrophoneRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -54385,6 +54446,12 @@ profileBlockText(entry, notesPeer),
                     inputDeviceControllerNumberStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Input device microphone: " +
+                inputDeviceMicrophoneStatusWord(
+                    inputDeviceMicrophoneStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -54808,6 +54875,9 @@ profileBlockText(entry, notesPeer),
             ) +
             inputDeviceControllerNumberLoopLine(
                 inputDeviceControllerNumberStateValue,
+            ) +
+            inputDeviceMicrophoneLoopLine(
+                inputDeviceMicrophoneStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

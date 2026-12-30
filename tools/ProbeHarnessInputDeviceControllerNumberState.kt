@@ -125,4 +125,5 @@ internal fun inputDeviceControllerNumberStateChecks(seed: File) {
             .distinct().size ==
             InputDeviceControllerNumberState.entries.size
     }
+    inputDeviceMicrophoneStateChecks(seed)
 }

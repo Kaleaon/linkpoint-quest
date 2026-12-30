@@ -405,6 +405,10 @@ import app.linkpoint.quest.haptics.VibratorPrimitiveDetailState
 import app.linkpoint.quest.haptics.vibratorPrimitiveDetailLoopLine
 import app.linkpoint.quest.haptics.vibratorPrimitiveDetailState
 import app.linkpoint.quest.haptics.vibratorPrimitiveDetailStatusWord
+import app.linkpoint.quest.haptics.VibratorEffectDetailState
+import app.linkpoint.quest.haptics.vibratorEffectDetailLoopLine
+import app.linkpoint.quest.haptics.vibratorEffectDetailState
+import app.linkpoint.quest.haptics.vibratorEffectDetailStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -15010,6 +15014,62 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The vibrator effect-detail
+     * state (M6 step 1013): all,
+     * some or none of the probed
+     * effects supported, read
+     * once at create and re-read
+     * on resume beside the
+     * vibrator primitive detail
+     * word. The platform method
+     * dates to API 30, above
+     * minSdk 29, so the read is
+     * guarded, and the same four
+     * effects step 1007 probes
+     * are probed. A refused read,
+     * missing service, below-API-30
+     * device, empty answer,
+     * length-mismatched partial
+     * array, or any platform
+     * UNKNOWN / unrecognised
+     * code is unknown, never
+     * none. Surface only: flat
+     * word, nothing speaks
+     * in-world, nothing gated, no
+     * permission needed, nothing
+     * ever vibrated.
+     */
+    private var vibratorEffectDetailStateValue:
+        VibratorEffectDetailState =
+        VibratorEffectDetailState.UNKNOWN
+
+    /** Folds one effect-detail read through the pure decision. */
+    private fun applyVibratorEffectDetailRead() {
+        val read = try {
+            if (Build.VERSION.SDK_INT >= 30) {
+                getSystemService(
+                    Vibrator::class.java,
+                )?.areEffectsSupported(
+                    VibrationEffect.EFFECT_CLICK,
+                    VibrationEffect.EFFECT_TICK,
+                    VibrationEffect.EFFECT_DOUBLE_CLICK,
+                    VibrationEffect.EFFECT_HEAVY_CLICK,
+                )?.takeIf { it.size == 4 }?.toList()
+            } else {
+                null
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = vibratorEffectDetailState(read)
+        if (state == vibratorEffectDetailStateValue) return
+        vibratorEffectDetailStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -16727,6 +16787,12 @@ class QuestVrActivity : Activity() {
         // the UI contrast. Flat word only.
         // One read, no listener.
         applyVibratorPrimitiveDetailRead()
+        // M6 step 1013: the vibrator
+        // effect-detail read, beside
+        // the primitive detail. Flat
+        // word only. One read, no
+        // listener.
+        applyVibratorEffectDetailRead()
         renderStatus()
     }
 
@@ -17267,6 +17333,11 @@ class QuestVrActivity : Activity() {
         // backgrounded; returning
         // re-reads it.
         applyVibratorPrimitiveDetailRead()
+        // M6 step 1013: vibrator effect
+        // detail may have changed while
+        // backgrounded; returning
+        // re-reads it.
+        applyVibratorEffectDetailRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -52832,6 +52903,12 @@ profileBlockText(entry, notesPeer),
                     vibratorPrimitiveDetailStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Vibrator effect detail: " +
+                vibratorEffectDetailStatusWord(
+                    vibratorEffectDetailStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -53195,6 +53272,9 @@ profileBlockText(entry, notesPeer),
             ) +
             vibratorPrimitiveDetailLoopLine(
                 vibratorPrimitiveDetailStateValue,
+            ) +
+            vibratorEffectDetailLoopLine(
+                vibratorEffectDetailStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

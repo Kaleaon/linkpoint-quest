@@ -146,4 +146,5 @@ internal fun uiModeContrastStateChecks(seed: File) {
             .distinct().size ==
             UiModeContrastState.entries.size
     }
+    vibratorPrimitiveDetailStateChecks(seed)
 }

@@ -401,6 +401,10 @@ import app.linkpoint.quest.uimode.UiModeContrastState
 import app.linkpoint.quest.uimode.uiModeContrastLoopLine
 import app.linkpoint.quest.uimode.uiModeContrastState
 import app.linkpoint.quest.uimode.uiModeContrastStatusWord
+import app.linkpoint.quest.haptics.VibratorPrimitiveDetailState
+import app.linkpoint.quest.haptics.vibratorPrimitiveDetailLoopLine
+import app.linkpoint.quest.haptics.vibratorPrimitiveDetailState
+import app.linkpoint.quest.haptics.vibratorPrimitiveDetailStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -14950,6 +14954,61 @@ class QuestVrActivity : Activity() {
         }
     }
 
+
+    /**
+     * The vibrator primitive-detail
+     * state (M6 step 1012): all,
+     * some or none of the probed
+     * composition primitives
+     * supported, read once at
+     * create and re-read on resume
+     * beside the UI contrast word.
+     * The platform method dates to
+     * API 30, above minSdk 29, so
+     * the read is guarded, and
+     * only the API 30 primitives
+     * are probed. A refused read,
+     * missing service, below-API-30
+     * device, empty answer or
+     * length-mismatched partial
+     * array is unknown, never
+     * none. Surface only: flat
+     * word, nothing speaks
+     * in-world, nothing gated, no
+     * permission needed, nothing
+     * ever vibrated.
+     */
+    private var vibratorPrimitiveDetailStateValue:
+        VibratorPrimitiveDetailState =
+        VibratorPrimitiveDetailState.UNKNOWN
+
+    /** Folds one primitive-detail read through the pure decision. */
+    private fun applyVibratorPrimitiveDetailRead() {
+        val read = try {
+            if (Build.VERSION.SDK_INT >= 30) {
+                getSystemService(
+                    Vibrator::class.java,
+                )?.arePrimitivesSupported(
+                    VibrationEffect.Composition.PRIMITIVE_CLICK,
+                    VibrationEffect.Composition.PRIMITIVE_TICK,
+                    VibrationEffect.Composition.PRIMITIVE_QUICK_RISE,
+                    VibrationEffect.Composition.PRIMITIVE_SLOW_RISE,
+                    VibrationEffect.Composition.PRIMITIVE_QUICK_FALL,
+                )?.takeIf { it.size == 5 }?.toList()
+            } else {
+                null
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = vibratorPrimitiveDetailState(read)
+        if (state == vibratorPrimitiveDetailStateValue) return
+        vibratorPrimitiveDetailStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
     /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
@@ -16663,6 +16722,11 @@ class QuestVrActivity : Activity() {
         // night mode. Flat word only.
         // One read, no listener.
         applyUiModeContrastRead()
+        // M6 step 1012: the vibrator
+        // primitive-detail read, beside
+        // the UI contrast. Flat word only.
+        // One read, no listener.
+        applyVibratorPrimitiveDetailRead()
         renderStatus()
     }
 
@@ -17198,6 +17262,11 @@ class QuestVrActivity : Activity() {
         // backgrounded; returning
         // re-reads it.
         applyUiModeContrastRead()
+        // M6 step 1012: vibrator primitive
+        // detail may have changed while
+        // backgrounded; returning
+        // re-reads it.
+        applyVibratorPrimitiveDetailRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -52757,6 +52826,12 @@ profileBlockText(entry, notesPeer),
                     uiModeContrastStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Vibrator primitive detail: " +
+                vibratorPrimitiveDetailStatusWord(
+                    vibratorPrimitiveDetailStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -53117,6 +53192,9 @@ profileBlockText(entry, notesPeer),
             ) +
             uiModeContrastLoopLine(
                 uiModeContrastStateValue,
+            ) +
+            vibratorPrimitiveDetailLoopLine(
+                vibratorPrimitiveDetailStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

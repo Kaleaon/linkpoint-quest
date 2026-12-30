@@ -479,6 +479,10 @@ import app.linkpoint.quest.input.InputDeviceKeyboardTypeState
 import app.linkpoint.quest.input.inputDeviceKeyboardTypeLoopLine
 import app.linkpoint.quest.input.inputDeviceKeyboardTypeState
 import app.linkpoint.quest.input.inputDeviceKeyboardTypeStatusWord
+import app.linkpoint.quest.input.InputDeviceMotionRangesState
+import app.linkpoint.quest.input.inputDeviceMotionRangesLoopLine
+import app.linkpoint.quest.input.inputDeviceMotionRangesState
+import app.linkpoint.quest.input.inputDeviceMotionRangesStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -16107,6 +16111,51 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The input device motion ranges state (M6 step 1031): whether
+     * the first enumerated input device hands back its motion-range
+     * list — no device is ever invented — read once at create and
+     * re-read on resume beside the keyboard type word. The getter
+     * dates to API 12, below minSdk 29, so no guard is needed. An
+     * empty list is a legitimate reported value here (a device with
+     * no motion axes truthfully hands back no ranges), unlike an
+     * empty descriptor or name, so reported means a non-null list,
+     * empty included. A refused read, null device, null list, or
+     * empty enumeration is unknown, never absent; the ranges
+     * themselves, their count, the device, and the id are never
+     * stored or shown — only whether the list came back. Surface
+     * only: flat word, nothing speaks in-world, nothing gated, no
+     * permission needed.
+     */
+    private var inputDeviceMotionRangesStateValue:
+        InputDeviceMotionRangesState =
+        InputDeviceMotionRangesState.UNKNOWN
+
+    /** Folds one input-device-motion-ranges read through the pure decision. */
+    private fun applyInputDeviceMotionRangesRead() {
+        val read = try {
+            val ids = InputDevice.getDeviceIds()
+            if (ids.isNotEmpty()) {
+                val device =
+                    InputDevice.getDevice(ids[0])
+                device?.motionRanges?.let { true }
+            } else {
+                null
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state =
+            inputDeviceMotionRangesState(read)
+        if (state ==
+            inputDeviceMotionRangesStateValue
+        ) return
+        inputDeviceMotionRangesStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -17935,6 +17984,12 @@ class QuestVrActivity : Activity() {
         // id. Flat word only.
         // One read, no listener.
         applyInputDeviceKeyboardTypeRead()
+        // M6 step 1031: the input
+        // device motion ranges
+        // read, beside the keyboard
+        // type. Flat word only.
+        // One read, no listener.
+        applyInputDeviceMotionRangesRead()
         renderStatus()
     }
 
@@ -18577,6 +18632,12 @@ class QuestVrActivity : Activity() {
         // backgrounded; returning
         // re-reads it.
         applyInputDeviceKeyboardTypeRead()
+        // M6 step 1031: the input
+        // device motion ranges may
+        // have changed while
+        // backgrounded; returning
+        // re-reads it.
+        applyInputDeviceMotionRangesRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -54250,6 +54311,12 @@ profileBlockText(entry, notesPeer),
                     inputDeviceKeyboardTypeStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Input device motion ranges: " +
+                inputDeviceMotionRangesStatusWord(
+                    inputDeviceMotionRangesStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -54667,6 +54734,9 @@ profileBlockText(entry, notesPeer),
             ) +
             inputDeviceKeyboardTypeLoopLine(
                 inputDeviceKeyboardTypeStateValue,
+            ) +
+            inputDeviceMotionRangesLoopLine(
+                inputDeviceMotionRangesStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

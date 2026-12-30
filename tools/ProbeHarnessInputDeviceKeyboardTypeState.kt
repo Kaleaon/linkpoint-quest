@@ -144,4 +144,5 @@ internal fun inputDeviceKeyboardTypeStateChecks(seed: File) {
             .distinct().size ==
             InputDeviceKeyboardTypeState.entries.size
     }
+    inputDeviceMotionRangesStateChecks(seed)
 }

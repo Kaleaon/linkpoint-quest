@@ -119,7 +119,7 @@ answer we expected.
 
 ## Landing
 
-Local 23614125 landed remote
-18a62050d6b99cf66a1e4940c95a1f622449c985,
-tree 5d602ab3 verified, patch 200, head
+Local 7abe722e landed remote
+daa77c155621d4c2f2e4872d495ee88dd35dc532,
+tree 08710e85 verified, patch 200, head
 re-read. UNVERIFIED-ON-DEVICE.

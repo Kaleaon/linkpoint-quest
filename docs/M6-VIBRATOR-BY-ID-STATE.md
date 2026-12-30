@@ -124,3 +124,10 @@ unknown forever is the platform's
 answer, named as read and never
 corrected into the answer we
 expected.
+
+## Landing
+
+Local 28587906 landed remote
+2e989109a5e23fe5b647db39deba4fa752df1fc3,
+tree d7c9b43f verified, patch 200, head
+re-read. UNVERIFIED-ON-DEVICE.

@@ -451,6 +451,10 @@ import app.linkpoint.quest.sensors.InputDeviceSensorManagerState
 import app.linkpoint.quest.sensors.inputDeviceSensorManagerLoopLine
 import app.linkpoint.quest.sensors.inputDeviceSensorManagerState
 import app.linkpoint.quest.sensors.inputDeviceSensorManagerStatusWord
+import app.linkpoint.quest.power.InputDeviceBatteryState
+import app.linkpoint.quest.power.inputDeviceBatteryLoopLine
+import app.linkpoint.quest.power.inputDeviceBatteryState
+import app.linkpoint.quest.power.inputDeviceBatteryStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -15656,6 +15660,66 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The input device sensor
+     * manager state (M6 step
+     * 1024): whether the first
+     * enumerated input device
+     * hands back a sensor
+     * manager — no device is
+     * ever invented — read once
+     * at create and re-read on
+     * resume beside the
+     * sensor-manager word. The getter
+     * dates to API 31, above
+     * minSdk 29, so the read
+     * is guarded. A refused
+     * read, null device, null
+     * battery state, empty
+     * enumeration, or below-
+     * API-31 device is unknown,
+     * never absent; the
+     * manager, device, id, and
+     * count are never stored
+     * or shown. Surface only:
+     * flat word, nothing speaks
+     * in-world, nothing gated,
+     * no permission needed, no
+     * battery level ever read out.
+     */
+    private var inputDeviceBatteryStateValue:
+        InputDeviceBatteryState =
+        InputDeviceBatteryState.UNKNOWN
+
+    /** Folds one input-device-sensor-manager read through the pure decision. */
+    private fun applyInputDeviceBatteryRead() {
+        val read = try {
+            if (Build.VERSION.SDK_INT >= 31) {
+                val ids = InputDevice.getDeviceIds()
+                if (ids.isNotEmpty()) {
+                    val device =
+                        InputDevice.getDevice(ids[0])
+                    device?.batteryState != null
+                } else {
+                    null
+                }
+            } else {
+                null
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state =
+            inputDeviceBatteryState(read)
+        if (state ==
+            inputDeviceBatteryStateValue
+        ) return
+        inputDeviceBatteryStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -17441,6 +17505,13 @@ class QuestVrActivity : Activity() {
         // only. One read, no
         // listener.
         applyInputDeviceSensorManagerRead()
+        // M6 step 1024: the input
+        // device battery state
+        // read, beside the sensor
+        // manager. Flat word
+        // only. One read, no
+        // listener.
+        applyInputDeviceBatteryRead()
         renderStatus()
     }
 
@@ -18041,6 +18112,12 @@ class QuestVrActivity : Activity() {
         // backgrounded; returning
         // re-reads it.
         applyInputDeviceSensorManagerRead()
+        // M6 step 1024: the input
+        // device battery state
+        // may have changed while
+        // backgrounded; returning
+        // re-reads it.
+        applyInputDeviceBatteryRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -53672,6 +53749,12 @@ profileBlockText(entry, notesPeer),
                     inputDeviceSensorManagerStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Input device battery state: " +
+                inputDeviceBatteryStatusWord(
+                    inputDeviceBatteryStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -54068,6 +54151,9 @@ profileBlockText(entry, notesPeer),
             ) +
             inputDeviceSensorManagerLoopLine(
                 inputDeviceSensorManagerStateValue,
+            ) +
+            inputDeviceBatteryLoopLine(
+                inputDeviceBatteryStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

@@ -147,4 +147,5 @@ internal fun vibratorQFactorStateChecks(seed: File) {
             .distinct().size ==
             VibratorQFactorState.entries.size
     }
+    vibratorResonantFrequencyStateChecks(seed)
 }

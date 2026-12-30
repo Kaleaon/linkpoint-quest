@@ -417,6 +417,10 @@ import app.linkpoint.quest.haptics.VibratorQFactorState
 import app.linkpoint.quest.haptics.vibratorQFactorLoopLine
 import app.linkpoint.quest.haptics.vibratorQFactorState
 import app.linkpoint.quest.haptics.vibratorQFactorStatusWord
+import app.linkpoint.quest.haptics.VibratorResonantFrequencyState
+import app.linkpoint.quest.haptics.vibratorResonantFrequencyLoopLine
+import app.linkpoint.quest.haptics.vibratorResonantFrequencyState
+import app.linkpoint.quest.haptics.vibratorResonantFrequencyStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -15185,6 +15189,57 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The vibrator resonant-
+     * frequency state (M6 step
+     * 1016): whether the
+     * platform reports its
+     * actuator's resonant
+     * frequency, read once at
+     * create and re-read on
+     * resume beside the vibrator
+     * Q factor word. The
+     * platform method dates to
+     * API 34, above minSdk 29,
+     * so the read is guarded. A
+     * refused read, missing
+     * service, below-API-34
+     * device, NaN, non-finite,
+     * or zero / negative value
+     * is unknown, never
+     * reported; the raw value
+     * is never stored or shown.
+     * Surface only: flat word,
+     * nothing speaks in-world,
+     * nothing gated, no
+     * permission needed, nothing
+     * ever vibrated.
+     */
+    private var vibratorResonantFrequencyStateValue:
+        VibratorResonantFrequencyState =
+        VibratorResonantFrequencyState.UNKNOWN
+
+    /** Folds one resonant-frequency read through the pure decision. */
+    private fun applyVibratorResonantFrequencyRead() {
+        val read = try {
+            if (Build.VERSION.SDK_INT >= 34) {
+                getSystemService(
+                    Vibrator::class.java,
+                )?.getResonantFrequency()
+            } else {
+                null
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = vibratorResonantFrequencyState(read)
+        if (state == vibratorResonantFrequencyStateValue) return
+        vibratorResonantFrequencyStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -16920,6 +16975,12 @@ class QuestVrActivity : Activity() {
         // word only. One read, no
         // listener.
         applyVibratorQFactorRead()
+        // M6 step 1016: the vibrator
+        // resonant-frequency read,
+        // beside the Q factor. Flat
+        // word only. One read, no
+        // listener.
+        applyVibratorResonantFrequencyRead()
         renderStatus()
     }
 
@@ -17476,6 +17537,12 @@ class QuestVrActivity : Activity() {
         // while backgrounded;
         // returning re-reads it.
         applyVibratorQFactorRead()
+        // M6 step 1016: vibrator
+        // resonant frequency may
+        // have changed while
+        // backgrounded; returning
+        // re-reads it.
+        applyVibratorResonantFrequencyRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -53059,6 +53126,12 @@ profileBlockText(entry, notesPeer),
                     vibratorQFactorStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Vibrator resonant frequency: " +
+                vibratorResonantFrequencyStatusWord(
+                    vibratorResonantFrequencyStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -53431,6 +53504,9 @@ profileBlockText(entry, notesPeer),
             ) +
             vibratorQFactorLoopLine(
                 vibratorQFactorStateValue,
+            ) +
+            vibratorResonantFrequencyLoopLine(
+                vibratorResonantFrequencyStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

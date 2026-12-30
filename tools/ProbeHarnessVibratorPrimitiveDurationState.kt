@@ -158,4 +158,5 @@ internal fun vibratorPrimitiveDurationStateChecks(seed: File) {
             .distinct().size ==
             VibratorPrimitiveDurationState.entries.size
     }
+    vibratorQFactorStateChecks(seed)
 }

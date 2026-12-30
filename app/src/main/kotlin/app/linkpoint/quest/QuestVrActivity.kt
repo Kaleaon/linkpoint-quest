@@ -413,6 +413,10 @@ import app.linkpoint.quest.haptics.VibratorPrimitiveDurationState
 import app.linkpoint.quest.haptics.vibratorPrimitiveDurationLoopLine
 import app.linkpoint.quest.haptics.vibratorPrimitiveDurationState
 import app.linkpoint.quest.haptics.vibratorPrimitiveDurationStatusWord
+import app.linkpoint.quest.haptics.VibratorQFactorState
+import app.linkpoint.quest.haptics.vibratorQFactorLoopLine
+import app.linkpoint.quest.haptics.vibratorQFactorState
+import app.linkpoint.quest.haptics.vibratorQFactorStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -15132,6 +15136,55 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The vibrator Q-factor state
+     * (M6 step 1015): whether the
+     * platform reports its
+     * actuator's quality factor,
+     * read once at create and
+     * re-read on resume beside
+     * the vibrator primitive
+     * duration word. The platform
+     * method dates to API 34,
+     * above minSdk 29, so the
+     * read is guarded. A refused
+     * read, missing service,
+     * below-API-34 device, NaN,
+     * non-finite, or zero /
+     * negative value is unknown,
+     * never reported; the raw
+     * value is never stored or
+     * shown. Surface only: flat
+     * word, nothing speaks
+     * in-world, nothing gated,
+     * no permission needed,
+     * nothing ever vibrated.
+     */
+    private var vibratorQFactorStateValue:
+        VibratorQFactorState =
+        VibratorQFactorState.UNKNOWN
+
+    /** Folds one Q-factor read through the pure decision. */
+    private fun applyVibratorQFactorRead() {
+        val read = try {
+            if (Build.VERSION.SDK_INT >= 34) {
+                getSystemService(
+                    Vibrator::class.java,
+                )?.getQFactor()
+            } else {
+                null
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = vibratorQFactorState(read)
+        if (state == vibratorQFactorStateValue) return
+        vibratorQFactorStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -16861,6 +16914,12 @@ class QuestVrActivity : Activity() {
         // Flat word only. One read,
         // no listener.
         applyVibratorPrimitiveDurationRead()
+        // M6 step 1015: the vibrator
+        // Q-factor read, beside the
+        // primitive duration. Flat
+        // word only. One read, no
+        // listener.
+        applyVibratorQFactorRead()
         renderStatus()
     }
 
@@ -17412,6 +17471,11 @@ class QuestVrActivity : Activity() {
         // backgrounded; returning
         // re-reads it.
         applyVibratorPrimitiveDurationRead()
+        // M6 step 1015: vibrator Q
+        // factor may have changed
+        // while backgrounded;
+        // returning re-reads it.
+        applyVibratorQFactorRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -52989,6 +53053,12 @@ profileBlockText(entry, notesPeer),
                     vibratorPrimitiveDurationStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Vibrator Q factor: " +
+                vibratorQFactorStatusWord(
+                    vibratorQFactorStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -53358,6 +53428,9 @@ profileBlockText(entry, notesPeer),
             ) +
             vibratorPrimitiveDurationLoopLine(
                 vibratorPrimitiveDurationStateValue,
+            ) +
+            vibratorQFactorLoopLine(
+                vibratorQFactorStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

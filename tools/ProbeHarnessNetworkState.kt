@@ -133,7 +133,7 @@ internal fun networkStateChecks(seed: File) {
             activity.contains(
                 "Handler(Looper.getMainLooper())",
             ) &&
-            // Steps 925-1027's battery,
+            // Steps 925-1028's battery,
             // thermal and power-save
             // registers, the storage read,
             // the device-idle,

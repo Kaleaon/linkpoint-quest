@@ -467,6 +467,10 @@ import app.linkpoint.quest.input.InputDeviceSourcesState
 import app.linkpoint.quest.input.inputDeviceSourcesLoopLine
 import app.linkpoint.quest.input.inputDeviceSourcesState
 import app.linkpoint.quest.input.inputDeviceSourcesStatusWord
+import app.linkpoint.quest.input.InputDeviceProductIdState
+import app.linkpoint.quest.input.inputDeviceProductIdLoopLine
+import app.linkpoint.quest.input.inputDeviceProductIdState
+import app.linkpoint.quest.input.inputDeviceProductIdStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -15911,6 +15915,63 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The input device product
+     * id state (M6 step 1028):
+     * whether the first
+     * enumerated input device
+     * hands back a non-zero
+     * product id — no device
+     * is ever invented — read
+     * once at create and
+     * re-read on resume beside
+     * the sources word. The
+     * getter dates to API 19,
+     * below minSdk 29, so no
+     * guard is needed. A
+     * refused read, null
+     * device, zero product id,
+     * or empty enumeration is
+     * unknown, never absent;
+     * the product id itself,
+     * like the device, id, and
+     * count, is never stored
+     * or shown — only whether
+     * it came back non-zero.
+     * Surface only: flat word,
+     * nothing speaks in-world,
+     * nothing gated, no
+     * permission needed.
+     */
+    private var inputDeviceProductIdStateValue:
+        InputDeviceProductIdState =
+        InputDeviceProductIdState.UNKNOWN
+
+    /** Folds one input-device-product-id read through the pure decision. */
+    private fun applyInputDeviceProductIdRead() {
+        val read = try {
+            val ids = InputDevice.getDeviceIds()
+            if (ids.isNotEmpty()) {
+                val device =
+                    InputDevice.getDevice(ids[0])
+                (device?.productId ?: 0) != 0
+            } else {
+                null
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state =
+            inputDeviceProductIdState(read)
+        if (state ==
+            inputDeviceProductIdStateValue
+        ) return
+        inputDeviceProductIdStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -17721,6 +17782,12 @@ class QuestVrActivity : Activity() {
         // Flat word only.
         // One read, no listener.
         applyInputDeviceSourcesRead()
+        // M6 step 1028: the input
+        // device product id read,
+        // beside the sources.
+        // Flat word only.
+        // One read, no listener.
+        applyInputDeviceProductIdRead()
         renderStatus()
     }
 
@@ -18345,6 +18412,12 @@ class QuestVrActivity : Activity() {
         // backgrounded; returning
         // re-reads it.
         applyInputDeviceSourcesRead()
+        // M6 step 1028: the input
+        // device product id may
+        // have changed while
+        // backgrounded; returning
+        // re-reads it.
+        applyInputDeviceProductIdRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -54000,6 +54073,12 @@ profileBlockText(entry, notesPeer),
                     inputDeviceSourcesStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Input device product id: " +
+                inputDeviceProductIdStatusWord(
+                    inputDeviceProductIdStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -54408,6 +54487,9 @@ profileBlockText(entry, notesPeer),
             ) +
             inputDeviceSourcesLoopLine(
                 inputDeviceSourcesStateValue,
+            ) +
+            inputDeviceProductIdLoopLine(
+                inputDeviceProductIdStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

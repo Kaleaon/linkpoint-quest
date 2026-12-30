@@ -491,6 +491,10 @@ import app.linkpoint.quest.input.InputDeviceMicrophoneState
 import app.linkpoint.quest.input.inputDeviceMicrophoneLoopLine
 import app.linkpoint.quest.input.inputDeviceMicrophoneState
 import app.linkpoint.quest.input.inputDeviceMicrophoneStatusWord
+import app.linkpoint.quest.input.InputDeviceEnabledState
+import app.linkpoint.quest.input.inputDeviceEnabledLoopLine
+import app.linkpoint.quest.input.inputDeviceEnabledState
+import app.linkpoint.quest.input.inputDeviceEnabledStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -16255,6 +16259,51 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The input device enabled state (M6 step 1034):
+     * whether the first enumerated input device answers
+     * isEnabled — no device is ever invented — read once at
+     * create and re-read on resume beside the microphone
+     * word. The getter dates to API 27, below minSdk 29, so no
+     * guard is needed. The platform answer is boolean: both true
+     * (enabled) and false (disabled) are legitimate
+     * reported answers, because reported means the call answered
+     * at all. A refused read, null device, or empty enumeration
+     * is unknown, never absent; the enabled value
+     * itself, the device, and the id are never stored or shown —
+     * only whether the call answered. Surface only: flat word,
+     * nothing speaks in-world, nothing gated, no permission
+     * needed.
+     */
+    private var inputDeviceEnabledStateValue:
+        InputDeviceEnabledState =
+        InputDeviceEnabledState.UNKNOWN
+
+    /** Folds one input-device-enabled read through the pure decision. */
+    private fun applyInputDeviceEnabledRead() {
+        val read = try {
+            val ids = InputDevice.getDeviceIds()
+            if (ids.isNotEmpty()) {
+                val device =
+                    InputDevice.getDevice(ids[0])
+                device?.isEnabled()?.let { true }
+            } else {
+                null
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state =
+            inputDeviceEnabledState(read)
+        if (state ==
+            inputDeviceEnabledStateValue
+        ) return
+        inputDeviceEnabledStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -18101,6 +18150,12 @@ class QuestVrActivity : Activity() {
         // number. Flat word only.
         // One read, no listener.
         applyInputDeviceMicrophoneRead()
+        // M6 step 1034: the input
+        // device enabled read,
+        // beside the microphone.
+        // Flat word only.
+        // One read, no listener.
+        applyInputDeviceEnabledRead()
         renderStatus()
     }
 
@@ -18761,6 +18816,12 @@ class QuestVrActivity : Activity() {
         // backgrounded; returning
         // re-reads it.
         applyInputDeviceMicrophoneRead()
+        // M6 step 1034: the input
+        // device enabled may
+        // have changed while
+        // backgrounded; returning
+        // re-reads it.
+        applyInputDeviceEnabledRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -54452,6 +54513,12 @@ profileBlockText(entry, notesPeer),
                     inputDeviceMicrophoneStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Input device enabled: " +
+                inputDeviceEnabledStatusWord(
+                    inputDeviceEnabledStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -54878,6 +54945,9 @@ profileBlockText(entry, notesPeer),
             ) +
             inputDeviceMicrophoneLoopLine(
                 inputDeviceMicrophoneStateValue,
+            ) +
+            inputDeviceEnabledLoopLine(
+                inputDeviceEnabledStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

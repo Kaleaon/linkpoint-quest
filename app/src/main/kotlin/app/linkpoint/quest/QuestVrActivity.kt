@@ -430,6 +430,10 @@ import app.linkpoint.quest.haptics.VibratorIdsState
 import app.linkpoint.quest.haptics.vibratorIdsLoopLine
 import app.linkpoint.quest.haptics.vibratorIdsState
 import app.linkpoint.quest.haptics.vibratorIdsStatusWord
+import app.linkpoint.quest.haptics.DefaultVibratorState
+import app.linkpoint.quest.haptics.defaultVibratorLoopLine
+import app.linkpoint.quest.haptics.defaultVibratorState
+import app.linkpoint.quest.haptics.defaultVibratorStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -15347,6 +15351,54 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The default vibrator state
+     * (M6 step 1019): whether
+     * the manager hands back a
+     * default vibrator object,
+     * read once at create and
+     * re-read on resume beside
+     * the vibrator ids word.
+     * The platform class dates
+     * to API 31, above minSdk
+     * 29, so the read is
+     * guarded. A refused read,
+     * missing service, null
+     * answer, or below-API-31
+     * device is unknown, never
+     * absent; the object is
+     * never stored or shown.
+     * Surface only: flat word,
+     * nothing speaks in-world,
+     * nothing gated, no
+     * permission needed,
+     * nothing ever vibrated.
+     */
+    private var defaultVibratorStateValue:
+        DefaultVibratorState =
+        DefaultVibratorState.UNKNOWN
+
+    /** Folds one default-vibrator read through the pure decision. */
+    private fun applyDefaultVibratorRead() {
+        val read = try {
+            if (Build.VERSION.SDK_INT >= 31) {
+                getSystemService(
+                    VibratorManager::class.java,
+                )?.defaultVibrator != null
+            } else {
+                null
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = defaultVibratorState(read)
+        if (state == defaultVibratorStateValue) return
+        defaultVibratorStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -17100,6 +17152,12 @@ class QuestVrActivity : Activity() {
         // only. One read, no
         // listener.
         applyVibratorIdsRead()
+        // M6 step 1019: the default
+        // vibrator read, beside the
+        // vibrator ids. Flat word
+        // only. One read, no
+        // listener.
+        applyDefaultVibratorRead()
         renderStatus()
     }
 
@@ -17672,6 +17730,11 @@ class QuestVrActivity : Activity() {
         // backgrounded; returning
         // re-reads it.
         applyVibratorIdsRead()
+        // M6 step 1019: the default
+        // vibrator may have changed
+        // while backgrounded;
+        // returning re-reads it.
+        applyDefaultVibratorRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -53273,6 +53336,12 @@ profileBlockText(entry, notesPeer),
                     vibratorIdsStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Default vibrator: " +
+                defaultVibratorStatusWord(
+                    defaultVibratorStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -53654,6 +53723,9 @@ profileBlockText(entry, notesPeer),
             ) +
             vibratorIdsLoopLine(
                 vibratorIdsStateValue,
+            ) +
+            defaultVibratorLoopLine(
+                defaultVibratorStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

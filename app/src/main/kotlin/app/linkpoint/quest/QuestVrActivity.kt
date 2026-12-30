@@ -503,6 +503,10 @@ import app.linkpoint.quest.input.InputDeviceVirtualState
 import app.linkpoint.quest.input.inputDeviceVirtualLoopLine
 import app.linkpoint.quest.input.inputDeviceVirtualState
 import app.linkpoint.quest.input.inputDeviceVirtualStatusWord
+import app.linkpoint.quest.input.InputDeviceSupportsSourceState
+import app.linkpoint.quest.input.inputDeviceSupportsSourceLoopLine
+import app.linkpoint.quest.input.inputDeviceSupportsSourceState
+import app.linkpoint.quest.input.inputDeviceSupportsSourceStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -16402,6 +16406,51 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The input device supports source state (M6 step 1037):
+     * whether the first enumerated input device answers
+     * supportsSource(SOURCE_ANY) — no device is ever invented — read once at
+     * create and re-read on resume beside the virtual
+     * word. The getter dates to API 21, below minSdk 29, so no
+     * guard is needed. The platform answer is boolean: both true
+     * (supports some source) and false (supports none) are legitimate
+     * reported answers, because reported means the call answered
+     * at all. A refused read, null device, or empty enumeration
+     * is unknown, never absent; the supports-source value
+     * itself, the device, and the id are never stored or shown —
+     * only whether the call answered. Surface only: flat word,
+     * nothing speaks in-world, nothing gated, no permission
+     * needed.
+     */
+    private var inputDeviceSupportsSourceStateValue:
+        InputDeviceSupportsSourceState =
+        InputDeviceSupportsSourceState.UNKNOWN
+
+    /** Folds one input-device-virtual read through the pure decision. */
+    private fun applyInputDeviceSupportsSourceRead() {
+        val read = try {
+            val ids = InputDevice.getDeviceIds()
+            if (ids.isNotEmpty()) {
+                val device =
+                    InputDevice.getDevice(ids[0])
+                device?.supportsSource(InputDevice.SOURCE_ANY)?.let { true }
+            } else {
+                null
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state =
+            inputDeviceSupportsSourceState(read)
+        if (state ==
+            inputDeviceSupportsSourceStateValue
+        ) return
+        inputDeviceSupportsSourceStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -18266,6 +18315,12 @@ class QuestVrActivity : Activity() {
         // Flat word only.
         // One read, no listener.
         applyInputDeviceVirtualRead()
+        // M6 step 1037: the input
+        // device supports source read,
+        // beside the virtual.
+        // Flat word only.
+        // One read, no listener.
+        applyInputDeviceSupportsSourceRead()
         renderStatus()
     }
 
@@ -18944,6 +18999,12 @@ class QuestVrActivity : Activity() {
         // backgrounded; returning
         // re-reads it.
         applyInputDeviceVirtualRead()
+        // M6 step 1037: the input
+        // device supports source may
+        // have changed while
+        // backgrounded; returning
+        // re-reads it.
+        applyInputDeviceSupportsSourceRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -54653,6 +54714,12 @@ profileBlockText(entry, notesPeer),
                     inputDeviceVirtualStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Input device supports source: " +
+                inputDeviceSupportsSourceStatusWord(
+                    inputDeviceSupportsSourceStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -55088,6 +55155,9 @@ profileBlockText(entry, notesPeer),
             ) +
             inputDeviceVirtualLoopLine(
                 inputDeviceVirtualStateValue,
+            ) +
+            inputDeviceSupportsSourceLoopLine(
+                inputDeviceSupportsSourceStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

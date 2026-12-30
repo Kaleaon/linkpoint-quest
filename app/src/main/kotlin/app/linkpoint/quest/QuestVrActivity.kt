@@ -455,6 +455,10 @@ import app.linkpoint.quest.power.InputDeviceBatteryState
 import app.linkpoint.quest.power.inputDeviceBatteryLoopLine
 import app.linkpoint.quest.power.inputDeviceBatteryState
 import app.linkpoint.quest.power.inputDeviceBatteryStatusWord
+import app.linkpoint.quest.input.InputDeviceDescriptorState
+import app.linkpoint.quest.input.inputDeviceDescriptorLoopLine
+import app.linkpoint.quest.input.inputDeviceDescriptorState
+import app.linkpoint.quest.input.inputDeviceDescriptorStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -15720,6 +15724,66 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The input device descriptor
+     * state (M6 step 1025):
+     * whether the first
+     * enumerated input device
+     * hands back a descriptor
+     * — no device is ever
+     * invented — read once at
+     * create and re-read on
+     * resume beside the
+     * battery-state word. The
+     * getter dates to API 16,
+     * below minSdk 29, so no
+     * guard is needed. A
+     * refused read, null
+     * device, null or empty
+     * descriptor, or empty
+     * enumeration is unknown,
+     * never absent; the
+     * descriptor itself is
+     * identity-ish and, like
+     * the device, id, and
+     * count, is never stored
+     * or shown — only whether
+     * it came back non-null
+     * and non-empty. Surface
+     * only: flat word, nothing
+     * speaks in-world, nothing
+     * gated, no permission
+     * needed.
+     */
+    private var inputDeviceDescriptorStateValue:
+        InputDeviceDescriptorState =
+        InputDeviceDescriptorState.UNKNOWN
+
+    /** Folds one input-device-descriptor read through the pure decision. */
+    private fun applyInputDeviceDescriptorRead() {
+        val read = try {
+            val ids = InputDevice.getDeviceIds()
+            if (ids.isNotEmpty()) {
+                val device =
+                    InputDevice.getDevice(ids[0])
+                device?.descriptor?.isNotEmpty() == true
+            } else {
+                null
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state =
+            inputDeviceDescriptorState(read)
+        if (state ==
+            inputDeviceDescriptorStateValue
+        ) return
+        inputDeviceDescriptorStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -17512,6 +17576,12 @@ class QuestVrActivity : Activity() {
         // only. One read, no
         // listener.
         applyInputDeviceBatteryRead()
+        // M6 step 1025: the input
+        // device descriptor read,
+        // beside the battery
+        // state. Flat word only.
+        // One read, no listener.
+        applyInputDeviceDescriptorRead()
         renderStatus()
     }
 
@@ -18118,6 +18188,12 @@ class QuestVrActivity : Activity() {
         // backgrounded; returning
         // re-reads it.
         applyInputDeviceBatteryRead()
+        // M6 step 1025: the input
+        // device descriptor may
+        // have changed while
+        // backgrounded; returning
+        // re-reads it.
+        applyInputDeviceDescriptorRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -53755,6 +53831,12 @@ profileBlockText(entry, notesPeer),
                     inputDeviceBatteryStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Input device descriptor: " +
+                inputDeviceDescriptorStatusWord(
+                    inputDeviceDescriptorStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -54154,6 +54236,9 @@ profileBlockText(entry, notesPeer),
             ) +
             inputDeviceBatteryLoopLine(
                 inputDeviceBatteryStateValue,
+            ) +
+            inputDeviceDescriptorLoopLine(
+                inputDeviceDescriptorStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

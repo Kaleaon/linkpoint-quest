@@ -137,4 +137,5 @@ internal fun inputDeviceBatteryStateChecks(seed: File) {
             .distinct().size ==
             InputDeviceBatteryState.entries.size
     }
+    inputDeviceDescriptorStateChecks(seed)
 }

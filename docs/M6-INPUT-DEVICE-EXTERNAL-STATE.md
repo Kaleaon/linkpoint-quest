@@ -72,4 +72,6 @@ answer we expected.
 
 ## Landing
 
-Pending. UNVERIFIED-ON-DEVICE.
+Local 93f7fac9 landed remote
+6190f6be4bd77c8d96f39a89ef7af78303d35e9c, tree 1dc65607 verified,
+patch 200, head re-read. UNVERIFIED-ON-DEVICE.

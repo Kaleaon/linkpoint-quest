@@ -373,6 +373,7 @@ import app.linkpoint.quest.location.locationServicesState
 import app.linkpoint.quest.location.locationServicesStatusWord
 import android.os.VibrationEffect
 import android.os.Vibrator
+import android.os.VibratorManager
 import app.linkpoint.quest.haptics.VibratorPresenceState
 import app.linkpoint.quest.haptics.vibratorPresenceLoopLine
 import app.linkpoint.quest.haptics.vibratorPresenceState
@@ -425,6 +426,10 @@ import app.linkpoint.quest.haptics.VibratorIdState
 import app.linkpoint.quest.haptics.vibratorIdLoopLine
 import app.linkpoint.quest.haptics.vibratorIdState
 import app.linkpoint.quest.haptics.vibratorIdStatusWord
+import app.linkpoint.quest.haptics.VibratorIdsState
+import app.linkpoint.quest.haptics.vibratorIdsLoopLine
+import app.linkpoint.quest.haptics.vibratorIdsState
+import app.linkpoint.quest.haptics.vibratorIdsStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -15292,6 +15297,56 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The vibrator ids state
+     * (M6 step 1018): whether
+     * the platform enumerates
+     * none, one, or several
+     * vibrators, read once at
+     * create and re-read on
+     * resume beside the
+     * vibrator id word. The
+     * platform class dates to
+     * API 31, above minSdk 29,
+     * so the read is guarded.
+     * A refused read, missing
+     * service, below-API-31
+     * device, or malformed
+     * array is unknown, never
+     * none; the raw ids and
+     * exact count are never
+     * stored or shown.
+     * Surface only: flat word,
+     * nothing speaks in-world,
+     * nothing gated, no
+     * permission needed,
+     * nothing ever vibrated.
+     */
+    private var vibratorIdsStateValue:
+        VibratorIdsState =
+        VibratorIdsState.UNKNOWN
+
+    /** Folds one vibrator-ids read through the pure decision. */
+    private fun applyVibratorIdsRead() {
+        val read = try {
+            if (Build.VERSION.SDK_INT >= 31) {
+                getSystemService(
+                    VibratorManager::class.java,
+                )?.getVibratorIds()
+            } else {
+                null
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = vibratorIdsState(read)
+        if (state == vibratorIdsStateValue) return
+        vibratorIdsStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -17039,6 +17094,12 @@ class QuestVrActivity : Activity() {
         // word only. One read, no
         // listener.
         applyVibratorIdRead()
+        // M6 step 1018: the vibrator
+        // ids read, beside the
+        // vibrator id. Flat word
+        // only. One read, no
+        // listener.
+        applyVibratorIdsRead()
         renderStatus()
     }
 
@@ -17606,6 +17667,11 @@ class QuestVrActivity : Activity() {
         // backgrounded; returning
         // re-reads it.
         applyVibratorIdRead()
+        // M6 step 1018: vibrator ids
+        // may have changed while
+        // backgrounded; returning
+        // re-reads it.
+        applyVibratorIdsRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -53201,6 +53267,12 @@ profileBlockText(entry, notesPeer),
                     vibratorIdStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Vibrator ids: " +
+                vibratorIdsStatusWord(
+                    vibratorIdsStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -53579,6 +53651,9 @@ profileBlockText(entry, notesPeer),
             ) +
             vibratorIdLoopLine(
                 vibratorIdStateValue,
+            ) +
+            vibratorIdsLoopLine(
+                vibratorIdsStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

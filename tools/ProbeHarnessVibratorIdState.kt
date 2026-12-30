@@ -141,4 +141,5 @@ internal fun vibratorIdStateChecks(seed: File) {
             .distinct().size ==
             VibratorIdState.entries.size
     }
+    vibratorIdsStateChecks(seed)
 }

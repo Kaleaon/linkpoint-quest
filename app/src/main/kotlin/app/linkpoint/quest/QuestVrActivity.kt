@@ -397,6 +397,10 @@ import app.linkpoint.quest.uimode.UiModeNightState
 import app.linkpoint.quest.uimode.uiModeNightLoopLine
 import app.linkpoint.quest.uimode.uiModeNightState
 import app.linkpoint.quest.uimode.uiModeNightStatusWord
+import app.linkpoint.quest.uimode.UiModeContrastState
+import app.linkpoint.quest.uimode.uiModeContrastLoopLine
+import app.linkpoint.quest.uimode.uiModeContrastState
+import app.linkpoint.quest.uimode.uiModeContrastStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -14898,6 +14902,55 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The UI mode contrast state
+     * (M6 step 1011): which
+     * contrast level the platform
+     * says this shell runs under,
+     * read once at create and
+     * re-read on resume beside
+     * the night mode word. The
+     * method dates to API 34,
+     * above minSdk 29, so the
+     * read is guarded; only the
+     * sign is classified and the
+     * raw level is never stored
+     * or shown. A non-finite
+     * level, a refused read, a
+     * missing service or a
+     * platform below API 34 is
+     * unknown, never default.
+     * Surface only: flat word,
+     * nothing speaks in-world,
+     * nothing gated, no
+     * permission needed, contrast
+     * never set.
+     */
+    private var uiModeContrastStateValue:
+        UiModeContrastState =
+        UiModeContrastState.UNKNOWN
+
+    /** Folds one UI mode contrast read through the pure decision. */
+    private fun applyUiModeContrastRead() {
+        val read = try {
+            if (Build.VERSION.SDK_INT >= 34) {
+                getSystemService(
+                    UiModeManager::class.java,
+                )?.contrast
+            } else {
+                null
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = uiModeContrastState(read)
+        if (state == uiModeContrastStateValue) return
+        uiModeContrastStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -16605,6 +16658,11 @@ class QuestVrActivity : Activity() {
         // mode type. Flat word only.
         // One read, no listener.
         applyUiModeNightRead()
+        // M6 step 1011: the UI mode
+        // contrast read, beside the
+        // night mode. Flat word only.
+        // One read, no listener.
+        applyUiModeContrastRead()
         renderStatus()
     }
 
@@ -17135,6 +17193,11 @@ class QuestVrActivity : Activity() {
         // backgrounded; returning
         // re-reads it.
         applyUiModeNightRead()
+        // M6 step 1011: UI mode contrast
+        // may have changed while
+        // backgrounded; returning
+        // re-reads it.
+        applyUiModeContrastRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -52688,6 +52751,12 @@ profileBlockText(entry, notesPeer),
                     uiModeNightStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "UI contrast: " +
+                uiModeContrastStatusWord(
+                    uiModeContrastStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -53045,6 +53114,9 @@ profileBlockText(entry, notesPeer),
             ) +
             uiModeNightLoopLine(
                 uiModeNightStateValue,
+            ) +
+            uiModeContrastLoopLine(
+                uiModeContrastStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

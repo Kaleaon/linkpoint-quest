@@ -148,4 +148,5 @@ internal fun uiModeNightStateChecks(seed: File) {
             .distinct().size ==
             UiModeNightState.entries.size
     }
+    uiModeContrastStateChecks(seed)
 }

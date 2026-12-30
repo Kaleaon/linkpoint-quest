@@ -30,6 +30,7 @@ import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
 import android.view.Gravity
+import android.view.InputDevice
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.CaptioningManager
@@ -438,6 +439,10 @@ import app.linkpoint.quest.haptics.VibratorByIdState
 import app.linkpoint.quest.haptics.vibratorByIdLoopLine
 import app.linkpoint.quest.haptics.vibratorByIdState
 import app.linkpoint.quest.haptics.vibratorByIdStatusWord
+import app.linkpoint.quest.haptics.InputDeviceVibratorManagerState
+import app.linkpoint.quest.haptics.inputDeviceVibratorManagerLoopLine
+import app.linkpoint.quest.haptics.inputDeviceVibratorManagerState
+import app.linkpoint.quest.haptics.inputDeviceVibratorManagerStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -15463,6 +15468,68 @@ class QuestVrActivity : Activity() {
         }
     }
 
+
+    /**
+     * The input device vibrator
+     * manager state (M6 step
+     * 1021): whether the first
+     * enumerated input device
+     * hands back a vibrator
+     * manager — no device is
+     * ever invented — read once
+     * at create and re-read on
+     * resume beside the
+     * vibrator by id word. The
+     * getter dates to API 31,
+     * above minSdk 29, so the
+     * read is guarded. A
+     * refused read, null
+     * device, null manager,
+     * empty enumeration, or
+     * below-API-31 device is
+     * unknown, never absent;
+     * the manager, device, id,
+     * and count are never
+     * stored or shown. Surface
+     * only: flat word, nothing
+     * speaks in-world, nothing
+     * gated, no permission
+     * needed, nothing ever
+     * vibrated.
+     */
+    private var inputDeviceVibratorManagerStateValue:
+        InputDeviceVibratorManagerState =
+        InputDeviceVibratorManagerState.UNKNOWN
+
+    /** Folds one input-device-manager read through the pure decision. */
+    private fun applyInputDeviceVibratorManagerRead() {
+        val read = try {
+            if (Build.VERSION.SDK_INT >= 31) {
+                val ids = InputDevice.getDeviceIds()
+                if (ids.isNotEmpty()) {
+                    val device =
+                        InputDevice.getDevice(ids[0])
+                    device?.vibratorManager != null
+                } else {
+                    null
+                }
+            } else {
+                null
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state =
+            inputDeviceVibratorManagerState(read)
+        if (state ==
+            inputDeviceVibratorManagerStateValue
+        ) return
+        inputDeviceVibratorManagerStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
     /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
@@ -17229,6 +17296,13 @@ class QuestVrActivity : Activity() {
         // word only. One read, no
         // listener.
         applyVibratorByIdRead()
+        // M6 step 1021: the input
+        // device vibrator manager
+        // read, beside the
+        // vibrator by id. Flat
+        // word only. One read, no
+        // listener.
+        applyInputDeviceVibratorManagerRead()
         renderStatus()
     }
 
@@ -17811,6 +17885,12 @@ class QuestVrActivity : Activity() {
         // while backgrounded;
         // returning re-reads it.
         applyVibratorByIdRead()
+        // M6 step 1021: the input
+        // device vibrator manager
+        // may have changed while
+        // backgrounded; returning
+        // re-reads it.
+        applyInputDeviceVibratorManagerRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -53424,6 +53504,12 @@ profileBlockText(entry, notesPeer),
                     vibratorByIdStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Input device vibrator manager: " +
+                inputDeviceVibratorManagerStatusWord(
+                    inputDeviceVibratorManagerStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -53811,6 +53897,9 @@ profileBlockText(entry, notesPeer),
             ) +
             vibratorByIdLoopLine(
                 vibratorByIdStateValue,
+            ) +
+            inputDeviceVibratorManagerLoopLine(
+                inputDeviceVibratorManagerStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

@@ -124,4 +124,5 @@ internal fun inputDeviceEnabledStateChecks(seed: File) {
             .distinct().size ==
             InputDeviceEnabledState.entries.size
     }
+    inputDeviceExternalStateChecks(seed)
 }

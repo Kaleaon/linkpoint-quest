@@ -495,6 +495,10 @@ import app.linkpoint.quest.input.InputDeviceEnabledState
 import app.linkpoint.quest.input.inputDeviceEnabledLoopLine
 import app.linkpoint.quest.input.inputDeviceEnabledState
 import app.linkpoint.quest.input.inputDeviceEnabledStatusWord
+import app.linkpoint.quest.input.InputDeviceExternalState
+import app.linkpoint.quest.input.inputDeviceExternalLoopLine
+import app.linkpoint.quest.input.inputDeviceExternalState
+import app.linkpoint.quest.input.inputDeviceExternalStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -16304,6 +16308,51 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The input device external state (M6 step 1035):
+     * whether the first enumerated input device answers
+     * isExternal — no device is ever invented — read once at
+     * create and re-read on resume beside the enabled
+     * word. The getter dates to API 29, equal to minSdk 29, so no
+     * guard is needed. The platform answer is boolean: both true
+     * (external) and false (internal) are legitimate
+     * reported answers, because reported means the call answered
+     * at all. A refused read, null device, or empty enumeration
+     * is unknown, never absent; the external value
+     * itself, the device, and the id are never stored or shown —
+     * only whether the call answered. Surface only: flat word,
+     * nothing speaks in-world, nothing gated, no permission
+     * needed.
+     */
+    private var inputDeviceExternalStateValue:
+        InputDeviceExternalState =
+        InputDeviceExternalState.UNKNOWN
+
+    /** Folds one input-device-external read through the pure decision. */
+    private fun applyInputDeviceExternalRead() {
+        val read = try {
+            val ids = InputDevice.getDeviceIds()
+            if (ids.isNotEmpty()) {
+                val device =
+                    InputDevice.getDevice(ids[0])
+                device?.isExternal()?.let { true }
+            } else {
+                null
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state =
+            inputDeviceExternalState(read)
+        if (state ==
+            inputDeviceExternalStateValue
+        ) return
+        inputDeviceExternalStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -18156,6 +18205,12 @@ class QuestVrActivity : Activity() {
         // Flat word only.
         // One read, no listener.
         applyInputDeviceEnabledRead()
+        // M6 step 1035: the input
+        // device external read,
+        // beside the enabled.
+        // Flat word only.
+        // One read, no listener.
+        applyInputDeviceExternalRead()
         renderStatus()
     }
 
@@ -18822,6 +18877,12 @@ class QuestVrActivity : Activity() {
         // backgrounded; returning
         // re-reads it.
         applyInputDeviceEnabledRead()
+        // M6 step 1035: the input
+        // device external may
+        // have changed while
+        // backgrounded; returning
+        // re-reads it.
+        applyInputDeviceExternalRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -54519,6 +54580,12 @@ profileBlockText(entry, notesPeer),
                     inputDeviceEnabledStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Input device external: " +
+                inputDeviceExternalStatusWord(
+                    inputDeviceExternalStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -54948,6 +55015,9 @@ profileBlockText(entry, notesPeer),
             ) +
             inputDeviceEnabledLoopLine(
                 inputDeviceEnabledStateValue,
+            ) +
+            inputDeviceExternalLoopLine(
+                inputDeviceExternalStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

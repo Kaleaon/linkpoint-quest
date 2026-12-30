@@ -135,4 +135,5 @@ internal fun inputDeviceVendorIdStateChecks(seed: File) {
             .distinct().size ==
             InputDeviceVendorIdState.entries.size
     }
+    inputDeviceKeyboardTypeStateChecks(seed)
 }

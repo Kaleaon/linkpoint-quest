@@ -475,6 +475,10 @@ import app.linkpoint.quest.input.InputDeviceVendorIdState
 import app.linkpoint.quest.input.inputDeviceVendorIdLoopLine
 import app.linkpoint.quest.input.inputDeviceVendorIdState
 import app.linkpoint.quest.input.inputDeviceVendorIdStatusWord
+import app.linkpoint.quest.input.InputDeviceKeyboardTypeState
+import app.linkpoint.quest.input.inputDeviceKeyboardTypeLoopLine
+import app.linkpoint.quest.input.inputDeviceKeyboardTypeState
+import app.linkpoint.quest.input.inputDeviceKeyboardTypeStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -16033,6 +16037,76 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The input device keyboard
+     * type state (M6 step 1030):
+     * whether the first
+     * enumerated input device
+     * hands back a recognised
+     * keyboard type — no device
+     * is ever invented — read
+     * once at create and
+     * re-read on resume beside
+     * the vendor id word. The
+     * getter carries no since
+     * entry and its class
+     * dates to API 9, below
+     * minSdk 29, so no guard
+     * is needed. Zero is a
+     * legitimate reported
+     * value here
+     * (KEYBOARD_TYPE_NONE is
+     * 0, NON_ALPHABETIC 1,
+     * ALPHABETIC 2), unlike
+     * the vendor and product
+     * ids where zero means
+     * unset, so reported means
+     * a known constant, zero
+     * included. A refused
+     * read, null device,
+     * unrecognised value, or
+     * empty enumeration is
+     * unknown, never absent;
+     * the keyboard type value
+     * itself, like the device,
+     * id, and count, is never
+     * stored or shown — only
+     * whether it came back
+     * recognised. Surface
+     * only: flat word, nothing
+     * speaks in-world, nothing
+     * gated, no permission
+     * needed.
+     */
+    private var inputDeviceKeyboardTypeStateValue:
+        InputDeviceKeyboardTypeState =
+        InputDeviceKeyboardTypeState.UNKNOWN
+
+    /** Folds one input-device-keyboard-type read through the pure decision. */
+    private fun applyInputDeviceKeyboardTypeRead() {
+        val read = try {
+            val ids = InputDevice.getDeviceIds()
+            if (ids.isNotEmpty()) {
+                val device =
+                    InputDevice.getDevice(ids[0])
+                device?.keyboardType?.let { it in 0..2 }
+            } else {
+                null
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state =
+            inputDeviceKeyboardTypeState(read)
+        if (state ==
+            inputDeviceKeyboardTypeStateValue
+        ) return
+        inputDeviceKeyboardTypeStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -17855,6 +17929,12 @@ class QuestVrActivity : Activity() {
         // Flat word only.
         // One read, no listener.
         applyInputDeviceVendorIdRead()
+        // M6 step 1030: the input
+        // device keyboard type
+        // read, beside the vendor
+        // id. Flat word only.
+        // One read, no listener.
+        applyInputDeviceKeyboardTypeRead()
         renderStatus()
     }
 
@@ -18491,6 +18571,12 @@ class QuestVrActivity : Activity() {
         // backgrounded; returning
         // re-reads it.
         applyInputDeviceVendorIdRead()
+        // M6 step 1030: the input
+        // device keyboard type
+        // may have changed while
+        // backgrounded; returning
+        // re-reads it.
+        applyInputDeviceKeyboardTypeRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -54158,6 +54244,12 @@ profileBlockText(entry, notesPeer),
                     inputDeviceVendorIdStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Input device keyboard type: " +
+                inputDeviceKeyboardTypeStatusWord(
+                    inputDeviceKeyboardTypeStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -54572,6 +54664,9 @@ profileBlockText(entry, notesPeer),
             ) +
             inputDeviceVendorIdLoopLine(
                 inputDeviceVendorIdStateValue,
+            ) +
+            inputDeviceKeyboardTypeLoopLine(
+                inputDeviceKeyboardTypeStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

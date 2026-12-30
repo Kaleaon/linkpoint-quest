@@ -129,4 +129,7 @@ into the answer we expected.
 
 ## Landing
 
-Local pending. UNVERIFIED-ON-DEVICE.
+Local 492e0ec9 landed remote
+a2d2d3778ffb4d2d811c0325a4915b968ad1a6e9,
+tree 77627206 verified, patch 200, head
+re-read. UNVERIFIED-ON-DEVICE.

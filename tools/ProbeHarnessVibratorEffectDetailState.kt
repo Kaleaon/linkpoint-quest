@@ -160,4 +160,5 @@ internal fun vibratorEffectDetailStateChecks(seed: File) {
             .distinct().size ==
             VibratorEffectDetailState.entries.size
     }
+    vibratorPrimitiveDurationStateChecks(seed)
 }

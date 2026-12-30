@@ -409,6 +409,10 @@ import app.linkpoint.quest.haptics.VibratorEffectDetailState
 import app.linkpoint.quest.haptics.vibratorEffectDetailLoopLine
 import app.linkpoint.quest.haptics.vibratorEffectDetailState
 import app.linkpoint.quest.haptics.vibratorEffectDetailStatusWord
+import app.linkpoint.quest.haptics.VibratorPrimitiveDurationState
+import app.linkpoint.quest.haptics.vibratorPrimitiveDurationLoopLine
+import app.linkpoint.quest.haptics.vibratorPrimitiveDurationState
+import app.linkpoint.quest.haptics.vibratorPrimitiveDurationStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -15070,6 +15074,64 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The vibrator primitive-duration
+     * state (M6 step 1014): all,
+     * some or none of the probed
+     * primitives carrying a real
+     * duration, read once at
+     * create and re-read on
+     * resume beside the vibrator
+     * effect detail word. The
+     * platform method dates to
+     * API 31, above minSdk 29,
+     * so the read is guarded,
+     * and the same five
+     * primitives steps 1008 and
+     * 1012 probe are probed. A
+     * refused read, missing
+     * service, below-API-31
+     * device, empty answer,
+     * length-mismatched partial
+     * array, or any negative
+     * element is unknown, never
+     * none. Surface only: flat
+     * word, nothing speaks
+     * in-world, nothing gated,
+     * no permission needed,
+     * nothing ever vibrated.
+     */
+    private var vibratorPrimitiveDurationStateValue:
+        VibratorPrimitiveDurationState =
+        VibratorPrimitiveDurationState.UNKNOWN
+
+    /** Folds one primitive-duration read through the pure decision. */
+    private fun applyVibratorPrimitiveDurationRead() {
+        val read = try {
+            if (Build.VERSION.SDK_INT >= 31) {
+                getSystemService(
+                    Vibrator::class.java,
+                )?.getPrimitiveDurations(
+                    VibrationEffect.Composition.PRIMITIVE_CLICK,
+                    VibrationEffect.Composition.PRIMITIVE_TICK,
+                    VibrationEffect.Composition.PRIMITIVE_QUICK_RISE,
+                    VibrationEffect.Composition.PRIMITIVE_SLOW_RISE,
+                    VibrationEffect.Composition.PRIMITIVE_QUICK_FALL,
+                )?.takeIf { it.size == 5 }?.toList()
+            } else {
+                null
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = vibratorPrimitiveDurationState(read)
+        if (state == vibratorPrimitiveDurationStateValue) return
+        vibratorPrimitiveDurationStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -16793,6 +16855,12 @@ class QuestVrActivity : Activity() {
         // word only. One read, no
         // listener.
         applyVibratorEffectDetailRead()
+        // M6 step 1014: the vibrator
+        // primitive-duration read,
+        // beside the effect detail.
+        // Flat word only. One read,
+        // no listener.
+        applyVibratorPrimitiveDurationRead()
         renderStatus()
     }
 
@@ -17338,6 +17406,12 @@ class QuestVrActivity : Activity() {
         // backgrounded; returning
         // re-reads it.
         applyVibratorEffectDetailRead()
+        // M6 step 1014: vibrator
+        // primitive duration may
+        // have changed while
+        // backgrounded; returning
+        // re-reads it.
+        applyVibratorPrimitiveDurationRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -52909,6 +52983,12 @@ profileBlockText(entry, notesPeer),
                     vibratorEffectDetailStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Vibrator primitive duration: " +
+                vibratorPrimitiveDurationStatusWord(
+                    vibratorPrimitiveDurationStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -53275,6 +53355,9 @@ profileBlockText(entry, notesPeer),
             ) +
             vibratorEffectDetailLoopLine(
                 vibratorEffectDetailStateValue,
+            ) +
+            vibratorPrimitiveDurationLoopLine(
+                vibratorPrimitiveDurationStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

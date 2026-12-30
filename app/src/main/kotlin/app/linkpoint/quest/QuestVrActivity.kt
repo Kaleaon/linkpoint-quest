@@ -434,6 +434,10 @@ import app.linkpoint.quest.haptics.DefaultVibratorState
 import app.linkpoint.quest.haptics.defaultVibratorLoopLine
 import app.linkpoint.quest.haptics.defaultVibratorState
 import app.linkpoint.quest.haptics.defaultVibratorStatusWord
+import app.linkpoint.quest.haptics.VibratorByIdState
+import app.linkpoint.quest.haptics.vibratorByIdLoopLine
+import app.linkpoint.quest.haptics.vibratorByIdState
+import app.linkpoint.quest.haptics.vibratorByIdStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -15398,6 +15402,67 @@ class QuestVrActivity : Activity() {
         }
     }
 
+
+    /**
+     * The vibrator by id state
+     * (M6 step 1020): whether
+     * the manager hands back an
+     * object for the first id
+     * it enumerates — no id is
+     * ever invented — read once
+     * at create and re-read on
+     * resume beside the default
+     * vibrator word. The
+     * platform class dates to
+     * API 31, above minSdk 29,
+     * so the read is guarded. A
+     * refused read, missing
+     * service, null answer,
+     * empty enumeration, or
+     * below-API-31 device is
+     * unknown, never absent;
+     * the object, id, and count
+     * are never stored or
+     * shown. Surface only: flat
+     * word, nothing speaks
+     * in-world, nothing gated,
+     * no permission needed,
+     * nothing ever vibrated.
+     */
+    private var vibratorByIdStateValue:
+        VibratorByIdState =
+        VibratorByIdState.UNKNOWN
+
+    /** Folds one vibrator-by-id read through the pure decision. */
+    private fun applyVibratorByIdRead() {
+        val read = try {
+            if (Build.VERSION.SDK_INT >= 31) {
+                val manager = getSystemService(
+                    VibratorManager::class.java,
+                )
+                val ids = manager?.getVibratorIds()
+                if (manager != null &&
+                    ids != null && ids.isNotEmpty()
+                ) {
+                    val firstId = ids[0]
+                    manager.getVibrator(firstId) != null
+                } else {
+                    null
+                }
+            } else {
+                null
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = vibratorByIdState(read)
+        if (state == vibratorByIdStateValue) return
+        vibratorByIdStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
     /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
@@ -17158,6 +17223,12 @@ class QuestVrActivity : Activity() {
         // only. One read, no
         // listener.
         applyDefaultVibratorRead()
+        // M6 step 1020: the vibrator
+        // by id read, beside the
+        // default vibrator. Flat
+        // word only. One read, no
+        // listener.
+        applyVibratorByIdRead()
         renderStatus()
     }
 
@@ -17735,6 +17806,11 @@ class QuestVrActivity : Activity() {
         // while backgrounded;
         // returning re-reads it.
         applyDefaultVibratorRead()
+        // M6 step 1020: the vibrator
+        // by id may have changed
+        // while backgrounded;
+        // returning re-reads it.
+        applyVibratorByIdRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -53342,6 +53418,12 @@ profileBlockText(entry, notesPeer),
                     defaultVibratorStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Vibrator by id: " +
+                vibratorByIdStatusWord(
+                    vibratorByIdStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -53726,6 +53808,9 @@ profileBlockText(entry, notesPeer),
             ) +
             defaultVibratorLoopLine(
                 defaultVibratorStateValue,
+            ) +
+            vibratorByIdLoopLine(
+                vibratorByIdStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

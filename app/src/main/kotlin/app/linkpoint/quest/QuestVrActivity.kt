@@ -459,6 +459,10 @@ import app.linkpoint.quest.input.InputDeviceDescriptorState
 import app.linkpoint.quest.input.inputDeviceDescriptorLoopLine
 import app.linkpoint.quest.input.inputDeviceDescriptorState
 import app.linkpoint.quest.input.inputDeviceDescriptorStatusWord
+import app.linkpoint.quest.input.InputDeviceNameState
+import app.linkpoint.quest.input.inputDeviceNameLoopLine
+import app.linkpoint.quest.input.inputDeviceNameState
+import app.linkpoint.quest.input.inputDeviceNameStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -15784,6 +15788,67 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The input device name
+     * state (M6 step 1026):
+     * whether the first
+     * enumerated input device
+     * hands back a name
+     * — no device is ever
+     * invented — read once at
+     * create and re-read on
+     * resume beside the
+     * descriptor word. The
+     * getter carries no since
+     * entry (class since
+     * API 9), below minSdk 29,
+     * so no guard is needed. A
+     * refused read, null
+     * device, null or empty
+     * name, or empty
+     * enumeration is unknown,
+     * never absent; the
+     * name itself is
+     * identity-ish and, like
+     * the device, id, and
+     * count, is never stored
+     * or shown — only whether
+     * it came back non-null
+     * and non-empty. Surface
+     * only: flat word, nothing
+     * speaks in-world, nothing
+     * gated, no permission
+     * needed.
+     */
+    private var inputDeviceNameStateValue:
+        InputDeviceNameState =
+        InputDeviceNameState.UNKNOWN
+
+    /** Folds one input-device-name read through the pure decision. */
+    private fun applyInputDeviceNameRead() {
+        val read = try {
+            val ids = InputDevice.getDeviceIds()
+            if (ids.isNotEmpty()) {
+                val device =
+                    InputDevice.getDevice(ids[0])
+                device?.name?.isNotEmpty() == true
+            } else {
+                null
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state =
+            inputDeviceNameState(read)
+        if (state ==
+            inputDeviceNameStateValue
+        ) return
+        inputDeviceNameStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -17582,6 +17647,12 @@ class QuestVrActivity : Activity() {
         // state. Flat word only.
         // One read, no listener.
         applyInputDeviceDescriptorRead()
+        // M6 step 1026: the input
+        // device name read,
+        // beside the descriptor.
+        // Flat word only.
+        // One read, no listener.
+        applyInputDeviceNameRead()
         renderStatus()
     }
 
@@ -18194,6 +18265,12 @@ class QuestVrActivity : Activity() {
         // backgrounded; returning
         // re-reads it.
         applyInputDeviceDescriptorRead()
+        // M6 step 1026: the input
+        // device name may
+        // have changed while
+        // backgrounded; returning
+        // re-reads it.
+        applyInputDeviceNameRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -53837,6 +53914,12 @@ profileBlockText(entry, notesPeer),
                     inputDeviceDescriptorStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Input device name: " +
+                inputDeviceNameStatusWord(
+                    inputDeviceNameStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -54239,6 +54322,9 @@ profileBlockText(entry, notesPeer),
             ) +
             inputDeviceDescriptorLoopLine(
                 inputDeviceDescriptorStateValue,
+            ) +
+            inputDeviceNameLoopLine(
+                inputDeviceNameStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

@@ -136,4 +136,5 @@ internal fun inputDeviceDescriptorStateChecks(seed: File) {
             .distinct().size ==
             InputDeviceDescriptorState.entries.size
     }
+    inputDeviceNameStateChecks(seed)
 }

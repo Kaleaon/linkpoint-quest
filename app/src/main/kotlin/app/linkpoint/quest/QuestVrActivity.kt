@@ -421,6 +421,10 @@ import app.linkpoint.quest.haptics.VibratorResonantFrequencyState
 import app.linkpoint.quest.haptics.vibratorResonantFrequencyLoopLine
 import app.linkpoint.quest.haptics.vibratorResonantFrequencyState
 import app.linkpoint.quest.haptics.vibratorResonantFrequencyStatusWord
+import app.linkpoint.quest.haptics.VibratorIdState
+import app.linkpoint.quest.haptics.vibratorIdLoopLine
+import app.linkpoint.quest.haptics.vibratorIdState
+import app.linkpoint.quest.haptics.vibratorIdStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -15240,6 +15244,54 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The vibrator id state
+     * (M6 step 1017): whether
+     * the platform identifies
+     * this vibrator, read once
+     * at create and re-read on
+     * resume beside the vibrator
+     * resonant frequency word.
+     * The platform method dates
+     * to API 31, above minSdk
+     * 29, so the read is
+     * guarded. A refused read,
+     * missing service, below-
+     * API-31 device, or negative
+     * id is unknown, never
+     * reported; the raw id is
+     * never stored or shown.
+     * Surface only: flat word,
+     * nothing speaks in-world,
+     * nothing gated, no
+     * permission needed, nothing
+     * ever vibrated.
+     */
+    private var vibratorIdStateValue:
+        VibratorIdState =
+        VibratorIdState.UNKNOWN
+
+    /** Folds one vibrator-id read through the pure decision. */
+    private fun applyVibratorIdRead() {
+        val read = try {
+            if (Build.VERSION.SDK_INT >= 31) {
+                getSystemService(
+                    Vibrator::class.java,
+                )?.getId()
+            } else {
+                null
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state = vibratorIdState(read)
+        if (state == vibratorIdStateValue) return
+        vibratorIdStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -16981,6 +17033,12 @@ class QuestVrActivity : Activity() {
         // word only. One read, no
         // listener.
         applyVibratorResonantFrequencyRead()
+        // M6 step 1017: the vibrator
+        // id read, beside the
+        // resonant frequency. Flat
+        // word only. One read, no
+        // listener.
+        applyVibratorIdRead()
         renderStatus()
     }
 
@@ -17543,6 +17601,11 @@ class QuestVrActivity : Activity() {
         // backgrounded; returning
         // re-reads it.
         applyVibratorResonantFrequencyRead()
+        // M6 step 1017: vibrator id
+        // may have changed while
+        // backgrounded; returning
+        // re-reads it.
+        applyVibratorIdRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -53132,6 +53195,12 @@ profileBlockText(entry, notesPeer),
                     vibratorResonantFrequencyStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Vibrator id: " +
+                vibratorIdStatusWord(
+                    vibratorIdStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -53507,6 +53576,9 @@ profileBlockText(entry, notesPeer),
             ) +
             vibratorResonantFrequencyLoopLine(
                 vibratorResonantFrequencyStateValue,
+            ) +
+            vibratorIdLoopLine(
+                vibratorIdStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

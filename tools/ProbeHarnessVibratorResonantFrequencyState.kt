@@ -148,4 +148,5 @@ internal fun vibratorResonantFrequencyStateChecks(seed: File) {
             .distinct().size ==
             VibratorResonantFrequencyState.entries.size
     }
+    vibratorIdStateChecks(seed)
 }

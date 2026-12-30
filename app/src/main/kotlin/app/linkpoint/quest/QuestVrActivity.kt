@@ -443,6 +443,10 @@ import app.linkpoint.quest.haptics.InputDeviceVibratorManagerState
 import app.linkpoint.quest.haptics.inputDeviceVibratorManagerLoopLine
 import app.linkpoint.quest.haptics.inputDeviceVibratorManagerState
 import app.linkpoint.quest.haptics.inputDeviceVibratorManagerStatusWord
+import app.linkpoint.quest.haptics.InputDeviceVibratorState
+import app.linkpoint.quest.haptics.inputDeviceVibratorLoopLine
+import app.linkpoint.quest.haptics.inputDeviceVibratorState
+import app.linkpoint.quest.haptics.inputDeviceVibratorStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -15531,6 +15535,63 @@ class QuestVrActivity : Activity() {
     }
 
     /**
+     * The input device vibrator
+     * state (M6 step 1022):
+     * whether the first
+     * enumerated input device
+     * hands back a legacy
+     * vibrator — no device is
+     * ever invented — read once
+     * at create and re-read on
+     * resume beside the manager
+     * word. The getter dates
+     * to API 16, below minSdk
+     * 29, so no guard; it was
+     * deprecated in API 31 for
+     * the manager. A refused
+     * read, null device, null
+     * vibrator, or empty
+     * enumeration is unknown,
+     * never absent; the
+     * vibrator, device, id, and
+     * count are never stored
+     * or shown. Surface only:
+     * flat word, nothing speaks
+     * in-world, nothing gated,
+     * no permission needed,
+     * nothing ever vibrated.
+     */
+    private var inputDeviceVibratorStateValue:
+        InputDeviceVibratorState =
+        InputDeviceVibratorState.UNKNOWN
+
+    /** Folds one input-device-vibrator read through the pure decision. */
+    @Suppress("DEPRECATION")
+    private fun applyInputDeviceVibratorRead() {
+        val read = try {
+            val ids = InputDevice.getDeviceIds()
+            if (ids.isNotEmpty()) {
+                val device =
+                    InputDevice.getDevice(ids[0])
+                device?.vibrator != null
+            } else {
+                null
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state =
+            inputDeviceVibratorState(read)
+        if (state ==
+            inputDeviceVibratorStateValue
+        ) return
+        inputDeviceVibratorStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
+    /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
      * the default network as
@@ -17303,6 +17364,12 @@ class QuestVrActivity : Activity() {
         // word only. One read, no
         // listener.
         applyInputDeviceVibratorManagerRead()
+        // M6 step 1022: the input
+        // device vibrator read,
+        // beside the manager.
+        // Flat word only. One
+        // read, no listener.
+        applyInputDeviceVibratorRead()
         renderStatus()
     }
 
@@ -17891,6 +17958,12 @@ class QuestVrActivity : Activity() {
         // backgrounded; returning
         // re-reads it.
         applyInputDeviceVibratorManagerRead()
+        // M6 step 1022: the input
+        // device vibrator may
+        // have changed while
+        // backgrounded; returning
+        // re-reads it.
+        applyInputDeviceVibratorRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -53510,6 +53583,12 @@ profileBlockText(entry, notesPeer),
                     inputDeviceVibratorManagerStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Input device vibrator: " +
+                inputDeviceVibratorStatusWord(
+                    inputDeviceVibratorStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -53900,6 +53979,9 @@ profileBlockText(entry, notesPeer),
             ) +
             inputDeviceVibratorManagerLoopLine(
                 inputDeviceVibratorManagerStateValue,
+            ) +
+            inputDeviceVibratorLoopLine(
+                inputDeviceVibratorStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

@@ -72,6 +72,6 @@ answer we expected.
 
 ## Landing
 
-Local e6056892 landed remote
-eefebf1ca769baa89cc3b4530160041aba270163, tree ca92b2d4 verified,
+Local 93f666c1 landed remote
+69e05afe2fc56dcdc195cb140a9c50f2f91b8ade, tree 850d0f78 verified,
 patch 200, head re-read. UNVERIFIED-ON-DEVICE.

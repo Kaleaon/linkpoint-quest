@@ -123,4 +123,5 @@ internal fun inputDeviceKeyCharacterMapStateChecks(seed: File) {
             .distinct().size ==
             InputDeviceKeyCharacterMapState.entries.size
     }
+    inputDeviceLightsManagerStateChecks(seed)
 }

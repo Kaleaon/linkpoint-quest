@@ -511,6 +511,10 @@ import app.linkpoint.quest.input.InputDeviceKeyCharacterMapState
 import app.linkpoint.quest.input.inputDeviceKeyCharacterMapLoopLine
 import app.linkpoint.quest.input.inputDeviceKeyCharacterMapState
 import app.linkpoint.quest.input.inputDeviceKeyCharacterMapStatusWord
+import app.linkpoint.quest.input.InputDeviceLightsManagerState
+import app.linkpoint.quest.input.inputDeviceLightsManagerLoopLine
+import app.linkpoint.quest.input.inputDeviceLightsManagerState
+import app.linkpoint.quest.input.inputDeviceLightsManagerStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -16499,6 +16503,56 @@ class QuestVrActivity : Activity() {
         }
     }
 
+
+    /**
+     * The input device lights manager state (M6 step 1039):
+     * whether the first enumerated input device answers
+     * getLightsManager() with a manager — no device is ever
+     * invented — read once at create and re-read on resume
+     * beside the key-character-map word. The getter dates to
+     * API 31, above minSdk 29, so below that the read is null.
+     * The platform answer is an object: a non-null manager is
+     * a reported answer. A refused read, null device or
+     * manager, older platform, or empty enumeration is
+     * unknown, never absent; the manager itself, the device,
+     * and the id are never stored or shown — only whether the
+     * call answered with a manager. Surface only: flat word,
+     * nothing speaks in-world, nothing gated, no permission
+     * needed.
+     */
+    private var inputDeviceLightsManagerStateValue:
+        InputDeviceLightsManagerState =
+        InputDeviceLightsManagerState.UNKNOWN
+
+    /** Folds one lights-manager read through the pure decision. */
+    private fun applyInputDeviceLightsManagerRead() {
+        val read = try {
+            if (Build.VERSION.SDK_INT >= 31) {
+                val ids = InputDevice.getDeviceIds()
+                if (ids.isNotEmpty()) {
+                    val device =
+                        InputDevice.getDevice(ids[0])
+                    device?.getLightsManager()?.let { true }
+                } else {
+                    null
+                }
+            } else {
+                null
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state =
+            inputDeviceLightsManagerState(read)
+        if (state ==
+            inputDeviceLightsManagerStateValue
+        ) return
+        inputDeviceLightsManagerStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
     /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
@@ -18376,6 +18430,12 @@ class QuestVrActivity : Activity() {
         // Flat word only.
         // One read, no listener.
         applyInputDeviceKeyCharacterMapRead()
+        // M6 step 1039: the input
+        // device lights manager read,
+        // beside the key character map.
+        // Flat word only.
+        // One read, no listener.
+        applyInputDeviceLightsManagerRead()
         renderStatus()
     }
 
@@ -19066,6 +19126,12 @@ class QuestVrActivity : Activity() {
         // backgrounded; returning
         // re-reads it.
         applyInputDeviceKeyCharacterMapRead()
+        // M6 step 1039: the input
+        // device lights manager may
+        // have changed while
+        // backgrounded; returning
+        // re-reads it.
+        applyInputDeviceLightsManagerRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -54787,6 +54853,12 @@ profileBlockText(entry, notesPeer),
                     inputDeviceKeyCharacterMapStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Input device lights manager: " +
+                inputDeviceLightsManagerStatusWord(
+                    inputDeviceLightsManagerStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -55228,6 +55300,9 @@ profileBlockText(entry, notesPeer),
             ) +
             inputDeviceKeyCharacterMapLoopLine(
                 inputDeviceKeyCharacterMapStateValue,
+            ) +
+            inputDeviceLightsManagerLoopLine(
+                inputDeviceLightsManagerStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

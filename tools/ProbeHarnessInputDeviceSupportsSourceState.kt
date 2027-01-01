@@ -126,4 +126,5 @@ internal fun inputDeviceSupportsSourceStateChecks(seed: File) {
             .distinct().size ==
             InputDeviceSupportsSourceState.entries.size
     }
+    inputDeviceKeyCharacterMapStateChecks(seed)
 }

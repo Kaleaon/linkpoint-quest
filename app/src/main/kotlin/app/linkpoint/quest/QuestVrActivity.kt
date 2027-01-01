@@ -507,6 +507,10 @@ import app.linkpoint.quest.input.InputDeviceSupportsSourceState
 import app.linkpoint.quest.input.inputDeviceSupportsSourceLoopLine
 import app.linkpoint.quest.input.inputDeviceSupportsSourceState
 import app.linkpoint.quest.input.inputDeviceSupportsSourceStatusWord
+import app.linkpoint.quest.input.InputDeviceKeyCharacterMapState
+import app.linkpoint.quest.input.inputDeviceKeyCharacterMapLoopLine
+import app.linkpoint.quest.input.inputDeviceKeyCharacterMapState
+import app.linkpoint.quest.input.inputDeviceKeyCharacterMapStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -16450,6 +16454,51 @@ class QuestVrActivity : Activity() {
         }
     }
 
+
+    /**
+     * The input device key character map state (M6 step 1038):
+     * whether the first enumerated input device answers
+     * getKeyCharacterMap() with a map — no device is ever invented —
+     * read once at create and re-read on resume beside the
+     * supports-source word. The getter carries no since in
+     * api-versions.xml, below minSdk 29, so no guard is needed.
+     * The platform answer is an object: a non-null map is a
+     * reported answer. A refused read, null device or map, or
+     * empty enumeration is unknown, never absent; the map
+     * itself, the device, and the id are never stored or shown —
+     * only whether the call answered with a map. Surface only:
+     * flat word, nothing speaks in-world, nothing gated, no
+     * permission needed.
+     */
+    private var inputDeviceKeyCharacterMapStateValue:
+        InputDeviceKeyCharacterMapState =
+        InputDeviceKeyCharacterMapState.UNKNOWN
+
+    /** Folds one key-character-map read through the pure decision. */
+    private fun applyInputDeviceKeyCharacterMapRead() {
+        val read = try {
+            val ids = InputDevice.getDeviceIds()
+            if (ids.isNotEmpty()) {
+                val device =
+                    InputDevice.getDevice(ids[0])
+                device?.getKeyCharacterMap()?.let { true }
+            } else {
+                null
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state =
+            inputDeviceKeyCharacterMapState(read)
+        if (state ==
+            inputDeviceKeyCharacterMapStateValue
+        ) return
+        inputDeviceKeyCharacterMapStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
     /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
@@ -18321,6 +18370,12 @@ class QuestVrActivity : Activity() {
         // Flat word only.
         // One read, no listener.
         applyInputDeviceSupportsSourceRead()
+        // M6 step 1038: the input
+        // device key character map read,
+        // beside the supports source.
+        // Flat word only.
+        // One read, no listener.
+        applyInputDeviceKeyCharacterMapRead()
         renderStatus()
     }
 
@@ -19005,6 +19060,12 @@ class QuestVrActivity : Activity() {
         // backgrounded; returning
         // re-reads it.
         applyInputDeviceSupportsSourceRead()
+        // M6 step 1038: the input
+        // device key character map may
+        // have changed while
+        // backgrounded; returning
+        // re-reads it.
+        applyInputDeviceKeyCharacterMapRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -54720,6 +54781,12 @@ profileBlockText(entry, notesPeer),
                     inputDeviceSupportsSourceStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Input device key character map: " +
+                inputDeviceKeyCharacterMapStatusWord(
+                    inputDeviceKeyCharacterMapStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -55158,6 +55225,9 @@ profileBlockText(entry, notesPeer),
             ) +
             inputDeviceSupportsSourceLoopLine(
                 inputDeviceSupportsSourceStateValue,
+            ) +
+            inputDeviceKeyCharacterMapLoopLine(
+                inputDeviceKeyCharacterMapStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

@@ -83,6 +83,6 @@ the answer we expected.
 
 ## Landing
 
-Pending landing; this section is updated in the docs
-follow-up once the remote head is verified.
-UNVERIFIED-ON-DEVICE.
+Local baaccdc5 landed remote
+e534b0d063f5e9f904b8d748c91c4a0bf6189ec6, tree aa94cc4b verified,
+patch 200, head re-read. UNVERIFIED-ON-DEVICE.

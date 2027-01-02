@@ -31,6 +31,7 @@ import android.text.InputType
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.InputDevice
+import android.view.KeyEvent
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.CaptioningManager
@@ -515,6 +516,10 @@ import app.linkpoint.quest.input.InputDeviceLightsManagerState
 import app.linkpoint.quest.input.inputDeviceLightsManagerLoopLine
 import app.linkpoint.quest.input.inputDeviceLightsManagerState
 import app.linkpoint.quest.input.inputDeviceLightsManagerStatusWord
+import app.linkpoint.quest.input.InputDeviceHasKeysState
+import app.linkpoint.quest.input.inputDeviceHasKeysLoopLine
+import app.linkpoint.quest.input.inputDeviceHasKeysState
+import app.linkpoint.quest.input.inputDeviceHasKeysStatusWord
 import app.linkpoint.quest.memory.MemoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimAction
 import app.linkpoint.quest.memory.memoryTrimLowMemoryAction
@@ -16553,6 +16558,56 @@ class QuestVrActivity : Activity() {
         }
     }
 
+
+    /**
+     * The input device has-keys state (M6 step 1040):
+     * whether the first enumerated input device answers
+     * hasKeys(KEYCODE_BUTTON_A) with an answer array — no
+     * device is ever invented — read once at create and
+     * re-read on resume beside the lights-manager word.
+     * The call dates to API 19, below minSdk 29, so no
+     * guard is needed. KEYCODE_BUTTON_A is the primary
+     * controller button a Quest viewer cares about; the
+     * question is whether the device answers for it at
+     * all, not which answer it gives. The platform answer
+     * is an object: a non-null array is a reported answer.
+     * A refused read, null device or array, or empty
+     * enumeration is unknown, never absent; the answer
+     * array itself, the device, and the id are never
+     * stored or shown — only whether the call answered
+     * with an array. Surface only: flat word, nothing
+     * speaks in-world, nothing gated, no permission
+     * needed.
+     */
+    private var inputDeviceHasKeysStateValue:
+        InputDeviceHasKeysState =
+        InputDeviceHasKeysState.UNKNOWN
+
+    /** Folds one has-keys read through the pure decision. */
+    private fun applyInputDeviceHasKeysRead() {
+        val read = try {
+            val ids = InputDevice.getDeviceIds()
+            if (ids.isNotEmpty()) {
+                val device =
+                    InputDevice.getDevice(ids[0])
+                device?.hasKeys(KeyEvent.KEYCODE_BUTTON_A)?.let { true }
+            } else {
+                null
+            }
+        } catch (t: Throwable) {
+            null
+        }
+        val state =
+            inputDeviceHasKeysState(read)
+        if (state ==
+            inputDeviceHasKeysStateValue
+        ) return
+        inputDeviceHasKeysStateValue = state
+        if (::statusView.isInitialized) {
+            renderStatus()
+        }
+    }
+
     /**
      * The connectivity state (M6 step
      * 923 — docs/M6-NETWORK-STATE.md):
@@ -18436,6 +18491,12 @@ class QuestVrActivity : Activity() {
         // Flat word only.
         // One read, no listener.
         applyInputDeviceLightsManagerRead()
+        // M6 step 1040: the input
+        // device has-keys read,
+        // beside the lights manager.
+        // Flat word only.
+        // One read, no listener.
+        applyInputDeviceHasKeysRead()
         renderStatus()
     }
 
@@ -19132,6 +19193,12 @@ class QuestVrActivity : Activity() {
         // backgrounded; returning
         // re-reads it.
         applyInputDeviceLightsManagerRead()
+        // M6 step 1040: the input
+        // device has-keys may
+        // have changed while
+        // backgrounded; returning
+        // re-reads it.
+        applyInputDeviceHasKeysRead()
         // Step 922: while resumed, a route
         // drop (headphones unplugged,
         // Bluetooth gone) latches the
@@ -54859,6 +54926,12 @@ profileBlockText(entry, notesPeer),
                     inputDeviceLightsManagerStateValue,
                 ) + "\n",
         )
+        lines.append(
+            "Input device has keys: " +
+                inputDeviceHasKeysStatusWord(
+                    inputDeviceHasKeysStateValue,
+                ) + "\n",
+        )
         lines.append("XR session: ${session.state}")
         when (val runtime = report?.runtime) {
             is XrProbeResult.Present -> lines.append(" — ${runtime.runtimeName}\n")
@@ -55303,6 +55376,9 @@ profileBlockText(entry, notesPeer),
             ) +
             inputDeviceLightsManagerLoopLine(
                 inputDeviceLightsManagerStateValue,
+            ) +
+            inputDeviceHasKeysLoopLine(
+                inputDeviceHasKeysStateValue,
             ) +
             (loop.stopReason?.let { " (stopped: $it)" } ?: "")
     }

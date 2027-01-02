@@ -127,4 +127,5 @@ internal fun inputDeviceLightsManagerStateChecks(seed: File) {
             .distinct().size ==
             InputDeviceLightsManagerState.entries.size
     }
+    inputDeviceHasKeysStateChecks(seed)
 }
